@@ -563,6 +563,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             var attrs = Self.withoutDerivedKeys(newValue)
             // What's typed never becomes part of a link's target by being typed beside it.
             attrs[.stAnchor] = nil
+            // Nor a line's data: a new line made by Return starts without it.
+            attrs[.stLineData] = nil
             attrs[.paragraphStyle] = style.paragraphStyle(indent: 0, hasMarker: false)
             if newValue[.stCodeBlock] != nil || newValue[.stInlineCode] != nil {
                 // Code is never bold, italic or highlighted.

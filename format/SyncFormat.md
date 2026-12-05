@@ -2,6 +2,8 @@
 
 **Mapping version 1.** How a note ([NoteFormat.md](NoteFormat.md)) is kept in Automerge documents for Stickler Server (`specs/features/sync.md`; the server is `specs/apps/server.md`). The server reads notes back with this mapping too (for the admin panel and export) but never writes them. The macOS app's `apps/macos/Sources/SticklerSync/NoteSync.swift` is the reference implementation, Android's is `apps/android/app/src/main/java/app/stickler/android/sync/NoteSync.kt`, and the fixtures in [`fixtures/sync/`](fixtures/sync) are the tests. When this document and the fixtures disagree, the fixtures win.
 
+**Notes in formatVersion 1's form.** Mapping version 1 predates formatVersion 2 and keeps a note as formatVersion 1 held it: markers and heading marks in `text`, `collapsed`, `anchors` and checklist items at character offsets, and numbered items as `numlist` widgets. Apps convert between the two (`NoteFormat.md`, "Reading formatVersion 1"), so documents are the same whichever version a device stores. What a line's `styles` entry holds that formatVersion 1 can't (unknown keys, a style an app doesn't know) isn't synced. Mapping version 2 is to keep line styles as Automerge blocks (`specs/initiatives/markdown-characters.md`).
+
 How devices talk to the server is under "Protocol", below. `apps/server/` is its implementation, and its tests are scripted clients.
 
 ## Documents

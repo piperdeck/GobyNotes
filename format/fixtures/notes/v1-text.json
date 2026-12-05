@@ -1,0 +1,54 @@
+{
+  "bold" : [
+    [
+      2,
+      9
+    ],
+    [
+      41,
+      4
+    ]
+  ],
+  "closed" : true,
+  "collapsed" : [
+    260
+  ],
+  "color" : "yellow",
+  "createdAt" : "2026-11-22T16:49:16Z",
+  "font" : "sans",
+  "fontSize" : 14,
+  "highlights" : [
+    [
+      69,
+      11,
+      "green"
+    ],
+    [
+      84,
+      5,
+      "yellow"
+    ],
+    [
+      92,
+      6,
+      "purple"
+    ]
+  ],
+  "id" : "00000000-0000-4000-8000-000000000002",
+  "italic" : [
+    [
+      50,
+      6
+    ]
+  ],
+  "modifiedAt" : "2026-11-23T09:05:00Z",
+  "pinned" : false,
+  "starred" : true,
+  "strikethrough" : [
+    [
+      58,
+      6
+    ]
+  ],
+  "text" : "# Groceries 🛒\n#shopping #food-2026\nSome bold and italic, struck and highlighted 🎉 text.\n• apples\n\t• green ones\n[ ] milk\n[x] eggs\n\t[ ] free range\n> a quote\n\t> a nested quote\n```swift\nlet x = `y` \/\/ not code inside code\n```\nUse `inline code` and ``a ` tick``.\n## Collapsed section\nhidden under it\n### Smaller heading\nlast line"
+}

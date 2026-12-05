@@ -2,6 +2,11 @@ import AppKit
 import SticklerCore
 
 /// Conversions between persisted notes, the editor's attributed text, and the pasteboard.
+extension NSAttributedString.Key {
+    /// A line's `LineData` while the note is open, over its whole paragraph (newline included, so an empty line keeps it).
+    static let stLineData = NSAttributedString.Key("app.stickler.lineData")
+}
+
 enum NoteDocument {
     // MARK: Note <-> attributed string
 
@@ -12,6 +17,7 @@ enum NoteDocument {
                                  stamps: note.stamps)
         HeadingLinks.apply(note.anchors, to: s)
         SmartChecklists.apply(note.checklist, to: s)
+        apply(note.lineData, to: s)
         let ns = s.string as NSString
         for start in note.collapsed where start >= 0 && start < ns.length {
             let para = ns.paragraphRange(for: NSRange(location: start, length: 0))
@@ -260,10 +266,42 @@ enum NoteDocument {
     /// A note holding what `s` holds: its text, formatting, and every object in it, each at
     /// its place in `s`. (Everything but what's collapsed, which the editor keeps track of.)
     static func content(of s: NSAttributedString) -> Note {
-        Note(text: s.string, bold: spans(of: .stBold, in: s), italic: spans(of: .stItalic, in: s),
+        var note = Note(text: s.string, bold: spans(of: .stBold, in: s), italic: spans(of: .stItalic, in: s),
              strikethrough: spans(of: .stStrikethrough, in: s), highlights: highlights(in: s),
              links: links(in: s), images: images(in: s), widgets: widgets(in: s), tables: tables(in: s), stamps: stamps(in: s),
              anchors: HeadingLinks.anchors(in: s), checklist: SmartChecklists.marks(in: s))
+        note.lineData = lineData(in: s)
+        return note
+    }
+
+    // MARK: Line data
+
+
+    final class LineDataValue: NSObject {
+        let values: [String: JSONValue]
+        init(_ values: [String: JSONValue]) { self.values = values }
+    }
+
+    static func apply(_ data: [LineData], to s: NSMutableAttributedString) {
+        let ns = s.string as NSString
+        // shortcut: an empty last line has no character to carry it, so its data is dropped. Goes when the editor keeps
+        // styles beside its text (specs/initiatives/markdown-characters.md, step 3).
+        for d in data where d.location >= 0 && d.location < ns.length {
+            let para = ns.paragraphRange(for: NSRange(location: d.location, length: 0))
+            if para.location == d.location { s.addAttribute(.stLineData, value: LineDataValue(d.values), range: para) }
+        }
+    }
+
+    /// Each paragraph's line data, from the first of its characters to have any.
+    static func lineData(in s: NSAttributedString) -> [LineData] {
+        let ns = s.string as NSString
+        var result: [LineData] = []
+        s.enumerateAttribute(.stLineData, in: NSRange(location: 0, length: s.length), options: []) { value, range, _ in
+            guard let value = value as? LineDataValue else { return }
+            let para = ns.paragraphRange(for: NSRange(location: range.location, length: 0)).location
+            if result.last?.location != para { result.append(LineData(location: para, values: value.values)) }
+        }
+        return result
     }
 
     /// Replaces each chip with what other apps should see: its Markdown, or its bare address

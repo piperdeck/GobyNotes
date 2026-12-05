@@ -1,0 +1,103 @@
+{
+  "bold" : [
+    [
+      0,
+      9
+    ],
+    [
+      39,
+      4
+    ]
+  ],
+  "closed" : true,
+  "collapsed" : [
+    14
+  ],
+  "color" : "yellow",
+  "createdAt" : "2026-11-22T16:49:16Z",
+  "font" : "sans",
+  "fontSize" : 14,
+  "formatVersion" : 2,
+  "highlights" : [
+    [
+      67,
+      11,
+      "green"
+    ],
+    [
+      82,
+      5,
+      "yellow"
+    ],
+    [
+      88,
+      6,
+      "purple"
+    ]
+  ],
+  "id" : "00000000-0000-4000-8000-000000000002",
+  "italic" : [
+    [
+      48,
+      6
+    ]
+  ],
+  "modifiedAt" : "2026-11-23T09:05:00Z",
+  "pinned" : false,
+  "starred" : true,
+  "strikethrough" : [
+    [
+      56,
+      6
+    ]
+  ],
+  "styles" : [
+    {
+      "level" : 1,
+      "line" : 0,
+      "style" : "heading"
+    },
+    {
+      "line" : 3,
+      "style" : "bullet"
+    },
+    {
+      "line" : 4,
+      "style" : "bullet"
+    },
+    {
+      "checked" : false,
+      "line" : 5,
+      "style" : "checklist"
+    },
+    {
+      "checked" : true,
+      "line" : 6,
+      "style" : "checklist"
+    },
+    {
+      "checked" : false,
+      "line" : 7,
+      "style" : "checklist"
+    },
+    {
+      "line" : 8,
+      "style" : "quote"
+    },
+    {
+      "line" : 9,
+      "style" : "quote"
+    },
+    {
+      "level" : 2,
+      "line" : 14,
+      "style" : "heading"
+    },
+    {
+      "level" : 3,
+      "line" : 16,
+      "style" : "heading"
+    }
+  ],
+  "text" : "Groceries 🛒\n#shopping #food-2026\nSome bold and italic, struck and highlighted 🎉 text.\napples\n\tgreen ones\nmilk\neggs\n\tfree range\na quote\n\ta nested quote\n```swift\nlet x = `y` \/\/ not code inside code\n```\nUse `inline code` and ``a ` tick``.\nCollapsed section\nhidden under it\nSmaller heading\nlast line"
+}

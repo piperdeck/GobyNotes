@@ -1,0 +1,206 @@
+{
+  "anchors" : [
+    {
+      "id" : "heading",
+      "line" : 6,
+      "slug" : "heading"
+    }
+  ],
+  "bold" : [
+
+  ],
+  "checklist" : [
+    {
+      "kind" : "done",
+      "location" : 38,
+      "sortBy" : "date"
+    }
+  ],
+  "color" : "yellow",
+  "createdAt" : "2026-11-22T16:49:16Z",
+  "font" : "sans",
+  "fontSize" : 14,
+  "formatVersion" : 2,
+  "futureNoteKey" : {
+    "flag" : false,
+    "nested" : {
+      "list" : [
+        1,
+        2.5,
+        null,
+        true,
+        "x"
+      ]
+    }
+  },
+  "id" : "00000000-0000-4000-8000-00000000000A",
+  "images" : [
+    {
+      "alignment" : "left",
+      "crop" : {
+        "height" : 0.5,
+        "unit" : "fraction",
+        "width" : 0.5,
+        "x" : 0.1,
+        "y" : 0.2
+      },
+      "file" : "0123456789abcdef0123456789abcdef.png",
+      "location" : 15,
+      "rotation" : 90
+    }
+  ],
+  "italic" : [
+
+  ],
+  "links" : [
+    {
+      "location" : 7,
+      "preview" : "A page",
+      "title" : "Example",
+      "url" : "https:\/\/example.com"
+    }
+  ],
+  "modifiedAt" : "2026-11-23T09:05:00Z",
+  "pinned" : false,
+  "stamps" : [
+    {
+      "date" : "2026-11-22T16:49:16Z",
+      "kind" : "now",
+      "location" : 13,
+      "timeZone" : "Europe\/Paris"
+    }
+  ],
+  "styles" : [
+    {
+      "format" : {
+        "background" : true,
+        "bold" : true,
+        "punctuation" : "period",
+        "style" : "numbers"
+      },
+      "futureNumlist" : 1,
+      "line" : 3,
+      "skip" : 2,
+      "start" : "restart",
+      "style" : "numbered"
+    },
+    {
+      "level" : 2,
+      "line" : 6,
+      "style" : "heading"
+    },
+    {
+      "checked" : false,
+      "line" : 7,
+      "style" : "checklist"
+    },
+    {
+      "checked" : true,
+      "line" : 9,
+      "style" : "checklist"
+    }
+  ],
+  "tables" : [
+    {
+      "cells" : [
+        [
+          "a",
+          "￼"
+        ],
+        [
+          "￼",
+          "￼"
+        ]
+      ],
+      "images" : [
+        {
+          "caption" : "A",
+          "column" : 0,
+          "crop" : {
+            "height" : 1,
+            "unit" : "fraction",
+            "width" : 0.5,
+            "x" : 0,
+            "y" : 0
+          },
+          "file" : "fedcba9876543210fedcba9876543210.png",
+          "row" : 0
+        }
+      ],
+      "links" : [
+        {
+          "column" : 1,
+          "location" : 0,
+          "row" : 0,
+          "title" : "B",
+          "url" : "https:\/\/example.com\/b",
+          "visited" : true
+        }
+      ],
+      "location" : 24,
+      "stamps" : [
+        {
+          "column" : 0,
+          "date" : "2026-11-22T16:49:16Z",
+          "kind" : "today",
+          "location" : 0,
+          "row" : 1,
+          "zone" : "UTC"
+        }
+      ],
+      "style" : "striped",
+      "widgets" : [
+        {
+          "column" : 1,
+          "direction" : "down",
+          "future" : [
+            1
+          ],
+          "kind" : "paste",
+          "location" : 0,
+          "paste" : {
+            "clearFirst" : true,
+            "overwrite" : true
+          },
+          "row" : 1
+        }
+      ]
+    }
+  ],
+  "text" : "Future ￼ and ￼\n￼\n￼\nitem\n￼\n￼\nHeading\na\n￼\nb",
+  "widgets" : [
+    {
+      "direction" : "both",
+      "kind" : "sum",
+      "label" : "Total",
+      "location" : 17,
+      "sum" : {
+        "endOfLine" : true,
+        "ignoreCode" : true,
+        "ignoreCollapsed" : false,
+        "ignoreHeadings" : false,
+        "ignoreQuotes" : true,
+        "ignoreTables" : true,
+        "round" : 2
+      }
+    },
+    {
+      "count" : {
+        "blankLines" : false,
+        "ignoreCase" : false,
+        "ignoreCode" : false,
+        "ignoreCollapsed" : false,
+        "ignoreHeadings" : false,
+        "ignoreLinks" : true,
+        "ignoreTables" : false,
+        "mode" : "words",
+        "pattern" : "",
+        "punctuation" : true,
+        "whitespace" : true
+      },
+      "direction" : "up",
+      "kind" : "count",
+      "location" : 26
+    }
+  ]
+}

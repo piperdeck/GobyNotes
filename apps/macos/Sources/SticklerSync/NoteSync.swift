@@ -144,9 +144,18 @@ public enum NoteSync {
         }
     }
 
-    /// The note's JSON, as its file holds it.
+    /// Writes a note as mapping version 1 holds it: formatVersion 1, with markers in its text.
+    static let encoder: JSONEncoder = {
+        let e = JSONEncoder()
+        e.outputFormatting = NoteStore.encoder.outputFormatting
+        e.dateEncodingStrategy = NoteStore.encoder.dateEncodingStrategy
+        e.userInfo[Note.formatVersionKey] = 1
+        return e
+    }()
+
+    /// The note's JSON, in formatVersion 1 as mapping version 1 expects.
     static func json(_ note: Note) throws -> [String: JSONValue] {
-        guard case let .object(o) = try NoteStore.decoder.decode(JSONValue.self, from: NoteStore.encoder.encode(note)) else {
+        guard case let .object(o) = try NoteStore.decoder.decode(JSONValue.self, from: encoder.encode(note)) else {
             throw Failure.unexpectedValue("note")
         }
         return o

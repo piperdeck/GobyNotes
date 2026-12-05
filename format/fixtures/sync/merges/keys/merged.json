@@ -1,33 +1,34 @@
 {
   "bold" : [
     [
-      41,
+      39,
       4
     ]
   ],
   "closed" : true,
   "collapsed" : [
     0,
-    260
+    14
   ],
   "color" : "mint",
   "createdAt" : "2026-11-22T16:49:16Z",
   "customTitle" : "Shopping",
   "font" : "serif",
   "fontSize" : 18,
+  "formatVersion" : 2,
   "highlights" : [
     [
-      69,
+      67,
       11,
       "green"
     ],
     [
-      84,
+      82,
       5,
       "yellow"
     ],
     [
-      92,
+      88,
       6,
       "purple"
     ]
@@ -35,7 +36,7 @@
   "id" : "00000000-0000-4000-8000-000000000002",
   "italic" : [
     [
-      50,
+      48,
       6
     ]
   ],
@@ -44,9 +45,57 @@
   "starred" : true,
   "strikethrough" : [
     [
-      58,
+      56,
       6
     ]
   ],
-  "text" : "# Groceries 🛒\n#shopping #food-2026\nSome bold and italic, struck and highlighted 🎉 text.\n• apples\n\t• green ones\n[ ] milk\n[x] eggs\n\t[ ] free range\n> a quote\n\t> a nested quote\n```swift\nlet x = `y` \/\/ not code inside code\n```\nUse `inline code` and ``a ` tick``.\n## Collapsed section\nhidden under it\n### Smaller heading\nlast line"
+  "styles" : [
+    {
+      "level" : 1,
+      "line" : 0,
+      "style" : "heading"
+    },
+    {
+      "line" : 3,
+      "style" : "bullet"
+    },
+    {
+      "line" : 4,
+      "style" : "bullet"
+    },
+    {
+      "checked" : false,
+      "line" : 5,
+      "style" : "checklist"
+    },
+    {
+      "checked" : true,
+      "line" : 6,
+      "style" : "checklist"
+    },
+    {
+      "checked" : false,
+      "line" : 7,
+      "style" : "checklist"
+    },
+    {
+      "line" : 8,
+      "style" : "quote"
+    },
+    {
+      "line" : 9,
+      "style" : "quote"
+    },
+    {
+      "level" : 2,
+      "line" : 14,
+      "style" : "heading"
+    },
+    {
+      "level" : 3,
+      "line" : 16,
+      "style" : "heading"
+    }
+  ],
+  "text" : "Groceries 🛒\n#shopping #food-2026\nSome bold and italic, struck and highlighted 🎉 text.\napples\n\tgreen ones\nmilk\neggs\n\tfree range\na quote\n\ta nested quote\n```swift\nlet x = `y` \/\/ not code inside code\n```\nUse `inline code` and ``a ` tick``.\nCollapsed section\nhidden under it\nSmaller heading\nlast line"
 }

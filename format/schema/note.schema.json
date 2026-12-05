@@ -1,12 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/piperdeck/stickler/format/schema/note.schema.json",
-  "title": "Stickler note, formatVersion 1",
-  "description": "What a Stickler app must be able to read. See format/NoteFormat.md. Unknown keys are allowed everywhere.",
+  "title": "Stickler note, formatVersion 2",
+  "description": "What a Stickler app must be able to read: formatVersion 2, and 1 (no formatVersion) for old files. See format/NoteFormat.md. Unknown keys are allowed everywhere.",
   "type": "object",
   "required": ["id"],
   "properties": {
     "id": { "$ref": "#/$defs/uuid" },
+    "formatVersion": { "type": "integer", "minimum": 2 },
     "text": { "type": "string" },
     "bold": { "$ref": "#/$defs/spans" },
     "italic": { "$ref": "#/$defs/spans" },
@@ -25,13 +26,30 @@
     "widgets": { "type": "array", "items": { "$ref": "#/$defs/widget" } },
     "tables": { "type": "array", "items": { "$ref": "#/$defs/table" } },
     "stamps": { "type": "array", "items": { "$ref": "#/$defs/stamp" } },
-    "collapsed": { "type": "array", "items": { "$ref": "#/$defs/offset" } },
+    "styles": {
+      "description": "formatVersion 2: each styled line's style, sorted by line, at most one per line",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["line", "style"],
+        "properties": {
+          "line": { "$ref": "#/$defs/offset" },
+          "style": { "type": "string", "description": "heading bullet checklist quote numbered; any other is kept and shown as body text" },
+          "level": { "type": "integer", "minimum": 1, "maximum": 6 },
+          "checked": { "type": "boolean" },
+          "id": { "type": "string" },
+          "start": { "enum": ["auto", "resume", "restart"] },
+          "format": { "type": "object" }
+        }
+      }
+    },
+    "collapsed": { "type": "array", "items": { "$ref": "#/$defs/offset" }, "description": "Lines in formatVersion 2, character offsets in 1" },
     "anchors": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["location", "id"],
-        "properties": { "location": { "$ref": "#/$defs/offset" }, "id": { "type": "string" } }
+        "anyOf": [{ "required": ["line", "id"] }, { "required": ["location", "id"] }],
+        "properties": { "line": { "$ref": "#/$defs/offset" }, "location": { "$ref": "#/$defs/offset" }, "id": { "type": "string" } }
       }
     },
     "checklist": {

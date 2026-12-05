@@ -5,16 +5,17 @@
   "checklist" : [
     {
       "kind" : "done",
-      "location" : 19
+      "location" : 11
     }
   ],
   "collapsed" : [
-    19
+    2
   ],
   "color" : "yellow",
   "createdAt" : "2026-11-22T16:49:16Z",
   "font" : "mono",
   "fontSize" : 14,
+  "formatVersion" : 2,
   "id" : "00000000-0000-4000-8000-000000000005",
   "italic" : [
 
@@ -22,5 +23,22 @@
   "modifiedAt" : "2026-11-24T09:00:00Z",
   "pinned" : false,
   "smartChecklists" : true,
-  "text" : "[ ] milk\n[ ] flour\n￼\n[x] eggs\n"
+  "styles" : [
+    {
+      "checked" : false,
+      "line" : 0,
+      "style" : "checklist"
+    },
+    {
+      "checked" : false,
+      "line" : 1,
+      "style" : "checklist"
+    },
+    {
+      "checked" : true,
+      "line" : 3,
+      "style" : "checklist"
+    }
+  ],
+  "text" : "milk\nflour\n￼\neggs\n"
 }

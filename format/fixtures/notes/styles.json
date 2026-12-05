@@ -1,0 +1,72 @@
+{
+  "anchors" : [
+    {
+      "id" : "styles",
+      "line" : 0
+    }
+  ],
+  "bold" : [
+    [
+      74,
+      4
+    ]
+  ],
+  "collapsed" : [
+    0
+  ],
+  "color" : "mint",
+  "createdAt" : "2026-12-05T10:00:00Z",
+  "font" : "sans",
+  "fontSize" : 14,
+  "formatVersion" : 2,
+  "highlights" : [
+    [
+      83,
+      11,
+      "green"
+    ]
+  ],
+  "id" : "00000000-0000-4000-8000-000000000020",
+  "italic" : [
+
+  ],
+  "modifiedAt" : "2026-12-05T10:00:00Z",
+  "pinned" : false,
+  "styles" : [
+    {
+      "level" : 1,
+      "line" : 0,
+      "style" : "heading"
+    },
+    {
+      "line" : 1,
+      "style" : "callout",
+      "tone" : "info"
+    },
+    {
+      "line" : 2,
+      "marker" : "star",
+      "style" : "bullet"
+    },
+    {
+      "checked" : false,
+      "id" : "A1",
+      "line" : 3,
+      "priority" : 1,
+      "style" : "checklist"
+    },
+    {
+      "line" : 7,
+      "style" : "numbered"
+    },
+    {
+      "line" : 8,
+      "style" : "quote"
+    },
+    {
+      "line" : 10,
+      "style" : "bullet"
+    }
+  ],
+  "text" : "Styles\na callout\n\tnested bullet 🎉\nbuy milk\n```\n• not a bullet\n```\nfirst\n\nbold and highlighted\n"
+}

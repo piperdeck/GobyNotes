@@ -2,7 +2,7 @@
   "anchors" : [
     {
       "id" : "heading",
-      "location" : 30,
+      "line" : 6,
       "slug" : "heading"
     }
   ],
@@ -12,7 +12,7 @@
   "checklist" : [
     {
       "kind" : "done",
-      "location" : 47,
+      "location" : 38,
       "sortBy" : "date"
     }
   ],
@@ -20,6 +20,7 @@
   "createdAt" : "2026-11-22T16:49:16Z",
   "font" : "sans",
   "fontSize" : 14,
+  "formatVersion" : 2,
   "futureNoteKey" : {
     "flag" : false,
     "nested" : {
@@ -69,6 +70,36 @@
       "timeZone" : "Europe\/Paris"
     }
   ],
+  "styles" : [
+    {
+      "format" : {
+        "background" : true,
+        "bold" : true,
+        "punctuation" : "period",
+        "style" : "numbers"
+      },
+      "futureNumlist" : 1,
+      "line" : 3,
+      "skip" : 2,
+      "start" : "restart",
+      "style" : "numbered"
+    },
+    {
+      "level" : 2,
+      "line" : 6,
+      "style" : "heading"
+    },
+    {
+      "checked" : false,
+      "line" : 7,
+      "style" : "checklist"
+    },
+    {
+      "checked" : true,
+      "line" : 9,
+      "style" : "checklist"
+    }
+  ],
   "tables" : [
     {
       "cells" : [
@@ -106,7 +137,7 @@
           "visited" : true
         }
       ],
-      "location" : 26,
+      "location" : 24,
       "stamps" : [
         {
           "column" : 0,
@@ -136,7 +167,7 @@
       ]
     }
   ],
-  "text" : "Future ￼ and ￼\n￼\n￼\n￼ item\n￼\n￼\n## Heading\n[ ] a\n￼\n[x] b",
+  "text" : "Future ￼ and ￼\n￼\n￼\nitem\n￼\n￼\nHeading\na\n￼\nb",
   "widgets" : [
     {
       "direction" : "both",
@@ -151,22 +182,6 @@
         "ignoreQuotes" : true,
         "ignoreTables" : true,
         "round" : 2
-      }
-    },
-    {
-      "direction" : "down",
-      "futureNumlist" : 1,
-      "kind" : "numlist",
-      "location" : 19,
-      "numlist" : {
-        "format" : {
-          "background" : true,
-          "bold" : true,
-          "punctuation" : "period",
-          "style" : "numbers"
-        },
-        "skip" : 2,
-        "start" : "restart"
       }
     },
     {
@@ -185,7 +200,7 @@
       },
       "direction" : "up",
       "kind" : "count",
-      "location" : 28
+      "location" : 26
     }
   ]
 }

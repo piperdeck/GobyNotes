@@ -20,10 +20,12 @@ enum SyncMappingTests {
     static func bytes(_ note: Note) throws -> Data { try NoteStore.encoder.encode(note) }
     static func name(_ url: URL) -> String { url.deletingPathExtension().lastPathComponent }
 
-    /// What the Mac saves a fixture as (old files save in today's form).
+    /// What a fixture comes back from sync as: what the Mac saves it as (old files save in today's form), less what
+    /// lines' styles entries hold that mapping version 1 has no place for (`Note.lineData`).
     static func expected(_ url: URL) throws -> Data {
-        let saved = FormatConformanceTests.sibling(url, "saved.json")
-        return try Data(contentsOf: FileManager.default.fileExists(atPath: saved.path) ? saved : url)
+        var note = try load(url)
+        note.lineData = []
+        return try bytes(note)
     }
 
     static func documents(_ note: Note, owner: Bool = true) throws -> (Document, Document) {
