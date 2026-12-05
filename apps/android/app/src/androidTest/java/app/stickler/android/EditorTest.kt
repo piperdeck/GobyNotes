@@ -70,6 +70,36 @@ class EditorTest {
         }
     }
 
+    /** A line has one text style, and code never mixes with formatting (specs/features/formatting.md). */
+    @Test fun textStylesAndFormattingAroundCode() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val text = "# Title\n```\ncode\n```\nsee `x` here"
+            val note = Note.new().let { it.with("text" to kotlinx.serialization.json.JsonPrimitive(text)) }
+            val e = editor(note)
+            // In a code block: no list markers, no headings, no formatting.
+            e.setSelection(text.indexOf("code") + 1)
+            e.toggleMarker(app.stickler.android.format.Marker.BULLET)
+            e.cycleHeading()
+            assertTrue(!e.canFormat())
+            e.toggle("bold")
+            assertEquals(text, e.text.toString())
+            // A heading made a bullet loses its marks.
+            e.setSelection(2)
+            e.toggleMarker(app.stickler.android.format.Marker.BULLET)
+            assertTrue(e.text.toString().startsWith("• Title\n"))
+            // Bold over inline code takes the code off and bolds it all.
+            val see = e.text.toString().indexOf("see")
+            e.setSelection(see, e.text!!.length)
+            e.toggle("bold")
+            assertEquals("see x here", e.text.toString().substring(see))
+            assertEquals(listOf(app.stickler.android.format.Span(see, 10)), e.content(note).bold)
+            // Lines made into a code block lose their markers.
+            e.setSelection(0, e.text.toString().indexOf("\n") + 1)
+            e.toggleCode()
+            assertTrue(e.text.toString().startsWith("```\nTitle\n```\n```\ncode"))
+        }
+    }
+
     /** Headings stick under each other at the top while their section shows, and the next one pushes them up; a stuck heading folded stays put. */
     @Test fun stickyHeadings() {
         InstrumentationRegistry.getInstrumentation().runOnMainSync {

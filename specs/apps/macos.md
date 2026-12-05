@@ -105,9 +105,9 @@ Choices made without asking: the line length is in points, not characters; a sma
 
 ### Editing ([features/editing.md](../features/editing.md))
 
-**Design.** ⇧⏎ inserts U+2028. The title bar's text style button names the line's style (Body, H1–H3, Bullet, Numlist, Checklist, Code, Quote) and picks another. Undo: ⌘Z, or the undo arrow in the title bar. ⌥⌘⌫ deletes a line with everything nested under it. Find: ⌘F, with Use Selection for Find on ⌥⌘E (⌘E exports). Spelling is the system's, under Edit ▸ Spelling and Grammar. Dragging a selection moves it, ⌥ copies; images show a drop line between paragraphs. Notes scroll 100 points past their last line, and typing near the bottom scrolls as arrow keys do (centering the caret, eased over 0.18 s).
+**Design.** ⇧⏎ inserts U+2028. The title bar's text style button names the line's style (Body, H1–H6, Bullet, Numlist, Checklist, Code, Quote) and picks another. Undo: ⌘Z, or the undo arrow in the title bar. ⌥⌘⌫ deletes a line with everything nested under it. Find: ⌘F, with Use Selection for Find on ⌥⌘E (⌘E exports). Spelling is the system's, under Edit ▸ Spelling and Grammar. Dragging a selection moves it, ⌥ copies; images show a drop line between paragraphs. Notes scroll 100 points past their last line, and typing near the bottom scrolls as arrow keys do (centering the caret, eased over 0.18 s).
 
-**Implementation.** `NoteTextView`, `NoteTextView+TextEdits`, `DropTarget`, `NoteTextView+Animation`. Markdown text style changes go through the same paths as typed triggers.
+**Implementation.** `NoteTextView`, `NoteTextView+TextEdits`, `DropTarget`, `NoteTextView+Animation`. Markdown text style changes go through the same paths as typed triggers. `applyTextStyle` takes every selected line to body text before giving it a non-heading style; `toggleList` replaces a heading's marks and skips code-block lines; the Code command and a backtick typed over whole lines go through `applyTextStyle(.codeBlock)`, so lines lose their markers before being fenced.
 
 ### Formatting ([features/formatting.md](../features/formatting.md))
 
@@ -325,3 +325,4 @@ Hovering a chip shows its address as a tooltip, in tables' cells too.
 - 2026-12-04 — On `cross-platform/various/changes`: Break Out to New Note; link chip tooltips; All Notes' tag views (`NoteGroup` sections with headings) with tags kept in place, and the grid's gap after starred notes; archived notes open without being unarchived, with the archive box lit.
 - 2026-12-05 — On `macos/various/tweaks`: builds are signed with the "Stickler Dev" self-signed certificate when it's in the keychain, so the keychain stops asking for the password after every install.
 - 2026-12-05 — On `macos/various/bugs-2`: image blocks keep only their image's size (they held every open note's image files, 176 MB with Piper's notes), tables no longer read their images' files again on every layout, and image files are read memory-mapped; at rest with Piper's notes, 424 MB went to about 110 MB.
+- 2026-12-05 — One text style per line: list commands replace heading marks and leave code blocks alone, and lines made into a code block by ⌥⌘C or a typed backtick lose their markers (`cross-platform/formatting/audit`).

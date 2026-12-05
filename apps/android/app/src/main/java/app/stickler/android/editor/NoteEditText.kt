@@ -24,6 +24,7 @@ import app.stickler.android.format.Folding
 import app.stickler.android.format.Macro
 import app.stickler.android.format.Span
 import app.stickler.android.format.WidgetText
+import app.stickler.android.format.outside
 import app.stickler.android.format.bool
 import app.stickler.android.format.obj
 import app.stickler.android.format.with
@@ -136,6 +137,8 @@ class NoteEditText(context: Context) : EditText(context) {
         val e = text ?: return
         applying = true
         consolidate(e)
+        // Code never carries formatting, so none comes back when its backticks go (as on the Mac).
+        for (code in codeIn(e, 0, e.length)) for (kind in FORMATS) remove(kind, code.location, code.end)
         Styler.restyle(e, renderer, density)
         applying = false
         // Spans changed size: lay the text out again.
@@ -257,10 +260,39 @@ class NoteEditText(context: Context) : EditText(context) {
         return Fmt(has(BoldMark::class.java), has(ItalicMark::class.java), has(StrikeMark::class.java), h?.color)
     }
 
-    /** What's typed at `at` looks like: toggled on the toolbar there, else the character before it, unless a line starts there. */
+    private val FORMATS = listOf(BoldMark::class.java, ItalicMark::class.java, StrikeMark::class.java, HighlightMark::class.java)
+
+    /** Code blocks and inline code overlapping start..end. */
+    private fun codeIn(e: CharSequence, start: Int, end: Int): List<Span> {
+        val blocks = CodeParser.fencedBlocks(e)
+        val inline = paragraphs(e).filter { p -> p.location <= end && p.end >= start && blocks.none { p.location >= it.location && p.location < it.end } }
+            .flatMap { CodeParser.inlineSpans(e, LineParser.parse(e, it).contentRange) }
+        return (blocks + inline).filter { it.location < maxOf(end, start + 1) && it.end > start }.sortedBy { it.location }
+    }
+
+    /** The code a caret at `at` types into: its code block, or the inline code it's between the backticks of. */
+    private fun codeAt(e: CharSequence, at: Int): Span? = codeIn(e, at, at).firstOrNull {
+        CodeParser.codeTest(e)(paragraphRange(e, at).location) || (at > it.location && at < it.end)
+    }
+
+    /** Whether formatting can apply here: some of the selected lines are outside code blocks. */
+    fun canFormat(): Boolean {
+        val e = text ?: return false
+        val inBlock = CodeParser.codeTest(e)
+        return selectedParagraphs().any { !inBlock(it) }
+    }
+
+    /** Whether all the selection's text outside code has `kind`. */
+    private fun coveredOutsideCode(e: Editable, start: Int, end: Int, kind: Class<*>, match: (Any) -> Boolean = { true }): Boolean {
+        val pieces = CodeParser.outside(codeIn(e, start, end), Span(start, end - start))
+        return pieces.isNotEmpty() && pieces.all { NoteContent.covered(e, it.location, it.end, kind, match) }
+    }
+
+    /** What's typed at `at` looks like: toggled on the toolbar there, else the character before it, unless a line starts there. Nothing in code. */
     private fun typingFormat(at: Int): Fmt {
         pending?.takeIf { pendingAt == at }?.let { return it }
         val e = text ?: return Fmt()
+        if (codeAt(e, at) != null) return Fmt()
         if (at == 0 || e[at - 1] == '\n' || e[at - 1] == '\uFFFC') return Fmt()
         return format(at - 1)
     }
@@ -317,25 +349,38 @@ class NoteEditText(context: Context) : EditText(context) {
         val e = text ?: return
         val start = selectionStart.coerceAtLeast(0); val end = selectionEnd.coerceAtLeast(0)
         val cls = when (kind) { "bold" -> BoldMark::class.java; "italic" -> ItalicMark::class.java; "strike" -> StrikeMark::class.java; else -> HighlightMark::class.java }
+        if (!canFormat()) return
         if (start == end) {
-            val f = typingFormat(start)
+            // A caret in inline code steps out of it: before it from its start, past it from anywhere else.
+            codeAt(e, start)?.let { code -> setSelection(if (start <= code.location + ticks(e, code.location)) code.location else code.end) }
+            val at = selectionStart
+            val f = typingFormat(at)
             pending = when (kind) {
                 "bold" -> f.copy(bold = !f.bold); "italic" -> f.copy(italic = !f.italic); "strike" -> f.copy(strike = !f.strike)
                 else -> f.copy(highlight = if (f.highlight == highlight) null else highlight)
             }
-            pendingAt = start
+            pendingAt = at
             onSelection?.invoke()
             return
         }
         changing {
             val match: (Any) -> Boolean = { kind != "highlight" || (it as HighlightMark).color == highlight }
-            val on = NoteContent.covered(e, start, end, cls, match)
-            remove(cls, start, end)
+            val on = coveredOutsideCode(e, start, end, cls, match)
+            if (!on) {
+                // Turning formatting on takes code off: inline code in the selection loses its backticks (the selection follows).
+                val inBlock = CodeParser.codeTest(e)
+                for (code in codeIn(e, start, end).filter { !inBlock(paragraphRange(e, it.location).location) }.reversed()) {
+                    val n = ticks(e, code.location)
+                    e.delete(code.end - n, code.end); e.delete(code.location, code.location + n)
+                }
+            }
+            val a = selectionStart; val b = selectionEnd
+            remove(cls, a, b)
             if (!on) when (kind) {
-                "bold" -> apply(Fmt(bold = true), start, end)
-                "italic" -> apply(Fmt(italic = true), start, end)
-                "strike" -> apply(Fmt(strike = true), start, end)
-                else -> apply(Fmt(highlight = highlight), start, end)
+                "bold" -> apply(Fmt(bold = true), a, b)
+                "italic" -> apply(Fmt(italic = true), a, b)
+                "strike" -> apply(Fmt(strike = true), a, b)
+                else -> apply(Fmt(highlight = highlight), a, b)
             }
         }
     }
@@ -349,8 +394,10 @@ class NoteEditText(context: Context) : EditText(context) {
             return when (kind) { "bold" -> f.bold; "italic" -> f.italic; "strike" -> f.strike; else -> f.highlight != null }
         }
         val cls = when (kind) { "bold" -> BoldMark::class.java; "italic" -> ItalicMark::class.java; "strike" -> StrikeMark::class.java; else -> HighlightMark::class.java }
-        return NoteContent.covered(e, start, end, cls)
+        return coveredOutsideCode(e, start, end, cls)
     }
+
+    private fun ticks(e: CharSequence, at: Int): Int { var n = 0; while (at + n < e.length && e[at + n] == '`') n++; return n }
 
     // MARK: Typing
 
@@ -642,11 +689,25 @@ class NoteEditText(context: Context) : EditText(context) {
         for (start in starts.sortedDescending()) change(e, start)
     }
 
+    /** The selected lines outside code blocks: a code block is its lines' text style, so others don't apply there. */
+    private fun styledParagraphs(): List<Int> {
+        val e = text ?: return emptyList()
+        val inBlock = CodeParser.codeTest(e)
+        return selectedParagraphs().filterNot(inBlock)
+    }
+
+    /** Takes a line's list marker and heading marks off, leaving body text. */
+    private fun clearStyle(e: Editable, start: Int) {
+        LineParser.parse(e, paragraphRange(e, start)).markerRange?.let { e.delete(it.location, it.end) }
+        HeadingParser.marksRange(e, LineParser.parse(e, paragraphRange(e, start)))?.let { e.delete(it.location, it.end) }
+    }
+
     /** Sets `marker` on each selected line, or takes it off when they all have it. */
     fun toggleMarker(marker: Marker) {
         val e = text ?: return
-        val all = selectedParagraphs().all { LineParser.parse(e, paragraphRange(e, it)).marker.let { m -> m == marker || (marker.isCheckbox && m?.isCheckbox == true) } }
-        eachParagraph { ed, start ->
+        val starts = styledParagraphs().ifEmpty { return }
+        val all = starts.all { LineParser.parse(e, paragraphRange(e, it)).marker.let { m -> m == marker || (marker.isCheckbox && m?.isCheckbox == true) } }
+        eachParagraph(starts) { ed, start ->
             val p = LineParser.parse(ed, paragraphRange(ed, start))
             p.markerRange?.let { ed.delete(it.location, it.end) }
             if (!all) {
@@ -658,7 +719,7 @@ class NoteEditText(context: Context) : EditText(context) {
 
     /** Body → H1 → … → H6 → body, on each selected line. */
     fun cycleHeading() {
-        eachParagraph { e, start ->
+        eachParagraph(styledParagraphs().ifEmpty { return }) { e, start ->
             val p = LineParser.parse(e, paragraphRange(e, start))
             p.markerRange?.let { e.delete(it.location, it.end) }
             val q = LineParser.parse(e, paragraphRange(e, start))
@@ -684,13 +745,10 @@ class NoteEditText(context: Context) : EditText(context) {
         }
     }
 
-    /** Sets each selected line to heading `level` (1…3), or body text with 0. */
-    fun setHeading(level: Int) = eachParagraph { e, start ->
-        val p = LineParser.parse(e, paragraphRange(e, start))
-        p.markerRange?.let { e.delete(it.location, it.end) }
-        val q = LineParser.parse(e, paragraphRange(e, start))
-        HeadingParser.marksRange(e, q)?.let { e.delete(it.location, it.end) }
-        if (level > 0) e.insert(q.contentStart, "#".repeat(level) + " ")
+    /** Sets each selected line to heading `level` (1…6), or body text with 0. */
+    fun setHeading(level: Int) = eachParagraph(styledParagraphs().ifEmpty { return }) { e, start ->
+        clearStyle(e, start)
+        if (level > 0) e.insert(LineParser.parse(e, paragraphRange(e, start)).contentStart, "#".repeat(level) + " ")
     }
 
     /** Takes bold, italic, strikethrough and highlighting off the selection. */
@@ -756,8 +814,10 @@ class NoteEditText(context: Context) : EditText(context) {
         when {
             start == end -> { e.insert(start, "``"); setSelection(start + 1) }
             e.substring(start, end).contains('\n') -> {
-                val a = paragraphRange(e, start).location
-                val b = LineParser.parse(e, paragraphRange(e, end - 1)).contentEnd
+                // The lines become a code block, their one text style: markers and heading marks go first.
+                for (p in styledParagraphs().sortedDescending()) clearStyle(e, p)
+                val a = paragraphRange(e, selectionStart).location
+                val b = LineParser.parse(e, paragraphRange(e, maxOf(a, selectionEnd - 1))).contentEnd
                 e.insert(b, "\n```"); e.insert(a, "```\n")
             }
             else -> { e.insert(end, "`"); e.insert(start, "`"); setSelection(start + 1, end + 1) }

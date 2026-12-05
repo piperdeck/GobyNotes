@@ -50,6 +50,24 @@ struct IndentationTests {
         expect(e.text.hasPrefix("[ ] Title\nplain"))
     }
 
+    /// A line has one text style: list commands replace a heading's marks and leave code blocks alone, and lines
+    /// made into a code block by the Code command lose their markers.
+    func oneTextStylePerLine() {
+        let e = Editor()
+        e.load("# Title\n```\ncode\n```")
+        e.select(2)
+        e.event { e.view.toggleBulletList(nil) }
+        expect(e.text == "• Title\n```\ncode\n```")
+        e.select(15)
+        e.event { e.view.toggleChecklist(nil) }
+        expect(e.text == "• Title\n```\ncode\n```")
+        let f = Editor()
+        f.load("plain\n• one\n## two")
+        f.select(0, (f.text as NSString).length)
+        f.event { f.view.toggleCode(nil) }
+        expect(f.text == "```\nplain\none\ntwo\n```")
+    }
+
     /// ⇧⌘V pastes the clipboard's text as it is: no formatting from the caret, no chips or stamps made.
     func pasteAsIs() {
         let pb = NSPasteboard(name: NSPasteboard.Name("stickler-test-\(UUID().uuidString)"))
@@ -224,6 +242,7 @@ struct IndentationTests {
 let indentationChecks: [(String, () throws -> Void)] = [
     ("IndentationTests.shiftReturnBreaksWithinTheParagraph", { IndentationTests().shiftReturnBreaksWithinTheParagraph() }),
     ("IndentationTests.textStylePicker", { IndentationTests().textStylePicker() }),
+    ("IndentationTests.oneTextStylePerLine", { IndentationTests().oneTextStylePerLine() }),
     ("IndentationTests.pasteAsIs", { IndentationTests().pasteAsIs() }),
     ("IndentationTests.plainCopy", { IndentationTests().plainCopy() }),
     ("IndentationTests.returnOnEmptyLines", { IndentationTests().returnOnEmptyLines() }),
