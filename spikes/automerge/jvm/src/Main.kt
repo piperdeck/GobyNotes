@@ -67,6 +67,7 @@ fun compare(note: JsonObject, fixture: File, label: String) {
 
 fun main(args: Array<String>) {
     when (args.getOrNull(0)) {
+        "blocks" -> blocks(File(args[1]), File(args[2]))
         "roundtrip" -> {
             val out = File(args[2]).apply { mkdirs() }
             for (fixture in fixtures(args[1])) {
