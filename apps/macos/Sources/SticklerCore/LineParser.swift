@@ -56,6 +56,14 @@ public struct LinePrefix: Equatable {
     public var contentEnd: Int
     public var indent: Int
     public var marker: Marker?
+    /// The heading level (1…6), or 0. Every reader of a line's heading goes through this
+    /// (`HeadingParser.level(_:_:)` returns it), so it can stop coming from the text's "#" marks
+    /// (specs/initiatives/markdown-characters.md, step 3).
+    public var heading: Int = 0
+    /// Where a heading's "#… " marks are in the text, if it has them.
+    public var headingMarks: NSRange?
+    /// Where the line's words start: past its tabs, marker and heading marks.
+    public var textStart: Int { headingMarks.map(NSMaxRange) ?? contentStart }
 
     public var start: Int { paragraphRange.location }
     public var markerLocation: Int { start + indent }
@@ -76,6 +84,16 @@ public struct LinePrefix: Equatable {
         var plain = self
         plain.marker = nil
         return plain
+    }
+
+    init(paragraphRange: NSRange, contentEnd: Int, indent: Int, marker: Marker?, string s: NSString) {
+        self.paragraphRange = paragraphRange
+        self.contentEnd = contentEnd
+        self.indent = indent
+        self.marker = marker
+        // List items are never headings.
+        heading = marker == nil ? HeadingParser.level(s, at: contentStart, end: contentEnd) : 0
+        if heading > 0 { headingMarks = NSRange(location: contentStart, length: heading + 1) }
     }
 }
 
@@ -99,7 +117,7 @@ public enum LineParser {
             i += 1
         }
         let marker = markerAt(s, i, contentEnd)
-        return LinePrefix(paragraphRange: para, contentEnd: contentEnd, indent: indent, marker: marker)
+        return LinePrefix(paragraphRange: para, contentEnd: contentEnd, indent: indent, marker: marker, string: s)
     }
 
     static func markerAt(_ s: NSString, _ i: Int, _ end: Int) -> Marker? {

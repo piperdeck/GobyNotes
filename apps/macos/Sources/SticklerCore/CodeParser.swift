@@ -75,10 +75,7 @@ public enum HeadingParser {
     public static let maxLevel = 6
 
     /// The heading level (1…6) of a paragraph, or 0. List items are never headings.
-    public static func level(_ s: NSString, _ prefix: LinePrefix) -> Int {
-        guard prefix.marker == nil else { return 0 }
-        return level(s, at: prefix.contentStart, end: prefix.contentEnd)
-    }
+    public static func level(_ s: NSString, _ prefix: LinePrefix) -> Int { prefix.heading }
 
     public static func level(_ s: NSString, at start: Int, end: Int) -> Int {
         var i = start
@@ -89,10 +86,7 @@ public enum HeadingParser {
     }
 
     /// The "#… " marks at the start of a heading paragraph's text.
-    public static func marksRange(_ s: NSString, _ prefix: LinePrefix) -> NSRange? {
-        let level = level(s, prefix)
-        return level > 0 ? NSRange(location: prefix.contentStart, length: level + 1) : nil
-    }
+    public static func marksRange(_ s: NSString, _ prefix: LinePrefix) -> NSRange? { prefix.headingMarks }
 
     /// A line's text without its heading marks.
     public static func stripped(_ line: String) -> String {
