@@ -69,6 +69,7 @@ fun main(args: Array<String>) {
     when (args.getOrNull(0)) {
         "blocks" -> blocks(File(args[1]), File(args[2]))
         "merges" -> merges()
+        "costs" -> costs(File(args[1]))
         "roundtrip2" -> {
             // The storage spike's block model: every fixture in, saved, loaded, and rendered back to formatVersion 1.
             val out = File(args[2]).apply { mkdirs() }

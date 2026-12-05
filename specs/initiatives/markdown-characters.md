@@ -25,6 +25,15 @@
 - **Older apps must stop syncing** once any device converts a document, or they'd write version 1 structure into its text. That needs the server to stop speaking protocol 1. `format/SyncFormat.md` promises older protocol versions for at least a year, so this breaks that promise, while every device is still in beta.
 - The server reads documents back for the admin panel and export, so its reader moves to mapping 2 too.
 
+## Storage
+
+The spike ([long/2026-12-05-automerge-storage-spike.md](../long/2026-12-05-automerge-storage-spike.md)) asked whether notes should be stored as Automerge documents only, instead of JSON files. The answer:
+
+- **Keep one JSON file per note**, with `styles` as a key in it.
+- **Make sync mapping version 2 Automerge's block model:** each paragraph starts with a block holding its style and its paragraph-level data. Every fixture round-trips through it byte for byte. Concurrent style changes merge cleanly, where markers in the text left stray characters (`[ ] > milk`, `#### Title`).
+- **Automerge-only storage loads about 80× slower than JSON** with rendering, so All Notes would need an index. It also makes files binary and doesn't remove the mapping (the fixtures stay JSON). Revisit if live editing makes the mapping a bottleneck.
+- **Library support:** Android writes and reads blocks with automerge-java as it is. The Mac's fork needs reading added (`get_in_list` allowing text, or `spans`) and its own xcframework build.
+
 ## Decisions needed
 
 1. **The format above.** In particular: tabs stay in the text, and `styles` keyed by paragraph start rather than one list entry per paragraph (an index list falls apart when two devices add lines at once).
@@ -36,7 +45,9 @@
 | # | Step | State |
 | --- | --- | --- |
 | 1 | The rule in the feature specs, and this plan | Done 2026-12-05 |
+| 1.5 | Storage spike: Automerge-only storage against JSON, blocks in both bindings | Done 2026-12-05 (`cross-platform/formatting/spike`) |
 | 2 | `format/`: NoteFormat.md, schema, fixtures (version 2, plus version 1 inputs for the conversion), CHANGELOG | Waiting on decisions |
+| 2.5 | The Mac's automerge-swift fork: reading blocks (`get_in_list` on text, or `spans`), its own `automergeFFI.xcframework` build | Not started |
 | 3 | Mac: model, the conversion on load, the editor (styles as paragraph attributes; no hidden marks), copy and Plain Copy, checks | Not started |
 | 4 | Sync mapping 2, protocol 2: `format/SyncFormat.md`, the Mac's `NoteSync`, the server's reader and protocol list | Not started |
 | 5 | Android: model, the conversion, `NoteEditText` and `Styler`, copy, sync mapping | Not started |
@@ -51,3 +62,4 @@
 ## Changes
 
 - 2026-12-05 — Started: the rule written into the feature specs, and the format proposed.
+- 2026-12-05 — Storage spike: keep JSON files, with blocks as sync mapping version 2 ([long/2026-12-05-automerge-storage-spike.md](../long/2026-12-05-automerge-storage-spike.md)).
