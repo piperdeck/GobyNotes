@@ -4,7 +4,7 @@ Items that number themselves, in many styles.
 
 ## Starting and continuing
 
-- Typing a list's first label and a space at the start of a line (`1. `, `a) `, `(i) `, `A. `, `I– `…) starts a numbered list that looks like it, of its own even right under another one. So does `:numlist` and a space, picking it from the `:` list, or the [text style](editing.md) for the selected lines.
+- Typing a list's first label and a space at the start of a line (`1. `, `a) `, `(i) `, `A. `, `I– `…) starts a numbered list that looks like it, of its own even right under another one. The typed label is thrown away ([formatting](formatting.md), "Markdown characters"). So does `:numlist` and a space, picking it from the `:` list, or the [text style](editing.md) for the selected lines.
 - Each item counts on from the item directly above it at the same indentation (lines nested deeper in between don't interrupt it); anything else in between, or nothing above, starts the count again at 1.
 - **Return** makes the next item. **Indenting** nests the item and starts a new count; **outdenting** (or Return on an empty item) moves it back out, where it carries on the count of the list it joins, or at the top level stops being numbered.
 
@@ -25,9 +25,10 @@ Choosing an item's number opens its options:
 
 ## Data
 
-An item starts (after its tabs) with U+FFFC U+2002, the U+FFFC being a `numlist` widget with its `start` and optional `format`. See `format/NoteFormat.md`, "Widget".
+Today: an item starts (after its tabs) with U+FFFC U+2002, the U+FFFC being a `numlist` widget with its `start` and optional `format`. See `format/NoteFormat.md`, "Widget". Moving out of the text: [initiatives/markdown-characters.md](../initiatives/markdown-characters.md).
 
 ## Changes
 
 - 2026-11-28 — Numbered lists, with sequence and style options and per-level defaults in settings.
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
+- 2026-12-05 — A numbered item is a line style, with no object character kept in the text.

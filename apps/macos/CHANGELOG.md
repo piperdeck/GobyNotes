@@ -22,6 +22,7 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 - With auto-hiding title bars off, stuck headings and frozen table rows sit below the title bar instead of partly behind it.
 
 ### Tweaks
+- A line has one text style: making a heading into a list item takes its `#` marks off, and turning lines into a code block takes their list markers off. List commands leave code blocks alone.
 
 - All Notes: a tag in the sidebar is a view of its own, like Active Notes, Archive and Trash: its active notes, then its archived ones, each under a heading. Tags no longer jump to the top of the list when clicked, and the list holds the tags of active and archived notes whichever section is showing.
 - All Notes: in the grid, a small gap sets starred notes apart from the rest.

@@ -6,12 +6,12 @@ What leaves a note when it's copied, and what pasting turns into.
 
 Copied text goes out as plain text in Markdown and as rich text (and HTML where the platform takes it):
 
-- Headings keep their `#` marks; bullets are `- `, checklist items `- [ ] `/`- [x] `, numbered items `1. `, quotes `> `.
+- Each line's style is written as Markdown: headings get `#` marks, bullets `- `, checklist items `- [ ] `/`- [x] `, numbered items `1. `, quotes `> `. None of these are in the note's text ([formatting](formatting.md), "Markdown characters"); they're added on the way out.
 - Bold, italic, strikethrough and highlights as `**`, `*`, `~~` and `==` (and real formatting in rich text).
 - Link chips as `[title](address)`, or the bare address when the chip is all that's copied. Tags as `#tag`. Date stamps as text in the stamp format (`[2026-11-19 14:30]`). Widgets as their names (`:sum`, with an arrow when not the default direction), rules as `---`.
 - Tables as Markdown tables (with their formatting and links). Images as images, and a cropped image as just the part shown, as PNG.
 
-**Plain copy** copies the selection as plain text without any of that.
+**Plain copy** copies the selection's text as it shows, with no Markdown characters for styles or formatting (code's backticks stay: they're part of the text).
 
 ## Pasting into a note
 
@@ -28,3 +28,4 @@ Copied text goes out as plain text in Markdown and as rich text (and HTML where 
 - Before 2026-11-19 — Markdown copy and paste, from the start.
 - 2026-11-28 — Highlights and strikethrough copied and pasted as Markdown.
 - 2026-12-04 — Plain Copy and Plain Paste. Spec written, from the Mac app, in the specs reorganisation.
+- 2026-12-05 — Markdown characters for line styles are added on copy rather than kept in the text; Plain Copy copies the text without them.

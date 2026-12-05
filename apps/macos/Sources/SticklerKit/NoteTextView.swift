@@ -939,6 +939,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// whole lines makes a fenced code block instead.
     private func wrapSelection(_ sel: NSRange, open: String, close: String) {
         let (range, openText, closeText) = surrounding(sel, open: open, close: close)
+        // Whole lines becoming a code block change text style, losing their markers and heading marks.
+        if openText != open, currentTextStyle != .codeBlock { return asSeparateUndoStep { applyTextStyle(.codeBlock) } }
         let start = range.location, end = NSMaxRange(range)
         let openLength = (openText as NSString).length
         asSeparateUndoStep {
@@ -1978,9 +1980,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     func toggleList(_ kind: Marker) {
         guard isEditable else { return }
-        var prefixes = selectedPrefixes
-        // Lines of code stay as they are.
-        if kind == .quote { prefixes = prefixes.filter { !isInCodeBlock($0) } }
+        // Lines of code stay as they are: a code block is their text style.
+        let prefixes = selectedPrefixes.filter { !isInCodeBlock($0) }
         guard !prefixes.isEmpty else { NSSound.beep(); return }
         let matches: (LinePrefix) -> Bool = { kind.isCheckbox ? $0.marker?.isCheckbox == true : $0.marker == kind }
         let removing = prefixes.allSatisfy(matches)
@@ -1989,8 +1990,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             if removing {
                 if let range = prefix.markerRange { edits.append((range, "")) }
             } else if !matches(prefix) {
-                let range = prefix.markerRange ?? NSRange(location: prefix.markerLocation, length: 0)
-                edits.append((range, kind.text))
+                // A line has one text style: a heading's marks go with it, rather than showing as text.
+                let marks = HeadingParser.marksRange(ns, prefix)
+                let end = marks.map(NSMaxRange) ?? prefix.markerRange.map(NSMaxRange) ?? prefix.markerLocation
+                edits.append((NSRange(location: prefix.markerLocation, length: end - prefix.markerLocation), kind.text))
             }
         }
         applyEdits(edits, actionName: kind == .bullet ? "Bulleted List" : kind == .quote ? "Quote"
@@ -2346,7 +2349,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         guard isEditable, editingTable == nil, style != current else { return }
         undoManager?.beginUndoGrouping()
         defer { undoManager?.endUndoGrouping() }
-        if current == .codeBlock { toggleCodeBlock(nil) } else if current != .body, style.headingLevel == nil {
+        if current == .codeBlock { toggleCodeBlock(nil) } else if style.headingLevel == nil,
+                  selectedPrefixes.contains(where: { $0.marker != nil || HeadingParser.level(ns, $0) > 0 }) {
             applyHeading(level: 0)
         }
         switch style {

@@ -89,7 +89,9 @@ Not on Android: it's a desktop feature, since a phone's note is never wider than
 
 **Design.** Toolbar Bold, Italic; strikethrough by shortcut. Clear formatting by Ctrl+\\.
 
-**Implementation.** `BoldMark`, `ItalicMark`, `StrikeMark` spans.
+Bold, Italic and Highlight are disabled in a code block.
+
+**Implementation.** `BoldMark`, `ItalicMark`, `StrikeMark` spans. `restyle` takes formatting off code after every edit and on load (as the Mac's styler does), so none is saved there; `toggle` steps a caret out of inline code and, turning formatting on, takes inline code in the selection off; `canFormat` is false when every selected line is in a code block. `toggleMarker`, `cycleHeading` and `setHeading` skip code-block lines (`styledParagraphs`), and `toggleCode` over several lines takes their markers and heading marks off (`clearStyle`) before fencing them.
 
 ### Highlights ([features/highlights.md](../features/highlights.md))
 
@@ -247,3 +249,4 @@ A home screen widget (Glance) showing one chosen note, read-only, tapping to ope
 - 2026-12-04 — Reader layout noted as desktop-only.
 - 2026-12-04 — The home grid's "Starred" and "Others" headings were removed, leaving a gap, on `cross-platform/various/changes`. Break out to a new note and opening archived notes in the archive noted as not built.
 - 2026-12-05 — All Notes redesigned and note open/close animations, on `android/all-notes/changes`: search in the app bar, tag filter beside it, a larger + in the corner, the starred area, Cancel and tap-to-stop for selecting, a selection border in the note's color. Chosen without asking: the tag filter is hidden while selecting; the Medium FAB size (80 dp; Large is 96); the selection border uses the note color's opposite tone.
+- 2026-12-05 — Formatting kept out of code (never saved there, commands disabled in code blocks, inline code taken off by turning formatting on), and text style commands leave code blocks alone (`cross-platform/formatting/audit`).

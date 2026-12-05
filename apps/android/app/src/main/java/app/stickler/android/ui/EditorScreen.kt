@@ -424,12 +424,14 @@ internal fun Toolbar(editor: NoteEditText, selection: Int, linkDialog: () -> Uni
         Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ editor.indent(1) }) { Icon(Icons.AutoMirrored.Filled.FormatIndentIncrease, "Indent") }
             IconButton({ editor.indent(-1) }) { Icon(Icons.AutoMirrored.Filled.FormatIndentDecrease, "Outdent") }
-            IconToggleButton(editor.isOn("bold"), { editor.toggle("bold") }) { Icon(Icons.Filled.FormatBold, "Bold") }
-            IconToggleButton(editor.isOn("italic"), { editor.toggle("italic") }) { Icon(Icons.Filled.FormatItalic, "Italic") }
+            // In a code block, formatting isn't available.
+            val canFormat = editor.canFormat()
+            IconToggleButton(editor.isOn("bold"), { editor.toggle("bold") }, enabled = canFormat) { Icon(Icons.Filled.FormatBold, "Bold") }
+            IconToggleButton(editor.isOn("italic"), { editor.toggle("italic") }, enabled = canFormat) { Icon(Icons.Filled.FormatItalic, "Italic") }
             Box {
-                Box(Modifier.size(48.dp).clip(CircleShape).combinedClickable(onClick = { editor.toggle("highlight") }, onLongClick = { colors = true },
+                Box(Modifier.size(48.dp).clip(CircleShape).combinedClickable(enabled = canFormat, onClick = { editor.toggle("highlight") }, onLongClick = { colors = true },
                     onClickLabel = "Highlight", onLongClickLabel = "Highlight color"), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.BorderColor, "Highlight (long-press for its color)", tint = Color(Palette.highlight(editor.highlight, dark)).copy(alpha = 1f))
+                    Icon(Icons.Filled.BorderColor, "Highlight (long-press for its color)", tint = Color(Palette.highlight(editor.highlight, dark)).copy(alpha = if (canFormat) 1f else 0.38f))
                 }
                 DropdownMenu(colors, { colors = false }) {
                     for (c in Note.HIGHLIGHT_COLORS) DropdownMenuItem(
