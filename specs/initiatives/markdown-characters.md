@@ -47,7 +47,7 @@ The spike ([long/2026-12-05-automerge-storage-spike.md](../long/2026-12-05-autom
 | 1 | The rule in the feature specs, and this plan | Done 2026-12-05 |
 | 1.5 | Storage spike: Automerge-only storage against JSON, blocks in both bindings | Done 2026-12-05 (`cross-platform/formatting/spike`) |
 | 2 | formatVersion 2 files: `format/`, and both apps reading and writing it, converting at the file | Done 2026-12-05 (`cross-platform/formatting/changes-2`) |
-| 3 | Editors keep styles beside their text, both apps: typed Markdown characters thrown away, no hidden heading marks, Plain Copy without them; `FormatV2`'s conversion and `lineData` go | Not started |
+| 3 | Editors keep styles beside their text: the Mac first (phases below), then Android. Typed Markdown characters thrown away, no hidden heading marks, Plain Copy without them; `FormatV2`'s file conversion and `lineData` go | In progress |
 | 4 | The Mac's automerge-swift fork: reading blocks (`get_in_list` on text, or `spans`), its own `automergeFFI.xcframework` build | Not started |
 | 5 | Sync mapping 2 (blocks) and protocol 2, both apps and the server's reader. Older apps are cut off: ask Piper before | Not started |
 | 6 | Release on every platform at once | Not started |
@@ -59,6 +59,25 @@ The spike ([long/2026-12-05-automerge-storage-spike.md](../long/2026-12-05-autom
 - **Unknown data:** an unknown style, or unknown keys on a style entry, live in memory as line data on their paragraph (Mac `Note.lineData` and `.stLineData`; Android `FormatV2.LINE_DATA` as a `PlaceMark`) and go back into the entry. Mapping 1 can't carry them, so they don't sync.
 - **Fixtures:** every note fixture is version 2; `v1-*.json` (with `.saved.json`) test the conversion; `styles.json` tests unknown styles and keys, a checklist item's id, a `• ` in a code block, an emoji before offsets, an empty styled line and a styled empty last line. A separate Python converter agreed with the Mac's output on every fixture.
 - **Found on the way:** Markdown export writes a literal `• ` inside a code block as `- ` (`styles.expected.md`). It did this before formatVersion 2 too.
+
+## Step 3: the Mac editor without markers
+
+Piper chose the full rewrite, Mac first (2026-12-05). About 240 places in 23 files read a line's structure from its characters, nearly all through `LineParser.parse` (a `LinePrefix`: indent and marker) and `HeadingParser.level`. Tabs stay in the text as indentation; only markers and heading marks leave it. Every commit keeps the app working and every check passing.
+
+**Phase A: one way to read a line's style (markers still in the text, nothing changes for users).**
+
+- A1. `LinePrefix.heading`, worked out once in `LineParser.parse`, replacing `HeadingParser.level(ns, prefix)` at every call site.
+- A2. `LineParser.parse` reads from a `LineSource` (the text plus a way to ask a paragraph's style) rather than a bare `NSString`, at every call site. For now the style still comes from the characters.
+
+**Phase B: the flip.**
+
+- B1. The in-memory `Note` becomes formatVersion 2: `text` plus `styles` (`[LineStyle]`). `FormatV2` then converts only for sync mapping 1 (2 → 1 and back), and `lineData` folds into `styles`.
+- B2. The text storage holds each paragraph's style as `.stLineStyle` over the whole paragraph, newline included. An empty last paragraph has no characters, so its style lives on the view (`trailingLineStyle`) and in typing attributes. `LineSource` reads these; a marker is zero characters long.
+- B3. Writing styles: `toggleList`, `applyHeading`, `applyTextStyle`, typed triggers (the characters typed are thrown away; undo straight after puts them back as text), Return and Backspace in lists, paste (Markdown becomes styles), smart checklists' moves and copies, numbered lists.
+- B4. Drawing: `NoteLayoutManager` draws bullets, boxes, quote bars and numbers from `.stLineStyle`, with room made by the paragraph's indent instead of kerning on marker characters. Numbered items lose their `numlist` attachment; their labels are drawn by the layout manager, and their options popover reads and writes the style.
+- B5. Remove the heading-marks machinery (`.stHeadingMarks`, zero-advance glyphs, caret clamping, `takingHeadingMarks`).
+- B6. `SticklerCore` and export read styles: `WidgetEngine` (`ignoreHeadings`, `ignoreQuotes`), `Tags`, `FoldParser`, `HeadingLinks`, `SmartChecklists`, `NoteHTML`, Markdown export, Plain Copy (no markers), titles and previews in All Notes.
+- B7. Checks: `Editor.text` keeps rendering lines in formatVersion 1's form (markers written in from the styles) and `Editor.load` reads that form, so most checks' expectations stay readable and unchanged. Checks for the new behaviour: typed triggers throw characters away, Plain Copy, Find not matching markers, undo after a trigger.
 
 ## Things to know
 
