@@ -743,7 +743,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     /// The line's prefix as the editor treats it: in code, "> " is text, not a quote.
     func linePrefix(containing location: Int) -> LinePrefix {
-        let prefix = LineParser.parse(ns, paragraphContaining: location)
+        let prefix = LineParser.parse(ownedStorage, paragraphContaining: location)
         return prefix.isQuote && isInCodeBlock(prefix) ? prefix.droppingQuote : prefix
     }
 
@@ -771,7 +771,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     private func applyListShortcut(after typed: String, dashBullet: Int?) {
         let caret = selectedRange()
         guard caret.length == 0, selectedRanges.count == 1 else { return }
-        let prefix = LineParser.parse(ns, paragraphContaining: caret.location)
+        let prefix = LineParser.parse(ownedStorage, paragraphContaining: caret.location)
         guard caret.location >= prefix.contentStart, !isInCodeBlock(prefix) else { return }
         let lead = ns.substring(with: NSRange(location: prefix.contentStart, length: caret.location - prefix.contentStart))
         if typed == " ", applyNumlistShortcut(lead: lead, prefix: prefix, caret: caret.location) { return }
@@ -887,7 +887,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// Whether `c` typed at a caret at `location` gets its closer too: not where it may be
     /// starting a checklist, nor right before text, nor as an apostrophe or inch mark.
     func pairsAtCaret(_ c: unichar, at location: Int, dashBullet: Int?) -> Bool {
-        let prefix = LineParser.parse(ns, paragraphContaining: location)
+        let prefix = LineParser.parse(ownedStorage, paragraphContaining: location)
         if c == 0x5B, location >= prefix.contentStart {  // "[" may be starting a checklist
             let lead = ns.substring(with: NSRange(location: prefix.contentStart, length: location - prefix.contentStart))
             if lead == "-" || lead == "- " || (lead.isEmpty && prefix.marker == .bullet && dashBullet == location) {
@@ -956,7 +956,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     func surrounding(_ sel: NSRange, open: String, close: String) -> (range: NSRange, open: String, close: String) {
         guard open == "`", ns.substring(with: sel).contains(where: \.isNewline) else { return (sel, open, close) }
         let start = ns.paragraphRange(for: NSRange(location: sel.location, length: 0)).location
-        let last = LineParser.parse(ns, paragraphContaining: max(start, NSMaxRange(sel) - 1))
+        let last = LineParser.parse(ownedStorage, paragraphContaining: max(start, NSMaxRange(sel) - 1))
         return (NSRange(location: start, length: max(last.contentEnd, start) - start), "```\n", "\n```")
     }
 
@@ -1121,7 +1121,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         // their indentation and with their marker.
         if sel.length == 0, sel.location == prefix.contentEnd, !prefix.isContentEmpty, !isInCodeBlock(prefix),
            NSMaxRange(prefix.paragraphRange) < ns.length {
-            let child = LineParser.parse(ns, paragraphContaining: NSMaxRange(prefix.paragraphRange))
+            let child = LineParser.parse(ownedStorage, paragraphContaining: NSMaxRange(prefix.paragraphRange))
             if child.indent > prefix.indent {
                 var line = "\n" + String(repeating: "\t", count: child.indent)
                 if let marker = child.marker { line += (marker == .checked ? Marker.unchecked : marker).text }
@@ -1188,7 +1188,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         if childrenEnd > NSMaxRange(selected) {
             starts += LineParser.paragraphStarts(ns, covering: NSRange(location: NSMaxRange(selected), length: childrenEnd - NSMaxRange(selected)))
         }
-        var lines = starts.map { LineParser.parse(ns, paragraphContaining: $0) }
+        var lines = starts.map { LineParser.parse(ownedStorage, paragraphContaining: $0) }
         if delta > 0 {
             // A nested line goes in with its parent only if it's exactly one level under it:
             // one indented further than that stays put (and so do the lines under it).
@@ -1236,7 +1236,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// The shallowest indentation among the lines of `block`.
     private func minimumIndent(of block: NSRange) -> Int {
         LineParser.paragraphStarts(ns, covering: block)
-            .map { LineParser.parse(ns, paragraphContaining: $0).indent }.min() ?? 0
+            .map { LineParser.parse(ownedStorage, paragraphContaining: $0).indent }.min() ?? 0
     }
 
     /// Where the lines nested under `block`'s lines (indented deeper than the shallowest of them,
@@ -1245,7 +1245,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let level = minimumIndent(of: block)
         var end = NSMaxRange(block)
         while end < ns.length {
-            let line = LineParser.parse(ns, paragraphContaining: end)
+            let line = LineParser.parse(ownedStorage, paragraphContaining: end)
             guard line.indent > level, NSMaxRange(line.paragraphRange) > end else { break }
             end = NSMaxRange(line.paragraphRange)
         }
@@ -1255,8 +1255,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// Whether lines starting at `block` would be part of `owner`'s section if they came right
     /// after it: nested deeper under a line, or anything but a heading as high under a heading.
     private func wouldBelong(_ block: NSRange, under owner: NSRange) -> Bool {
-        let parent = LineParser.parse(ns, paragraphRange: owner)
-        let line = LineParser.parse(ns, paragraphContaining: block.location)
+        let parent = LineParser.parse(ownedStorage, paragraphRange: owner)
+        let line = LineParser.parse(ownedStorage, paragraphContaining: block.location)
         let level = HeadingParser.level(ns, parent)
         if level > 0 {
             let lineLevel = HeadingParser.level(ns, line)
@@ -1290,14 +1290,14 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         var hopped = false
         if up {
             var start = neighbor.location
-            while LineParser.parse(ns, paragraphContaining: start).indent > level, start > 0 {
+            while LineParser.parse(ownedStorage, paragraphContaining: start).indent > level, start > 0 {
                 start = ns.paragraphRange(for: NSRange(location: start - 1, length: 0)).location
             }
             if start < neighbor.location {
                 neighbor = NSRange(location: start, length: block.location - start)
                 hopped = true
             }
-        } else if LineParser.parse(ns, paragraphContaining: neighbor.location).indent == level {
+        } else if LineParser.parse(ownedStorage, paragraphContaining: neighbor.location).indent == level {
             let end = indentChildrenEnd(of: neighbor)
             if end > NSMaxRange(neighbor) {
                 neighbor.length = end - neighbor.location
@@ -1564,7 +1564,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         guard ownedStorage.length > 0, let container = textContainer else { return nil }
         let p = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
         let index = noteLayoutManager.characterIndex(for: p, in: container, fractionOfDistanceBetweenInsertionPoints: nil)
-        let prefix = LineParser.parse(ns, paragraphContaining: index)
+        let prefix = LineParser.parse(ownedStorage, paragraphContaining: index)
         guard let marker = prefix.marker, marker.isCheckbox,
               let box = noteLayoutManager.markerRect(forCharacterAt: prefix.markerLocation) else { return nil }
         return box.insetBy(dx: -4, dy: -4).contains(p) ? prefix : nil
@@ -1605,7 +1605,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         // Each selection's lines (with several cursors, each cursor's), merged where they meet.
         var spans: [NSRange] = []
         for selection in cursorsWithPrimary().cursors.map(\.range) {
-            let lines = LineParser.paragraphStarts(ns, covering: selection).map { LineParser.parse(ns, paragraphContaining: $0) }
+            let lines = LineParser.paragraphStarts(ns, covering: selection).map { LineParser.parse(ownedStorage, paragraphContaining: $0) }
             guard let first = lines.first, let last = lines.last else { continue }
             var end = NSMaxRange(last.paragraphRange)
             for line in lines {
@@ -1845,7 +1845,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     func pastEllipsis(at point: NSPoint) -> (paragraph: NSRange, hidden: NSRange)? {
         ellipsisSections.first { section in
             guard let rect = ellipsisRect(forParagraph: section.paragraph) else { return false }
-            let line = self.rect(forCharacterAt: LineParser.parse(ns, paragraphRange: section.paragraph).contentEnd)
+            let line = self.rect(forCharacterAt: LineParser.parse(ownedStorage, paragraphRange: section.paragraph).contentEnd)
             return point.x > rect.maxX + 2 && point.y >= line.minY && point.y < line.maxY
         }
     }
@@ -1944,7 +1944,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// The lines every selection (⌘-clicked ones too) touches, each once, in order.
     private var selectedPrefixes: [LinePrefix] {
         let starts = Set(allSelectedRanges.flatMap { LineParser.paragraphStarts(ns, covering: $0) })
-        return starts.sorted().map { LineParser.parse(ns, paragraphContaining: $0) }
+        return starts.sorted().map { LineParser.parse(ownedStorage, paragraphContaining: $0) }
     }
 
     /// The lines nested under `parent`: those after it indented deeper, up to the first line
@@ -1953,7 +1953,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         var result: [LinePrefix] = []
         var loc = NSMaxRange(parent.paragraphRange)
         while loc < ns.length {
-            let line = LineParser.parse(ns, paragraphContaining: loc)
+            let line = LineParser.parse(ownedStorage, paragraphContaining: loc)
             guard line.indent > parent.indent, NSMaxRange(line.paragraphRange) > loc else { break }
             result.append(line)
             loc = NSMaxRange(line.paragraphRange)
@@ -2087,7 +2087,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         var sawText = false
         for range in ranges {
             for start in LineParser.paragraphStarts(ns, covering: range) {
-                let content = LineParser.parse(ns, paragraphContaining: start).contentRange
+                let content = LineParser.parse(ownedStorage, paragraphContaining: start).contentRange
                 let overlap = NSIntersectionRange(content, range)
                 guard overlap.length > 0 else { continue }
                 sawText = true
@@ -2121,7 +2121,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     var canStyleSelection: Bool {
         if let table = editingTable { return table.canFormatSelection }
         let selected = allSelectedRanges.filter { $0.length > 0 }
-        if selected.isEmpty { return !isInCodeBlock(LineParser.parse(ns, paragraphContaining: selectedRange().location)) }
+        if selected.isEmpty { return !isInCodeBlock(LineParser.parse(ownedStorage, paragraphContaining: selectedRange().location)) }
         let blocks = CodeParser.fencedBlocks(ns)
         return selected.contains { range in
             LineParser.paragraphStarts(ns, covering: range).contains { start in !blocks.contains { NSLocationInRange(start, $0) } }
@@ -2134,7 +2134,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     func codeRanges(overlapping range: NSRange) -> [NSRange] {
         var result = CodeParser.fencedBlocks(ns).filter { NSIntersectionRange($0, range).length > 0 }
         for start in LineParser.paragraphStarts(ns, covering: range) {
-            let prefix = LineParser.parse(ns, paragraphContaining: start)
+            let prefix = LineParser.parse(ownedStorage, paragraphContaining: start)
             guard !isInCodeBlock(prefix) else { continue }
             result += CodeParser.inlineSpans(ns, in: prefix.contentRange).filter { NSIntersectionRange($0, range).length > 0 }
         }
@@ -2168,7 +2168,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             return n
         }
         if sel.length == 0 {
-            let prefix = LineParser.parse(ns, paragraphContaining: sel.location)
+            let prefix = LineParser.parse(ownedStorage, paragraphContaining: sel.location)
             guard !isInCodeBlock(prefix), let span = CodeParser.inlineSpans(ns, in: prefix.contentRange).first(where: {
                 sel.location > $0.location && sel.location < NSMaxRange($0)
             }) else { return }
@@ -2181,7 +2181,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
         var spans: [NSRange] = []
         for start in LineParser.paragraphStarts(ns, covering: sel) {
-            let prefix = LineParser.parse(ns, paragraphContaining: start)
+            let prefix = LineParser.parse(ownedStorage, paragraphContaining: start)
             guard !isInCodeBlock(prefix) else { continue }
             spans += CodeParser.inlineSpans(ns, in: prefix.contentRange).filter { NSIntersectionRange($0, sel).length > 0 }
         }
@@ -2208,7 +2208,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     /// The inline span or fenced block that a caret at `location` would type into.
     private func codeContaining(_ location: Int) -> NSRange? {
-        let prefix = LineParser.parse(ns, paragraphContaining: location)
+        let prefix = LineParser.parse(ownedStorage, paragraphContaining: location)
         if isInCodeBlock(prefix) {
             return CodeParser.fencedBlocks(ns).first { NSLocationInRange(prefix.start, $0) }
         }
@@ -2221,7 +2221,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     var isSelectionCode: Bool {
         if let table = editingTable { return table.isSelectionCode }
         let sel = selectedRange()
-        guard !isInCodeBlock(LineParser.parse(ns, paragraphContaining: sel.location)),
+        guard !isInCodeBlock(LineParser.parse(ownedStorage, paragraphContaining: sel.location)),
               let code = codeContaining(sel.location) ?? codeContaining(sel.location + 1) else { return false }
         return sel.location >= code.location && NSMaxRange(sel) <= NSMaxRange(code)
     }
@@ -2234,7 +2234,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         if isEditable, hasExtraCursors { return toggleCodeAtCursors() }
         guard isEditable, selectedRanges.count == 1, canStyleSelection else { NSSound.beep(); return }
         let sel = selectedRange()
-        let prefix = LineParser.parse(ns, paragraphContaining: sel.location)
+        let prefix = LineParser.parse(ownedStorage, paragraphContaining: sel.location)
         let spans = CodeParser.inlineSpans(ns, in: prefix.contentRange)
         if let span = spans.first(where: { sel.location >= $0.location && NSMaxRange(sel) <= NSMaxRange($0)
                                            && (sel.length > 0 || (sel.location > $0.location && sel.location < NSMaxRange($0))) }) {
@@ -2310,7 +2310,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     /// The heading level of the paragraph holding the caret (or the selection's first line).
     var currentHeadingLevel: Int {
-        let prefix = LineParser.parse(ns, paragraphContaining: selectedRange().location)
+        let prefix = LineParser.parse(ownedStorage, paragraphContaining: selectedRange().location)
         return isInCodeBlock(prefix) ? 0 : HeadingParser.level(ns, prefix)
     }
 
@@ -2370,12 +2370,12 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     @objc public func toggleCodeBlock(_ sender: Any?) {
         guard isEditable, editingTable == nil, selectedRanges.count == 1 else { NSSound.beep(); return }
         let sel = selectedRange()
-        let prefix = LineParser.parse(ns, paragraphContaining: sel.location)
+        let prefix = LineParser.parse(ownedStorage, paragraphContaining: sel.location)
         if isInCodeBlock(prefix), let block = CodeParser.fencedBlocks(ns).first(where: { NSLocationInRange(prefix.start, $0) }) {
             return removeFences(of: block)
         }
         let start = prefix.start
-        let last = LineParser.parse(ns, paragraphContaining: max(start, NSMaxRange(sel) - (sel.length > 0 ? 1 : 0)))
+        let last = LineParser.parse(ownedStorage, paragraphContaining: max(start, NSMaxRange(sel) - (sel.length > 0 ? 1 : 0)))
         let end = max(last.contentEnd, start)
         applyEdits([(NSRange(location: start, length: 0), "```\n"), (NSRange(location: end, length: 0), "\n```")],
                    selection: NSRange(location: start + 4, length: end - start), actionName: "Code Block")
@@ -2953,7 +2953,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     func insertPasted(_ incoming: NSMutableAttributedString) {
         var range = rangeForUserTextChange
         guard range.location != NSNotFound else { return }
-        let prefix = LineParser.parse(ns, paragraphContaining: range.location)
+        let prefix = LineParser.parse(ownedStorage, paragraphContaining: range.location)
         // Whole lines pasted at the start of a heading's text go in above it, in front of
         // its hidden marks, rather than into the heading.
         if range.length == 0, incoming.string.hasSuffix("\n"), let marks = headingMarks(containing: range.location),
@@ -2988,7 +2988,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     static func reindent(_ text: NSMutableAttributedString, base: Int, firstLineAtStart: Bool) {
         let ns = text.string as NSString
         guard ns.rangeOfCharacter(from: .newlines).location != NSNotFound else { return }
-        let lines = ns.paragraphs(in: NSRange(location: 0, length: ns.length)).map { LineParser.parse(ns, paragraphRange: $0) }
+        let lines = ns.paragraphs(in: NSRange(location: 0, length: ns.length)).map { LineParser.parse(text, paragraphRange: $0) }
         guard let least = lines.filter({ !$0.isContentEmpty || $0.indent > 0 }).map(\.indent).min() else { return }
         for (i, line) in lines.enumerated().reversed() where !(line.isContentEmpty && line.indent == 0) {
             let indent = i == 0 && !firstLineAtStart ? 0 : base + line.indent - least

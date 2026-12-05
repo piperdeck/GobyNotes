@@ -66,8 +66,8 @@ Piper chose the full rewrite, Mac first (2026-12-05). About 240 places in 23 fil
 
 **Phase A: one way to read a line's style (markers still in the text, nothing changes for users).**
 
-- A1. `LinePrefix.heading`, worked out once in `LineParser.parse`, replacing `HeadingParser.level(ns, prefix)` at every call site.
-- A2. `LineParser.parse` reads from a `LineSource` (the text plus a way to ask a paragraph's style) rather than a bare `NSString`, at every call site. For now the style still comes from the characters.
+- A1. `LinePrefix.heading`, worked out once in `LineParser.parse`, replacing `HeadingParser.level(ns, prefix)` at every call site. **Done** (`macos/formatting/changes`): `HeadingParser.level`/`marksRange` return `prefix.heading`/`headingMarks`; `LinePrefix.textStart` is where a line's words start.
+- A2. `LineParser.parse` reads from a `LineSource` (the text plus a way to ask a paragraph's style) rather than a bare `NSString`, at every call site. For now the style still comes from the characters. **Done** (`macos/formatting/changes`): `LineSource` and `StoredLineStyle` in `LineParser.swift`; `LinePrefix.markerLength` (0 for a stored style). Every `SticklerKit` call reads from the attributed text it came from (`ownedStorage`, `storage`, `s`), as do `HeadingLinks.headings` and `NumberedLists.evaluate`. `NSAttributedString.storedStyle` returns nil until B2. `SticklerCore`'s own calls (WidgetEngine, Tags, CodeParser, FormatV2) still pass plain text: they move in B6. Safety net for phase B: drop `NSString`'s `LineSource` conformance (or make it explicit) so the compiler lists every call still reading from plain text.
 
 **Phase B: the flip.**
 
@@ -90,3 +90,4 @@ Piper chose the full rewrite, Mac first (2026-12-05). About 240 places in 23 fil
 - 2026-12-05 — Started: the rule written into the feature specs, and the format proposed.
 - 2026-12-05 — Storage spike: keep JSON files, with blocks as sync mapping version 2 ([long/2026-12-05-automerge-storage-spike.md](../long/2026-12-05-automerge-storage-spike.md)).
 - 2026-12-05 — Step 2 done: formatVersion 2, with both apps converting at the file.
+- 2026-12-05 — Step 3, phase A done on the Mac: every editor read of a line's style goes through `LineParser.parse` on a `LineSource`.

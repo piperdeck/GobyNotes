@@ -141,13 +141,13 @@ enum NoteHTML {
             var loc = 0
             while loc < ns.length {
                 let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
-                let prefix = LineParser.parse(ns, paragraphRange: para)
+                let prefix = LineParser.parse(s, paragraphRange: para)
                 if let block = fenced.first(where: { $0.location == para.location }) {
                     var lines: [LinePrefix] = []
                     var l = block.location
                     while l < NSMaxRange(block) {
                         let p = ns.paragraphRange(for: NSRange(location: l, length: 0))
-                        lines.append(LineParser.parse(ns, paragraphRange: p).droppingQuote)
+                        lines.append(LineParser.parse(s, paragraphRange: p).droppingQuote)
                         l = NSMaxRange(p)
                     }
                     out.append(Block(kind: .code(lines), line: prefix.droppingQuote))

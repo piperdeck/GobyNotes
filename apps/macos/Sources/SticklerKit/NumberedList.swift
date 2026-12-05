@@ -22,9 +22,10 @@ enum NumberedLists {
 
     /// `items` are the numbered items' options by the location of their marker; `ends` the
     /// locations of `:end` widgets.
-    static func evaluate(_ s: NSString, items: [Int: NumlistOptions], ends: [Int],
+    static func evaluate(_ source: LineSource, items: [Int: NumlistOptions], ends: [Int],
                          defaultFormat: (Int) -> NumlistFormat = { Settings.shared.numlistFormat(forIndent: $0) }) -> [Int: Item] {
         guard !items.isEmpty else { return [:] }
+        let s = source.lineText
         let endLines = Set(ends.filter { $0 >= 0 && $0 < s.length }
             .map { s.paragraphRange(for: NSRange(location: $0, length: 0)).location })
         var results: [Int: Item] = [:]
@@ -38,7 +39,7 @@ enum NumberedLists {
                 last.removeAll()
                 continue
             }
-            let prefix = LineParser.parse(s, paragraphRange: para)
+            let prefix = LineParser.parse(source, paragraphRange: para)
             let indent = prefix.indent
             guard prefix.marker == .numbered, let options = items[prefix.markerLocation] else {
                 open = open.filter { $0.key < indent }
@@ -108,7 +109,7 @@ enum NumberedLists {
         var made = false
         var open: [Int: NumlistBlock] = [:]
         for para in ns.paragraphs() {
-            let prefix = LineParser.parse(ns, paragraphRange: para)
+            let prefix = LineParser.parse(s, paragraphRange: para)
             guard prefix.marker == .numbered else {
                 open = open.filter { $0.key < prefix.indent }
                 continue

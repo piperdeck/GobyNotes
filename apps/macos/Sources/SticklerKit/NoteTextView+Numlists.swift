@@ -17,7 +17,7 @@ extension NoteTextView {
 
         let (options, blocks, ends) = NumberedLists.scan(ownedStorage)
         guard !blocks.isEmpty else { numlistItems = [:]; return }
-        let items = NumberedLists.evaluate(ns, items: options, ends: ends)
+        let items = NumberedLists.evaluate(ownedStorage, items: options, ends: ends)
         numlistItems = items
 
         let font = style.regular
@@ -73,7 +73,7 @@ extension NoteTextView {
     func insertNumlist(replacing range: NSRange, format: NumlistFormat? = nil, startsOver: Bool = false) {
         dismissedWidgetCompletion = nil
         hideCompletionMenu()
-        let prefix = LineParser.parse(ns, paragraphContaining: range.location)
+        let prefix = LineParser.parse(ownedStorage, paragraphContaining: range.location)
         let target = NSRange(location: prefix.contentStart, length: max(0, NSMaxRange(range) - prefix.contentStart))
         var attrs = attributesForInsertion(at: target)
         attrs[.stBold] = nil
@@ -184,7 +184,7 @@ extension NoteTextView {
         }
         options[index]?.start = .auto
         let (_, _, ends) = NumberedLists.scan(ownedStorage)
-        let automatic = NumberedLists.evaluate(ns, items: options, ends: ends)[index]?.continues ?? false
+        let automatic = NumberedLists.evaluate(ownedStorage, items: options, ends: ends)[index]?.continues ?? false
         let start: NumlistOptions.Start = automatic == continues ? .auto : continues ? .resume : .restart
         replaceNumlists([index], actionName: continues ? "Continue Sequence" : "Start Over") { $0.start = start }
     }

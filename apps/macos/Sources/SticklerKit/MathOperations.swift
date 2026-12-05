@@ -6,7 +6,7 @@ extension NoteTextView {
 
     /// The math area the line at `location` is in, if any.
     func mathArea(containing location: Int) -> NSRange? {
-        let prefix = LineParser.parse(ns, paragraphContaining: location)
+        let prefix = LineParser.parse(ownedStorage, paragraphContaining: location)
         guard !isLineBlock(at: prefix.start) else { return nil }
         return widgetResults.mathAreas.first {
             NSLocationInRange(prefix.start, $0) || (prefix.start == NSMaxRange($0) && prefix.start == ns.length)
@@ -78,7 +78,7 @@ extension NoteTextView {
     func operationCompletionCandidate() -> OperationCompletion? {
         let sel = selectedRange()
         guard isEditable, !hasMarkedText(), selectedRanges.count == 1, sel.length == 0 else { return nil }
-        let prefix = LineParser.parse(ns, paragraphContaining: sel.location)
+        let prefix = LineParser.parse(ownedStorage, paragraphContaining: sel.location)
         guard sel.location > prefix.contentStart, sel.location <= prefix.contentEnd, !isInCodeBlock(prefix),
               mathArea(containing: sel.location) != nil else { return nil }
         let typed = ns.substring(with: NSRange(location: prefix.contentStart, length: sel.location - prefix.contentStart)) as NSString
@@ -138,7 +138,7 @@ extension NoteTextView {
     var mathOperationTarget: NSRange? {
         let sel = selectedRange()
         guard isEditable, !hasMarkedText(), selectedRanges.count == 1, mathArea(containing: sel.location) != nil else { return nil }
-        let prefix = LineParser.parse(ns, paragraphContaining: sel.location)
+        let prefix = LineParser.parse(ownedStorage, paragraphContaining: sel.location)
         guard sel.location >= prefix.contentStart, NSMaxRange(sel) <= prefix.contentEnd, !isInCodeBlock(prefix) else { return nil }
         return sel
     }
@@ -148,7 +148,7 @@ extension NoteTextView {
     /// of `□ + □` and the like, and an operation pasted into an empty line, or at the end of
     /// one without an `=`, gets ` =` so its answer shows.
     func operationEdit(_ op: MathOperation, replacing range: NSRange, wrapping: String?) -> (range: NSRange, text: String, selection: NSRange) {
-        let prefix = LineParser.parse(ns, paragraphContaining: range.location)
+        let prefix = LineParser.parse(ownedStorage, paragraphContaining: range.location)
         var range = range
         let before = ns.substring(with: NSRange(location: prefix.contentStart, length: range.location - prefix.contentStart))
         let after = ns.substring(with: NSRange(location: NSMaxRange(range), length: max(0, prefix.contentEnd - NSMaxRange(range))))

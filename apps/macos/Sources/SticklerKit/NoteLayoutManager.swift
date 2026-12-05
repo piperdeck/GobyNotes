@@ -176,7 +176,7 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         var numbered: [(NSRange, Int)] = []
         var number = 0
         for para in ns.paragraphs(in: block) {
-            if CodeParser.isFence(ns, LineParser.parse(ns, paragraphRange: para).droppingQuote) {
+            if CodeParser.isFence(ns, LineParser.parse(storage, paragraphRange: para).droppingQuote) {
                 number = 0
             } else {
                 number += 1
@@ -313,7 +313,7 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     func threadDepth(ofParagraph range: NSRange) -> Int {
         guard let storage = textStorage, range.location > 0, range.length > 0, !isFolded(range.location) else { return 0 }
         let ns = storage.string as NSString
-        let prefix = LineParser.parse(ns, paragraphRange: range)
+        let prefix = LineParser.parse(storage, paragraphRange: range)
         guard prefix.indent > 0, prefix.marker == nil,
               storage.attribute(.stCodeBlock, at: range.location, effectiveRange: nil) == nil,
               HeadingParser.level(ns, prefix) == 0 else { return 0 }

@@ -9,7 +9,7 @@ extension NoteTextView {
     /// and not in code.
     private func mathLine(at sel: NSRange) -> (prefix: LinePrefix, line: MathLine)? {
         guard isEditable, !hasMarkedText(), !hasExtraCursors, selectedRanges.count == 1 else { return nil }
-        let prefix = LineParser.parse(ns, paragraphContaining: sel.location)
+        let prefix = LineParser.parse(ownedStorage, paragraphContaining: sel.location)
         guard sel.location >= prefix.contentStart, NSMaxRange(sel) <= prefix.contentEnd, !isInCodeBlock(prefix),
               mathArea(containing: sel.location) != nil else { return nil }
         return (prefix, MathLine(ns, prefix))

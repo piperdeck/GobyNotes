@@ -495,7 +495,7 @@ enum NoteStyler {
         for block in highlighted { full = NSUnionRange(full, block) }
         var previous = full.location > 0 ? storedShift(storage, at: full.location - 1) : IndentShift()
         func shift(of para: NSRange, inCodeBlock: Bool) -> IndentShift {
-            let prefix = LineParser.parse(ns, paragraphRange: para)
+            let prefix = LineParser.parse(storage, paragraphRange: para)
             return IndentShift(indent: prefix.indent, hasMarker: !inCodeBlock && prefix.marker != nil, after: previous)
         }
         for para in ns.paragraphs(in: full) {
@@ -533,7 +533,7 @@ enum NoteStyler {
 
     private static func styleParagraph(_ storage: NSTextStorage, ns: NSString, paragraph para: NSRange,
                                        style: NoteStyle, inCodeBlock: Bool, endsCodeBlock: Bool, shift: IndentShift) {
-        var prefix = LineParser.parse(ns, paragraphRange: para)
+        var prefix = LineParser.parse(storage, paragraphRange: para)
         if inCodeBlock { prefix = prefix.droppingQuote }
         let heading = inCodeBlock ? 0 : HeadingParser.level(ns, prefix)
         let paragraphStyle = style.paragraphStyle(indent: prefix.indent, hasMarker: prefix.marker != nil,

@@ -67,13 +67,16 @@ public struct LinePrefix: Equatable {
 
     public var start: Int { paragraphRange.location }
     public var markerLocation: Int { start + indent }
+    /// How many characters the marker takes in the text: its text's length, or 0 for a style kept
+    /// beside the text (`LineSource.storedStyle`).
+    public var markerLength: Int = 0
     /// Total prefix length: tabs plus marker (with its space).
-    public var length: Int { indent + (marker?.length ?? 0) }
+    public var length: Int { indent + markerLength }
     public var contentStart: Int { start + length }
     public var contentRange: NSRange { NSRange(location: contentStart, length: max(0, contentEnd - contentStart)) }
     public var isContentEmpty: Bool { contentEnd <= contentStart }
     public var markerRange: NSRange? {
-        marker.map { NSRange(location: markerLocation, length: $0.length) }
+        marker.map { _ in NSRange(location: markerLocation, length: markerLength) }
     }
     public var isQuote: Bool { marker == .quote }
 
@@ -91,21 +94,55 @@ public struct LinePrefix: Equatable {
         self.contentEnd = contentEnd
         self.indent = indent
         self.marker = marker
+        markerLength = marker?.length ?? 0
         // List items are never headings.
         heading = marker == nil ? HeadingParser.level(s, at: contentStart, end: contentEnd) : 0
         if heading > 0 { headingMarks = NSRange(location: contentStart, length: heading + 1) }
     }
 }
 
+/// A line's style kept beside the text rather than written into it.
+public struct StoredLineStyle: Equatable {
+    public var marker: Marker?
+    public var heading: Int
+
+    public init(marker: Marker? = nil, heading: Int = 0) {
+        self.marker = marker
+        self.heading = heading
+    }
+}
+
+/// What `LineParser` reads lines from: text, and the style kept for each paragraph, where the
+/// source keeps styles beside its text. Plain text keeps them in its characters (formatVersion 1's
+/// form: markers and heading marks), and so does the editor's text, until
+/// specs/initiatives/markdown-characters.md, step 3, phase B.
+public protocol LineSource {
+    var lineText: NSString { get }
+    /// The style kept for the paragraph starting at `start`, or nil to read it from the characters.
+    func storedStyle(atParagraph start: Int) -> StoredLineStyle?
+}
+
+extension NSString: LineSource {
+    public var lineText: NSString { self }
+    public func storedStyle(atParagraph start: Int) -> StoredLineStyle? { nil }
+}
+
+extension NSAttributedString: LineSource {
+    public var lineText: NSString { string as NSString }
+    public func storedStyle(atParagraph start: Int) -> StoredLineStyle? { nil }
+}
+
 public enum LineParser {
     public static let maxIndent = 10
 
-    public static func parse(_ s: NSString, paragraphContaining location: Int) -> LinePrefix {
+    public static func parse(_ source: LineSource, paragraphContaining location: Int) -> LinePrefix {
+        let s = source.lineText
         let loc = max(0, min(location, s.length))
-        return parse(s, paragraphRange: s.paragraphRange(for: NSRange(location: loc, length: 0)))
+        return parse(source, paragraphRange: s.paragraphRange(for: NSRange(location: loc, length: 0)))
     }
 
-    public static func parse(_ s: NSString, paragraphRange para: NSRange) -> LinePrefix {
+    public static func parse(_ source: LineSource, paragraphRange para: NSRange) -> LinePrefix {
+        let s = source.lineText
         var contentEnd = NSMaxRange(para)
         while contentEnd > para.location, isNewline(s.character(at: contentEnd - 1)) {
             contentEnd -= 1
@@ -117,6 +154,13 @@ public enum LineParser {
             i += 1
         }
         let marker = markerAt(s, i, contentEnd)
+        if let stored = source.storedStyle(atParagraph: para.location) {
+            var prefix = LinePrefix(paragraphRange: para, contentEnd: contentEnd, indent: indent, marker: stored.marker, string: s)
+            prefix.markerLength = 0
+            prefix.heading = stored.marker == nil ? stored.heading : 0
+            prefix.headingMarks = nil
+            return prefix
+        }
         return LinePrefix(paragraphRange: para, contentEnd: contentEnd, indent: indent, marker: marker, string: s)
     }
 

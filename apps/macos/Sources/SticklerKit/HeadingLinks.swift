@@ -121,12 +121,13 @@ enum HeadingLinks {
 
     /// The headings in `ns` (not counting `#` lines in code blocks). `anchor` gives the
     /// anchor of a paragraph, and `attachmentText` the text to read for a U+FFFC.
-    static func headings(_ ns: NSString, anchor: (NSRange) -> String?, attachmentText: (Int) -> String) -> [NoteHeading] {
+    static func headings(_ source: LineSource, anchor: (NSRange) -> String?, attachmentText: (Int) -> String) -> [NoteHeading] {
+        let ns = source.lineText
         let code = CodeParser.fencedBlocks(ns)
         var result: [NoteHeading] = []
         for para in ns.paragraphs() {
             guard !code.contains(where: { NSLocationInRange(para.location, $0) }) else { continue }
-            let prefix = LineParser.parse(ns, paragraphRange: para)
+            let prefix = LineParser.parse(source, paragraphRange: para)
             let level = HeadingParser.level(ns, prefix)
             guard level > 0, let marks = HeadingParser.marksRange(ns, prefix) else { continue }
             var text = ""
@@ -155,7 +156,7 @@ enum HeadingLinks {
     /// The headings in the editor's text (or any attributed text holding the editor's
     /// attachments and anchors).
     static func headings(in s: NSAttributedString) -> [NoteHeading] {
-        headings(s.string as NSString, anchor: { firstAnchor(in: $0, of: s) }, attachmentText: { i in
+        headings(s, anchor: { firstAnchor(in: $0, of: s) }, attachmentText: { i in
             switch s.attribute(.attachment, at: i, effectiveRange: nil) {
             case let tag as TagAttachment: return tag.text
             case let stamp as StampAttachment: return stamp.block.displayText
@@ -241,7 +242,7 @@ enum HeadingLinks {
         for anchor in anchors where anchor.location >= 0 && anchor.location < ns.length {
             let para = ns.paragraphRange(for: NSRange(location: anchor.location, length: 0))
             guard para.location == anchor.location else { continue }
-            let content = LineParser.parse(ns, paragraphRange: para).contentEnd - para.location
+            let content = LineParser.parse(s, paragraphRange: para).contentEnd - para.location
             if content > 0 { s.addAttribute(.stAnchor, value: anchor.id, range: NSRange(location: para.location, length: content)) }
         }
     }
@@ -263,7 +264,7 @@ enum HeadingLinks {
         var used = Set<String>()
         var changed = false
         for (para, id) in paragraphs {
-            let contentEnd = LineParser.parse(ns, paragraphRange: para).contentEnd
+            let contentEnd = LineParser.parse(s, paragraphRange: para).contentEnd
             let content = NSRange(location: para.location, length: contentEnd - para.location)
             let keep = !used.contains(id) && content.length > 0
             if keep { used.insert(id) }
@@ -334,7 +335,7 @@ extension NoteTextView {
     func ensureAnchor(forParagraphAt location: Int) -> String? {
         guard location < ns.length else { return nil }
         let para = ns.paragraphRange(for: NSRange(location: location, length: 0))
-        let contentEnd = LineParser.parse(ns, paragraphRange: para).contentEnd
+        let contentEnd = LineParser.parse(ownedStorage, paragraphRange: para).contentEnd
         guard para.location == location, contentEnd > location else { return nil }
         if let id = ownedStorage.attribute(.stAnchor, at: location, effectiveRange: nil) as? String { return id }
         let id = HeadingLinks.newAnchorID()
@@ -409,7 +410,7 @@ extension NoteTextView {
         let para = ns.paragraphRange(for: NSRange(location: location, length: 0))
         revealFolds(containing: [NSRange(location: para.location, length: 0)])
         if isCollapsed(para) { setCollapsed(false, [para]) }
-        let prefix = LineParser.parse(ns, paragraphRange: para)
+        let prefix = LineParser.parse(ownedStorage, paragraphRange: para)
         let start = HeadingParser.marksRange(ns, prefix).map(NSMaxRange) ?? prefix.contentStart
         setSelectedRange(NSRange(location: prefix.contentEnd, length: 0))
         if let container = textContainer { noteLayoutManager.ensureLayout(for: container) }

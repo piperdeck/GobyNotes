@@ -247,14 +247,14 @@ extension NoteTextView {
 
     /// Whether the line `para` holds nothing but an image, table or widget.
     private func isBlockLine(_ para: NSRange) -> Bool {
-        let prefix = LineParser.parse(ns, paragraphRange: para)
+        let prefix = LineParser.parse(ownedStorage, paragraphRange: para)
         guard prefix.contentEnd - prefix.contentStart == 1 else { return false }
         return isLineBlock(at: prefix.contentStart)
             || ownedStorage.attribute(.attachment, at: prefix.contentStart, effectiveRange: nil) is ImageAttachment
     }
 
     private func isEndLine(_ para: NSRange) -> Bool {
-        let prefix = LineParser.parse(ns, paragraphRange: para)
+        let prefix = LineParser.parse(ownedStorage, paragraphRange: para)
         guard prefix.contentEnd - prefix.contentStart == 1,
               let widget = ownedStorage.attribute(.attachment, at: prefix.contentStart, effectiveRange: nil) as? WidgetAttachment
         else { return false }
@@ -339,7 +339,7 @@ extension NoteTextView {
     /// points. Nil when there's nowhere to write.
     private func pasteEdit(_ entry: NSMutableAttributedString, forWidgetAt location: Int,
                            block: WidgetBlock) -> (NSRange, NSMutableAttributedString)? {
-        let own = LineParser.parse(ns, paragraphContaining: location)
+        let own = LineParser.parse(ownedStorage, paragraphContaining: location)
         var attrs = attributesForInsertion(at: NSRange(location: location, length: 1))
         attrs[.stBold] = nil
         attrs[.stItalic] = nil
@@ -369,7 +369,7 @@ extension NoteTextView {
         case .overwrite(let target, let skipping):
             let ownLine = ownedStorage.attributedSubstring(from: NSRange(location: own.start, length: own.contentEnd - own.start))
             let written = NSMutableAttributedString(attributedString: body(of: target))
-            let prefix = LineParser.parse(ns, paragraphRange: target)
+            let prefix = LineParser.parse(ownedStorage, paragraphRange: target)
             if hasBlocks {
                 // An image goes on a line of its own, so it takes the whole line.
                 written.setAttributedString(entry)

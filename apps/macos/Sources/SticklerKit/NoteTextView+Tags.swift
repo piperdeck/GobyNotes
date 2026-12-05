@@ -28,7 +28,7 @@ extension NoteTextView {
     func tagCompletionCandidate() -> TagCompletion? {
         let sel = selectedRange()
         guard isEditable, !hasMarkedText(), selectedRanges.count == 1, sel.length == 0 else { return nil }
-        let prefix = LineParser.parse(ns, paragraphContaining: sel.location)
+        let prefix = LineParser.parse(ownedStorage, paragraphContaining: sel.location)
         guard sel.location > prefix.contentStart, sel.location <= prefix.contentEnd, !isInCodeBlock(prefix) else { return nil }
         if sel.location < prefix.contentEnd, TagParser.isNameCharacter(ns.character(at: sel.location)) { return nil }
         var hash = sel.location
@@ -256,7 +256,7 @@ extension NoteTextView {
         asTagEdit("Delete Tag") {
             for (location, _) in found {
                 guard location < ownedStorage.length else { continue }
-                let prefix = LineParser.parse(ns, paragraphContaining: location)
+                let prefix = LineParser.parse(ownedStorage, paragraphContaining: location)
                 var range = NSRange(location: location, length: 1)
                 let before = location > prefix.contentStart ? ns.character(at: location - 1) : nil
                 let after = NSMaxRange(range) < prefix.contentEnd ? ns.character(at: NSMaxRange(range)) : nil
@@ -269,7 +269,7 @@ extension NoteTextView {
                 replaceForTags(range, with: NSAttributedString(string: ""))
                 // A line left empty goes too.
                 let para = ns.paragraphRange(for: NSRange(location: min(range.location, ns.length), length: 0))
-                let left = LineParser.parse(ns, paragraphContaining: min(range.location, max(0, ns.length - 1)))
+                let left = LineParser.parse(ownedStorage, paragraphContaining: min(range.location, max(0, ns.length - 1)))
                 let blank = ns.substring(with: NSRange(location: left.contentStart, length: max(0, left.contentEnd - left.contentStart)))
                     .trimmingCharacters(in: .whitespaces).isEmpty
                 if lineHadText, blank, para.length > 0, ns.length > 0 {

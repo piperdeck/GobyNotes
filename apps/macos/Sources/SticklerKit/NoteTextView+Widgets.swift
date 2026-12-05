@@ -221,7 +221,7 @@ extension NoteTextView {
         let sel = selectedRange()
         guard sel.length == 0, sel.location >= 2, ns.character(at: sel.location - 1) == 0x0A,
               isLineBlock(at: sel.location - 2) else { return false }
-        let prefix = LineParser.parse(ns, paragraphContaining: sel.location)
+        let prefix = LineParser.parse(ownedStorage, paragraphContaining: sel.location)
         guard prefix.start == sel.location, !(prefix.isContentEmpty && prefix.length == 0) else { return false }
         setSelectedRange(NSRange(location: sel.location - 2, length: 1))
         return true
@@ -233,7 +233,7 @@ extension NoteTextView {
     func variableAppearances(of selection: NSRange) -> [NSRange]? {
         guard selection.length > 0, NSMaxRange(selection) <= ns.length else { return nil }
         let para = ns.paragraphRange(for: NSRange(location: selection.location, length: 0))
-        let selected = MathLine(ns, LineParser.parse(ns, paragraphRange: para))
+        let selected = MathLine(ns, LineParser.parse(ownedStorage, paragraphRange: para))
         guard selected.isDeclaration, selected.names.contains(selection),
               let key = MathExpression.variableName(ns.substring(with: selection)),
               let variable = widgetResults.variables.first(where: { $0.line == para.location && $0.key == key }) else { return nil }
@@ -248,7 +248,7 @@ extension NoteTextView {
             }
         }
         for lineRange in ns.paragraphs(in: variable.area) {
-            let prefix = LineParser.parse(ns, paragraphRange: lineRange)
+            let prefix = LineParser.parse(ownedStorage, paragraphRange: lineRange)
             let line = MathLine(ns, prefix)
             if line.isDeclaration {
                 found += line.names.filter { MathExpression.variableName(ns.substring(with: $0)) == key }
@@ -472,7 +472,7 @@ extension NoteTextView {
         let sel = selectedRange()
         guard isEditable, !hasMarkedText(), !hasExtraCursors, selectedRanges.count == 1, sel.length == 0 else { return nil }
         if let inline = stampCompletionCandidate() { return inline }
-        let prefix = LineParser.parse(ns, paragraphContaining: sel.location)
+        let prefix = LineParser.parse(ownedStorage, paragraphContaining: sel.location)
         guard prefix.marker == nil, sel.location == prefix.contentEnd, !prefix.isContentEmpty, !isInCodeBlock(prefix) else { return nil }
         let content = ns.substring(with: prefix.contentRange)
         guard content.hasPrefix(":") else { return nil }
@@ -576,7 +576,7 @@ extension NoteTextView {
         let sel = selectedRange()
         guard isEditable, !hasMarkedText(), !hasExtraCursors, selectedRanges.count == 1, sel.length == 0,
               !widgetResults.variables.isEmpty else { return nil }
-        let prefix = LineParser.parse(ns, paragraphContaining: sel.location)
+        let prefix = LineParser.parse(ownedStorage, paragraphContaining: sel.location)
         guard sel.location > prefix.contentStart, sel.location <= prefix.contentEnd, !isInCodeBlock(prefix) else { return nil }
         let isWordChar: (Character) -> Bool = { $0.isLetter || $0.isNumber || $0 == "_" }
         if sel.location < prefix.contentEnd,
@@ -728,7 +728,7 @@ extension NoteTextView {
         attrs[.stStrikethrough] = nil
         let out = WidgetAttachment.string(for: WidgetBlock(kind: kind), attributes: attrs)
         let end = NSMaxRange(range)
-        let nextLine = end < ns.length ? LineParser.parse(ns, paragraphContaining: end + 1) : nil
+        let nextLine = end < ns.length ? LineParser.parse(ownedStorage, paragraphContaining: end + 1) : nil
         let reuseNextLine = end < ns.length && nextLine.map { $0.start == end + 1 && $0.paragraphRange.length <= 1 && $0.isContentEmpty } == true
         if !reuseNextLine { out.append(NSAttributedString(string: "\n", attributes: attrs)) }
         asSeparateUndoStep {

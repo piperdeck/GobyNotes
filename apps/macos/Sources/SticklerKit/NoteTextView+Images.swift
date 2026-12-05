@@ -555,7 +555,7 @@ extension NoteTextView {
         attrs[.stItalic] = nil
         attrs[.stHighlight] = nil
         attrs[.stStrikethrough] = nil
-        let prefix = LineParser.parse(ns, paragraphContaining: range.location)
+        let prefix = LineParser.parse(ownedStorage, paragraphContaining: range.location)
         let out = NSMutableAttributedString()
         if range.location > prefix.contentStart { out.append(NSAttributedString(string: "\n", attributes: attrs)) }
         for block in blocks {

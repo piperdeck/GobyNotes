@@ -83,7 +83,7 @@ enum NoteDocument {
         let ns = s.string as NSString
         var lines: [(range: NSRange, content: NSRange, text: String)] = []
         for para in ns.paragraphs() {
-            let prefix = LineParser.parse(ns, paragraphRange: para)
+            let prefix = LineParser.parse(s, paragraphRange: para)
             // Chips already made of the links in it are read as the Markdown links they were.
             lines.append((para, NSRange(location: para.location, length: prefix.contentEnd - para.location),
                           chipsAsMarkdown(s.attributedSubstring(from: prefix.contentRange))))
@@ -134,7 +134,7 @@ enum NoteDocument {
         var found: [(NSRange, NoteWidget.Kind, NoteWidget.Direction)] = []
         let code = CodeParser.fencedBlocks(ns)
         for para in ns.paragraphs() {
-            let prefix = LineParser.parse(ns, paragraphRange: para)
+            let prefix = LineParser.parse(s, paragraphRange: para)
             if prefix.marker == nil, !code.contains(where: { NSLocationInRange(para.location, $0) }),
                let (kind, direction) = NoteWidget.parse(ns.substring(with: prefix.contentRange)),
                kind != .numlist {
@@ -371,7 +371,7 @@ enum NoteDocument {
             }
         }
         for para in ns.paragraphs() {
-            let prefix = LineParser.parse(ns, paragraphRange: para)
+            let prefix = LineParser.parse(s, paragraphRange: para)
             if let marker = prefix.marker, let range = prefix.markerRange {
                 switch marker {
                 case .bullet: edits.append((range, "- "))
@@ -427,7 +427,7 @@ enum NoteDocument {
         let ns = s.string as NSString
         var inserts: [(Int, String)] = []
         for para in ns.paragraphs() {
-            let prefix = LineParser.parse(ns, paragraphRange: para)
+            let prefix = LineParser.parse(s, paragraphRange: para)
             var start = prefix.contentStart
             if let marks = HeadingParser.marksRange(ns, prefix) { start = NSMaxRange(marks) }
             inserts += emphasisMarks(s, marks: marks, from: start, to: prefix.contentEnd)
@@ -581,7 +581,7 @@ enum NoteDocument {
     static func makeHighlights(in s: NSMutableAttributedString) {
         let ns = s.string as NSString
         let code = CodeParser.fencedBlocks(ns) + ns.paragraphs().flatMap {
-            CodeParser.inlineSpans(ns, in: LineParser.parse(ns, paragraphRange: $0).contentRange)
+            CodeParser.inlineSpans(ns, in: LineParser.parse(s, paragraphRange: $0).contentRange)
         }
         let matches = highlightPattern.matches(in: s.string, range: NSRange(location: 0, length: ns.length))
         for match in matches.reversed() where !code.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) {
@@ -657,7 +657,7 @@ enum NoteDocument {
         let isCode = QuoteParser.codeTest(ns)
         while loc < ns.length || (loc == 0 && ns.length == 0) {
             let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
-            let prefix = LineParser.parse(ns, paragraphRange: para)
+            let prefix = LineParser.parse(s, paragraphRange: para)
             let line = ns.substring(with: NSRange(location: para.location, length: prefix.contentEnd - para.location))
             let lineRange = NSRange(location: 0, length: (line as NSString).length)
             if ns.length > 0, isCode(para.location) {

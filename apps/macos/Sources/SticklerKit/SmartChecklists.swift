@@ -263,7 +263,7 @@ enum SmartChecklists {
         let code = CodeParser.fencedBlocks(ns)
         var lines: [Line] = []
         for para in ns.paragraphs() {
-            let prefix = LineParser.parse(ns, paragraphRange: para)
+            let prefix = LineParser.parse(s, paragraphRange: para)
             let content = prefix.contentRange
             let first = content.length > 0 ? s.attribute(.attachment, at: content.location, effectiveRange: nil) : nil
             let isHeader = prefix.marker == nil && content.length == 1 && first is DoneAttachment
@@ -381,7 +381,7 @@ enum SmartChecklists {
         init(_ line: NSMutableAttributedString) { self.line = line }
 
         var prefix: LinePrefix {
-            LineParser.parse(line.string as NSString, paragraphRange: NSRange(location: 0, length: line.length))
+            LineParser.parse(line, paragraphRange: NSRange(location: 0, length: line.length))
         }
         var indent: Int { prefix.indent }
         var isCheckbox: Bool { prefix.marker?.isCheckbox == true }

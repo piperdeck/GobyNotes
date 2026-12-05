@@ -12,7 +12,7 @@ extension NoteTextView {
     func stampCompletionCandidate() -> WidgetCompletion? {
         let sel = selectedRange()
         guard isEditable, !hasMarkedText(), selectedRanges.count == 1, sel.length == 0, sel.location > 0 else { return nil }
-        let prefix = LineParser.parse(ns, paragraphContaining: sel.location)
+        let prefix = LineParser.parse(ownedStorage, paragraphContaining: sel.location)
         guard sel.location > prefix.contentStart, sel.location <= prefix.contentEnd, !isInCodeBlock(prefix), !isCaretInCode
         else { return nil }
         // The word being typed: letters back from the caret, after a colon.

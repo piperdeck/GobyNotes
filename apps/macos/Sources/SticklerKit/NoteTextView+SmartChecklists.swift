@@ -103,7 +103,7 @@ extension NoteTextView {
             guard let block = doneBlock(at: section.header) else { continue }
             var count = 0
             for start in LineParser.paragraphStarts(ns, covering: section.range) {
-                let line = LineParser.parse(ns, paragraphContaining: start)
+                let line = LineParser.parse(ownedStorage, paragraphContaining: start)
                 if line.marker == .checked { count += 1 }
             }
             if block.count != count {
@@ -201,7 +201,7 @@ extension NoteTextView {
                     // Done section and the line after it (with whatever's nested under that), since
                     // an item just under the Done section would still be part of the group, and be
                     // tidied back above it. Nested items stay in; there's nowhere out at the note's end.
-                    guard !up, LineParser.parse(ns, paragraphContaining: block.location).indent == group.base,
+                    guard !up, LineParser.parse(ownedStorage, paragraphContaining: block.location).indent == group.base,
                           NSMaxRange(whole) < ns.length else { return nil }
                     let next = ns.paragraphRange(for: NSRange(location: NSMaxRange(whole), length: 0))
                     let end = indentChildrenEnd(of: next)
@@ -212,7 +212,7 @@ extension NoteTextView {
             }
             // An item moving up to just under a Done section would be part of its group, so it
             // hops over the Done section too, back among the group's items (as it left them).
-            let first = LineParser.parse(ns, paragraphContaining: block.location)
+            let first = LineParser.parse(ownedStorage, paragraphContaining: block.location)
             if up, neighbor.location == NSMaxRange(whole), first.marker?.isCheckbox == true, first.indent == group.base {
                 neighbor = NSRange(location: done.location, length: block.location - done.location)
                 continue
@@ -266,7 +266,7 @@ extension NoteTextView {
 
     func doneBlock(at location: Int) -> DoneBlock? {
         guard location >= 0, location < ownedStorage.length else { return nil }
-        let prefix = LineParser.parse(ns, paragraphContaining: location)
+        let prefix = LineParser.parse(ownedStorage, paragraphContaining: location)
         guard prefix.marker == nil, prefix.contentRange.length == 1 else { return nil }
         return (ownedStorage.attribute(.attachment, at: prefix.contentStart, effectiveRange: nil) as? DoneAttachment)?.block
     }
@@ -279,7 +279,7 @@ extension NoteTextView {
         let index = noteLayoutManager.characterIndex(for: p, in: container, fractionOfDistanceBetweenInsertionPoints: nil)
         guard index < ownedStorage.length else { return nil }
         let para = ns.paragraphRange(for: NSRange(location: index, length: 0))
-        let prefix = LineParser.parse(ns, paragraphRange: para)
+        let prefix = LineParser.parse(ownedStorage, paragraphRange: para)
         guard doneBlock(at: para.location) != nil else { return nil }
         let glyphs = noteLayoutManager.glyphRange(forCharacterRange: NSRange(location: prefix.contentStart, length: 1), actualCharacterRange: nil)
         let cell = noteLayoutManager.boundingRect(forGlyphRange: glyphs, in: container)
@@ -346,7 +346,7 @@ extension NoteTextView {
     func uncheckAll(in section: SmartChecklists.DoneSection) {
         var edits: [(NSRange, String)] = []
         for start in LineParser.paragraphStarts(ns, covering: section.range) {
-            let line = LineParser.parse(ns, paragraphContaining: start)
+            let line = LineParser.parse(ownedStorage, paragraphContaining: start)
             if line.marker == .checked { edits.append((NSRange(location: line.markerLocation + 1, length: 1), " ")) }
         }
         guard !edits.isEmpty else { return }
@@ -377,7 +377,7 @@ extension NoteTextView {
         let p = NSPoint(x: max(0, point.x - textContainerOrigin.x), y: point.y - textContainerOrigin.y)
         let index = noteLayoutManager.characterIndex(for: p, in: container, fractionOfDistanceBetweenInsertionPoints: nil)
         guard index < ownedStorage.length, !foldedRanges.contains(where: { NSLocationInRange(index, $0) }) else { return nil }
-        let prefix = LineParser.parse(ns, paragraphContaining: index)
+        let prefix = LineParser.parse(ownedStorage, paragraphContaining: index)
         guard prefix.marker == .checked, !isCopy(prefix),
               doneSections.contains(where: {
                   NSLocationInRange(prefix.start, $0.range) && prefix.start > $0.header }) else { return nil }
@@ -391,7 +391,7 @@ extension NoteTextView {
     /// its first line, in view coordinates.
     func doneItemDeleteRect(forParagraph start: Int) -> NSRect? {
         guard start < ownedStorage.length, let container = textContainer else { return nil }
-        let prefix = LineParser.parse(ns, paragraphContaining: start)
+        let prefix = LineParser.parse(ownedStorage, paragraphContaining: start)
         let lm = noteLayoutManager
         let glyph = lm.glyphIndexForCharacter(at: prefix.markerLocation)
         guard glyph < lm.numberOfGlyphs, let box = lm.markerRect(forCharacterAt: prefix.markerLocation) else { return nil }
@@ -433,7 +433,7 @@ extension NoteTextView {
 
     /// Deletes the checked item on the line starting at `start`, with everything under it.
     func deleteDoneItem(at start: Int) {
-        let prefix = LineParser.parse(ns, paragraphContaining: start)
+        let prefix = LineParser.parse(ownedStorage, paragraphContaining: start)
         var range = prefix.paragraphRange
         if let last = descendants(of: prefix).last { range = NSUnionRange(range, last.paragraphRange) }
         // The last line of the note takes the line break before it along.
@@ -456,7 +456,7 @@ extension NoteTextView {
               let section = doneSections.first(where: { NSMaxRange($0.range) == line.start })
         else { return false }
         if FoldParser.isBlank(ns, line) { return false }
-        let base = LineParser.parse(ns, paragraphContaining: section.header).indent
+        let base = LineParser.parse(ownedStorage, paragraphContaining: section.header).indent
         return line.indent + delta > base
     }
 
@@ -476,7 +476,7 @@ extension NoteTextView {
                     && !LineParser.isNewline(ns.character(at: ns.length - 1))))
         }) else { return ranges }
         if byMouse { return oldRanges }
-        let headerEnd = LineParser.parse(ns, paragraphContaining: section.header).contentEnd
+        let headerEnd = LineParser.parse(ownedStorage, paragraphContaining: section.header).contentEnd
         let after = NSMaxRange(section.range)
         let canGoAfter = after < ns.length || (after == ns.length && LineParser.isNewline(ns.character(at: after - 1)))
         let target = r.location > old && canGoAfter ? after : headerEnd
@@ -500,7 +500,7 @@ extension NoteTextView {
         move()
         guard selectedRanges.count == 1, old.length == 0 else { return }
         let new = selectedRange().location
-        let line = LineParser.parse(ns, paragraphContaining: old.location)
+        let line = LineParser.parse(ownedStorage, paragraphContaining: old.location)
         guard line.contentEnd > old.location, new > line.contentEnd else { return }
         let rest = ns.substring(with: NSRange(location: old.location, length: line.contentEnd - old.location))
         let onlyPunctuation = rest.unicodeScalars.allSatisfy { !CharacterSet.alphanumerics.contains($0) }
@@ -524,7 +524,7 @@ extension NoteTextView {
         }
         guard prefix.length == 0, prefix.isContentEmpty, sel.location == prefix.start,
               let section = sections.first(where: { NSMaxRange($0.range) == prefix.start }) else { return false }
-        let headerEnd = LineParser.parse(ns, paragraphContaining: section.header).contentEnd
+        let headerEnd = LineParser.parse(ownedStorage, paragraphContaining: section.header).contentEnd
         if prefix.paragraphRange.length > 0 {
             applyEdits([(prefix.paragraphRange, "")], selection: NSRange(location: headerEnd, length: 0), actionName: "Delete Line")
         } else {
