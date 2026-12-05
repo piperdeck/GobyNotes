@@ -69,7 +69,12 @@ Piper chose the full rewrite, Mac first (2026-12-05). About 240 places in 23 fil
 - A1. `LinePrefix.heading`, worked out once in `LineParser.parse`, replacing `HeadingParser.level(ns, prefix)` at every call site. **Done** (`macos/formatting/changes`): `HeadingParser.level`/`marksRange` return `prefix.heading`/`headingMarks`; `LinePrefix.textStart` is where a line's words start.
 - A2. `LineParser.parse` reads from a `LineSource` (the text plus a way to ask a paragraph's style) rather than a bare `NSString`, at every call site. For now the style still comes from the characters. **Done** (`macos/formatting/changes`): `LineSource` and `StoredLineStyle` in `LineParser.swift`; `LinePrefix.markerLength` (0 for a stored style). Every `SticklerKit` call reads from the attributed text it came from (`ownedStorage`, `storage`, `s`), as do `HeadingLinks.headings` and `NumberedLists.evaluate`. `NSAttributedString.storedStyle` returns nil until B2. `SticklerCore`'s own calls (WidgetEngine, Tags, CodeParser, FormatV2) still pass plain text: they move in B6. Safety net for phase B: drop `NSString`'s `LineSource` conformance (or make it explicit) so the compiler lists every call still reading from plain text.
 
-**Next session starts here: phase B.** Unless Piper has merged them by then, work on a new branch off `macos/formatting/changes`, not `main`: phase B needs the five unmerged branches it stacks on (`cross-platform/formatting/audit`, `…/changes`, `…/spike`, `…/changes-2`, `macos/formatting/changes`). Name it `macos/formatting/changes-2`. B1–B5 land together (there's no working state between them); B6 and B7 can follow in their own commits.
+**Next session starts here: phase B.** Piper's decisions (2026-12-05):
+
+- **Build on the unmerged branches; merge the whole migration at once at the end.** Work on a new branch, `macos/formatting/changes-2`, off `macos/formatting/changes`, not `main`. It stacks on five unmerged branches (`cross-platform/formatting/audit`, `…/changes`, `…/spike`, `…/changes-2`, `macos/formatting/changes`). Don't merge any of them on the way: when the migration is done, Piper merges it all together.
+- **Android device tests wait until Piper reconnects the Pixel.** Piper is using it, so don't run anything on it until they say it's connected. Then run `EditorTest` (with the new `lineStylesSurviveEditing`) as `specs/apps/android.md` describes (not `connectedDebugAndroidTest`, which wipes the notes), and install with `scripts/build.sh`.
+
+B1–B5 land together (there's no working state between them); B6 and B7 can follow in their own commits.
 
 **Phase B: the flip.**
 
