@@ -2,18 +2,18 @@
 
 Six levels of heading, written in the text as Markdown.
 
-- `# ` to `###### ` (one to six `#`s and a space) typed at the start of a line makes it a heading of that level, in front of existing text too. Seven or more `#`s are text. Typed at the start of a heading, they change its level. Headings can also be set from the [text style](editing.md).
-- **The marks are hidden.** A heading keeps its `#` marks in the text, but they aren't shown (in the note or in All Notes) and the caret steps over them. Backspace at a heading's start makes it body text. A selection reaching into the marks takes them all.
+- `# ` to `###### ` (one to six `#`s and a space) typed at the start of a line makes it a heading of that level, in front of existing text too, and the `#`s and space are thrown away ([formatting](formatting.md), "Markdown characters"). Seven or more `#`s are text. Typed at the start of a heading, they change its level. Headings can also be set from the [text style](editing.md).
+- **No marks.** A heading's text is only its words: there are no `#` marks in it to hide or step over. Backspace at a heading's start makes it body text.
 - Return at the start of a heading's text moves the heading down a line, leaving an empty line above.
 - List items are never headings.
-- Copied whole, a heading keeps its marks, so it's still a heading when pasted, here or in a Markdown editor.
+- Copied, a heading gets its `#` marks written back, so it's still a heading when pasted into a Markdown editor (and pasted in Stickler it's a heading anyway). Plain Copy leaves them off.
 - A heading's section can be [folded](folding.md): everything up to the next heading of the same or a higher level.
 - **Sticky headings.** As the note scrolls, a heading whose line reaches the top of the note sticks there for as long as any of its section (everything up to the next heading of the same or a higher level) still shows. Headings inside it stick below it, one under another, so three headings deep shows three headings at the top. When a section ends, its heading (with any stuck under it) is pushed up and out by the text after it. A heading whose section is [folded](folding.md) doesn't stick. A stuck heading is drawn on the note's color, so the text scrolling under it doesn't show through, and keeps its fold control: folding or unfolding it there scrolls the note so the heading stays where it is on screen. They can be turned off in [Settings](settings.md).
 - Headings can be linked to ([heading-links](heading-links.md)), listed by a [table of contents](table-of-contents.md), and ignored by [widgets](widgets.md) that choose to.
 
 ## Data
 
-Plain text: a paragraph without a list marker whose text starts with one to six `#`s and a space. See `format/NoteFormat.md`, "Text".
+Today: plain text, a paragraph without a list marker whose text starts with one to six `#`s and a space. See `format/NoteFormat.md`, "Text". Moving out of the text: [initiatives/markdown-characters.md](../initiatives/markdown-characters.md).
 
 ## Changes
 
@@ -22,3 +22,4 @@ Plain text: a paragraph without a list marker whose text starts with one to six 
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
 - 2026-12-04 — Six levels instead of three (`cross-platform/headings/changes`).
 - 2026-12-04 — Sticky headings (`cross-platform/headings/changes-2`).
+- 2026-12-05 — The `#` marks aren't kept: typing them sets the level and they're thrown away; copying writes them back.

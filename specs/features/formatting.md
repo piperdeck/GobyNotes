@@ -34,6 +34,16 @@ A line has exactly one text style. Text styles don't combine: giving a line a ne
 - **A code block** can't hold any formatting at all, inline code included: backticks in a block are just text, and the formatting commands are unavailable there. Inside it nothing is parsed, so it holds no other text style either.
 - **The backticks show.** Every other kind of formatting and text style is marked up without extra characters on screen (heading marks, list markers and quote marks are hidden or drawn as bullets, boxes, numbers and bars). Code alone shows the backticks and fences that make it, as part of the note's visible text.
 
+### Markdown characters
+
+Markdown is a quick way to set text styles and formatting, not a way of storing them. Typed at the start of a line, `# ` to `###### ` make a heading, `> ` a quote, `- ` or `* ` a bullet, `-[` or `- [` a checklist item, and `1. ` (or another first label) a numbered item: the line takes the style and the characters are thrown away. Pasted Markdown is read the same way. Undo straight after puts the typed characters back as text, which is how a line can start with a literal `# `.
+
+So a note's text holds only what's shown. A line's style and a span's formatting are stored beside the text, never as characters in it, and no app shows, hides or steps the caret over marks. Code is the exception again: its backticks and fences are typed, kept and shown as text.
+
+Markdown characters come back when text leaves Stickler: copying to other apps writes each line's style and each span's formatting as Markdown ([copy-and-paste](copy-and-paste.md)), as does [export](export.md). **Plain Copy** doesn't: it copies the text as it shows, without them.
+
+The note format still stores headings, quotes and list markers in the text. Changing that is [initiatives/markdown-characters.md](../initiatives/markdown-characters.md).
+
 Where the rules on this page talk about "formatting", they mean bold, italic, strikethrough and highlight; inline code follows its own rules above.
 
 ## Behaviour
@@ -58,3 +68,4 @@ Where the rules on this page talk about "formatting", they mean bold, italic, st
 - 2026-12-03 — Formatting applies at every selection with several cursors.
 - 2026-12-04 — A code block is a text style: formatting is unavailable in one. Spec written, from the Mac app, in the specs reorganisation.
 - 2026-12-05 — Formatting and text styles set out as two kinds of markup: formatting on spans within a line, mixing freely; one text style per line, replacing the old one when changed; code the exception on both sides, with its backticks showing.
+- 2026-12-05 — Markdown characters set styles and formatting but aren't kept in the text (except code's backticks); copying writes them back, Plain Copy doesn't. Format change in progress: [initiatives/markdown-characters.md](../initiatives/markdown-characters.md).
