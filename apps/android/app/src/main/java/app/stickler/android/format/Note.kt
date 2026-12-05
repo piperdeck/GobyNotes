@@ -82,8 +82,8 @@ class Note private constructor(val json: JsonObject) {
         Span(loc, len)
     }
 
-    /** The file's text, in the form the Mac writes. */
-    fun encode(): String = AppleJson.write(json)
+    /** The file's text, in the form the Mac writes: formatVersion 2 (in memory it's 1's form, see [FormatV2]). */
+    fun encode(): String = AppleJson.write(FormatV2.write(json))
 
     /** The note with keys changed (null removes one), normalized again. Doesn't touch `modifiedAt`. */
     fun with(vararg changes: Pair<String, JsonElement?>): Note = Note(normalize(json.with(*changes)))
@@ -108,7 +108,8 @@ class Note private constructor(val json: JsonObject) {
         fun load(text: String): Note? = runCatching {
             val obj = AppleJson.parse(text) as JsonObject
             obj.str("id")?.let { UUID.fromString(it) } ?: return null
-            Note(normalize(obj))
+            // A file without formatVersion is version 1, which is how notes are kept in memory.
+            Note(normalize(if ((obj.int("formatVersion") ?: 1) >= FormatV2.VERSION) FormatV2.read(obj) else obj))
         }.getOrNull()
 
         fun new(color: String = "yellow", font: String = "sans", fontSize: Double = DEFAULT_FONT_SIZE, now: Instant = Instant.now()) =

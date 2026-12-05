@@ -20,9 +20,10 @@ A [setting](settings.md), off by default. A note can override it for itself (use
 
 ## Data
 
-`checklist` marks in the note file (Done headers, items with copies, and copies), and the note's `smartChecklists`. See `format/NoteFormat.md`, "ChecklistMark".
+`checklist` marks in the note file (Done headers and copies), the `id` on the `styles` entry of each item with a copy, and the note's `smartChecklists`. See `format/NoteFormat.md`, "ChecklistMark" and "Lines".
 
 ## Changes
 
 - 2026-11-28 — Smart checklists, from [old/smart-checklists.md](../old/smart-checklists.md). A per-note setting. Tidying shares the edit's undo step; undoing a join parts the groups again; Return at a Done header and indenting after a Done section fixed.
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
+- 2026-12-05 — An item with a copy is marked by its line's style entry (formatVersion 2).

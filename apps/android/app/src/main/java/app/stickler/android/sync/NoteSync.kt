@@ -1,6 +1,7 @@
 package app.stickler.android.sync
 
 import app.stickler.android.format.AppleJson
+import app.stickler.android.format.FormatV2
 import app.stickler.android.format.Note
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -99,7 +100,9 @@ object NoteSync {
 
             val props = root(tx, "props")
             val sharedKeys = json.filterKeys { k ->
-                k != "text" && rangeMarks.none { it.first == k } && k !in placedLists && k !in personalKeys && k !in deviceKeys
+                k != "text" && rangeMarks.none { it.first == k } && k !in placedLists && k !in personalKeys && k !in deviceKeys &&
+                    // Mapping version 1 has no place for what lines' styles entries hold beyond formatVersion 1's form.
+                    k != FormatV2.LINE_DATA
             }.toMutableMap()
             if (owner) {
                 json["trashedAt"]?.let { sharedKeys["trashedAt"] = it }

@@ -46,12 +46,19 @@ The spike ([long/2026-12-05-automerge-storage-spike.md](../long/2026-12-05-autom
 | --- | --- | --- |
 | 1 | The rule in the feature specs, and this plan | Done 2026-12-05 |
 | 1.5 | Storage spike: Automerge-only storage against JSON, blocks in both bindings | Done 2026-12-05 (`cross-platform/formatting/spike`) |
-| 2 | `format/`: NoteFormat.md, schema, fixtures (version 2, plus version 1 inputs for the conversion), CHANGELOG | Waiting on decisions |
-| 2.5 | The Mac's automerge-swift fork: reading blocks (`get_in_list` on text, or `spans`), its own `automergeFFI.xcframework` build | Not started |
-| 3 | Mac: model, the conversion on load, the editor (styles as paragraph attributes; no hidden marks), copy and Plain Copy, checks | Not started |
-| 4 | Sync mapping 2, protocol 2: `format/SyncFormat.md`, the Mac's `NoteSync`, the server's reader and protocol list | Not started |
-| 5 | Android: model, the conversion, `NoteEditText` and `Styler`, copy, sync mapping | Not started |
+| 2 | formatVersion 2 files: `format/`, and both apps reading and writing it, converting at the file | Done 2026-12-05 (`cross-platform/formatting/changes-2`) |
+| 3 | Editors keep styles beside their text, both apps: typed Markdown characters thrown away, no hidden heading marks, Plain Copy without them; `FormatV2`'s conversion and `lineData` go | Not started |
+| 4 | The Mac's automerge-swift fork: reading blocks (`get_in_list` on text, or `spans`), its own `automergeFFI.xcframework` build | Not started |
+| 5 | Sync mapping 2 (blocks) and protocol 2, both apps and the server's reader. Older apps are cut off: ask Piper before | Not started |
 | 6 | Release on every platform at once | Not started |
+
+## Step 2: what was built
+
+- **Decided with Piper:** JSON files stay what apps store, with `styles` as in the sample; everything about a whole line is counted in lines (`styles`, `collapsed`, `anchors`, and smart-checklist items as their entry's `id`). The style key is `style` (a numbered item's `format` has its own `style`, nested, so they don't clash).
+- **In memory, notes are still formatVersion 1** (markers in their text), converted at the file by `FormatV2` in each app. So the editors, export and sync mapping 1 run unchanged, and older apps keep syncing.
+- **Unknown data:** an unknown style, or unknown keys on a style entry, live in memory as line data on their paragraph (Mac `Note.lineData` and `.stLineData`; Android `FormatV2.LINE_DATA` as a `PlaceMark`) and go back into the entry. Mapping 1 can't carry them, so they don't sync.
+- **Fixtures:** every note fixture is version 2; `v1-*.json` (with `.saved.json`) test the conversion; `styles.json` tests unknown styles and keys, a checklist item's id, a `• ` in a code block, an emoji before offsets, an empty styled line and a styled empty last line. A separate Python converter agreed with the Mac's output on every fixture.
+- **Found on the way:** Markdown export writes a literal `• ` inside a code block as `- ` (`styles.expected.md`). It did this before formatVersion 2 too.
 
 ## Things to know
 
@@ -63,3 +70,4 @@ The spike ([long/2026-12-05-automerge-storage-spike.md](../long/2026-12-05-autom
 
 - 2026-12-05 — Started: the rule written into the feature specs, and the format proposed.
 - 2026-12-05 — Storage spike: keep JSON files, with blocks as sync mapping version 2 ([long/2026-12-05-automerge-storage-spike.md](../long/2026-12-05-automerge-storage-spike.md)).
+- 2026-12-05 — Step 2 done: formatVersion 2, with both apps converting at the file.

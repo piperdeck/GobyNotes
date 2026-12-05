@@ -44,7 +44,7 @@ Public access in `SticklerCore` was added by a compiler-error-driven script, so 
 
 ## Storage
 
-`~/Library/Application Support/Stickler/Notes/<UUID>.json`, images in `Notes/Images/`, sync documents in `Notes/Sync/`. `STICKLER_NOTES_DIR` points the app elsewhere (for testing; never at Piper's library). Unknown keys are kept everywhere (`UnknownKeys`, `extras`). `NoteStore` writes atomically with Apple's `JSONEncoder` (`.prettyPrinted, .sortedKeys`), which defines the format's byte layout.
+`~/Library/Application Support/Stickler/Notes/<UUID>.json`, images in `Notes/Images/`, sync documents in `Notes/Sync/`. Files are formatVersion 2; in memory a `Note` is still formatVersion 1's form (markers in its text), converted by `FormatV2` (`SticklerCore`) in `Note`'s `Codable`. An encoder with `Note.formatVersionKey` set to 1 writes version 1, which `NoteSync` uses for mapping version 1. What a line's `styles` entry holds beyond that form is `Note.lineData`, kept while the note is open as `.stLineData` over its paragraph (`NoteDocument`; in `NoteStyler.preservedKeys`, cleared from typing attributes). Shortcut: an empty last line can't carry it. `STICKLER_NOTES_DIR` points the app elsewhere (for testing; never at Piper's library). Unknown keys are kept everywhere (`UnknownKeys`, `extras`). `NoteStore` writes atomically with Apple's `JSONEncoder` (`.prettyPrinted, .sortedKeys`), which defines the format's byte layout.
 
 ## Building, checks and distribution
 
@@ -326,3 +326,4 @@ Hovering a chip shows its address as a tooltip, in tables' cells too.
 - 2026-12-05 — On `macos/various/tweaks`: builds are signed with the "Stickler Dev" self-signed certificate when it's in the keychain, so the keychain stops asking for the password after every install.
 - 2026-12-05 — On `macos/various/bugs-2`: image blocks keep only their image's size (they held every open note's image files, 176 MB with Piper's notes), tables no longer read their images' files again on every layout, and image files are read memory-mapped; at rest with Piper's notes, 424 MB went to about 110 MB.
 - 2026-12-05 — One text style per line: list commands replace heading marks and leave code blocks alone, and lines made into a code block by ⌥⌘C or a typed backtick lose their markers (`cross-platform/formatting/audit`).
+- 2026-12-05 — Notes saved as formatVersion 2 (`FormatV2`), converted on reading and writing; checks `lineStylesSurviveEditing` and the `v1-*` and `styles` fixtures (`cross-platform/formatting/changes-2`).

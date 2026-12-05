@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.stickler.android.editor.NoteContent
 import app.stickler.android.editor.NoteEditText
+import app.stickler.android.format.AppleJson
 import app.stickler.android.format.Note
 import app.stickler.android.format.int
 import app.stickler.android.format.str
@@ -45,6 +46,21 @@ class EditorTest {
         assertEquals("fraction", edited.images.first().let { (it["crop"] as kotlinx.serialization.json.JsonObject).str("unit") })
         assertEquals(note.tables.first().minus("location"), edited.tables.first().minus("location"))
         assertEquals(1, edited.anchors.size); assertEquals(1, edited.checklist.size)
+    }
+
+    /** formatVersion 2's line styles survive editing: an unknown style, unknown keys on a known one, a checklist item's id. */
+    @Test fun lineStylesSurviveEditing() {
+        val note = fixture("styles.json")
+        lateinit var edited: Note
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val e = editor(note)
+            e.setSelection(e.text!!.length)
+            type(e, "!")
+            edited = e.content(note)
+        }
+        fun styles(n: Note) = AppleJson.parse(n.encode()).let { (it as kotlinx.serialization.json.JsonObject)["styles"] }
+        assertTrue(edited.text.endsWith("!"))
+        assertEquals(styles(note), styles(edited))
     }
 
     /** Loaded and taken back without an edit, every fixture's content is what it was (objects in text order). */

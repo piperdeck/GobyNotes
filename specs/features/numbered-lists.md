@@ -25,10 +25,11 @@ Choosing an item's number opens its options:
 
 ## Data
 
-Today: an item starts (after its tabs) with U+FFFC U+2002, the U+FFFC being a `numlist` widget with its `start` and optional `format`. See `format/NoteFormat.md`, "Widget". Moving out of the text: [initiatives/markdown-characters.md](../initiatives/markdown-characters.md).
+The line's `styles` entry: `{line, style: "numbered", start?, format?}` (the options a `numlist` widget held before formatVersion 2), beside the text, which holds no number or object. See `format/NoteFormat.md`, "Lines".
 
 ## Changes
 
 - 2026-11-28 — Numbered lists, with sequence and style options and per-level defaults in settings.
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
 - 2026-12-05 — A numbered item is a line style, with no object character kept in the text.
+- 2026-12-05 — Stored as a line style with its options (formatVersion 2), no longer a widget in the text.

@@ -19,10 +19,11 @@ A [link chip](links.md) can go to another note, or to a heading in this note or 
 
 ## Data
 
-A heading that's linked to gets an anchor in `anchors`: `{location, id}`, where its line starts. See `format/NoteFormat.md`.
+A heading that's linked to gets an anchor in `anchors`: `{line, id}`. See `format/NoteFormat.md`.
 
 ## Changes
 
 - 2026-11-28 — Links to headings and notes, with suggestions in the link editor, Copy Link items and dead links greyed out.
 - 2026-12-03 — Links to notes not shared with the reader.
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
+- 2026-12-05 — Anchors are stored by line number (formatVersion 2).
