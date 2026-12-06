@@ -348,6 +348,41 @@ extension NoteTextView {
         return id
     }
 
+    /// Notes the anchor of each line whose text (all of it, not its line break) `ranges` replace, so a heading retyped
+    /// whole keeps its links: the anchor goes back on the line once the edit settles, if its style is the same.
+    func keepAnchors(_ ranges: [NSRange], _ strings: [String]?) {
+        guard let strings, strings.count == ranges.count else { return }
+        var shift = 0
+        for (range, string) in zip(ranges, strings).sorted(by: { $0.0.location < $1.0.location }) {
+            defer { shift += (string as NSString).length - range.length }
+            guard range.length > 0, NSMaxRange(range) <= ns.length else { continue }
+            let para = ns.paragraphRange(for: NSRange(location: range.location, length: 0))
+            let line = LineParser.parse(ownedStorage, paragraphRange: para)
+            guard range.location <= line.contentStart, NSMaxRange(range) == line.contentEnd,
+                  let id = ownedStorage.attribute(.stAnchor, at: para.location, effectiveRange: nil) as? String else { continue }
+            anchorsToKeep.append((range.location + shift, id, ownedStorage.lineStyle(atParagraph: para.location)))
+        }
+    }
+
+    /// Puts back the anchors `keepAnchors` noted, on lines that kept their style and lost their anchor.
+    func restoreKeptAnchors() {
+        guard !anchorsToKeep.isEmpty else { return }
+        defer { anchorsToKeep = [] }
+        let all = NSRange(location: 0, length: ownedStorage.length)
+        for kept in anchorsToKeep where kept.location < ns.length {
+            var elsewhere = false
+            ownedStorage.enumerateAttribute(.stAnchor, in: all, options: []) { value, _, stop in
+                if value as? String == kept.id { elsewhere = true; stop.pointee = true }
+            }
+            let para = ns.paragraphRange(for: NSRange(location: kept.location, length: 0))
+            let contentEnd = LineParser.parse(ownedStorage, paragraphRange: para).contentEnd
+            guard !elsewhere, contentEnd > para.location, ownedStorage.lineStyle(atParagraph: para.location) == kept.style,
+                  ownedStorage.attribute(.stAnchor, at: para.location, effectiveRange: nil) == nil else { continue }
+            ownedStorage.addAttribute(.stAnchor, value: kept.id, range: NSRange(location: para.location, length: contentEnd - para.location))
+            headingCache = nil
+        }
+    }
+
     /// Tidies anchors after an edit, and tells other notes when the headings' text changed,
     /// so chips showing a heading's text can follow it.
     func refreshAnchors() {

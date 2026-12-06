@@ -150,6 +150,7 @@ extension NoteTextView {
         guard allowsChecklistEdit(affectedRanges.map(\.rangeValue), replacementStrings),
               super.shouldChangeText(inRanges: affectedRanges, replacementStrings: replacementStrings) else { return false }
         proposeTextEdit(affectedRanges.map(\.rangeValue), replacementStrings)
+        keepAnchors(affectedRanges.map(\.rangeValue), replacementStrings)
         return true
     }
 
@@ -157,6 +158,7 @@ extension NoteTextView {
         guard allowsChecklistEdit([affectedCharRange], replacementString.map { [$0] }),
               super.shouldChangeText(in: affectedCharRange, replacementString: replacementString) else { return false }
         proposeTextEdit([affectedCharRange], replacementString.map { [$0] })
+        keepAnchors([affectedCharRange], replacementString.map { [$0] })
         return true
     }
 

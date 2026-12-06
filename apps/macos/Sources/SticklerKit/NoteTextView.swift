@@ -372,6 +372,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     private var pendingCharacterEdit = false
     /// Whether one of them put a line break at the very end.
     private var pendingNewlineAtEnd = false
+    /// Anchors of lines whose text an edit replaces whole, to put back once it settles (`keepAnchors`).
+    var anchorsToKeep: [(location: Int, id: String, style: LineStyleValue?)] = []
     /// The edit `shouldChangeText` let through, while it may be a text edit (see `NoteTextView+TextEdits`).
     var proposedTextEdit: ProposedTextEdit?
     /// While the edits waiting to be restyled are one text edit: where, and its line's shape before it.
@@ -434,6 +436,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         ownedStorage.settleLineStyles(editedRange: pending, charactersEdited: pendingCharacterEdit, newlineAtEnd: pendingNewlineAtEnd,
                                       last: &lastLine)
         pendingNewlineAtEnd = false
+        restoreKeptAnchors()
         ownedStorage.endEditing()
         isRestyling = false
         pendingCharacterEdit = false
@@ -1523,7 +1526,15 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
                 return
             }
         }
+        // Joined to the line above, a line takes that line's style, even when it was empty.
+        var joined: (start: Int, style: LineStyleValue)?
+        if sel.length == 0, selectedRanges.count == 1, !hasMarkedText(), sel.location > 0,
+           sel.location == ns.paragraphRange(for: NSRange(location: sel.location, length: 0)).location {
+            let above = ns.paragraphRange(for: NSRange(location: sel.location - 1, length: 0)).location
+            joined = ownedStorage.lineStyle(atParagraph: above).map { (above, $0) }
+        }
         super.deleteBackward(sender)
+        if let joined { setLineStyles([joined]) }
     }
 
     public override func deleteForward(_ sender: Any?) {

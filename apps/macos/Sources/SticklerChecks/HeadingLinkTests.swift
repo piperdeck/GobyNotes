@@ -96,6 +96,24 @@ struct HeadingLinkTests {
         expect(reloaded.attribute(.stAnchor, at: 3, effectiveRange: nil) == nil)
     }
 
+    /// A heading keeps its anchor while its line keeps its style, even with all its text retyped.
+    func anchorsSurviveRetypingAHeadingWhole() {
+        let e = Editor()
+        e.load("# Groceries\nmilk\n# Tools")
+        let id = try! require(e.view.ensureAnchor(forParagraphAt: 0))
+        e.select(2, 9)
+        e.type("Food")
+        expect(e.text.hasPrefix("# Food\n"))
+        expect(e.view.anchors == [NoteAnchor(location: 0, id: id)] && e.view.headings.first?.anchor == id)
+        // Undone, letter by letter, the old text comes back with it.
+        for _ in 0..<4 { e.undo.undo() }
+        expect(e.text.hasPrefix("# Groceries\n") && e.view.anchors == [NoteAnchor(location: 0, id: id)])
+        // Deleted whole, line and all, its anchor doesn't move to the heading that takes its place.
+        e.select(0, 17)
+        e.backspace()
+        expect(e.text == "# Tools" && e.view.anchors == [])
+    }
+
     func pastedCopiesDoNotStealTheAnchor() {
         let e = Editor()
         e.load("# Groceries\nmilk\n")
@@ -244,6 +262,7 @@ let headingLinkChecks: [(String, () throws -> Void)] = [
     ("HeadingLinkTests.targetsParseAndPrint", { HeadingLinkTests().targetsParseAndPrint() }),
     ("HeadingLinkTests.headingsAreFoundWithSlugs", { HeadingLinkTests().headingsAreFoundWithSlugs() }),
     ("HeadingLinkTests.anchorsSurviveEditsAndSaving", { HeadingLinkTests().anchorsSurviveEditsAndSaving() }),
+    ("HeadingLinkTests.anchorsSurviveRetypingAHeadingWhole", { HeadingLinkTests().anchorsSurviveRetypingAHeadingWhole() }),
     ("HeadingLinkTests.pastedCopiesDoNotStealTheAnchor", { HeadingLinkTests().pastedCopiesDoNotStealTheAnchor() }),
     ("HeadingLinkTests.followingALinkInTheSameNoteRevealsTheHeading", { HeadingLinkTests().followingALinkInTheSameNoteRevealsTheHeading() }),
     ("HeadingLinkTests.chipTitlesFollowTheHeading", { HeadingLinkTests().chipTitlesFollowTheHeading() }),

@@ -204,6 +204,22 @@ struct LineStyleTests {
         expect(e.view.string == "a\nb" && e.text == "• a\n• b")
     }
 
+    /// Backspace at the start of a line joins it to the line above, which keeps its style, even when it's empty.
+    func backspaceKeepsTheStyleOfTheLineAbove() {
+        for (text, caret, joined) in [("• a\n• \nb", 7, "• a\n• b"), ("## \nb", 4, "## b"), ("> a\n[x] b", 4, "> ab")] {
+            let e = Editor()
+            e.load(text)
+            e.select(caret)
+            e.event { e.backspace() }
+            // ("[x] b" lost its box first, as Backspace at an item's start does, so it's joined as body text.)
+            if text.hasPrefix("> ") { e.event { e.backspace() } }
+            expect(e.text == joined)
+            e.undo.undo()
+            if text.hasPrefix("> ") { e.undo.undo() }
+            expect(e.text == text)
+        }
+    }
+
     func findDoesntSeeMarkers() {
         let e = Editor()
         e.load("• one\n[x] two\n> three\n## four\n")
@@ -881,6 +897,7 @@ let featureChecks: [(String, () throws -> Void)] = [
     ("LineStyleTests.literalMarkdownCharactersStayTextWhenSaved", { try LineStyleTests().literalMarkdownCharactersStayTextWhenSaved() }),
     ("LineStyleTests.undoAfterATriggerPutsTheCharactersBackAsText", { LineStyleTests().undoAfterATriggerPutsTheCharactersBackAsText() }),
     ("LineStyleTests.anEmptyLastItemKeepsItsMarker", { LineStyleTests().anEmptyLastItemKeepsItsMarker() }),
+    ("LineStyleTests.backspaceKeepsTheStyleOfTheLineAbove", { LineStyleTests().backspaceKeepsTheStyleOfTheLineAbove() }),
     ("LineStyleTests.findDoesntSeeMarkers", { LineStyleTests().findDoesntSeeMarkers() }),
     ("HeadingTests.undoAfterTypedMarksKeepsThemAsText", { HeadingTests().undoAfterTypedMarksKeepsThemAsText() }),
     ("HeadingTests.plainCopyLeavesHeadingMarksOut", { HeadingTests().plainCopyLeavesHeadingMarksOut() }),
