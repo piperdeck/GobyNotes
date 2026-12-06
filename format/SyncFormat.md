@@ -117,7 +117,7 @@ Reading the documents back gives a note in the format's canonical form, which is
 
 ## Protocol
 
-**Protocol version 1.** How a device talks to Stickler Server. The protocol version is separate from the app and server versions: a server lists the versions it speaks in `GET /api/info`, a device sends the one it speaks when it signs in, and a server keeps speaking older versions for at least a year.
+**Protocol version 1.** How a device talks to Stickler Server. The protocol version is separate from the app and server versions: a server lists the versions it speaks in `GET /api/info`, a device sends the one it speaks when it signs in, and a device that speaks none of them can't sync until it's updated. There's no promise to keep speaking older versions while Stickler is unreleased.
 
 Every request but `GET /api/info`, signing in and accepting an invite carries the device's token as `Authorization: Bearer <token>`. WebSocket clients that can't set headers put it in the URL instead: `/api/ws?token=<token>`. Everything else is HTTPS only, unless the server sets `STICKLER_ALLOW_HTTP`.
 

@@ -22,7 +22,7 @@
 
 - `styles` entries are objects with a mark at their paragraph's first character, like `anchors` today, or `"location": "end"` for an empty last paragraph. Typing at a paragraph's start mustn't detach its style. Check that against the existing paragraph-mark drift handling.
 - A device on mapping 2 converts a mapping 1 document the first time it opens it, as one change.
-- **Older apps must stop syncing** once any device converts a document, or they'd write version 1 structure into its text. That needs the server to stop speaking protocol 1. `format/SyncFormat.md` promises older protocol versions for at least a year, so this breaks that promise, while every device is still in beta.
+- **Older apps must stop syncing** once any device converts a document, or they'd write version 1 structure into its text. That needs the server to stop speaking protocol 1. Piper dropped the year-long promise of older protocol versions (2026-12-06): Stickler is unreleased.
 - The server reads documents back for the admin panel and export, so its reader moves to mapping 2 too.
 
 ## Storage
@@ -34,11 +34,11 @@ The spike ([long/2026-12-05-automerge-storage-spike.md](../long/2026-12-05-autom
 - **Automerge-only storage loads about 80× slower than JSON** with rendering, so All Notes would need an index. It also makes files binary and doesn't remove the mapping (the fixtures stay JSON). Revisit if live editing makes the mapping a bottleneck.
 - **Library support:** Android writes and reads blocks with automerge-java as it is. The Mac's fork needs reading added (`get_in_list` allowing text, or `spans`) and its own xcframework build.
 
-## Decisions needed
+## Decisions
 
-1. **The format above.** In particular: tabs stay in the text, and `styles` keyed by paragraph start rather than one list entry per paragraph (an index list falls apart when two devices add lines at once).
-2. **Breaking protocol 1.** Every device must update together, and the year-long promise in `format/SyncFormat.md` is dropped for this change.
-3. **Literal Markdown characters.** Undo straight after a trigger puts the characters back as text (assumed in the feature specs). Plain Paste also keeps a pasted `# ` as text.
+1. **The format above.** Decided in step 2 (see "Step 2: what was built").
+2. **Breaking protocol 1.** Decided 2026-12-06: every device updates together; the year-long promise of older protocol versions is gone from `format/SyncFormat.md`, since Stickler is unreleased. Still ask Piper before step 5 cuts older apps off.
+3. **Literal Markdown characters.** Confirmed 2026-12-06: undo straight after a trigger puts the characters back as text, and Plain Paste keeps a pasted `# ` as text.
 
 ## Steps
 
