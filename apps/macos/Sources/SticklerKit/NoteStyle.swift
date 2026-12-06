@@ -399,9 +399,12 @@ public final class NoteStyle {
     }
 
     /// `shift` moves the whole paragraph that many indent levels right (see `IndentShift`).
+    /// `markerRoom`: the line's marker is kept beside its text, so its first line starts a marker's width in, where its
+    /// text goes (markers in the text take that room themselves).
     func paragraphStyle(indent: Int, hasMarker: Bool, inCodeBlock: Bool = false, heading: Int = 0,
-                        endsCodeBlock: Bool = false, shift: Int = 0) -> NSParagraphStyle {
-        let key = (((indent * 4 + (hasMarker ? 1 : 0) + (inCodeBlock ? 2 : 0)) * 8 + heading) * 2 + (endsCodeBlock ? 1 : 0)) * 64 + shift
+                        endsCodeBlock: Bool = false, shift: Int = 0, markerRoom: Bool = false) -> NSParagraphStyle {
+        let key = ((((indent * 4 + (hasMarker ? 1 : 0) + (inCodeBlock ? 2 : 0)) * 8 + heading) * 2 + (endsCodeBlock ? 1 : 0)) * 64 + shift) * 2
+            + (markerRoom ? 1 : 0)
         if let cached = paragraphStyles[key] { return cached }
         let style = NSMutableParagraphStyle()
         style.lineSpacing = lineSpacing
@@ -419,7 +422,8 @@ public final class NoteStyle {
         if !inCodeBlock && heading == 0 { style.minimumLineHeight = textLineHeight }
         // Tabs then go on to the stops past the shift.
         let shifted = CGFloat(shift) * indentWidth
-        style.firstLineHeadIndent = pad + gutter + shifted
+        // Tabs go on from there to the next stop, one indent (a marker's width) further.
+        style.firstLineHeadIndent = pad + gutter + shifted + (markerRoom ? markerWidth : 0)
         style.headIndent = CGFloat(indent) * tabWidth + (hasMarker ? markerWidth : 0) + pad + gutter + shifted
         style.tailIndent = -pad
         style.lineBreakMode = .byWordWrapping
@@ -538,7 +542,8 @@ enum NoteStyler {
         let heading = inCodeBlock ? 0 : HeadingParser.level(ns, prefix)
         let paragraphStyle = style.paragraphStyle(indent: prefix.indent, hasMarker: prefix.marker != nil,
                                                   inCodeBlock: inCodeBlock, heading: heading,
-                                                  endsCodeBlock: endsCodeBlock, shift: inCodeBlock ? 0 : shift.offset)
+                                                  endsCodeBlock: endsCodeBlock, shift: inCodeBlock ? 0 : shift.offset,
+                                                  markerRoom: prefix.marker != nil && prefix.markerLength == 0)
         let isFence = inCodeBlock && CodeParser.isFence(ns, prefix)
         // A copy of an unchecked item in a Done section is as faded as the checked items there.
         let isCopy = !inCodeBlock && prefix.marker?.isCheckbox == true && prefix.contentRange.length > 0
@@ -594,12 +599,24 @@ enum NoteStyler {
             }
         }
 
+        if let marker = prefix.marker, prefix.markerLength == 0, marker != .quote {
+            // A marker kept beside the text is drawn in the room before its text, from its first character (or, on an
+            // empty last line holding only tabs, after the last of them).
+            let after = prefix.contentStart >= NSMaxRange(para)
+            let at = after ? prefix.contentStart - 1 : prefix.contentStart
+            if at >= para.location {
+                storage.addAttribute(.stLineMarker, value: marker.rawValue | (prefix.indent << 4) | (isCopy ? NoteLayoutManager.fadedMarker : 0)
+                                     | (after ? NoteLayoutManager.markerAfter : 0), range: NSRange(location: at, length: 1))
+            }
+        }
         guard prefix.length > 0 else { return }
         // Code's leading tabs are code, in its font, so the line keeps its height.
         storage.addAttributes([.font: inCodeBlock ? style.monoFont(bold: false, italic: false) : style.regular, .foregroundColor: Theme.text],
                               range: NSRange(location: prefix.start, length: prefix.length))
         storage.removeAttribute(.strikethroughStyle, range: NSRange(location: prefix.start, length: prefix.length))
-        if prefix.marker == .numbered {
+        if prefix.markerLength == 0 {
+            // A marker kept beside the text has no characters to style (see above).
+        } else if prefix.marker == .numbered {
             // The item's attachment draws its own label and sets how far in its text starts;
             // the en space after it takes up no room.
             storage.addAttribute(.kern, value: style.kern(for: .numbered),

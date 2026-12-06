@@ -17,16 +17,63 @@ extension NSAttributedString {
 
 extension NSTextStorage {
     /// `last` is the style the last paragraph had before the edit, and is set to the one it has after.
-    func settleLineStyles(editedRange: NSRange, charactersEdited: Bool, last: inout LineStyleValue?) {
+    /// The last line as an edit found it.
+    struct LastLine {
+        var style: LineStyleValue?
+        var isEmpty = true
+        /// Where it starts, moved along by the edits waiting to be settled (`moved(by:)`).
+        var start = 0
+
+        /// Moved along by an edit that left `range` (in the text after it) changed by `delta` characters. An edit
+        /// right where an empty last line starts fills it, so it starts there still.
+        func moved(by range: NSRange, delta: Int) -> LastLine {
+            var moved = self
+            if start > range.location, start >= range.location + range.length - delta { moved.start += delta }
+            else if start > range.location { moved.start = range.location }
+            return moved
+        }
+    }
+
+    /// `newlineAtEnd`: the edit put a line break at the very end, starting an empty last line (of body text).
+    func settleLineStyles(editedRange: NSRange, charactersEdited: Bool, newlineAtEnd: Bool, last: inout LastLine) {
         let ns = string as NSString
         let range = NSRange(location: min(editedRange.location, ns.length), length: min(editedRange.length, ns.length - min(editedRange.location, ns.length)))
         if charactersEdited, ns.length > 0 {
-            for para in ns.paragraphs(in: ns.paragraphRange(for: range)) {
-                guard attribute(.stLineStyle, at: para.location, effectiveRange: nil) == nil else { continue }
-                // Typed into an empty last line, it takes that line's style.
-                var style = NSMaxRange(para) == ns.length ? last ?? .body : .body
-                enumerateAttribute(.stLineStyle, in: para, options: []) { value, _, stop in
-                    if let value = value as? LineStyleValue { style = value; stop.pointee = true }
+            // One more character, for the paragraph a line break at the end of the range starts.
+            let reach = NSRange(location: range.location, length: min(range.length + 1, ns.length - range.location))
+            let paragraphs = Array(ns.paragraphs(in: ns.paragraphRange(for: reach)))
+            // A paragraph that an inserted line break started is new: body text, unless what's inserted has a style.
+            let new = Set(paragraphs.filter { $0.location > 0 && attribute(.stLineStyle, at: $0.location - 1, effectiveRange: nil) == nil }
+                .map(\.location))
+            // Of those, ones split off from the line before it: a line that kept some of its text.
+            let split = Set(new.filter { start in
+                let before = ns.paragraphRange(for: NSRange(location: start - 1, length: 0))
+                var kept = false
+                enumerateAttribute(.stLineStyle, in: before, options: []) { value, _, stop in
+                    if value != nil { kept = true; stop.pointee = true }
+                }
+                return kept
+            })
+            for para in paragraphs {
+                if split.contains(para.location), para.location >= NSMaxRange(range) {
+                    // The rest of a line split off by a line break inserted into it is body text (Return carries
+                    // a list on itself).
+                    addAttribute(.stLineStyle, value: LineStyleValue.body, range: para)
+                    continue
+                }
+                if let first = attribute(.stLineStyle, at: para.location, effectiveRange: nil) {
+                    // What's inserted after a line's start joins it.
+                    enumerateAttribute(.stLineStyle, in: para, options: []) { value, run, _ in
+                        if value == nil { addAttribute(.stLineStyle, value: first, range: run) }
+                    }
+                    continue
+                }
+                // Typed into an empty last line, it takes that line's style; typed at a line's start, the line's.
+                var style = !new.contains(para.location) && last.isEmpty && (para.location == last.start || NSMaxRange(para) == ns.length) ? last.style ?? .body : .body
+                if !new.contains(para.location) {
+                    enumerateAttribute(.stLineStyle, in: para, options: []) { value, _, stop in
+                        if let value = value as? LineStyleValue { style = value; stop.pointee = true }
+                    }
                 }
                 enumerateAttribute(.stLineStyle, in: para, options: []) { value, run, _ in
                     if value == nil { addAttribute(.stLineStyle, value: style, range: run) }
@@ -34,11 +81,12 @@ extension NSTextStorage {
             }
         }
         let lastStart = lastParagraphStart
-        if charactersEdited, lastStart == ns.length, NSMaxRange(editedRange) >= ns.length {
-            // A last paragraph emptied, or made by a line break at the end, keeps the style the last line had.
-            trailingLineStyle = last ?? .body
+        if charactersEdited, lastStart == ns.length {
+            // A last line made by a line break at the end is body text (Return carries a list on itself); one emptied
+            // keeps the style it had.
+            if newlineAtEnd { trailingLineStyle = .body } else if !last.isEmpty { trailingLineStyle = last.style ?? .body }
         }
-        last = lineStyle(atParagraph: lastStart)
+        last = LastLine(style: lineStyle(atParagraph: lastStart), isEmpty: lastStart == ns.length, start: lastStart)
     }
 }
 
@@ -75,6 +123,18 @@ extension NoteDocument {
             }
         }
         return out
+    }
+
+    /// Gives every character of each paragraph of `s` that has a style (from its first character) that style, so line
+    /// breaks added between whole lines don't split them off from their lines (`settleLineStyles`).
+    static func fillLineStyles(_ s: NSMutableAttributedString) {
+        let ns = s.string as NSString
+        for para in ns.paragraphs() {
+            guard let style = s.attribute(.stLineStyle, at: para.location, effectiveRange: nil) else { continue }
+            s.enumerateAttribute(.stLineStyle, in: para, options: []) { value, run, _ in
+                if value == nil { s.addAttribute(.stLineStyle, value: style, range: run) }
+            }
+        }
     }
 
     /// `s` in formatVersion 1's form: each moved style written into the text as its marker or heading marks, and no

@@ -497,7 +497,8 @@ extension NoteTextView {
             let cell = lm.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
             centerY = DoneCell.labelCenterY(inCell: cell, font: WidgetCell.font(at: prefix.contentStart, in: lm))
         }
-        var x = line.minX + at.x - size - Self.chevronGap
+        // Left of the marker, which, kept beside the text, is drawn a marker's width before it.
+        var x = line.minX + at.x - size - Self.chevronGap - (prefix.marker != nil && prefix.markerLength == 0 ? style.markerWidth : 0)
         let depth = lm.threadDepth(ofParagraph: para)
         if depth > 0, let container = textContainer {
             // On a line with thread lines, the chevron sits on its own thread, the tip of the

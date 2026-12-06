@@ -365,8 +365,10 @@ enum NoteDocument {
         let ns = s.string as NSString
         var edits: [(NSRange, String)] = []
         let all = NSRange(location: 0, length: ns.length)
-        for run in QuoteParser.runs(ns, touching: all, isCode: QuoteParser.codeTest(ns)) {
+        var nested = Set<Int>()
+        for run in QuoteParser.runs(s, touching: all, isCode: QuoteParser.codeTest(ns)) {
             for line in run.lines where line.indent > run.base {
+                nested.insert(line.start)
                 let range = NSRange(location: line.start + run.base, length: line.contentStart - line.start - run.base)
                 edits.append((range, String(repeating: Marker.quote.text, count: line.indent - run.base + 1)))
             }
@@ -382,7 +384,8 @@ enum NoteDocument {
                 case .bullet: edits.append((range, "- "))
                 case .unchecked: edits.append((range, "- [ ] "))
                 case .checked: edits.append((range, "- [x] "))
-                case .quote: break
+                // A quote line kept beside the text gets its "> " (a nested one got all of its own above).
+                case .quote: if range.length == 0, !nested.contains(prefix.start) { edits.append((range, Marker.quote.text)) }
                 case .numbered:
                     let number = (s.attribute(.attachment, at: range.location, effectiveRange: nil) as? NumlistAttachment)?.block.number
                     edits.append((range, "\(max(1, number ?? 1)). "))

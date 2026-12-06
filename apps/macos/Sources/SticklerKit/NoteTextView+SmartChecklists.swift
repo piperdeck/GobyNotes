@@ -254,8 +254,8 @@ extension NoteTextView {
             }
         }
         targets = targets.filter { $0.marker != (checkAll ? .checked : .unchecked) }.sorted { $0.start < $1.start }
-        let edits = targets.map { (NSRange(location: $0.markerLocation + 1, length: 1), checkAll ? "x" : " ") }
         isTidyingChecklists = true
+        let edits = markerChanges(targets, to: checkAll ? .checked : .unchecked)
         if !edits.isEmpty { applyEdits(edits, selection: selectedRange()) }
         isTidyingChecklists = false
         tidyChecklists(checkingCopies: checkAll ? Set(copies) : [])
@@ -344,14 +344,11 @@ extension NoteTextView {
     }
 
     func uncheckAll(in section: SmartChecklists.DoneSection) {
-        var edits: [(NSRange, String)] = []
-        for start in LineParser.paragraphStarts(ns, covering: section.range) {
-            let line = LineParser.parse(ownedStorage, paragraphContaining: start)
-            if line.marker == .checked { edits.append((NSRange(location: line.markerLocation + 1, length: 1), " ")) }
-        }
-        guard !edits.isEmpty else { return }
+        let checked = LineParser.paragraphStarts(ns, covering: section.range)
+            .map { LineParser.parse(ownedStorage, paragraphContaining: $0) }.filter { $0.marker == .checked }
+        guard !checked.isEmpty else { return }
         isTidyingChecklists = true
-        applyEdits(edits, selection: selectedRange())
+        applyEdits(markerChanges(checked, to: .unchecked), selection: selectedRange())
         isTidyingChecklists = false
         tidyChecklists()
         undoManager?.setActionName("Uncheck All Items")
@@ -394,7 +391,7 @@ extension NoteTextView {
         let prefix = LineParser.parse(ownedStorage, paragraphContaining: start)
         let lm = noteLayoutManager
         let glyph = lm.glyphIndexForCharacter(at: prefix.markerLocation)
-        guard glyph < lm.numberOfGlyphs, let box = lm.markerRect(forCharacterAt: prefix.markerLocation) else { return nil }
+        guard glyph < lm.numberOfGlyphs, let box = lm.markerRect(for: prefix) else { return nil }
         let line = lm.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil, withoutAdditionalLayout: true)
         let side = (style.checkboxDiameter * 0.8).rounded()
         return NSRect(x: line.maxX - container.lineFragmentPadding - side, y: (box.midY - side / 2).rounded(), width: side, height: side)

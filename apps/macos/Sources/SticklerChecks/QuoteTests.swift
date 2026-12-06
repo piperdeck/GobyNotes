@@ -11,8 +11,8 @@ struct QuoteTests {
         expect(e.text == "> to be or not")
         let prefix = LineParser.parse(e.text as NSString, paragraphContaining: 0)
         expect(prefix.marker == .quote && prefix.contentStart == 2)
-        // The mark is hidden and drawn as a bar instead; the text is quieter.
-        expect((e.attribute(.stMarker, at: 0) as? Int).map { $0 & 0xF } == Marker.quote.rawValue)
+        // The mark isn't in the text (it's drawn as a bar); the text is quieter.
+        expect(e.view.string == "to be or not" && e.view.currentTextStyle == .quote)
         expect(e.attribute(.foregroundColor, at: 5) as? NSColor == Theme.quoteText)
         // Without the space, ">" is just a character.
         let f = Editor()
@@ -54,7 +54,7 @@ struct QuoteTests {
 
     func toggleQuoteMakesAndUnmakesQuotes() {
         let e = Editor()
-        e.type("a\n• b\nc")
+        e.type("a\n* b\nc")
         e.select(0, e.text.utf16.count)
         e.event { e.view.toggleQuote(nil) }
         expect(e.text == "> a\n> b\n> c")

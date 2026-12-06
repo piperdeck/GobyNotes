@@ -10,7 +10,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// The text system is built by hand (TextKit 1), so the storage must be owned here.
     let ownedStorage: NSTextStorage
     /// The last line's style after the last edit (`settleLineStyles`).
-    var lastLineStyle: LineStyleValue?
+    var lastLine = NSTextStorage.LastLine()
     var isRestyling = false
     private var isReplacingContent = false
     /// How far into the text this view's own edits have reached since Undo was last cleared. NSTextView's
@@ -303,7 +303,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         isRestyling = true
         let content = NoteDocument.styled(content)
         // What the last line's style is, for the empty last line to keep (`settleLineStyles`).
-        lastLineStyle = content.lineStyle(atParagraph: content.lastParagraphStart)
+        lastLine = NSTextStorage.LastLine(style: content.lineStyle(atParagraph: content.lastParagraphStart),
+                                          isEmpty: content.lastParagraphStart == content.length, start: content.lastParagraphStart)
         ownedStorage.beginEditing()
         ownedStorage.setAttributedString(content)
         ownedStorage.trailingLineStyle = content.trailingLineStyle
@@ -369,6 +370,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     private var pendingRestyle: NSRange?
     /// Whether the edits waiting to be restyled changed any characters (see `settleLineStyles`).
     private var pendingCharacterEdit = false
+    /// Whether one of them put a line break at the very end.
+    private var pendingNewlineAtEnd = false
     /// The edit `shouldChangeText` let through, while it may be a text edit (see `NoteTextView+TextEdits`).
     var proposedTextEdit: ProposedTextEdit?
     /// While the edits waiting to be restyled are one text edit: where, and its line's shape before it.
@@ -397,7 +400,14 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         } else {
             doneSectionsCache = nil
         }
-        if editedMask.contains(.editedCharacters) { pendingCharacterEdit = true }
+        if editedMask.contains(.editedCharacters) {
+            pendingCharacterEdit = true
+            lastLine = lastLine.moved(by: editedRange, delta: delta)
+            let end = textStorage.length
+            if delta > 0, NSMaxRange(editedRange) == end, end > 0, LineParser.isNewline((textStorage.string as NSString).character(at: end - 1)) {
+                pendingNewlineAtEnd = true
+            }
+        }
         if let pending = pendingRestyle {
             pendingTextEdit = nil
             pendingRestyle = delta == 0 ? NSUnionRange(pending, editedRange)
@@ -421,7 +431,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         // Each line's style settled first, outside the edit (inside it, NSTextView would move the caret).
         isRestyling = true
         ownedStorage.beginEditing()
-        ownedStorage.settleLineStyles(editedRange: pending, charactersEdited: pendingCharacterEdit, last: &lastLineStyle)
+        ownedStorage.settleLineStyles(editedRange: pending, charactersEdited: pendingCharacterEdit, newlineAtEnd: pendingNewlineAtEnd,
+                                      last: &lastLine)
+        pendingNewlineAtEnd = false
         ownedStorage.endEditing()
         isRestyling = false
         pendingCharacterEdit = false
@@ -458,7 +470,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         var redraw = NSRange(location: before, length: after - before)
         // So do whole quotes beside it: a line can change which bars every line of its quote gets.
         let storage = ownedStorage
-        for run in QuoteParser.runs(ns, touching: redraw, isCode: { storage.attribute(.stCodeBlock, at: $0, effectiveRange: nil) != nil }) {
+        for run in QuoteParser.runs(storage, touching: redraw, isCode: { storage.attribute(.stCodeBlock, at: $0, effectiveRange: nil) != nil }) {
             if let first = run.lines.first, let last = run.lines.last {
                 redraw = NSUnionRange(redraw, NSUnionRange(first.paragraphRange, last.paragraphRange))
             }
@@ -593,9 +605,15 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
                 attrs[.stStrikethrough] = nil
             }
             let isBold = attrs[.stBold] != nil, isItalic = attrs[.stItalic] != nil
-            // An empty last line has no character to take its look from, so a heading there is sized from its style.
-            let trailingHeading = selectedRange().location == ownedStorage.length && (ownedStorage.length == 0
-                || LineParser.isNewline(ns.character(at: ownedStorage.length - 1))) ? ownedStorage.trailingLineStyle?.stored.heading ?? 0 : 0
+            // An empty last line has no character to take its look from, so a heading there is sized from its style,
+            // and a list item's text starts past its marker.
+            let trailing = selectedRange().location == ownedStorage.length && ownedStorage.lastParagraphStart == ownedStorage.length
+                ? ownedStorage.trailingLineStyle?.stored : nil
+            let trailingHeading = trailing?.heading ?? 0
+            if let marker = trailing?.marker {
+                attrs[.paragraphStyle] = style.paragraphStyle(indent: 0, hasMarker: true, markerRoom: true)
+                if marker == .checked { attrs[.foregroundColor] = Theme.checkedText }
+            }
             if newValue[.stCodeBlock] != nil {
                 attrs[.font] = style.monoFont(bold: false, italic: false)
             } else if trailingHeading > 0 {
@@ -616,7 +634,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     static func withoutDerivedKeys(_ attrs: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
         var attrs = attrs
-        for key in [NSAttributedString.Key.stMarker, .stCodeBlock, .stInlineCode, .stAutoCloser, .attachment,
+        for key in [NSAttributedString.Key.stMarker, .stLineMarker, .stCodeBlock, .stInlineCode, .stAutoCloser, .attachment,
                     .stNumberHighlight, .stMathAnswer, .stMathAnswerRoom, .stEllipsisRoom, .stMathTerm, .stCollapsed, .stFolded, .kern, .stChecklistID, .stSelectionMark, .stIndentShift] { attrs[key] = nil }
         return attrs
     }
@@ -684,7 +702,69 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         } else {
             setSelectedRange(target)
         }
+        var shift = 0
+        let inserted = sorted.map { range, string in
+            defer { shift += (string as NSString).length - range.length }
+            return NSRange(location: range.location + shift, length: (string as NSString).length)
+        }
+        liftMarkers(in: inserted)
+        if let actionName { undoManager?.setActionName(actionName) }
         return true
+    }
+
+    /// Gives each of `lines` the marker `marker` (nil for none): lines whose marker is kept beside their text get the
+    /// style straight away, and the edits for those whose marker is written into it are returned, to apply.
+    func markerChanges(_ lines: [LinePrefix], to marker: Marker?) -> [(NSRange, String)] {
+        var styles: [(start: Int, style: LineStyleValue)] = []
+        var edits: [(NSRange, String)] = []
+        let written = marker.map { !LineStyleValue.migratedMarkers.contains($0) } ?? false
+        for line in lines {
+            if line.markerLength > 0, let range = line.markerRange {
+                edits.append((range, written ? marker!.text : ""))
+            } else if written {
+                edits.append((NSRange(location: line.markerLocation, length: 0), marker!.text))
+            }
+            // A line has one text style: a heading given a marker stops being a heading.
+            if !written || line.markerLength == 0 && (line.marker != nil || line.heading > 0) {
+                styles.append((line.start, .marker(written ? nil : marker)))
+            }
+        }
+        setLineStyles(styles)
+        return edits
+    }
+
+    /// Markers that code wrote into the text (`Marker.text`, at the start of a line's text, in `inserted`) become the
+    /// lines' styles, kept beside the text: their characters go, as a step of the same undo group. The selection
+    /// moves with the text.
+    func liftMarkers(in inserted: [NSRange]) {
+        var styles: [(start: Int, style: LineStyleValue)] = []
+        var cuts: [NSRange] = []
+        for range in inserted where range.length > 0 && NSMaxRange(range) <= ns.length {
+            for para in ns.paragraphs(in: ns.paragraphRange(for: range)) {
+                var at = para.location
+                while at < NSMaxRange(para), ns.character(at: at) == 0x09 { at += 1 }
+                guard at >= range.location, at < NSMaxRange(range), cuts.last.map(NSMaxRange).map({ $0 <= at }) ?? true,
+                      let marker = LineParser.markerAt(ns, at, NSMaxRange(para)), LineStyleValue.migratedMarkers.contains(marker),
+                      at + marker.length <= NSMaxRange(range),
+                      ownedStorage.attribute(.stCodeBlock, at: para.location, effectiveRange: nil) == nil else { continue }
+                styles.append((para.location, .marker(marker)))
+                cuts.append(NSRange(location: at, length: marker.length))
+            }
+        }
+        guard !cuts.isEmpty else { return }
+        setLineStyles(styles)
+        let edits = cuts.map { ($0, "") }
+        guard shouldChangeText(inRanges: cuts.map { NSValue(range: $0) }, replacementStrings: cuts.map { _ in "" }) else { return }
+        let selection = selectedRanges.map(\.rangeValue)
+        // One at a time, so extra cursors follow each (`textDidChangeUnderCursors`).
+        for cut in cuts.reversed() { ownedStorage.deleteCharacters(in: cut) }
+        didChangeText()
+        isDrivingCursors = hasExtraCursors
+        defer { isDrivingCursors = false }
+        selectedRanges = selection.map { r in
+            let start = Self.map(r.location, through: edits), end = Self.map(NSMaxRange(r), through: edits)
+            return NSValue(range: NSRange(location: start, length: max(0, end - start)))
+        }
     }
 
     func attributesForInsertion(at range: NSRange) -> [NSAttributedString.Key: Any] {
@@ -713,7 +793,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         for (range, style) in ranges { ownedStorage.addAttribute(.stLineStyle, value: style, range: range) }
         ownedStorage.endEditing()
         didChangeText()
+        // Extra cursors stay, as they do through any edit.
+        isDrivingCursors = hasExtraCursors
         selectedRanges = selection
+        isDrivingCursors = false
         if let actionName { undoManager?.setActionName(actionName) }
     }
 
@@ -723,7 +806,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         guard old != style else { return }
         undoManager?.registerUndo(withTarget: self) { $0.setTrailingLineStyle(old) }
         ownedStorage.trailingLineStyle = style
-        lastLineStyle = style
+        lastLine = NSTextStorage.LastLine(style: style, isEmpty: true, start: ownedStorage.length)
         refreshTypingAttributes()
         needsDisplay = true
     }
@@ -850,8 +933,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         case _ where prefix.isQuote: break
         case "* ", "- ": marker = .bullet
         case "-[", "- [": marker = .unchecked
-        // "> " at the start of an item makes it a quote line instead.
-        case "> " where prefix.marker != nil: marker = .quote
+        // "> " at the start of a line (or an item's text, instead of the item) makes it a quote line.
+        case "> ": marker = .quote
         case "[" where prefix.marker == .bullet && dashBullet == prefix.contentStart: marker = .unchecked
         default: break
         }
@@ -861,7 +944,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             asSeparateUndoStep {
                 applyEdits([(range, marker.text)], selection: NSRange(location: start + marker.length, length: 0))
             }
-            if lead == "- " { dashBulletCaret = start + marker.length }
+            if lead == "- " { dashBulletCaret = selectedRange().location }
             return
         }
 
@@ -874,8 +957,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         } else if current.isCheckbox, lead == "]" || lead == " ]" {
             applyEdits([(NSRange(location: prefix.contentStart, length: (lead as NSString).length), "")])
         } else if current.isCheckbox, lead == "x]" || lead == "X]" {
-            let check = NSRange(location: prefix.markerLocation + 1, length: 1)
-            applyEdits([(check, "x"), (NSRange(location: prefix.contentStart, length: 2), "")])
+            let edits = markerChanges([prefix], to: .checked)
+            applyEdits(edits + [(NSRange(location: prefix.contentStart, length: 2), "")])
         }
     }
 
@@ -1189,23 +1272,22 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             if child.indent > prefix.indent {
                 var line = "\n" + String(repeating: "\t", count: child.indent)
                 if let marker = child.marker { line += (marker == .checked ? Marker.unchecked : marker).text }
-                return super.insertText(line, replacementRange: sel)
+                return insertLiftingMarkers(line, replacementRange: sel)
             }
         }
-        guard prefix.length > 0, sel.location >= prefix.contentStart else { return super.insertNewline(sender) }
+        guard prefix.length > 0 || prefix.marker != nil, sel.location >= prefix.contentStart else { return super.insertNewline(sender) }
 
         if sel.length == 0 && prefix.isContentEmpty && prefix.marker == .quote {
             // An empty quote line under text carries the quote on (a blank line in it); a second one ends it,
             // both lines going back to body text (or, nested, out a level).
             let above = prefix.start > 0 ? linePrefix(containing: prefix.start - 1) : nil
             if let above, !above.isContentEmpty {
-                return super.insertText("\n" + String(repeating: "\t", count: prefix.indent) + Marker.quote.text, replacementRange: sel)
+                return insertLiftingMarkers("\n" + String(repeating: "\t", count: prefix.indent) + Marker.quote.text, replacementRange: sel)
             }
             var lines = [prefix]
             if let above, above.marker == .quote, above.indent == prefix.indent { lines.insert(above, at: 0) }
-            let edits = lines.compactMap { line in
-                line.indent > 0 ? indentEdit(line, by: -1) : line.markerRange.map { ($0, "") }
-            }
+            let edits = lines.filter { $0.indent > 0 }.compactMap { indentEdit($0, by: -1) }
+                + markerChanges(lines.filter { $0.indent == 0 }, to: nil)
             applyEdits(edits)
             return
         }
@@ -1213,8 +1295,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             // Return on an empty item ends the list: outdent first, then drop the marker.
             if prefix.indent > 0, let edit = indentEdit(prefix, by: -1) {
                 applyEdits([edit])
-            } else if let range = prefix.markerRange {
-                applyEdits([(range, "")])
+            } else {
+                applyEdits(markerChanges([prefix], to: nil))
             }
             return
         }
@@ -1223,7 +1305,14 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         if let marker = prefix.marker {
             continuation += (marker == .checked ? Marker.unchecked : marker).text
         }
-        super.insertText(continuation, replacementRange: sel)
+        insertLiftingMarkers(continuation, replacementRange: sel)
+    }
+
+    /// Types `text` (as `insertText` does), with any markers in it made line styles (`liftMarkers`).
+    func insertLiftingMarkers(_ text: String, replacementRange: NSRange) {
+        let at = replacementRange.location == NSNotFound ? selectedRange().location : replacementRange.location
+        super.insertText(text, replacementRange: replacementRange)
+        liftMarkers(in: [NSRange(location: at, length: (text as NSString).length)])
     }
 
     public override func insertTab(_ sender: Any?) {
@@ -1435,9 +1524,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
                 setLineStyles([(prefix.start, .body)])
                 return
             }
-            if prefix.length > 0, sel.location == prefix.contentStart {
-                if let range = prefix.markerRange {
-                    applyEdits([(range, "")], selection: NSRange(location: range.location, length: 0))
+            if prefix.length > 0 || prefix.marker != nil, sel.location == prefix.contentStart {
+                if prefix.marker != nil {
+                    let edits = markerChanges([prefix], to: nil)
+                    applyEdits(edits, selection: NSRange(location: prefix.markerLocation, length: 0))
                 } else {
                     applyEdits([(NSRange(location: prefix.start, length: 1), "")])
                 }
@@ -1620,7 +1710,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let index = noteLayoutManager.characterIndex(for: p, in: container, fractionOfDistanceBetweenInsertionPoints: nil)
         let prefix = LineParser.parse(ownedStorage, paragraphContaining: index)
         guard let marker = prefix.marker, marker.isCheckbox,
-              let box = noteLayoutManager.markerRect(forCharacterAt: prefix.markerLocation) else { return nil }
+              let box = noteLayoutManager.markerRect(for: prefix) else { return nil }
         return box.insetBy(dx: -4, dy: -4).contains(p) ? prefix : nil
     }
 
@@ -1983,8 +2073,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             boxes = boxes.filter { $0.marker != (checkAll ? .checked : .unchecked) }
             boxes.sort { $0.start < $1.start }
         }
-        let edits = boxes.map { (NSRange(location: $0.markerLocation + 1, length: 1), checkAll ? "x" : " ") }
+        let edits = markerChanges(boxes, to: checkAll ? .checked : .unchecked)
         applyEdits(edits, selection: selectedRange(), actionName: checkAll ? "Check" : "Uncheck")
+        undoManager?.setActionName(checkAll ? "Check" : "Uncheck")
     }
 
     // MARK: Format menu actions
@@ -2044,14 +2135,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         var edits: [(NSRange, String)] = []
         for prefix in prefixes {
             if removing {
-                if let range = prefix.markerRange { edits.append((range, "")) }
+                edits += markerChanges([prefix], to: nil)
             } else if !matches(prefix) {
-                let end = prefix.markerRange.map(NSMaxRange) ?? prefix.markerLocation
-                edits.append((NSRange(location: prefix.markerLocation, length: end - prefix.markerLocation), kind.text))
+                edits += markerChanges([prefix], to: kind)
             }
         }
-        // A line has one text style: a heading made a list item stops being a heading.
-        if !removing { setLineStyles(prefixes.filter { $0.heading > 0 }.map { ($0.start, .body) }) }
         applyEdits(edits, actionName: kind == .bullet ? "Bulleted List" : kind == .quote ? "Quote"
                     : kind == .numbered ? "Numbered List" : "Checklist")
     }

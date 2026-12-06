@@ -154,7 +154,7 @@ enum NoteHTML {
                     loc = NSMaxRange(block)
                     continue
                 }
-                if prefix.isQuote, let run = QuoteParser.runs(ns, touching: NSRange(location: para.location, length: 0),
+                if prefix.isQuote, let run = QuoteParser.runs(s, touching: NSRange(location: para.location, length: 0),
                                                               isCode: isCode).first(where: { $0.lines.first?.start == para.location }) {
                     var line = prefix
                     line.indent = run.base

@@ -48,6 +48,11 @@ extension NoteTextView {
         return location - shift
     }
 
+    /// The marker's box on the line holding `location` (counted in `markedText`).
+    func markerBox(at location: Int) -> NSRect? {
+        noteLayoutManager.markerRect(for: LineParser.parse(ownedStorage, paragraphContaining: v2(location)))
+    }
+
     /// `range` in `markedText`, counted in the editor's text.
     func v2(_ range: NSRange) -> NSRange {
         let start = v2(range.location)
@@ -460,8 +465,8 @@ struct FormattingTests {
         e.event { e.view.toggleItalic(nil) }
         e.type("* loud\nquiet")
         expect(e.text == "• loud\n• quiet")
-        expect(e.view.boldSpans == [Span(0, 6)])
-        expect(e.view.italicSpans == [Span(0, 6)])
+        expect(e.view.boldSpans == [Span(2, 4)])
+        expect(e.view.italicSpans == [Span(2, 4)])
         let font = e.attribute(.font, at: 10) as! NSFont
         expect(font.fontDescriptor.symbolicTraits.intersection([.bold, .italic]).isEmpty)
     }
@@ -509,10 +514,9 @@ struct FormattingTests {
     func checkedItemsAreDimmedAndMarkersHidden() {
         let e = Editor()
         e.type("-[x] done")
-        let markerColor = e.attribute(.foregroundColor, at: 0) as? NSColor
-        expect(markerColor == .clear)
-        expect(e.attribute(.stMarker, at: 0) as? Int == Marker.checked.rawValue)
-        expect(e.attribute(.kern, at: 3) != nil)
+        // The marker isn't in the text: it's drawn before it.
+        expect(e.view.string == "done")
+        expect(e.attribute(.stLineMarker, at: 4) as? Int == Marker.checked.rawValue)
         expect(e.attribute(.foregroundColor, at: 5) as? NSColor == Theme.checkedText)
     }
 
@@ -539,7 +543,7 @@ struct FormattingTests {
         let font = e.attribute(.font, at: 5) as! NSFont
         expect(font.pointSize == 20 && !font.fontDescriptor.symbolicTraits.contains(.bold))
         expect(e.view.boldSpans.isEmpty)
-        expect(e.attribute(.foregroundColor, at: 0) as? NSColor == .clear)
+        expect(e.attribute(.stLineMarker, at: 4) != nil)
     }
 
     func nestedItemsHangIndent() {
@@ -564,7 +568,7 @@ struct FormattingTests {
     func toggleCheckedWithChildrenSetsNestedBoxes() {
         let e = Editor()
         let start = "[ ] a\n\t[ ] b\n\t\t[x] c\n\t• d\n\t\t[ ] e\n[ ] f\n\t[ ] g"
-        e.event { e.view.insertText(start, replacementRange: NSRange(location: 0, length: 0)) }
+        e.load(start)
         e.select(0)
         e.event { e.view.toggleCheckedWithChildren(nil) }
         expect(e.text == "[x] a\n\t[x] b\n\t\t[x] c\n\t• d\n\t\t[x] e\n[ ] f\n\t[ ] g")

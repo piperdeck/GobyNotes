@@ -11,6 +11,9 @@ extension NSAttributedString.Key {
     public static let stStrikethrough = NSAttributedString.Key("app.stickler.strikethrough")
     /// Display-only: marks the glyphs of a list marker that the layout manager draws itself.
     public static let stMarker = NSAttributedString.Key("app.stickler.marker")
+    /// Display-only: on the first character of a line whose marker is kept beside its text, the marker the layout
+    /// manager draws in the room before it.
+    public static let stLineMarker = NSAttributedString.Key("app.stickler.lineMarker")
     /// Display-only: the paragraph is part of a fenced ``` code block (fence lines included).
     public static let stCodeBlock = NSAttributedString.Key("app.stickler.codeBlock")
     /// Display-only: inline `code`, backticks included.
@@ -163,7 +166,7 @@ public final class LineStyleValue: NSObject {
 
     /// shortcut: the styles kept beside the text so far; markers of the others are still read from the characters,
     /// while specs/initiatives/markdown-characters.md, step 3, moves them one at a time. Headings always are.
-    public static let migratedMarkers: Set<Marker> = []
+    public static let migratedMarkers: Set<Marker> = [.bullet, .unchecked, .checked, .quote]
 
     public override func isEqual(_ object: Any?) -> Bool { (object as? LineStyleValue)?.style == style }
     public override var hash: Int { style.style.hashValue ^ (style.level ?? 0) }
@@ -253,7 +256,7 @@ public enum LineParser {
         return LinePrefix(paragraphRange: para, contentEnd: contentEnd, indent: indent, marker: marker, string: s)
     }
 
-    static func markerAt(_ s: NSString, _ i: Int, _ end: Int) -> Marker? {
+    public static func markerAt(_ s: NSString, _ i: Int, _ end: Int) -> Marker? {
         if i + 2 <= end, s.character(at: i) == 0x3E, s.character(at: i + 1) == 0x20 {  // "> "
             return .quote
         }

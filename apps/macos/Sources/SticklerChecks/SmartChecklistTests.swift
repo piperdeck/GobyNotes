@@ -333,8 +333,8 @@ struct SmartChecklistTests {
         let e = Editor.smart(["[ ] a"])
         e.select(e.text.utf16.count)
         e.type("\nb")
-        e.select(e.lineStart(1) + 1)
-        e.event { e.view.insertText("x", replacementRange: NSRange(location: e.lineStart(1) + 1, length: 1)) }
+        // (Typing an "x" into its box, when markers were text.) Now it's checked by its menu command.
+        e.check(line: 1)
         expect(e.checklist == ["[ ] a", "Done", "[x] b", ""])
     }
 
@@ -360,8 +360,8 @@ struct SmartChecklistTests {
         expect(e.caret == headerEnd)
         // Selecting text there, in one piece or several, still works.
         e.select(e.lineStart(2) + 4, 5)
-        expect(e.view.selectedRange() == NSRange(location: e.lineStart(2) + 4, length: 5))
-        let pieces = [NSRange(location: e.lineStart(2) + 4, length: 1), NSRange(location: e.lineStart(3) + 4, length: 1)]
+        expect(e.view.selectedRange() == e.view.v2(NSRange(location: e.lineStart(2) + 4, length: 5)))
+        let pieces = [NSRange(location: e.lineStart(2) + 4, length: 1), NSRange(location: e.lineStart(3) + 4, length: 1)].map(e.view.v2)
         e.view.setSelectedRanges(pieces.map { NSValue(range: $0) }, affinity: .downstream, stillSelecting: false)
         expect(e.view.selectedRanges.map(\.rangeValue) == pieces)
     }
@@ -446,9 +446,9 @@ struct SmartChecklistTests {
         e.check(line: 0)
         e.check(line: 0)
         expect(e.checklist == ["[ ] c", "Done", "[x] a", "\t[x] a1", "[x] b", ""])
-        e.event { e.view.deleteDoneItem(at: e.lineStart(2)) }
+        e.event { e.view.deleteDoneItem(at: e.v2(e.lineStart(2))) }
         expect(e.checklist == ["[ ] c", "Done", "[x] b", ""])
-        e.event { e.view.deleteDoneItem(at: e.lineStart(2)) }
+        e.event { e.view.deleteDoneItem(at: e.v2(e.lineStart(2))) }
         expect(e.checklist == ["[ ] c", ""])
         e.undo.undo()
         expect(e.checklist == ["[ ] c", "Done", "[x] b", ""])
@@ -477,7 +477,7 @@ struct SmartChecklistTests {
         e.select(e.lineStart(3) + 2)
         e.tab()
         expect(e.checklist == ["[ ] b", "Done", "[x] a", "", "\tafter"])
-        expect(e.doneSections.count == 1 && NSMaxRange(e.doneSections[0].range) == e.lineStart(3))
+        expect(e.doneSections.count == 1 && NSMaxRange(e.view.v1(e.doneSections[0].range)) == e.lineStart(3))
         // The section stays collapsed, and the caret stays in the text.
         expect(e.foldedRanges.contains { NSLocationInRange(e.lineStart(2), $0) })
         expect(e.caret == e.lineStart(4) + 3)
@@ -490,13 +490,13 @@ struct SmartChecklistTests {
         e.select(e.lineStart(3) + 2)
         // While the button is down, and when it comes up, the caret doesn't go onto the item.
         e.view.isTrackingClick = true
-        e.view.setSelectedRanges([NSValue(range: NSRange(location: e.lineStart(2) + 5, length: 0))], affinity: .downstream, stillSelecting: true)
+        e.view.setSelectedRanges([NSValue(range: e.view.v2(NSRange(location: e.lineStart(2) + 5, length: 0)))], affinity: .downstream, stillSelecting: true)
         expect(e.caret == e.lineStart(3) + 2)
-        e.view.setSelectedRanges([NSValue(range: NSRange(location: e.lineStart(2) + 5, length: 0))], affinity: .downstream, stillSelecting: false)
+        e.view.setSelectedRanges([NSValue(range: e.view.v2(NSRange(location: e.lineStart(2) + 5, length: 0)))], affinity: .downstream, stillSelecting: false)
         expect(e.caret == e.lineStart(3) + 2)
         // Dragging across its text still selects it.
-        e.view.setSelectedRanges([NSValue(range: NSRange(location: e.lineStart(2) + 4, length: 1))], affinity: .downstream, stillSelecting: true)
-        expect(e.view.selectedRange() == NSRange(location: e.lineStart(2) + 4, length: 1))
+        e.view.setSelectedRanges([NSValue(range: e.view.v2(NSRange(location: e.lineStart(2) + 4, length: 1)))], affinity: .downstream, stillSelecting: true)
+        expect(e.view.selectedRange() == e.view.v2(NSRange(location: e.lineStart(2) + 4, length: 1)))
         e.view.isTrackingClick = false
     }
 }

@@ -351,7 +351,7 @@ enum SmartChecklists {
         guard line.length > 0 else { return [:] }
         var attrs = line.attributes(at: min(max(0, index), line.length - 1), effectiveRange: nil)
         for key in [NSAttributedString.Key.stChecklistID, .stCollapsed, .stFolded, .stAnchor, .stBold, .stItalic,
-                    .stHighlight, .attachment, .stSelectionMark, .stMarker, .kern, .stAutoCloser] {
+                    .stHighlight, .attachment, .stSelectionMark, .stMarker, .stLineMarker, .kern, .stAutoCloser] {
             attrs[key] = nil
         }
         return attrs
@@ -413,9 +413,8 @@ enum SmartChecklists {
         func setChecked(_ checked: Bool) {
             let p = prefix
             guard p.marker?.isCheckbox == true, p.marker != (checked ? .checked : .unchecked) else { return }
-            let at = NSRange(location: p.markerLocation + 1, length: 1)
-            line.replaceCharacters(in: at, with: NSAttributedString(string: checked ? "x" : " ",
-                                                                    attributes: line.attributes(at: at.location, effectiveRange: nil)))
+            line.addAttribute(.stLineStyle, value: LineStyleValue.marker(checked ? .checked : .unchecked),
+                              range: NSRange(location: 0, length: line.length))
         }
 
         /// Moves the line and everything under it so the line is `indent` deep.
@@ -450,8 +449,9 @@ enum SmartChecklists {
     /// A copy line of `item`, `indent` deep.
     static func copyLine(of item: Node, id: String, indent: Int) -> NSMutableAttributedString {
         let p = item.prefix
-        let attrs = lineAttributes(item.line, at: p.markerLocation)
-        let s = NSMutableAttributedString(string: String(repeating: "\t", count: indent) + Marker.unchecked.text, attributes: attrs)
+        var attrs = lineAttributes(item.line, at: p.markerLocation)
+        attrs[.stLineStyle] = LineStyleValue.marker(.unchecked)
+        let s = NSMutableAttributedString(string: String(repeating: "\t", count: indent), attributes: attrs)
         s.append(CopyAttachment.string(for: CopyBlock(id: id, source: copySource(item.line.attributedSubstring(from: p.contentRange))),
                                        attributes: attrs))
         s.append(NSAttributedString(string: "\n", attributes: attrs))
@@ -461,9 +461,9 @@ enum SmartChecklists {
     /// A copy made into an item of its own again, with the text it last showed.
     static func itemLine(fromCopy node: Node, checked: Bool) -> NSMutableAttributedString {
         let p = node.prefix
-        let attrs = lineAttributes(node.line, at: p.markerLocation)
-        let s = NSMutableAttributedString(string: String(repeating: "\t", count: p.indent) + (checked ? Marker.checked : .unchecked).text,
-                                          attributes: attrs)
+        var attrs = lineAttributes(node.line, at: p.markerLocation)
+        attrs[.stLineStyle] = LineStyleValue.marker(checked ? .checked : .unchecked)
+        let s = NSMutableAttributedString(string: String(repeating: "\t", count: p.indent), attributes: attrs)
         if let source = node.copyBlock?.source {
             let text = NSMutableAttributedString(string: source.string, attributes: attrs)
             source.enumerateAttributes(in: NSRange(location: 0, length: source.length), options: []) { kept, range, _ in
@@ -481,6 +481,7 @@ enum SmartChecklists {
         s.append(NSAttributedString(string: "\n", attributes: attrs))
         // A new Done section starts collapsed.
         s.addAttribute(.stCollapsed, value: true, range: NSRange(location: 0, length: s.length))
+        s.addAttribute(.stLineStyle, value: LineStyleValue.body, range: NSRange(location: 0, length: s.length))
         return s
     }
 
@@ -736,7 +737,7 @@ enum SmartChecklists {
     /// and where the selection ends up.
     static func change(from old: NSAttributedString, to new: NSMutableAttributedString, selection: [NSRange]) -> Change? {
         let a = old.string as NSString, b = new.string as NSString
-        let keys: [NSAttributedString.Key] = [.stChecklistID, .attachment, .stCollapsed, .stBold, .stItalic, .stHighlight, .stAnchor]
+        let keys: [NSAttributedString.Key] = [.stChecklistID, .attachment, .stCollapsed, .stBold, .stItalic, .stHighlight, .stAnchor, .stLineStyle]
         func same(_ i: Int, _ j: Int) -> Bool {
             guard a.character(at: i) == b.character(at: j) else { return false }
             let x = old.attributes(at: i, effectiveRange: nil), y = new.attributes(at: j, effectiveRange: nil)

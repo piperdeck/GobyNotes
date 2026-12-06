@@ -109,10 +109,11 @@ public enum QuoteParser {
 
     /// Every run of consecutive quote lines that touches `range`, whole. `isCode` says whether
     /// the paragraph starting at a location is inside a fenced code block.
-    public static func runs(_ s: NSString, touching range: NSRange, isCode: (Int) -> Bool) -> [Run] {
+    public static func runs(_ source: LineSource, touching range: NSRange, isCode: (Int) -> Bool) -> [Run] {
+        let s = source.lineText
         guard s.length > 0 else { return [] }
         func quote(at location: Int) -> LinePrefix? {
-            let line = LineParser.parse(s, paragraphContaining: location)
+            let line = LineParser.parse(source, paragraphContaining: location)
             guard line.isQuote, line.paragraphRange.length > 0, !isCode(line.start) else { return nil }
             return line
         }

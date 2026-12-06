@@ -376,8 +376,12 @@ extension NoteTextView {
             } else {
                 // The line keeps its indentation, list marker and heading marks.
                 NoteDocument.normalizeLists(entry, firstLine: prefix.marker == nil ? .convert : .strip)
-                let keep = (HeadingParser.marksRange(ns, prefix).map(NSMaxRange) ?? prefix.contentStart) - prefix.start
+                let keep = prefix.contentStart - prefix.start
                 written.replaceCharacters(in: NSRange(location: keep, length: written.length - keep), with: entry)
+                // Its style too, kept beside its text.
+                if written.length > 0, let style = ownedStorage.lineStyle(atParagraph: target.location) {
+                    written.addAttribute(.stLineStyle, value: style, range: NSRange(location: 0, length: written.length))
+                }
             }
             var lines: [NSAttributedString]
             let between = skipping.map { body(of: $0) }
@@ -396,6 +400,7 @@ extension NoteTextView {
                 replacement.append(newline)
             }
         }
+        NoteDocument.fillLineStyles(replacement)
         return (range, replacement)
     }
 

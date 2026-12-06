@@ -155,6 +155,46 @@ struct CodeFormattingTests {
     }
 }
 
+/// Line styles kept beside the text (specs/features/formatting.md, "Markdown characters").
+@MainActor
+struct LineStyleTests {
+    func typedMarkdownCharactersAreThrownAway() {
+        for (typed, style) in [("- ", NoteTextView.TextStyle.bullet), ("* ", .bullet), ("-[", .checklist), ("> ", .quote), ("### ", .h3)] {
+            let e = Editor()
+            e.type(typed)
+            expect(e.view.string == "" && e.view.currentTextStyle == style)
+            e.type("x")
+            expect(e.view.string == "x" && e.view.currentTextStyle == style)
+        }
+    }
+
+    func undoAfterATriggerPutsTheCharactersBackAsText() {
+        let e = Editor()
+        e.type("- ")
+        e.undo.undo()
+        expect(e.view.string == "- " && e.view.currentTextStyle == .body)
+        e.select(2)
+        e.type("x")
+        expect(e.view.string == "- x" && e.view.currentTextStyle == .body)
+    }
+
+    func anEmptyLastItemKeepsItsMarker() {
+        let e = Editor()
+        e.type("* a\n")
+        expect(e.view.string == "a\n" && e.text == "• a\n• ")
+        expect(e.view.savedContent.text == "• a\n• ")
+        // Its text comes after its marker.
+        e.type("b")
+        expect(e.view.string == "a\nb" && e.text == "• a\n• b")
+    }
+
+    func findDoesntSeeMarkers() {
+        let e = Editor()
+        e.load("• one\n[x] two\n> three\n## four")
+        expect(e.view.string == "one\ntwo\nthree\nfour")
+    }
+}
+
 @MainActor
 struct HeadingTests {
     func headingLevelsApplyAndToggle() {
@@ -790,6 +830,10 @@ let featureChecks: [(String, () throws -> Void)] = [
     ("CodeFormattingTests.typingInCodeIsNeverBold", { CodeFormattingTests().typingInCodeIsNeverBold() }),
     ("HeadingTests.headingLevelsApplyAndToggle", { HeadingTests().headingLevelsApplyAndToggle() }),
     ("HeadingTests.headingReplacesListMarker", { HeadingTests().headingReplacesListMarker() }),
+    ("LineStyleTests.typedMarkdownCharactersAreThrownAway", { LineStyleTests().typedMarkdownCharactersAreThrownAway() }),
+    ("LineStyleTests.undoAfterATriggerPutsTheCharactersBackAsText", { LineStyleTests().undoAfterATriggerPutsTheCharactersBackAsText() }),
+    ("LineStyleTests.anEmptyLastItemKeepsItsMarker", { LineStyleTests().anEmptyLastItemKeepsItsMarker() }),
+    ("LineStyleTests.findDoesntSeeMarkers", { LineStyleTests().findDoesntSeeMarkers() }),
     ("HeadingTests.undoAfterTypedMarksKeepsThemAsText", { HeadingTests().undoAfterTypedMarksKeepsThemAsText() }),
     ("HeadingTests.plainCopyLeavesHeadingMarksOut", { HeadingTests().plainCopyLeavesHeadingMarksOut() }),
     ("HeadingTests.anEmptyLastHeadingKeepsItsStyle", { HeadingTests().anEmptyLastHeadingKeepsItsStyle() }),

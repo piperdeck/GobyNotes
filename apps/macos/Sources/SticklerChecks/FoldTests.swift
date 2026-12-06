@@ -8,7 +8,7 @@ struct FoldTests {
     private func lineHeight(_ e: Editor, at index: Int) -> CGFloat {
         let lm = e.view.layoutManager!
         lm.ensureLayout(for: e.view.textContainer!)
-        return lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: index), effectiveRange: nil).height
+        return lm.lineFragmentRect(forGlyphAt: lm.glyphIndexForCharacter(at: e.v2(index)), effectiveRange: nil).height
     }
 
     private func spin() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
@@ -77,7 +77,7 @@ struct FoldTests {
         e.toggleFold(atParagraph: 0)
         e.select(7, 2)  // as Find would
         expect(e.foldedRanges.isEmpty)
-        expect(e.view.selectedRange() == NSRange(location: 7, length: 2))
+        expect(e.view.selectedRange() == e.view.v2(NSRange(location: 7, length: 2)))
     }
 
     func collapsedStateIsSaved() throws {
@@ -112,11 +112,11 @@ struct FoldTests {
         e.view.layoutManager!.ensureLayout(for: e.view.textContainer!)
         // One ellipsis, on A's line, just after its text.
         expect(e.view.ellipsisSections.map(\.paragraph.location) == [0])
-        let rect = try require(e.view.ellipsisRect(forParagraph: NSRange(location: 0, length: 4)))
+        let rect = try require(e.view.ellipsisRect(forParagraph: e.view.ns.paragraphRange(for: NSRange(location: 0, length: 0))))
         // In the room kept for it after the line's last character, so the line wraps with it.
         let room = try require(e.attribute(.stEllipsisRoom, at: 2) as? CGFloat)
         expect(e.attribute(.kern, at: 2) as? CGFloat == room)
-        let lineEnd = e.view.caretRect(at: 3)
+        let lineEnd = e.view.caretRect(at: e.v2(3))
         expect(rect.maxX < lineEnd.minX && rect.minX > lineEnd.minX - room)
         expect(rect.midY > lineEnd.minY && rect.midY < lineEnd.maxY)
         // Opened, the room goes.
@@ -194,10 +194,10 @@ struct FoldTests {
         e.undo.undo()
         // The ellipsis too (the line's break): it all goes.
         e.select(2, 2)
-        expect(e.view.selectedRange() == NSRange(location: 2, length: 15))
+        expect(e.view.selectedRange() == e.view.v2(NSRange(location: 2, length: 15)))
         expect(e.view.isEllipsisSelected(e.view.ellipsisSections[0]))
         e.backspace()
-        expect(e.text == "• • B")
+        expect(e.text == "• B")
     }
 
     func movingCollapsedLineTakesSection() {
@@ -280,12 +280,12 @@ struct FoldTests {
     func chevronSitsLeftOfTheLine() throws {
         let e = Editor()
         e.load("• A\n\t• a1\n• B")
-        let rect = try require(e.view.chevronRect(forParagraph: NSRange(location: 0, length: 4)))
+        let rect = try require(e.view.chevronRect(forParagraph: e.view.ns.paragraphRange(for: NSRange(location: 0, length: 0))))
         expect(rect.maxX <= e.view.textContainerOrigin.x)
         expect(rect.minX >= 0)
-        expect(e.view.chevronParagraph(at: NSPoint(x: rect.midX, y: rect.midY)) == NSRange(location: 0, length: 4))
+        expect(e.view.chevronParagraph(at: NSPoint(x: rect.midX, y: rect.midY)) == e.view.ns.paragraphRange(for: NSRange(location: 0, length: 0)))
         // "• B" has nothing under it.
-        let b = try require(e.view.chevronRect(forParagraph: NSRange(location: 10, length: 3)))
+        let b = try require(e.view.chevronRect(forParagraph: e.view.ns.paragraphRange(for: NSRange(location: e.v2(10), length: 0))))
         expect(e.view.chevronParagraph(at: NSPoint(x: b.midX, y: b.midY)) == nil)
     }
 
@@ -296,7 +296,7 @@ struct FoldTests {
             e.view.style = NoteStyle(fontSize: fontSize)
             e.view.textContainerInset = NSSize(width: NoteWindowController.margin, height: 12)
             e.load("• A\n\t• a1\n• B")
-            let rect = try require(e.view.chevronRect(forParagraph: NSRange(location: 0, length: 4)))
+            let rect = try require(e.view.chevronRect(forParagraph: e.view.ns.paragraphRange(for: NSRange(location: 0, length: 0))))
             sizes.append(rect.size)
             expect(rect.minX >= 0)
             expect(rect.maxX <= e.view.textContainerOrigin.x)

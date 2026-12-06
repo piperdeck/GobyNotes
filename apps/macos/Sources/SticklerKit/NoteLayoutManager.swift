@@ -98,6 +98,53 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                   let rect = markerRect(forCharacterAt: full.location) else { return }
             draw(marker, indent: (raw >> 4) & 0xF, faded: raw & Self.fadedMarker != 0, in: rect.offsetBy(dx: origin.x, dy: origin.y))
         }
+        // Markers kept beside the text, in the room before it.
+        storage.enumerateAttribute(.stLineMarker, in: charRange, options: []) { value, range, _ in
+            guard let raw = value as? Int, let marker = Marker(rawValue: raw & 0xF), !isFolded(range.location),
+                  let rect = lineMarkerRect(forCharacterAt: range.location, after: raw & Self.markerAfter != 0) else { return }
+            draw(marker, indent: (raw >> 4) & 0xF, faded: raw & Self.fadedMarker != 0, in: rect.offsetBy(dx: origin.x, dy: origin.y))
+        }
+        // An empty last line has no character to carry it.
+        if NSMaxRange(charRange) >= storage.length, let rect = trailingMarkerRect(), let marker = storage.trailingLineStyle?.stored.marker,
+           marker != .quote {
+            draw(marker, indent: 0, in: rect.offsetBy(dx: origin.x, dy: origin.y))
+        }
+    }
+
+    /// Where a marker kept beside the text is drawn, for the line whose text starts at `charIndex` (or, `after`, whose
+    /// last tab it is), in text-container coordinates.
+    func lineMarkerRect(forCharacterAt charIndex: Int, after: Bool = false) -> NSRect? {
+        guard var rect = markerRect(forCharacterAt: charIndex) else { return nil }
+        if after {
+            let glyph = glyphIndexForCharacter(at: charIndex)
+            let container = textContainer(forGlyphAt: glyph, effectiveRange: nil)
+            if let container { rect.origin.x = boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container).maxX }
+        }
+        rect.origin.x -= style.markerWidth
+        return rect
+    }
+
+    /// Where the marker of an empty last line goes, if it has one.
+    func trailingMarkerRect() -> NSRect? {
+        guard let storage = textStorage, storage.trailingLineStyle?.stored.marker != nil,
+              storage.lastParagraphStart == storage.length else { return nil }
+        let line = extraLineFragmentRect
+        guard !line.isEmpty else { return nil }
+        let d = style.checkboxDiameter
+        // Its text would start where the typing attributes' paragraph style puts it.
+        let indent = (firstTextView?.typingAttributes[.paragraphStyle] as? NSParagraphStyle)?.firstLineHeadIndent ?? style.markerWidth
+        let centerY = line.minY + style.regular.ascender - style.regular.capHeight / 2
+        return NSRect(x: line.minX + indent - style.markerWidth, y: (centerY - d / 2).rounded(), width: d, height: d)
+    }
+
+    /// The marker's box for the line `prefix`, wherever its marker is (in the text or beside it), in text-container
+    /// coordinates.
+    func markerRect(for prefix: LinePrefix) -> NSRect? {
+        guard let storage = textStorage else { return nil }
+        if prefix.markerLength > 0 { return markerRect(forCharacterAt: prefix.markerLocation) }
+        if prefix.contentStart < NSMaxRange(prefix.paragraphRange) { return lineMarkerRect(forCharacterAt: prefix.contentStart) }
+        if prefix.contentStart > prefix.start { return lineMarkerRect(forCharacterAt: prefix.contentStart - 1, after: true) }
+        return prefix.start == storage.length ? trailingMarkerRect() : nil
     }
 
     /// Code backgrounds go down first, so the selection highlight is drawn over them.
@@ -390,7 +437,7 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     private func drawQuoteBars(in charRange: NSRange, container: NSTextContainer, at origin: NSPoint) {
         guard let storage = textStorage else { return }
         let ns = storage.string as NSString
-        let runs = QuoteParser.runs(ns, touching: charRange) { location in
+        let runs = QuoteParser.runs(storage, touching: charRange) { location in
             storage.attribute(.stCodeBlock, at: location, effectiveRange: nil) != nil
         }
         guard !runs.isEmpty else { return }
@@ -592,6 +639,8 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
 
     /// In a marker's `stMarker` value: drawn faded, for a copy in a Done section.
     static let fadedMarker = 1 << 8
+    /// In a `stLineMarker` value: the character it's on is a line's last tab, and its text (none) starts after it.
+    static let markerAfter = 1 << 9
 
     private func draw(_ marker: Marker, indent: Int, faded: Bool = false, in box: NSRect) {
         NSGraphicsContext.saveGraphicsState()

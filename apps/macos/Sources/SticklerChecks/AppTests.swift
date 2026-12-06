@@ -515,32 +515,32 @@ struct AppTests {
                                            eventNumber: 0, clickCount: 1, pressure: 1)!
             view.mouseDown(with: event)
         }
-        let box = view.noteLayoutManager.markerRect(forCharacterAt: 0)!
+        let box = view.markerBox(at: 0)!
         let center = NSPoint(x: box.midX + view.textContainerOrigin.x, y: box.midY + view.textContainerOrigin.y)
         let caret = view.selectedRange()
         click(center)
-        expect(view.string == "[x] task one\n[ ] second")
+        expect(view.markedText == "[x] task one\n[ ] second")
         expect(view.selectedRange() == caret)  // toggling doesn't move the caret
         click(center)
-        expect(view.string == "[ ] task one\n[ ] second")
+        expect(view.markedText == "[ ] task one\n[ ] second")
         // Text to the right of the circle is not a checkbox hit.
         expect(view.checkboxParagraph(at: NSPoint(x: center.x + 60, y: center.y)) == nil)
         // So ⌥ leaves the pointer a hand over the circle, and the crosshair over the text.
         expect(view.isOverClickable(center) && !view.isOverClickable(NSPoint(x: center.x + 60, y: center.y)))
         // The second row's circle is its own target.
-        let second = view.noteLayoutManager.markerRect(forCharacterAt: 13)!
+        let second = view.markerBox(at: 13)!
         expect(second.minY > box.maxY)
         click(NSPoint(x: second.midX + view.textContainerOrigin.x, y: second.midY + view.textContainerOrigin.y))
-        expect(view.string == "[ ] task one\n[x] second")
+        expect(view.markedText == "[ ] task one\n[x] second")
         // Option-click carries the new state down to nested items.
-        view.setSelectedRange(NSRange(location: 13, length: 0))
+        view.setSelectedRange(NSRange(location: view.v2(13), length: 0))
         view.indentLines(nil)
         view.layoutManager!.ensureLayout(for: view.textContainer!)
-        expect(view.string == "[ ] task one\n\t[x] second")
+        expect(view.markedText == "[ ] task one\n\t[x] second")
         click(center, .option)
-        expect(view.string == "[x] task one\n\t[x] second")
+        expect(view.markedText == "[x] task one\n\t[x] second")
         click(center, .option)
-        expect(view.string == "[ ] task one\n\t[ ] second")
+        expect(view.markedText == "[ ] task one\n\t[ ] second")
     }
 
     func undoStepsThroughRealEventGroups() {
@@ -555,20 +555,20 @@ struct AppTests {
             type(String(ch), into: view)
             wait(0.02)  // let the event's undo group close, as it does between key presses
         }
-        expect(view.string == "• a")
+        expect(view.markedText == "• a")
         undo.undo()
         wait(0.02)
-        expect(view.string == "• ")
+        expect(view.markedText == "• ")
         undo.undo()
         wait(0.02)
-        expect(view.string == "* ")  // the shortcut conversion is its own undo step
+        expect(view.markedText == "* ")  // the shortcut conversion is its own undo step
         undo.undo()
         wait(0.02)
-        expect(view.string == "")
+        expect(view.markedText == "")
         undo.redo()
         undo.redo()
         wait(0.02)
-        expect(view.string == "• ")
+        expect(view.markedText == "• ")
     }
 
     func emojiAndOtherScriptsKeepTheirFonts() {
@@ -602,7 +602,7 @@ struct AppTests {
                                                      timestamp: 0, windowNumber: window.windowNumber, context: nil,
                                                      eventNumber: 0, clickCount: 0, pressure: 0)!)
         }
-        let box = view.noteLayoutManager.markerRect(forCharacterAt: 0)!
+        let box = view.markerBox(at: 0)!
         let center = view.convert(NSPoint(x: box.midX + view.textContainerOrigin.x, y: box.midY + view.textContainerOrigin.y), to: nil)
         NSCursor.arrow.set()
         move(center)

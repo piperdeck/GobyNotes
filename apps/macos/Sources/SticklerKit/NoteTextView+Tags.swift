@@ -224,6 +224,8 @@ extension NoteTextView {
                 var attrs = plainAttributes(at: 0)
                 attrs[.attachment] = nil
                 line.append(NSAttributedString(string: ownedStorage.length == 0 ? "" : "\n", attributes: attrs))
+                // A line of its own, of body text.
+                line.addAttribute(.stLineStyle, value: LineStyleValue.body, range: NSRange(location: 0, length: line.length))
                 replaceForTags(NSRange(location: 0, length: 0), with: line)
             }
         }
