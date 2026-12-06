@@ -83,7 +83,7 @@ struct QuoteTests {
         let e = Editor()
         e.event { e.view.insertText("```\n> ls\n```", replacementRange: NSRange(location: 0, length: 0)) }
         expect(e.text == "```\n> ls\n```")
-        expect(e.attribute(.stMarker, at: 4) == nil)
+        expect(e.attribute(.stLineMarker, at: 4) == nil)
         e.select(8)
         e.returnKey()
         expect(e.text == "```\n> ls\n\n```")

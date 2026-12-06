@@ -632,7 +632,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     static func withoutDerivedKeys(_ attrs: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
         var attrs = attrs
-        for key in [NSAttributedString.Key.stMarker, .stLineMarker, .stCodeBlock, .stInlineCode, .stAutoCloser, .attachment,
+        for key in [NSAttributedString.Key.stLineMarker, .stCodeBlock, .stInlineCode, .stAutoCloser, .attachment,
                     .stNumberHighlight, .stMathAnswer, .stMathAnswerRoom, .stEllipsisRoom, .stMathTerm, .stCollapsed, .stFolded, .kern, .stChecklistID, .stSelectionMark, .stIndentShift] { attrs[key] = nil }
         return attrs
     }
@@ -710,25 +710,14 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         return true
     }
 
-    /// Gives each of `lines` the marker `marker` (nil for none): lines whose marker is kept beside their text get the
-    /// style straight away, and the edits for those whose marker is written into it are returned, to apply.
+    /// Gives each of `lines` the marker `marker` (nil for none), kept beside the text, so a heading given a marker
+    /// stops being a heading. Returns the text edits that go with it, which are none now that no marker is written
+    /// into the text.
+    /// shortcut: callers still apply the (empty) edits from when markers were text; drop the return value when next
+    /// touching them.
     func markerChanges(_ lines: [LinePrefix], to marker: Marker?) -> [(NSRange, String)] {
-        var styles: [(start: Int, style: LineStyleValue)] = []
-        var edits: [(NSRange, String)] = []
-        let written = marker.map { !LineStyleValue.migratedMarkers.contains($0) } ?? false
-        for line in lines {
-            if line.markerLength > 0, let range = line.markerRange {
-                edits.append((range, written ? marker!.text : ""))
-            } else if written {
-                edits.append((NSRange(location: line.markerLocation, length: 0), marker!.text))
-            }
-            // A line has one text style: a heading given a marker stops being a heading.
-            if !written || line.markerLength == 0 && (line.marker != nil || line.heading > 0) {
-                styles.append((line.start, .marker(written ? nil : marker)))
-            }
-        }
-        setLineStyles(styles)
-        return edits
+        setLineStyles(lines.map { ($0.start, .marker(marker)) })
+        return []
     }
 
     /// Markers that code wrote into the text (`Marker.text`, at the start of a line's text, in `inserted`) become the
@@ -742,7 +731,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
                 var at = para.location
                 while at < NSMaxRange(para), ns.character(at: at) == 0x09 { at += 1 }
                 guard at >= range.location, at < NSMaxRange(range), cuts.last.map(NSMaxRange).map({ $0 <= at }) ?? true,
-                      let marker = LineParser.markerAt(ns, at, NSMaxRange(para)), LineStyleValue.migratedMarkers.contains(marker),
+                      let marker = LineParser.markerAt(ns, at, NSMaxRange(para)),
                       at + marker.length <= NSMaxRange(range),
                       ownedStorage.attribute(.stCodeBlock, at: para.location, effectiveRange: nil) == nil else { continue }
                 styles.append((para.location, marker == .numbered

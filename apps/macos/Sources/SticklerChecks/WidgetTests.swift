@@ -390,9 +390,11 @@ struct WidgetEditorTests {
     }
 
     func countModes() throws {
-        let s = "# Title\nOne. Two, `three`!\n\n```\ncode line\n```\nfour cats Cat" as NSString
-        let all = NSRange(location: 0, length: s.length)
-        func count(_ o: NoteWidget.CountOptions) -> Int? { WidgetEngine.count(MarkedText(s), all, options: o) }
+        var title = LineStyle(line: 0, style: "heading")
+        title.level = 1
+        let s = StyledLines("Title\nOne. Two, `three`!\n\n```\ncode line\n```\nfour cats Cat", styles: [title])
+        let all = NSRange(location: 0, length: s.lineText.length)
+        func count(_ o: NoteWidget.CountOptions) -> Int? { WidgetEngine.count(s, all, options: o) }
         expect(count(.init(mode: .lines)) == 6)
         expect(count(.init(mode: .lines, blankLines: true)) == 7)
         expect(count(.init(mode: .lines, ignoreHeadings: true, ignoreCode: true)) == 2)
@@ -463,22 +465,23 @@ struct WidgetEditorTests {
     }
 
     func sumsAndMathCanIgnoreHeadings() {
-        let (s, found) = WidgetEngineTests.widgets(":sum\n# 5 =\n3")
-        expect(WidgetEngine.evaluate(MarkedText(s), widgets: found).values[found[0].location] == "8")
-        var sum = found
-        sum[0].sum = .init(ignoreHeadings: true)
-        expect(WidgetEngine.evaluate(MarkedText(s), widgets: sum).values[found[0].location] == "3")
-        // Math leaves headings alone unless told not to.
-        let (m, maths) = WidgetEngineTests.widgets(":math\n# 1 + 1 =\n2 + 2 =")
-        expect(WidgetEngine.evaluate(MarkedText(m), widgets: maths).answers.map(\.text) == ["4"])
-        var all = maths
-        all[0].math = .init(ignoreHeadings: false)
-        expect(WidgetEngine.evaluate(MarkedText(m), widgets: all).answers.map(\.text) == ["2", "4"])
-        // Headings kept beside the text (formatVersion 2) are left out the same way, by math and count.
+        // Line 1 is a heading, kept beside the text.
         var heading = LineStyle(line: 1, style: "heading")
         heading.level = 1
-        let (styled, styledMaths) = WidgetEngineTests.widgets(":math\n1 + 1 =\n2 + 2 =")
-        expect(WidgetEngine.evaluate(StyledLines(styled as String, styles: [heading]), widgets: styledMaths).answers.map(\.text) == ["4"])
+        let (s, found) = WidgetEngineTests.widgets(":sum\n5 =\n3")
+        let sumLines = StyledLines(s as String, styles: [heading])
+        expect(WidgetEngine.evaluate(sumLines, widgets: found).values[found[0].location] == "8")
+        var sum = found
+        sum[0].sum = .init(ignoreHeadings: true)
+        expect(WidgetEngine.evaluate(sumLines, widgets: sum).values[found[0].location] == "3")
+        // Math leaves headings alone unless told not to.
+        let (m, maths) = WidgetEngineTests.widgets(":math\n1 + 1 =\n2 + 2 =")
+        let mathLines = StyledLines(m as String, styles: [heading])
+        expect(WidgetEngine.evaluate(mathLines, widgets: maths).answers.map(\.text) == ["4"])
+        var all = maths
+        all[0].math = .init(ignoreHeadings: false)
+        expect(WidgetEngine.evaluate(mathLines, widgets: all).answers.map(\.text) == ["2", "4"])
+        // So does count.
         let lines = StyledLines("a\nTitle\nb", styles: [heading])
         expect(WidgetEngine.count(lines, NSRange(location: 0, length: 9), options: .init(mode: .lines, ignoreHeadings: true)) == 2)
         // A quote line holding ``` isn't a fence, so the tag below it isn't in code.

@@ -51,7 +51,7 @@ extension NoteDocument {
             let text: String
             if stored.heading > 0 {
                 text = String(repeating: "#", count: stored.heading) + " "
-            } else if let marker = stored.marker, LineStyleValue.migratedMarkers.contains(marker) {
+            } else if let marker = stored.marker {
                 text = marker.text
             } else {
                 return nil

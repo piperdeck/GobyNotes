@@ -66,12 +66,11 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         }
         let charRange = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
 
-        // Draw everything except marker glyphs. Skipping them (rather than relying on a clear
-        // text color) keeps selection and find highlighting from revealing "[ ]" or "•".
+        // Draw everything except folded text and empty math slots.
         var cursor = glyphsToShow.location
         var skipped: [NSRange] = []
         storage.enumerateAttributes(in: charRange, options: []) { attrs, range, _ in
-            if attrs[.stMarker] != nil || attrs[.stFolded] != nil { skipped.append(range) }
+            if attrs[.stFolded] != nil { skipped.append(range) }
         }
         // An empty math slot is drawn as a box of its own.
         skipped += Self.overlapping(mathTerms, charRange, \.range).filter(\.isPlaceholder)
@@ -88,16 +87,6 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         }
         drawMathAnswers(in: charRange, at: origin)
 
-        var drawn = Set<Int>()
-        storage.enumerateAttribute(.stMarker, in: charRange, options: []) { value, range, _ in
-            guard let raw = value as? Int, let marker = Marker(rawValue: raw & 0xF), !isFolded(range.location) else { return }
-            var full = NSRange()
-            _ = storage.attribute(.stMarker, at: range.location, longestEffectiveRange: &full,
-                                  in: NSRange(location: 0, length: storage.length))
-            guard drawn.insert(full.location).inserted,
-                  let rect = markerRect(forCharacterAt: full.location) else { return }
-            draw(marker, indent: (raw >> 4) & 0xF, faded: raw & Self.fadedMarker != 0, in: rect.offsetBy(dx: origin.x, dy: origin.y))
-        }
         // Markers kept beside the text, in the room before it.
         storage.enumerateAttribute(.stLineMarker, in: charRange, options: []) { value, range, _ in
             guard let raw = value as? Int, let marker = Marker(rawValue: raw & 0xF), !isFolded(range.location),
@@ -168,7 +157,6 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     /// coordinates.
     func markerRect(for prefix: LinePrefix) -> NSRect? {
         guard let storage = textStorage else { return nil }
-        if prefix.markerLength > 0 { return markerRect(forCharacterAt: prefix.markerLocation) }
         if prefix.contentStart < NSMaxRange(prefix.paragraphRange) { return lineMarkerRect(forCharacterAt: prefix.contentStart) }
         if prefix.contentStart > prefix.start { return lineMarkerRect(forCharacterAt: prefix.contentStart - 1, after: true) }
         return prefix.start == storage.length ? trailingMarkerRect() : nil
@@ -357,7 +345,7 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                 let attrs = storage.attributes(at: i, effectiveRange: nil)
                 let attachment = attrs[.attachment]
                 let skip = LineParser.isNewline(ns.character(at: i)) || attrs[.stInlineCode] != nil
-                    || attrs[.stCodeBlock] != nil || attrs[.stFolded] != nil || attrs[.stMarker] != nil
+                    || attrs[.stCodeBlock] != nil || attrs[.stFolded] != nil
                     || (attachment != nil && !(attachment is LinkChipAttachment))
                 if skip { flush(i) } else if pieceStart == nil { pieceStart = i }
             }
@@ -664,7 +652,7 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         return NSRect(x: line.minX + glyph.x, y: (centerY - d / 2).rounded(), width: d, height: d)
     }
 
-    /// In a marker's `stMarker` value: drawn faded, for a copy in a Done section.
+    /// In a marker's `stLineMarker` value: drawn faded, for a copy in a Done section.
     static let fadedMarker = 1 << 8
     /// In a `stLineMarker` value: the character it's on is a line's last tab, and its text (none) starts after it.
     static let markerAfter = 1 << 9

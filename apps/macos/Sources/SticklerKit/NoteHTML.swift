@@ -275,10 +275,7 @@ enum NoteHTML {
             case .paragraph:
                 return "<p\(indent)>\(inline(block.line.contentRange))</p>\n"
             case .heading(let level):
-                var content = block.line.contentRange
-                if let marks = HeadingParser.marksRange(ns, block.line) {
-                    content = NSRange(location: NSMaxRange(marks), length: max(0, block.line.contentEnd - NSMaxRange(marks)))
-                }
+                let content = block.line.contentRange
                 let id = headings[block.line.start].map { " id=\"\(escape($0.slug))\"" } ?? ""
                 return "<h\(level)\(id)\(indent)>\(inline(content))</h\(level)>\n"
             case .code(let lines):

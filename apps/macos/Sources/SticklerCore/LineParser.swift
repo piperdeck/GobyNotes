@@ -9,8 +9,6 @@ extension NSAttributedString.Key {
     public static let stHighlight = NSAttributedString.Key("app.stickler.highlight")
     /// User-applied strikethrough.
     public static let stStrikethrough = NSAttributedString.Key("app.stickler.strikethrough")
-    /// Display-only: marks the glyphs of a list marker that the layout manager draws itself.
-    public static let stMarker = NSAttributedString.Key("app.stickler.marker")
     /// Display-only: on the first character of a line whose marker is kept beside its text, the marker the layout
     /// manager draws in the room before it.
     public static let stLineMarker = NSAttributedString.Key("app.stickler.lineMarker")
@@ -61,10 +59,6 @@ public struct LinePrefix: Equatable {
     /// (`HeadingParser.level(_:_:)` returns it), so it can stop coming from the text's "#" marks
     /// (specs/initiatives/markdown-characters.md, step 3).
     public var heading: Int = 0
-    /// Where a heading's "#… " marks are in the text, if it has them.
-    public var headingMarks: NSRange?
-    /// Where the line's words start: past its tabs, marker and heading marks.
-    public var textStart: Int { headingMarks.map(NSMaxRange) ?? contentStart }
 
     public var start: Int { paragraphRange.location }
     public var markerLocation: Int { start + indent }
@@ -98,7 +92,6 @@ public struct LinePrefix: Equatable {
         markerLength = marker?.length ?? 0
         // List items are never headings.
         heading = marker == nil ? HeadingParser.level(s, at: contentStart, end: contentEnd) : 0
-        if heading > 0 { headingMarks = NSRange(location: contentStart, length: heading + 1) }
     }
 }
 
@@ -171,10 +164,6 @@ public final class LineStyleValue: NSObject {
     }
 
     public var isBody: Bool { stored == StoredLineStyle() && style.extras.values.isEmpty && style.style == "body" }
-
-    /// shortcut: the styles kept beside the text so far; markers of the others are still read from the characters,
-    /// while specs/initiatives/markdown-characters.md, step 3, moves them one at a time. Headings always are.
-    public static let migratedMarkers: Set<Marker> = [.bullet, .unchecked, .checked, .quote, .numbered]
 
     public override func isEqual(_ object: Any?) -> Bool { (object as? LineStyleValue)?.style == style }
     public override var hash: Int { style.style.hashValue ^ (style.level ?? 0) }
@@ -276,17 +265,13 @@ public enum LineParser {
             indent += 1
             i += 1
         }
-        let marker = markerAt(s, i, contentEnd)
         if let stored = source.storedStyle(atParagraph: para.location) {
-            // shortcut: markers not moved out of the text yet are still read from it (see `LineStyleValue.migratedMarkers`).
-            let inText = stored.marker == nil && stored.heading == 0 ? marker.flatMap { LineStyleValue.migratedMarkers.contains($0) ? nil : $0 } : nil
-            var prefix = LinePrefix(paragraphRange: para, contentEnd: contentEnd, indent: indent, marker: stored.marker ?? inText, string: s)
-            prefix.markerLength = inText?.length ?? 0
+            var prefix = LinePrefix(paragraphRange: para, contentEnd: contentEnd, indent: indent, marker: stored.marker, string: s)
+            prefix.markerLength = 0
             prefix.heading = stored.marker == nil ? stored.heading : 0
-            prefix.headingMarks = nil
             return prefix
         }
-        return LinePrefix(paragraphRange: para, contentEnd: contentEnd, indent: indent, marker: marker, string: s)
+        return LinePrefix(paragraphRange: para, contentEnd: contentEnd, indent: indent, marker: markerAt(s, i, contentEnd), string: s)
     }
 
     public static func markerAt(_ s: NSString, _ i: Int, _ end: Int) -> Marker? {

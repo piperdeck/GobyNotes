@@ -131,8 +131,8 @@ enum HeadingLinks {
             let level = HeadingParser.level(ns, prefix)
             guard level > 0 else { continue }
             var text = ""
-            var run = prefix.textStart
-            for i in prefix.textStart..<prefix.contentEnd where ns.character(at: i) == 0xFFFC {
+            var run = prefix.contentStart
+            for i in prefix.contentStart..<prefix.contentEnd where ns.character(at: i) == 0xFFFC {
                 text += ns.substring(with: NSRange(location: run, length: i - run)) + attachmentText(i)
                 run = i + 1
             }
@@ -411,7 +411,7 @@ extension NoteTextView {
         revealFolds(containing: [NSRange(location: para.location, length: 0)])
         if isCollapsed(para) { setCollapsed(false, [para]) }
         let prefix = LineParser.parse(ownedStorage, paragraphRange: para)
-        let start = HeadingParser.marksRange(ns, prefix).map(NSMaxRange) ?? prefix.contentStart
+        let start = prefix.contentStart
         setSelectedRange(NSRange(location: prefix.contentEnd, length: 0))
         if let container = textContainer { noteLayoutManager.ensureLayout(for: container) }
         if let scroll = enclosingScrollView {

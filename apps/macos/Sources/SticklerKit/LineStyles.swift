@@ -109,10 +109,10 @@ extension NoteDocument {
             var cut: NSRange?
             if !code.contains(where: { NSLocationInRange(para.location, $0) }) {
                 let prefix = LineParser.parse(MarkedText(ns), paragraphRange: para)
-                if prefix.heading > 0, let marks = prefix.headingMarks {
+                if prefix.heading > 0 {
                     value = .heading(prefix.heading)
-                    cut = marks
-                } else if let marker = prefix.marker, LineStyleValue.migratedMarkers.contains(marker) {
+                    cut = NSRange(location: prefix.contentStart, length: prefix.heading + 1)
+                } else if let marker = prefix.marker {
                     value = marker == .numbered ? .numbered(from: s.attribute(.attachment, at: prefix.markerLocation, effectiveRange: nil))
                         : .marker(marker)
                     cut = prefix.markerRange

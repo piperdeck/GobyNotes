@@ -351,7 +351,7 @@ enum SmartChecklists {
         guard line.length > 0 else { return [:] }
         var attrs = line.attributes(at: min(max(0, index), line.length - 1), effectiveRange: nil)
         for key in [NSAttributedString.Key.stChecklistID, .stCollapsed, .stFolded, .stAnchor, .stBold, .stItalic,
-                    .stHighlight, .attachment, .stSelectionMark, .stMarker, .stLineMarker, .kern, .stAutoCloser] {
+                    .stHighlight, .attachment, .stSelectionMark, .stLineMarker, .kern, .stAutoCloser] {
             attrs[key] = nil
         }
         return attrs

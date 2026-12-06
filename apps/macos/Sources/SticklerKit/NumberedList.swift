@@ -123,37 +123,19 @@ extension LineStyleValue {
 
 // MARK: - The item in the editor
 
-/// The live state of one numbered item. Its number and look are worked out after every edit.
+/// A numbered item's options, as its `numlist` widget held them in formatVersion 1's form.
 final class NumlistBlock: NSObject {
     var options: NumlistOptions
-    /// Worked out: its number, its label and its succession's look.
-    var number = 0
-    var label = ""
-    var format = NumlistFormat()
-    /// How far its item's text starts from the marker: the same for a whole succession, so
-    /// its text lines up even when some labels are wider than others.
-    var slotWidth: CGFloat = 0
     /// Keys of the saved object this version doesn't know, saved back with it.
     var extras = UnknownKeys()
 
     init(options: NumlistOptions = NumlistOptions()) {
         self.options = options
-        self.format = options.format ?? NumlistFormat()
     }
 
     convenience init(_ widget: NoteWidget) {
         self.init(options: widget.numlist ?? NumlistOptions())
         extras = widget.extras
-    }
-
-    func duplicate() -> NumlistBlock {
-        let copy = NumlistBlock(options: options)
-        copy.extras = extras
-        copy.number = number
-        copy.label = label
-        copy.format = format
-        copy.slotWidth = slotWidth
-        return copy
     }
 
     func noteWidget(at location: Int) -> NoteWidget {
@@ -163,14 +145,14 @@ final class NumlistBlock: NSObject {
     }
 }
 
-/// The attachment behind a numbered item's marker. Its cell draws the label.
+/// The `numlist` widget of a numbered item in formatVersion 1's form (pasted Markdown, sync mapping 1, checks), until
+/// `NoteDocument.styled` lifts it into the line's style. It's never shown.
 final class NumlistAttachment: NSTextAttachment, BlockAttachment {
     let block: NumlistBlock
 
     init(_ block: NumlistBlock) {
         self.block = block
         super.init(data: nil, ofType: nil)
-        attachmentCell = NumlistCell(block: block)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -187,16 +169,7 @@ final class NumlistAttachment: NSTextAttachment, BlockAttachment {
 
 /// Draws a numbered item's label, right-aligned in the space before the item's text, so the
 /// labels of a list line up on their punctuation.
-final class NumlistCell: NSTextAttachmentCell {
-    let block: NumlistBlock
-
-    init(block: NumlistBlock) {
-        self.block = block
-        super.init(textCell: "")
-    }
-
-    required init(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
+enum NumlistCell {
     struct Metrics {
         var font: NSFont
         var labelFont: NSFont
@@ -243,46 +216,6 @@ final class NumlistCell: NSTextAttachmentCell {
         max(m.markerWidth, ceil(widestBox + m.gap))
     }
 
-    private func context(_ charIndex: Int, _ layoutManager: NSLayoutManager?) -> (NSFont, NoteStyle?) {
-        (WidgetCell.font(at: charIndex, in: layoutManager), (layoutManager as? NoteLayoutManager)?.style)
-    }
-
-    private func width(font: NSFont, style: NoteStyle?) -> CGFloat {
-        if block.slotWidth > 0 { return block.slotWidth }
-        let m = Self.metrics(font: font, style: style, format: block.format)
-        return Self.slotWidth(widestBox: Self.boxWidth(block.label.isEmpty ? "1." : block.label, m, format: block.format), m)
-    }
-
-    override func cellFrame(for textContainer: NSTextContainer, proposedLineFragment lineFrag: NSRect,
-                            glyphPosition position: NSPoint, characterIndex charIndex: Int) -> NSRect {
-        let (font, style) = context(charIndex, textContainer.layoutManager)
-        return NSRect(x: 0, y: font.descender, width: width(font: font, style: style), height: ceil(font.ascender - font.descender))
-    }
-
-    override func cellSize() -> NSSize {
-        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
-        return NSSize(width: width(font: font, style: nil), height: ceil(font.ascender - font.descender))
-    }
-
-    override func cellBaselineOffset() -> NSPoint { NSPoint(x: 0, y: NSFont.systemFont(ofSize: NSFont.systemFontSize).descender) }
-
-    override func wantsToTrackMouse() -> Bool { false }
-
-    override func draw(withFrame cellFrame: NSRect, in controlView: NSView?) {
-        draw(cellFrame, font: .systemFont(ofSize: NSFont.systemFontSize), style: nil)
-    }
-
-    override func draw(withFrame cellFrame: NSRect, in controlView: NSView?, characterIndex charIndex: Int,
-                       layoutManager: NSLayoutManager) {
-        let (font, style) = context(charIndex, layoutManager)
-        draw(cellFrame, font: font, style: style)
-    }
-
-    /// Where the label's box is in a cell drawn at `cellFrame` (flipped coordinates).
-    func boxRect(inCell cellFrame: NSRect, font: NSFont, style: NoteStyle?) -> NSRect {
-        Self.boxRect(block.label.isEmpty ? "1." : block.label, format: block.format, inCell: cellFrame, font: font, style: style)
-    }
-
     /// Where `label`'s box is in a cell (the room before an item's text) at `cellFrame` (flipped coordinates).
     static func boxRect(_ label: String, format: NumlistFormat, inCell cellFrame: NSRect, font: NSFont, style: NoteStyle?) -> NSRect {
         let m = metrics(font: font, style: style, format: format)
@@ -292,13 +225,6 @@ final class NumlistCell: NSTextAttachmentCell {
         let height = m.padX > 0 ? m.boxHeight : ceil(m.labelFont.ascender - m.labelFont.descender)
         let right = cellFrame.minX + max(width, cellFrame.width - m.gap)
         return NSRect(x: right - width, y: (center - height / 2).rounded(), width: width, height: height)
-    }
-
-    private func draw(_ cellFrame: NSRect, font: NSFont, style: NoteStyle?) {
-        let label = block.label.isEmpty ? "1." : block.label
-        let box = boxRect(inCell: cellFrame, font: font, style: style)
-        Self.draw(label, format: block.format, in: box, baseline: cellFrame.maxY + font.descender,
-                  metrics: Self.metrics(font: font, style: style, format: block.format))
     }
 
     /// The fill behind a label with a background.

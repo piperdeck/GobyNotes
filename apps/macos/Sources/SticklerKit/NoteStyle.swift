@@ -295,7 +295,6 @@ public final class NoteStyle {
     /// The face of code blocks' line numbers: smaller than the code itself.
     let lineNumberFont: NSFont
     private var paragraphStyles: [Int: NSParagraphStyle] = [:]
-    private var kerns: [Marker: CGFloat] = [:]
     private var headingFonts: [Int: NSFont] = [:]
 
     public init(fontSize: CGFloat, family: NoteFont = .sans) {
@@ -429,20 +428,6 @@ public final class NoteStyle {
         style.lineBreakMode = .byWordWrapping
         paragraphStyles[key] = style
         return style
-    }
-
-    /// Extra advance after a marker's trailing space so the item text lands exactly at
-    /// `markerWidth`. (A numbered item's space takes back its own width instead.)
-    func kern(for marker: Marker) -> CGFloat {
-        if let k = kerns[marker] { return k }
-        let k: CGFloat
-        if marker == .numbered {
-            k = -("\u{2002}" as NSString).size(withAttributes: [.font: regular]).width
-        } else {
-            k = markerWidth - (marker.text as NSString).size(withAttributes: [.font: regular]).width
-        }
-        kerns[marker] = k
-        return k
     }
 
     var defaultAttributes: [NSAttributedString.Key: Any] {
@@ -614,20 +599,5 @@ enum NoteStyler {
         storage.addAttributes([.font: inCodeBlock ? style.monoFont(bold: false, italic: false) : style.regular, .foregroundColor: Theme.text],
                               range: NSRange(location: prefix.start, length: prefix.length))
         storage.removeAttribute(.strikethroughStyle, range: NSRange(location: prefix.start, length: prefix.length))
-        if prefix.markerLength == 0 {
-            // A marker kept beside the text has no characters to style (see above).
-        } else if prefix.marker == .numbered {
-            // The item's attachment draws its own label and sets how far in its text starts;
-            // the en space after it takes up no room.
-            storage.addAttribute(.kern, value: style.kern(for: .numbered),
-                                 range: NSRange(location: prefix.markerLocation + 1, length: 1))
-        } else if let marker = prefix.marker {
-            let glyphs = NSRange(location: prefix.markerLocation, length: marker.length - 1)
-            storage.addAttributes([.foregroundColor: NSColor.clear,
-                                   .stMarker: marker.rawValue | (prefix.indent << 4) | (isCopy ? NoteLayoutManager.fadedMarker : 0)],
-                                  range: glyphs)
-            storage.addAttribute(.kern, value: style.kern(for: marker),
-                                 range: NSRange(location: NSMaxRange(glyphs), length: 1))
-        }
     }
 }

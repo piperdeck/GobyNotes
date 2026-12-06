@@ -305,11 +305,8 @@ public enum WidgetEngine {
         for para in s.paragraphs(in: range) {
             if options.ignoreCollapsed, folded.contains(where: { NSLocationInRange(para.location, $0) }) { continue }
             let prefix = LineParser.parse(source, paragraphRange: para)
-            var start = max(prefix.contentStart, range.location)
-            if prefix.heading > 0 {
-                if options.ignoreHeadings { continue }
-                start = max(start, prefix.textStart)
-            }
+            if prefix.heading > 0, options.ignoreHeadings { continue }
+            let start = max(prefix.contentStart, range.location)
             if blocks.contains(where: { NSLocationInRange(para.location, $0) }) { continue }
             let end = min(prefix.contentEnd, NSMaxRange(range))
             let content = NSRange(location: start, length: max(0, end - start))
@@ -447,9 +444,7 @@ public struct MathLine {
     var asks = false
 
     public init(_ s: NSString, _ prefix: LinePrefix) {
-        var start = prefix.contentStart
-        // A heading's marks aren't part of the math.
-        start = max(start, prefix.textStart)
+        let start = prefix.contentStart
         var end = prefix.contentEnd
         while end > start, Self.isSpace(s.character(at: end - 1)) { end -= 1 }
         if end > start, s.character(at: end - 1) == 0x3D, end - 1 == start || s.character(at: end - 2) != 0x3A {

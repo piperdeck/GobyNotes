@@ -381,8 +381,7 @@ enum NoteDocument {
         if trailing != nil, s.lastParagraphStart == ns.length { paragraphs.append(NSRange(location: ns.length, length: 0)) }
         for para in paragraphs {
             let prefix = LineParser.parse(s, paragraphRange: para)
-            // A heading kept beside the text gets its marks.
-            if prefix.heading > 0, prefix.headingMarks == nil {
+            if prefix.heading > 0 {
                 edits.append((NSRange(location: prefix.contentStart, length: 0), String(repeating: "#", count: prefix.heading) + " "))
             }
             if let marker = prefix.marker, let range = prefix.markerRange {
@@ -444,9 +443,7 @@ enum NoteDocument {
         var inserts: [(Int, String)] = []
         for para in ns.paragraphs() {
             let prefix = LineParser.parse(s, paragraphRange: para)
-            var start = prefix.contentStart
-            if let marks = HeadingParser.marksRange(ns, prefix) { start = NSMaxRange(marks) }
-            inserts += emphasisMarks(s, marks: marks, from: start, to: prefix.contentEnd)
+            inserts += emphasisMarks(s, marks: marks, from: prefix.contentStart, to: prefix.contentEnd)
         }
         guard !inserts.isEmpty else { return s }
         let out = NSMutableAttributedString(attributedString: s)
