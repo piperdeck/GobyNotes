@@ -49,7 +49,7 @@ The spike ([long/2026-12-05-automerge-storage-spike.md](../long/2026-12-05-autom
 | 2 | formatVersion 2 files: `format/`, and both apps reading and writing it, converting at the file | Done 2026-12-05 (`cross-platform/formatting/changes-2`) |
 | 3 | Editors keep styles beside their text: the Mac first (phases below), then Android. Typed Markdown characters thrown away, no hidden heading marks, Plain Copy without them; `FormatV2`'s file conversion and `lineData` go | Mac done 2026-12-06 (`macos/formatting/changes-2`, unmerged); Android not started |
 | 4 | The Mac's automerge-swift fork: reading blocks (`get_in_list` on text, or `spans`), its own `automergeFFI.xcframework` build | Not started |
-| 5 | Sync mapping 2 (blocks) and protocol 2, both apps and the server's reader. Older apps are cut off: ask Piper before | Not started |
+| 5 | Sync mapping 2 (blocks) and protocol 2, both apps and the server's reader. Older apps are cut off: ask Piper before. Turn the two skipped server tests back on | Not started |
 | 6 | Release on every platform at once | Not started |
 
 ## Step 2: what was built
@@ -86,7 +86,7 @@ Piper chose the full rewrite, Mac first (2026-12-05). About 240 places in 23 fil
 - **B7 done (2026-12-06):** most new-behaviour checks were already in (`LineStyleTests`, `HeadingTests`: triggers thrown away, undo after a trigger, Plain Copy of headings and bullets). `findDoesntSeeMarkers` now runs Find Next in a window (search string set the way Use Selection for Find sets it, the find pasteboard put back after) and checks words are found at their places and markers never; `IndentationTests.plainCopy` covers checklist items, quotes and numbered items.
 - Corrected: Plain Copy leaves a numbered item's label out, like every other marker (copy-and-paste.md: "no Markdown characters for styles"). `.stNumlistNumber` only gives regular Copy's Markdown the item's number.
 - **Next:** Android's step 3. Then step 4.
-- **Server tests (2026-12-06):** `test/sync.test.ts` compares the note read back through mapping 1 with `v1-objects.json` and closes its clients even when it fails, so `scripts/check-all.sh` no longer hangs. Still failing since step 2, for the same reason: `mapping.test.ts` ("every app's documents read as their notes") and `api.test.ts`'s export, which compare mapping 1's read-back (formatVersion 1's form) with the formatVersion 2 fixtures. They need each fixture in formatVersion 1's form (for instance the Mac writing `<name>.mapping1.json` beside the sync fixtures), or the server reading mapping 2 (step 5).
+- **Server tests (2026-12-06):** `test/sync.test.ts` compares the note read back through mapping 1 with `v1-objects.json` and closes its clients even when it fails, so `scripts/check-all.sh` no longer hangs. Still failing since step 2, for the same reason: `mapping.test.ts` ("every app's documents read as their notes") and `api.test.ts`'s export, which compare mapping 1's read-back (formatVersion 1's form) with the formatVersion 2 fixtures. Piper chose to skip them (`{ skip: … }`) until the server reads mapping 2: **step 5 must turn them back on.**
 - Choices made without asking: retyping all of a heading's text (selecting it and typing) loses its link anchor, as nothing of the old text is left to hold it; Backspace at the start of a line joining an empty list item above takes the lower line's style.
 
 **Piper's decisions for phase B** (2026-12-05):
