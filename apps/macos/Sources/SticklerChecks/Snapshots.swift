@@ -664,7 +664,7 @@ enum Snapshots {
             folds.window?.appearance = NSAppearance(named: appearance)
             if let view = folds.window?.contentView?.firstDescendant(of: NoteTextView.self) {
                 let ns = view.string as NSString
-                view.setHoveredFold(ns.paragraphRange(for: ns.range(of: "• Bookings")))
+                view.setHoveredFold(ns.paragraphRange(for: ns.range(of: "Bookings")))
             }
             try capture(folds.window!, to: out.appendingPathComponent("note-folds-\(name).png"))
 
