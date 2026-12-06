@@ -62,9 +62,13 @@ extension NSTextStorage {
                     continue
                 }
                 if let first = attribute(.stLineStyle, at: para.location, effectiveRange: nil) {
-                    // What's inserted after a line's start joins it.
-                    enumerateAttribute(.stLineStyle, in: para, options: []) { value, run, _ in
-                        if value == nil { addAttribute(.stLineStyle, value: first, range: run) }
+                    // What's inserted after a line's start joins it: only its first character counts, but a line
+                    // break inserted there is marked as the line's, so the line after it isn't taken for a new one.
+                    // (Typed characters are left be: an attribute edit on every keystroke costs TextKit its layout.)
+                    let end = NSMaxRange(para) - 1
+                    if end > para.location, LineParser.isNewline(ns.character(at: end)),
+                       attribute(.stLineStyle, at: end, effectiveRange: nil) == nil {
+                        addAttribute(.stLineStyle, value: first, range: NSRange(location: end, length: 1))
                     }
                     continue
                 }
