@@ -127,7 +127,7 @@ enum NoteDocument {
     static func makeWidgets(in s: NSMutableAttributedString) {
         let ns = s.string as NSString
         var found: [(NSRange, NoteWidget.Kind, NoteWidget.Direction)] = []
-        let code = CodeParser.fencedBlocks(ns)
+        let code = CodeParser.fencedBlocks(s)
         for para in ns.paragraphs() {
             let prefix = LineParser.parse(s, paragraphRange: para)
             if prefix.marker == nil, !code.contains(where: { NSLocationInRange(para.location, $0) }),
@@ -370,7 +370,7 @@ enum NoteDocument {
         var nested = Set<Int>()
         let scanned = NumberedLists.scan(s)
         let numbers = NumberedLists.evaluate(s, items: scanned.items, ends: scanned.ends)
-        for run in QuoteParser.runs(s, touching: all, isCode: QuoteParser.codeTest(ns)) {
+        for run in QuoteParser.runs(s, touching: all, isCode: QuoteParser.codeTest(s)) {
             for line in run.lines where line.indent > run.base {
                 nested.insert(line.start)
                 let range = NSRange(location: line.start + run.base, length: line.contentStart - line.start - run.base)
@@ -596,7 +596,7 @@ enum NoteDocument {
     /// Code is left as it is.
     static func makeHighlights(in s: NSMutableAttributedString) {
         let ns = s.string as NSString
-        let code = CodeParser.fencedBlocks(ns) + ns.paragraphs().flatMap {
+        let code = CodeParser.fencedBlocks(s) + ns.paragraphs().flatMap {
             CodeParser.inlineSpans(ns, in: LineParser.parse(s, paragraphRange: $0).contentRange)
         }
         let matches = highlightPattern.matches(in: s.string, range: NSRange(location: 0, length: ns.length))
@@ -670,7 +670,7 @@ enum NoteDocument {
         var matches: [Match] = []
         var loc = 0
         var lineNumber = 0
-        let isCode = QuoteParser.codeTest(ns)
+        let isCode = QuoteParser.codeTest(s)
         while loc < ns.length || (loc == 0 && ns.length == 0) {
             let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
             let prefix = LineParser.parse(s, paragraphRange: para)

@@ -26,11 +26,12 @@ public enum CodeParser {
 
     /// Paragraph ranges of every complete fenced block, each running from its opening fence
     /// through its closing fence. A fence with no closing partner is plain text.
-    public static func fencedBlocks(_ s: NSString) -> [NSRange] {
+    public static func fencedBlocks(_ source: LineSource) -> [NSRange] {
+        let s = source.lineText
         var blocks: [NSRange] = []
         var open: Int?
         for para in s.paragraphs() {
-            if isFence(s, LineParser.parse(s, paragraphRange: para)) {
+            if isFence(s, LineParser.parse(source, paragraphRange: para)) {
                 if let start = open {
                     blocks.append(NSRange(location: start, length: NSMaxRange(para) - start))
                     open = nil
@@ -144,8 +145,8 @@ public enum QuoteParser {
     }
 
     /// Whether the paragraph at a location of `s` is in a fenced code block.
-    public static func codeTest(_ s: NSString) -> (Int) -> Bool {
-        let blocks = CodeParser.fencedBlocks(s)
+    public static func codeTest(_ source: LineSource) -> (Int) -> Bool {
+        let blocks = CodeParser.fencedBlocks(source)
         return { location in blocks.contains { NSLocationInRange(location, $0) } }
     }
 }

@@ -67,35 +67,36 @@ public enum TagParser {
 
     /// The tags in the paragraphs `range` touches, `#` included, skipping inline code and any
     /// paragraph `inCodeBlock` says is in a code block.
-    public static func spans(_ ns: NSString, inParagraphsOf range: NSRange, isTag: ((Int) -> Bool)? = nil,
+    public static func spans(_ source: LineSource, inParagraphsOf range: NSRange, isTag: ((Int) -> Bool)? = nil,
                       inCodeBlock: (NSRange) -> Bool) -> [NSRange] {
+        let ns = source.lineText
         guard ns.length > 0 else { return [] }
         let start = min(range.location, ns.length)
         let all = ns.paragraphRange(for: NSRange(location: start, length: min(range.length, ns.length - start)))
         var found: [NSRange] = []
         for para in ns.paragraphs(in: all) {
             guard !inCodeBlock(para) else { continue }
-            let prefix = LineParser.parse(ns, paragraphRange: para)
+            let prefix = LineParser.parse(source, paragraphRange: para)
             found += spans(ns, in: prefix.contentRange, skipping: CodeParser.inlineSpans(ns, in: prefix.contentRange), isTag: isTag)
         }
         return found
     }
 
-    /// Every tag in `ns`, `#` included, outside code.
-    public static func allSpans(_ ns: NSString) -> [NSRange] {
-        let blocks = CodeParser.fencedBlocks(ns)
-        return spans(ns, inParagraphsOf: NSRange(location: 0, length: ns.length)) { para in
+    /// Every tag in `source`, `#` included, outside code.
+    public static func allSpans(_ source: LineSource) -> [NSRange] {
+        let blocks = CodeParser.fencedBlocks(source)
+        return spans(source, inParagraphsOf: NSRange(location: 0, length: source.lineText.length)) { para in
             blocks.contains { NSLocationInRange(para.location, $0) }
         }
     }
 
     /// Every tag in a note's text, without its `#`, in order, each spelling once. Code blocks
     /// and inline code are skipped.
-    public static func tags(in text: String) -> [String] {
-        let ns = text as NSString
+    public static func tags(in source: LineSource) -> [String] {
+        let ns = source.lineText
         var seen = Set<String>()
         var tags: [String] = []
-        for span in allSpans(ns) {
+        for span in allSpans(source) {
             let name = ns.substring(with: NSRange(location: span.location + 1, length: span.length - 1))
             if seen.insert(name).inserted { tags.append(name) }
         }
@@ -136,7 +137,7 @@ public struct TagCount: Equatable {
 
 extension Note {
     /// The note's tags, without their `#`.
-    public var tags: [String] { TagParser.tags(in: text) }
+    public var tags: [String] { TagParser.tags(in: lines) }
 
     /// Whether the note has a tag starting with `query` (no `#`), ignoring case.
     public func hasTag(startingWith query: String) -> Bool {

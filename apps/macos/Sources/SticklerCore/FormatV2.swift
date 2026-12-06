@@ -189,13 +189,13 @@ extension FormatV2 {
     init(convertingVersion1 note: Note) {
         let ns = note.text as NSString
         let starts = Self.lineStarts(ns)
-        let code = CodeParser.fencedBlocks(ns)
+        let code = CodeParser.fencedBlocks(MarkedText(ns))
         var deletions: [NSRange] = []
         var styleAt: [Int: LineStyle] = [:]
         var numlists = Dictionary(note.widgets.filter { $0.kind == .numlist }.map { ($0.location, $0) }, uniquingKeysWith: { a, _ in a })
         for (k, start) in starts.enumerated() {
             let end = k + 1 < starts.count ? starts[k + 1] : ns.length
-            let prefix = LineParser.parse(ns, paragraphRange: NSRange(location: start, length: end - start))
+            let prefix = LineParser.parse(MarkedText(ns), paragraphRange: NSRange(location: start, length: end - start))
             guard !code.contains(where: { NSLocationInRange(start, $0) }) else { continue }
             var style: LineStyle
             switch prefix.marker {

@@ -121,7 +121,7 @@ enum NoteHTML {
             numbered = NumberedLists.evaluate(self.s, items: scanned.items, ends: scanned.ends)
             ns = s.string as NSString
             headings = Dictionary(headingList.map { ($0.location, $0) }, uniquingKeysWith: { a, _ in a })
-            tags = TagParser.allSpans(ns)
+            tags = TagParser.allSpans(self.s)
 
             let found = s.attachments(WidgetAttachment.self).map { ($0.location, $0.attachment.block) }
             let results = WidgetEngine.evaluate(s, widgets: found.map {
@@ -139,8 +139,8 @@ enum NoteHTML {
         // MARK: Reading the lines
 
         func blocks() -> [Block] {
-            let fenced = CodeParser.fencedBlocks(ns)
-            let isCode = QuoteParser.codeTest(ns)
+            let fenced = CodeParser.fencedBlocks(s)
+            let isCode = QuoteParser.codeTest(s)
             var out: [Block] = []
             var loc = 0
             while loc < ns.length {

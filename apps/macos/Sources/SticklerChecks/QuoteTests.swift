@@ -9,7 +9,7 @@ struct QuoteTests {
         let e = Editor()
         e.type("> to be or not")
         expect(e.text == "> to be or not")
-        let prefix = LineParser.parse(e.text as NSString, paragraphContaining: 0)
+        let prefix = LineParser.parse(MarkedText(e.text), paragraphContaining: 0)
         expect(prefix.marker == .quote && prefix.contentStart == 2)
         // The mark isn't in the text (it's drawn as a bar); the text is quieter.
         expect(e.view.string == "to be or not" && e.view.currentTextStyle == .quote)
@@ -17,7 +17,7 @@ struct QuoteTests {
         // Without the space, ">" is just a character.
         let f = Editor()
         f.type(">x")
-        expect(LineParser.parse(f.text as NSString, paragraphContaining: 0).marker == nil)
+        expect(LineParser.parse(MarkedText(f.text), paragraphContaining: 0).marker == nil)
     }
 
     func returnContinuesTheQuoteAndAnEmptyLineEndsIt() {
@@ -124,10 +124,10 @@ struct QuoteTests {
 
     func consecutiveQuoteLinesMakeOneRun() {
         let ns = "intro\n> a\n\t> b\n> c\nafter\n> d" as NSString
-        let runs = QuoteParser.runs(ns, touching: NSRange(location: 8, length: 0), isCode: { _ in false })
+        let runs = QuoteParser.runs(MarkedText(ns), touching: NSRange(location: 8, length: 0), isCode: { _ in false })
         expect(runs.count == 1)
         expect(runs.first?.lines.count == 3 && runs.first?.base == 0)
-        let all = QuoteParser.runs(ns, touching: NSRange(location: 0, length: ns.length), isCode: { _ in false })
+        let all = QuoteParser.runs(MarkedText(ns), touching: NSRange(location: 0, length: ns.length), isCode: { _ in false })
         expect(all.map(\.lines.count) == [3, 1])
     }
 }

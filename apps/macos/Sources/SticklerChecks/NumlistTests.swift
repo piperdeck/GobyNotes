@@ -14,7 +14,7 @@ extension Editor {
         while loc < ns.length {
             let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
             loc = NSMaxRange(para)
-            let prefix = LineParser.parse(ns, paragraphRange: para)
+            let prefix = LineParser.parse(MarkedText(ns), paragraphRange: para)
             var line = String(repeating: "\t", count: prefix.indent)
             if prefix.marker == .numbered {
                 line += "[" + (view.numlistItems[view.v2(prefix.start)]?.label ?? "?") + "] "

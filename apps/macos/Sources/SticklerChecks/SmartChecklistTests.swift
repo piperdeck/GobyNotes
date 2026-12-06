@@ -28,7 +28,7 @@ extension Editor {
         while loc < ns.length {
             let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
             loc = NSMaxRange(para)
-            let prefix = LineParser.parse(ns, paragraphRange: para)
+            let prefix = LineParser.parse(MarkedText(ns), paragraphRange: para)
             var line = String(repeating: "\t", count: prefix.indent)
             let first = prefix.contentRange.length > 0 ? storage.attribute(.attachment, at: v2(prefix.contentStart), effectiveRange: nil) : nil
             if first is DoneAttachment {
@@ -56,7 +56,7 @@ extension Editor {
     /// Clicks line `n`'s checkbox (by its menu command, with the caret on the line).
     func check(line n: Int, withChildren: Bool = false) {
         // Only an item that shows can be clicked.
-        let line = LineParser.parse(text as NSString, paragraphContaining: lineStart(n))
+        let line = LineParser.parse(MarkedText(text), paragraphContaining: lineStart(n))
         view.revealFolds(containing: [NSRange(location: line.contentEnd, length: 0)])
         // A caret can't sit on a Done section's items, but their text can be selected.
         select(line.contentStart, line.contentEnd - line.contentStart)
@@ -109,7 +109,7 @@ struct SmartChecklistTests {
         e.check(line: 1)
         expect(e.checklist == ["[ ] a", "[ ] b", "Done", "[~] a", "\t[x] a1", "\t[x] a2", ""])
         // The copy follows its item.
-        e.select(LineParser.parse(e.text as NSString, paragraphContaining: 0).contentEnd)
+        e.select(LineParser.parse(MarkedText(e.text), paragraphContaining: 0).contentEnd)
         e.type("pple")
         expect(e.checklist == ["[ ] apple", "[ ] b", "Done", "[~] apple", "\t[x] a1", "\t[x] a2", ""])
         // Checking the item itself takes over the copy.
@@ -195,7 +195,7 @@ struct SmartChecklistTests {
         let e = Editor.smart(["[ ] a", "[ ] b", "[ ] c"])
         e.check(line: 2)
         expect(e.checklist == ["[ ] a", "[ ] b", "Done", "[x] c", ""])
-        e.select(LineParser.parse(e.text as NSString, paragraphContaining: 0).contentEnd)
+        e.select(LineParser.parse(MarkedText(e.text), paragraphContaining: 0).contentEnd)
         e.event { e.view.insertText("\nnot a list", replacementRange: NSRange(location: NSNotFound, length: 0)) }
         expect(e.checklist == ["[ ] a", "not a list", "[ ] b", "Done", "[x] c", ""])
         e.check(line: 0)
@@ -457,7 +457,7 @@ struct SmartChecklistTests {
     func returnAtTheEndOfADoneHeaderStartsALineBelowTheSection() {
         let e = Editor.smart(["[ ] a", "[ ] b", "", "after"])
         e.check(line: 0)
-        e.select(LineParser.parse(e.text as NSString, paragraphContaining: e.lineStart(1)).contentEnd)
+        e.select(LineParser.parse(MarkedText(e.text), paragraphContaining: e.lineStart(1)).contentEnd)
         e.returnKey()
         e.type("x")
         expect(e.checklist == ["[ ] b", "Done", "[x] a", "x", "", "after"])
@@ -465,7 +465,7 @@ struct SmartChecklistTests {
         let f = Editor.smart(["[ ] a", "[ ] b"])
         f.check(line: 0)
         f.toggleFold(atParagraph: f.lineStart(1))
-        f.select(LineParser.parse(f.text as NSString, paragraphContaining: f.lineStart(1)).contentEnd)
+        f.select(LineParser.parse(MarkedText(f.text), paragraphContaining: f.lineStart(1)).contentEnd)
         f.returnKey()
         f.type("x")
         expect(f.checklist == ["[ ] b", "Done", "[x] a", "x", ""])

@@ -11,15 +11,15 @@ struct TagTests {
     }
 
     func findsTagsButNotHeadingsOrCode() {
-        expect(TagParser.tags(in: "#work and #home-life, (#x1) #work") == ["work", "home-life", "x1"])
+        expect(TagParser.tags(in: MarkedText("#work and #home-life, (#x1) #work")) == ["work", "home-life", "x1"])
         // A heading has a space after its marks; an address or a word with # inside isn't a tag.
-        expect(TagParser.tags(in: "# Heading\n## Sub\nC#sharp a.com/#top") == [])
+        expect(TagParser.tags(in: MarkedText("# Heading\n## Sub\nC#sharp a.com/#top")) == [])
         // Numbers alone aren't tags; a dash can go anywhere in one, the end included.
-        expect(TagParser.tags(in: "issue #42 and #2024plan #todo- #-x") == ["2024plan", "todo-", "-x"])
+        expect(TagParser.tags(in: MarkedText("issue #42 and #2024plan #todo- #-x")) == ["2024plan", "todo-", "-x"])
         // Nothing in code is a tag.
-        expect(TagParser.tags(in: "`#notag` #yes\n```\n#code\n```\n• #listed") == ["yes", "listed"])
+        expect(TagParser.tags(in: MarkedText("`#notag` #yes\n```\n#code\n```\n• #listed")) == ["yes", "listed"])
         // A heading can hold tags.
-        expect(TagParser.tags(in: "# Plans #trip") == ["trip"])
+        expect(TagParser.tags(in: MarkedText("# Plans #trip")) == ["trip"])
         expect(Note(version1: Note(text: "a #Trip\nb")).tags == ["Trip"])
     }
 
@@ -172,14 +172,14 @@ struct TagTests {
         e.returnKey()
         expect(tagNames(e) == ["home", "work"])
         expect(e.view.plainText == "a #home#work")
-        expect(TagParser.tags(in: e.view.plainText) == ["home", "work"])
+        expect(TagParser.tags(in: MarkedText(e.view.plainText)) == ["home", "work"])
     }
 
     /// Tags sit right next to each other: a run of them typed without spaces makes each one,
     /// new tags included.
     func tagsTypedBackToBack() {
-        expect(TagParser.tags(in: "#one#two#three") == ["one", "two", "three"])
-        expect(TagParser.tags(in: "a#b #1#two") == [])
+        expect(TagParser.tags(in: MarkedText("#one#two#three")) == ["one", "two", "three"])
+        expect(TagParser.tags(in: MarkedText("a#b #1#two")) == [])
         let e = Editor()
         e.type("#one#two#brandnew ")
         expect(tagNames(e) == ["one", "two", "brandnew"])

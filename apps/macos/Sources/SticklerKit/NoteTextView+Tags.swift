@@ -45,7 +45,7 @@ extension NoteTextView {
         // This note's tags (bar the one being typed) come first, so their spelling wins.
         let others = NSMutableAttributedString(attributedString: ownedStorage)
         others.replaceCharacters(in: NSRange(location: hash, length: range.length + 1), with: " ")
-        let own = TagParser.tags(in: NoteDocument.expandingTags(others).string)
+        let own = TagParser.tags(in: NoteDocument.expandingTags(others))
         let matches = TagCount.counting([own] + otherNotesTags()).filter {
             let candidate = TagParser.key($0.name)
             return candidate.hasPrefix(key) && candidate != key
@@ -105,7 +105,7 @@ extension NoteTextView {
         guard isEditable, !isMakingTags, !tagMakingPaused, !hasMarkedText(), ownedStorage.length > 0 else { return }
         let sel = selectedRange()
         let typing = selectedRanges.count == 1 && sel.length == 0 && !finishing ? sel.location : nil
-        let spans = TagParser.spans(ns, inParagraphsOf: range, isTag: { self.isTag(at: $0) }) { para in
+        let spans = TagParser.spans(ownedStorage, inParagraphsOf: range, isTag: { self.isTag(at: $0) }) { para in
             self.ownedStorage.attribute(.stCodeBlock, at: para.location, effectiveRange: nil) != nil
         }.filter { NSMaxRange($0) != typing }
         guard !spans.isEmpty else { return }

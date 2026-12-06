@@ -448,7 +448,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         var range = textEdit ?? NSRange(location: start, length: min(pending.length + 1, ownedStorage.length - start))
         // Adding or removing a ``` line changes how every line after it is shown. (A text edit's
         // line is in no code block.)
-        let blocks = textEdit != nil ? [] : CodeParser.fencedBlocks(ns)
+        let blocks = textEdit != nil ? [] : CodeParser.fencedBlocks(ownedStorage)
         if textEdit == nil, let changed = NoteStyler.codeBlockChanges(ownedStorage, blocks: blocks) {
             range = NSUnionRange(range, changed)
         }
@@ -1224,7 +1224,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
         // Return at the end of an opening ``` line adds the closing fence below.
         if sel.length == 0, sel.location == prefix.contentEnd, CodeParser.isFence(ns, prefix),
-           !CodeParser.fencedBlocks(ns).contains(where: { NSLocationInRange(prefix.start, $0) }) {
+           !CodeParser.fencedBlocks(ownedStorage).contains(where: { NSLocationInRange(prefix.start, $0) }) {
             let indent = String(repeating: "\t", count: prefix.indent)
             super.insertText("\n" + indent + "\n" + indent + "```", replacementRange: sel)
             setSelectedRange(NSRange(location: sel.location + 1 + prefix.indent, length: 0))
@@ -2264,7 +2264,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         if let table = editingTable { return table.canFormatSelection }
         let selected = allSelectedRanges.filter { $0.length > 0 }
         if selected.isEmpty { return !isInCodeBlock(LineParser.parse(ownedStorage, paragraphContaining: selectedRange().location)) }
-        let blocks = CodeParser.fencedBlocks(ns)
+        let blocks = CodeParser.fencedBlocks(ownedStorage)
         return selected.contains { range in
             LineParser.paragraphStarts(ns, covering: range).contains { start in !blocks.contains { NSLocationInRange(start, $0) } }
         }
@@ -2274,7 +2274,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     /// Inline code spans and fenced blocks that overlap `range`.
     func codeRanges(overlapping range: NSRange) -> [NSRange] {
-        var result = CodeParser.fencedBlocks(ns).filter { NSIntersectionRange($0, range).length > 0 }
+        var result = CodeParser.fencedBlocks(ownedStorage).filter { NSIntersectionRange($0, range).length > 0 }
         for start in LineParser.paragraphStarts(ns, covering: range) {
             let prefix = LineParser.parse(ownedStorage, paragraphContaining: start)
             guard !isInCodeBlock(prefix) else { continue }
@@ -2352,7 +2352,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     private func codeContaining(_ location: Int) -> NSRange? {
         let prefix = LineParser.parse(ownedStorage, paragraphContaining: location)
         if isInCodeBlock(prefix) {
-            return CodeParser.fencedBlocks(ns).first { NSLocationInRange(prefix.start, $0) }
+            return CodeParser.fencedBlocks(ownedStorage).first { NSLocationInRange(prefix.start, $0) }
         }
         return CodeParser.inlineSpans(ns, in: prefix.contentRange).first {
             location > $0.location && location < NSMaxRange($0)
@@ -2513,7 +2513,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         guard isEditable, editingTable == nil, selectedRanges.count == 1 else { NSSound.beep(); return }
         let sel = selectedRange()
         let prefix = LineParser.parse(ownedStorage, paragraphContaining: sel.location)
-        if isInCodeBlock(prefix), let block = CodeParser.fencedBlocks(ns).first(where: { NSLocationInRange(prefix.start, $0) }) {
+        if isInCodeBlock(prefix), let block = CodeParser.fencedBlocks(ownedStorage).first(where: { NSLocationInRange(prefix.start, $0) }) {
             return removeFences(of: block)
         }
         let start = prefix.start

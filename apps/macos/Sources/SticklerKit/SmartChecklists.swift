@@ -260,7 +260,7 @@ enum SmartChecklists {
 
     static func lines(in s: NSAttributedString) -> [Line] {
         let ns = s.string as NSString
-        let code = CodeParser.fencedBlocks(ns)
+        let code = CodeParser.fencedBlocks(s)
         var lines: [Line] = []
         for para in ns.paragraphs() {
             let prefix = LineParser.parse(s, paragraphRange: para)

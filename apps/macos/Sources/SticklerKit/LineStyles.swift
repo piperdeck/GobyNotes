@@ -102,13 +102,13 @@ extension NoteDocument {
         let out = NSMutableAttributedString(attributedString: s)
         out.trailingLineStyle = s.trailingLineStyle
         let ns = NSString(string: s.string)
-        let code = CodeParser.fencedBlocks(ns)
+        let code = CodeParser.fencedBlocks(s)
         for para in Array(ns.paragraphs()).reversed() {
             guard s.lineStyle(atParagraph: para.location) == nil else { continue }
             var value = LineStyleValue.body
             var cut: NSRange?
             if !code.contains(where: { NSLocationInRange(para.location, $0) }) {
-                let prefix = LineParser.parse(ns, paragraphRange: para)
+                let prefix = LineParser.parse(MarkedText(ns), paragraphRange: para)
                 if prefix.heading > 0, let marks = prefix.headingMarks {
                     value = .heading(prefix.heading)
                     cut = marks

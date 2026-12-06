@@ -138,7 +138,7 @@ extension NoteDocument {
     @discardableResult
     static func makeTags(in s: NSMutableAttributedString, keeping: Int? = nil) -> Int {
         let ns = s.string as NSString
-        let spans = TagParser.allSpans(ns).filter { NSMaxRange($0) != keeping }
+        let spans = TagParser.allSpans(s).filter { NSMaxRange($0) != keeping }
         for span in spans.reversed() {
             let name = ns.substring(with: NSRange(location: span.location + 1, length: span.length - 1))
             s.replaceCharacters(in: span, with: TagAttachment.string(name: name, attributes: s.attributes(at: span.location, effectiveRange: nil)))

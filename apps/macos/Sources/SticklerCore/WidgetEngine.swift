@@ -97,7 +97,7 @@ public enum WidgetEngine {
         // Math first, so sums can add up its answers.
         for widget in sorted where widget.kind == .math {
             let range = sightline(of: widget, ends: ends, in: s)
-            let area = MathArea.evaluate(s, range: range, options: widget.math)
+            let area = MathArea.evaluate(source, range: range, options: widget.math)
             results.mathAreas.append(range)
             results.answers += area.answers
             results.variables += area.variables
@@ -107,7 +107,7 @@ public enum WidgetEngine {
         var answersSeen = Set<Int>()
         let answered = results.answers.filter { $0.value != nil && answersSeen.insert($0.location).inserted }
 
-        let codeBlocks = sorted.contains { $0.kind == .sum } ? CodeParser.fencedBlocks(s) : []
+        let codeBlocks = sorted.contains { $0.kind == .sum } ? CodeParser.fencedBlocks(source) : []
 
         var seen: [NSRange: [Int]] = [:]
         var tableSeen: [TableSpot: [Int]] = [:]
@@ -162,7 +162,7 @@ public enum WidgetEngine {
                 results.values[widget.location] = Numbers.formatSum(numbers)
             case .count:
                 // A regex that doesn't compile counts nothing.
-                results.values[widget.location] = count(s, range, options: widget.count, tables: tables, folded: folded).map(Numbers.grouped) ?? "?"
+                results.values[widget.location] = count(source, range, options: widget.count, tables: tables, folded: folded).map(Numbers.grouped) ?? "?"
             case .math, .end, .hr, .paste, .numlist, .toc, .unknown:
                 break
             }
@@ -295,7 +295,7 @@ public enum WidgetEngine {
                              tables: [Int: [[String]]] = [:], folded: [NSRange] = []) -> [String] {
         let s = source.lineText
         guard range.length > 0 else { return [] }
-        let blocks = options.ignoreCode ? CodeParser.fencedBlocks(s) : []
+        let blocks = options.ignoreCode ? CodeParser.fencedBlocks(source) : []
         var lines: [String] = []
         func add(_ text: String) {
             // A line of nothing but widgets isn't a line at all, even a blank one.
@@ -320,7 +320,7 @@ public enum WidgetEngine {
                 for cell in rows.joined() {
                     let cell = cell as NSString
                     for line in cell.paragraphs() {
-                        let content = LineParser.parse(cell, paragraphRange: line).contentRange
+                        let content = LineParser.parse(MarkedText(cell), paragraphRange: line).contentRange
                         let kept = options.ignoreCode ? CodeParser.outside(CodeParser.inlineSpans(cell, in: content), in: content) : [content]
                         add(kept.map { cell.substring(with: $0) }.joined().trimmingCharacters(in: .newlines))
                     }

@@ -484,7 +484,7 @@ enum NoteStyler {
     static func restyle(_ storage: NSTextStorage, range: NSRange, style: NoteStyle, blocks known: [NSRange]? = nil) {
         let ns = storage.string as NSString
         guard ns.length > 0 else { return }
-        let blocks = known ?? CodeParser.fencedBlocks(ns)
+        let blocks = known ?? CodeParser.fencedBlocks(storage)
         let start = min(range.location, ns.length)
         let length = min(range.length, ns.length - start)
         var full = ns.paragraphRange(for: NSRange(location: start, length: length))

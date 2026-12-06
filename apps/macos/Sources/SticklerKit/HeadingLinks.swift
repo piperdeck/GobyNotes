@@ -123,7 +123,7 @@ enum HeadingLinks {
     /// anchor of a paragraph, and `attachmentText` the text to read for a U+FFFC.
     static func headings(_ source: LineSource, anchor: (NSRange) -> String?, attachmentText: (Int) -> String) -> [NoteHeading] {
         let ns = source.lineText
-        let code = CodeParser.fencedBlocks(ns)
+        let code = CodeParser.fencedBlocks(source)
         var result: [NoteHeading] = []
         for para in ns.paragraphs() {
             guard !code.contains(where: { NSLocationInRange(para.location, $0) }) else { continue }

@@ -210,9 +210,34 @@ public protocol LineSource {
     func storedStyle(atParagraph start: Int) -> StoredLineStyle?
 }
 
-extension NSString: LineSource {
-    public var lineText: NSString { self }
+
+/// Text in formatVersion 1's form, its styles in its characters: old files, sync mapping 1, pasted Markdown, and
+/// table cells (which have no styles of their own).
+public struct MarkedText: LineSource {
+    public let lineText: NSString
+    public init(_ text: NSString) { lineText = text }
+    public init(_ text: String) { lineText = text as NSString }
     public func storedStyle(atParagraph start: Int) -> StoredLineStyle? { nil }
+}
+
+/// Text in formatVersion 2's form and its `styles` (by line): what a `Note` holds. A line without an entry is body text.
+public struct StyledLines: LineSource {
+    public let lineText: NSString
+    let styleAt: [Int: StoredLineStyle]
+
+    public init(_ text: String, styles: [LineStyle]) {
+        lineText = text as NSString
+        let starts = FormatV2.lineStarts(lineText)
+        styleAt = Dictionary(styles.filter { starts.indices.contains($0.line) }.map { (starts[$0.line], LineStyleValue($0).stored) },
+                             uniquingKeysWith: { a, _ in a })
+    }
+
+    public func storedStyle(atParagraph start: Int) -> StoredLineStyle? { styleAt[start] ?? StoredLineStyle() }
+}
+
+extension Note {
+    /// The note's text with its styles, for reading its lines.
+    public var lines: StyledLines { StyledLines(text, styles: styles) }
 }
 
 extension NSAttributedString: LineSource {
@@ -308,16 +333,6 @@ public enum LineParser {
         return starts
     }
 
-    /// Each line's text with indentation and list markers removed.
-    public static func contentLines(of text: String) -> [String] {
-        let ns = text as NSString
-        var lines: [String] = []
-        for para in ns.paragraphs() {
-            let prefix = parse(ns, paragraphRange: para)
-            lines.append(ns.substring(with: prefix.contentRange))
-        }
-        return lines
-    }
 }
 
 extension NSString {
