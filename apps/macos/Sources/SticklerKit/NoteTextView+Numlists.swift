@@ -7,7 +7,7 @@ extension NoteTextView {
     /// Works out every item's number and look, and how far in each succession's text starts. Runs after every edit,
     /// since an item's number depends on the lines above it.
     func refreshNumlists() {
-        let (options, _, ends) = NumberedLists.scan(ownedStorage)
+        let (options, ends) = NumberedLists.scan(ownedStorage)
         let old = numlistItems
         var items = NumberedLists.evaluate(ownedStorage, items: options, ends: ends)
 
@@ -74,7 +74,7 @@ extension NoteTextView {
             var options = NumlistOptions(format: format)
             setLineStyles([(prefix.start, .numbered(options))])
             if startsOver {
-                let (items, _, ends) = NumberedLists.scan(ownedStorage)
+                let (items, ends) = NumberedLists.scan(ownedStorage)
                 if NumberedLists.evaluate(ownedStorage, items: items, ends: ends)[prefix.start]?.continues == true {
                     options.start = .restart
                     setLineStyles([(prefix.start, .numbered(options))])
@@ -165,7 +165,7 @@ extension NoteTextView {
     func setNumlistContinues(_ continues: Bool, at index: Int) {
         guard let item = numlistItems[index], continues != item.continues, !continues || item.canResume else { return }
         // Left to itself, does it carry on? Then that's all it needs.
-        var (options, _, ends) = NumberedLists.scan(ownedStorage)
+        var (options, ends) = NumberedLists.scan(ownedStorage)
         options[index]?.start = .auto
         let automatic = NumberedLists.evaluate(ownedStorage, items: options, ends: ends)[index]?.continues ?? false
         let start: NumlistOptions.Start = automatic == continues ? .auto : continues ? .resume : .restart

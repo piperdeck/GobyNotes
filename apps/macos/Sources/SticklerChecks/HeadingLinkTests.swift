@@ -48,7 +48,7 @@ struct HeadingLinkTests {
     }
 
     func headingsAreFoundWithSlugs() {
-        let note = Note(text: "# Shopping List!\nmilk\n## Tools & Parts\n```\n# not a heading\n```\n## Shopping list\n#tag")
+        let note = Note(version1: Note(text: "# Shopping List!\nmilk\n## Tools & Parts\n```\n# not a heading\n```\n## Shopping list\n#tag"))
         let headings = HeadingLinks.headings(of: note)
         expect(headings.map(\.text) == ["Shopping List!", "Tools & Parts", "Shopping list"])
         expect(headings.map(\.level) == [1, 2, 2])
@@ -89,11 +89,11 @@ struct HeadingLinkTests {
         expect(e.text.hasPrefix("## Fo\nod\nbread"))
         expect(e.view.anchors == [NoteAnchor(location: 0, id: id)])
         // Saved and loaded again.
-        let note = Note(text: e.view.plainText, anchors: e.view.anchors)
+        let note = Note(version1: Note(text: e.view.plainText, anchors: e.view.anchors))
         let reloaded = NoteDocument.attributedString(note)
         expect(HeadingLinks.anchors(in: reloaded) == [NoteAnchor(location: 0, id: id)])
-        expect(reloaded.attribute(.stAnchor, at: 4, effectiveRange: nil) as? String == id)
-        expect(reloaded.attribute(.stAnchor, at: 5, effectiveRange: nil) == nil)
+        expect(reloaded.attribute(.stAnchor, at: 1, effectiveRange: nil) as? String == id)
+        expect(reloaded.attribute(.stAnchor, at: 3, effectiveRange: nil) == nil)
     }
 
     func pastedCopiesDoNotStealTheAnchor() {
@@ -163,7 +163,7 @@ struct HeadingLinkTests {
         load("# Mine\nbody\n", into: first.textView)
         let second = notes.newNote()
         load("Recipes\n## Soup\n### Stock\n", into: second.textView)
-        notes.store.save(Note(text: "# Old Plans\nstuff", archivedAt: Date()))
+        notes.store.save(Note(version1: Note(text: "# Old Plans\nstuff", archivedAt: Date())))
         let all = first.textView.linkSuggestions()
         // This note first, then the open notes, then archived ones, each with its headings.
         expect(all.map(\.title) == ["Mine", "Mine", "Recipes", "Recipes # Soup", "Recipes # Stock", "Old Plans", "Old Plans"])
@@ -208,7 +208,7 @@ struct HeadingLinkTests {
         expect(second.textView.foldedRanges.isEmpty)
         expect(second.textView.selectedRange().location == deep + 4)
         // A link to an archived note opens it, still in the archive.
-        notes.store.save(Note(text: "# Kept\nold", archivedAt: Date()))
+        notes.store.save(Note(version1: Note(text: "# Kept\nold", archivedAt: Date())))
         let archived = notes.store.archivedNotes[0]
         let back = insertChip(NoteLinkTarget(note: archived.id, fragment: "kept").url, into: first.textView)
         expect(back.displayTitle == "Kept")
@@ -226,10 +226,10 @@ struct HeadingLinkTests {
         let text = "# Shopping List\nsee \u{FFFC} and \u{FFFC}"
         let ns = text as NSString
         let first = ns.range(of: "\u{FFFC}").location
-        let note = Note(id: id, text: text,
+        let note = Note(version1: Note(id: id, text: text,
                         links: [NoteLink(location: first, url: NoteLinkTarget(note: id, fragment: "habc").url, title: ""),
                                 NoteLink(location: first + 6, url: NoteLinkTarget(note: other, fragment: "hdef").url, title: "Elsewhere")],
-                        anchors: [NoteAnchor(location: 0, id: "habc")])
+                        anchors: [NoteAnchor(location: 0, id: "habc")]))
         let md = NoteDocument.markdown(for: note)
         expect(md == "# Shopping List\nsee [Shopping List](#shopping-list) and [Elsewhere](stickler://note/\(other.uuidString)#hdef)\n")
         // Pasting a link like that makes a chip again.

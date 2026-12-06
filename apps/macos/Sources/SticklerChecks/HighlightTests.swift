@@ -23,21 +23,21 @@ struct HighlightTests {
     }
 
     func highlightsAreSavedWithTheirColors() throws {
-        let note = Note(text: "one two", highlights: [Highlight(0, 3), Highlight(4, 3, .pink)])
+        let note = Note(version1: Note(text: "one two", highlights: [Highlight(0, 3), Highlight(4, 3, .pink)]))
         let data = try JSONEncoder().encode(note)
         let json = try require(String(data: data, encoding: .utf8))
         expect(json.contains(#""highlights":[[0,3,"yellow"],[4,3,"pink"]]"#))
         let decodedBack = try JSONDecoder().decode(Note.self, from: data)
         expect(decodedBack.highlights == note.highlights)
         // No highlights, no key; and a color from a later version is shown as yellow.
-        let plain = try JSONEncoder().encode(Note(text: "x"))
+        let plain = try JSONEncoder().encode(Note(version1: Note(text: "x")))
         expect(!(String(data: plain, encoding: .utf8) ?? "").contains("highlights"))
         let later = #"{"id":"\#(UUID().uuidString)","text":"abc","highlights":[[0,2],[1,1,"teal"]]}"#
         let decoded = try JSONDecoder().decode(Note.self, from: Data(later.utf8))
         expect(decoded.highlights == [Highlight(0, 2), Highlight(1, 1, .yellow)])
         // Into the editor and back out again, runs of one color merging.
         let e = Editor()
-        e.view.setContent(NoteDocument.attributedString(Note(text: "one two three", highlights: [Highlight(0, 3, .green), Highlight(3, 1, .green), Highlight(8, 5, .blue)])))
+        e.view.setContent(NoteDocument.attributedString(Note(version1: Note(text: "one two three", highlights: [Highlight(0, 3, .green), Highlight(3, 1, .green), Highlight(8, 5, .blue)]))))
         expect(e.view.highlightSpans == [Highlight(0, 4, .green), Highlight(8, 5, .blue)])
     }
 
@@ -179,8 +179,8 @@ struct HighlightTests {
     func markdownWritesDoubleEquals() {
         let text = "a big deal\n• bold and lit"
         let ns = text as NSString
-        let note = Note(text: text, bold: [Span(ns.range(of: "bold and"))],
-                        highlights: [Highlight(ns.range(of: "big").location, 3), Highlight(ns.range(of: "and lit").location, 7, .pink)])
+        let note = Note(version1: Note(text: text, bold: [Span(ns.range(of: "bold and"))],
+                        highlights: [Highlight(ns.range(of: "big").location, 3), Highlight(ns.range(of: "and lit").location, 7, .pink)]))
         // A mark never opens on a space, so `==` hugs the words it highlights.
         expect(NoteDocument.markdown(for: note) == "a ==big== deal\n- **bold ==and==** ==lit==\n")
     }

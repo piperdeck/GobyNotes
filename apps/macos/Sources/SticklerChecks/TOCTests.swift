@@ -122,7 +122,7 @@ struct TOCTests {
         e.loadWithWidgets("# Shopping list\n:toc\n## Fruit & veg")
         let saved = e.view.widgets
         expect(saved.count == 1 && saved.first?.kind == .toc)
-        var note = Note(text: e.view.plainText, widgets: saved)
+        var note = Note(version1: Note(text: e.view.plainText, widgets: saved))
         note.frame = NSRect(x: 0, y: 0, width: 300, height: 300)
         let html = NoteHTML.body(for: note)
         expect(html.contains("<nav class=\"widget toc\""))

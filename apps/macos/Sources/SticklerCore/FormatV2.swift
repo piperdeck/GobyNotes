@@ -3,9 +3,9 @@ import Foundation
 // formatVersion 2 (format/NoteFormat.md): a note's text holds only what's shown, with each line's style in `styles`, and
 // everything about a whole line (styles, folds, anchors, smart-checklist items) counted in lines rather than characters.
 //
-// shortcut: in memory a note is still formatVersion 1 (markers and heading marks in its text, line data at character
-// offsets), converted here when it's read and written, so the editor and sync work unchanged. Upgrade when the editor
-// keeps styles beside its text (specs/initiatives/markdown-characters.md, step 3).
+// In memory a note is formatVersion 2, but keeps folds, anchors and smart-checklist items at character offsets, as the
+// editor does; they're counted in lines here when it's written, and back when it's read. formatVersion 1 (markers and
+// heading marks in the text) is converted here too, for old files and sync mapping 1.
 
 /// One line's entry in `styles`.
 public struct LineStyle: Codable, Equatable {
@@ -59,19 +59,6 @@ public struct LineStyle: Codable, Equatable {
     }
 
     static let known: Set<String> = ["heading", "bullet", "checklist", "quote", "numbered"]
-}
-
-/// What a line's `styles` entry holds that a formatVersion 1 note can't: its unknown keys, or the whole entry of a
-/// style this version doesn't know. Kept on its paragraph while the note is open, and written back into the entry.
-public struct LineData: Equatable {
-    /// Where the paragraph starts (UTF-16, formatVersion 1 text).
-    public var location: Int
-    public var values: [String: JSONValue]
-
-    public init(location: Int, values: [String: JSONValue]) {
-        self.location = location
-        self.values = values
-    }
 }
 
 /// An anchor in formatVersion 2: a line, not a character.
@@ -135,16 +122,71 @@ struct FormatV2 {
 
 // In an extension, so the struct keeps its memberwise initializer.
 extension FormatV2 {
-    /// The note as it is in memory, for writing formatVersion 1 (no styles; line data stays at character offsets).
-    init(version1 note: Note) {
+    /// A note in formatVersion 1's form, as it is, for writing formatVersion 1.
+    init(rawVersion1 note: Note) {
         self.init(text: note.text, bold: note.bold, italic: note.italic, strikethrough: note.strikethrough,
                   highlights: note.highlights, links: note.links, images: note.images, widgets: note.widgets,
                   tables: note.tables, stamps: note.stamps, styles: [], collapsed: [], anchors: [], checklist: [])
     }
 
-    // MARK: Writing: formatVersion 1 → 2
+    // MARK: In memory ↔ in a file
 
+    /// `note` as a file holds it.
     init(_ note: Note) {
+        let starts = Self.lineStarts(note.text as NSString)
+        var styleAt = Dictionary(note.styles.map { ($0.line, $0) }, uniquingKeysWith: { a, _ in a })
+        // Smart-checklist items go into their entries.
+        for mark in note.checklist where mark.kind == .item {
+            let k = Self.line(of: mark.location, in: starts)
+            // shortcut: an item mark on a line that's no longer a checklist item is dropped, as the tidy would drop it.
+            guard styleAt[k]?.style == "checklist" else { continue }
+            styleAt[k]!.id = mark.id
+            styleAt[k]!.extras.values.merge(mark.extras.values) { a, _ in a }
+        }
+        self.init(text: note.text, bold: note.bold, italic: note.italic, strikethrough: note.strikethrough,
+                  highlights: note.highlights, links: note.links, images: note.images, widgets: note.widgets,
+                  tables: note.tables, stamps: note.stamps, styles: styleAt.values.sorted { $0.line < $1.line },
+                  collapsed: Array(Set(note.collapsed.map { Self.line(of: $0, in: starts) })).sorted(),
+                  anchors: note.anchors.map { LineAnchor(line: Self.line(of: $0.location, in: starts), id: $0.id, extras: $0.extras) }
+                    .sorted { $0.line < $1.line },
+                  checklist: note.checklist.filter { $0.kind != .item })
+    }
+
+    /// Fills `note` (decoded with formatVersion 2's keys) as it's kept in memory.
+    func apply(to note: inout Note) {
+        let starts = Self.lineStarts(text as NSString)
+        func lineStart(_ k: Int) -> Int { starts[min(max(k, 0), starts.count - 1)] }
+        var items: [ChecklistMark] = []
+        note.text = text
+        note.bold = bold
+        note.italic = italic
+        note.strikethrough = strikethrough
+        note.highlights = highlights
+        note.links = links
+        note.images = images
+        note.widgets = widgets
+        note.tables = tables
+        note.stamps = stamps
+        note.styles = styles.filter { $0.line >= 0 && $0.line < starts.count }.sorted { $0.line < $1.line }.map { style in
+            guard style.style == "checklist", let id = style.id else { return style }
+            // An item's id, and the keys this version doesn't know, go with its mark.
+            var mark = ChecklistMark(location: lineStart(style.line), kind: .item, id: id)
+            mark.extras = style.extras
+            items.append(mark)
+            var kept = style
+            kept.id = nil
+            kept.extras = UnknownKeys()
+            return kept
+        }
+        note.checklist = (checklist + items).sorted { $0.location < $1.location }
+        note.collapsed = collapsed.map(lineStart)
+        note.anchors = anchors.map { var a = NoteAnchor(location: lineStart($0.line), id: $0.id); a.extras = $0.extras; return a }
+    }
+
+    // MARK: formatVersion 1 → 2
+
+    /// `note`, in formatVersion 1's form, as a formatVersion 2 file holds it.
+    init(convertingVersion1 note: Note) {
         let ns = note.text as NSString
         let starts = Self.lineStarts(ns)
         let code = CodeParser.fencedBlocks(ns)
@@ -188,17 +230,6 @@ extension FormatV2 {
             styleAt[k]!.id = mark.id
             styleAt[k]!.extras.values.merge(mark.extras.values) { a, _ in a }
         }
-        for data in note.lineData {
-            let k = Self.line(of: data.location, in: starts)
-            if var style = styleAt[k] {
-                style.extras.values.merge(data.values.filter { $0.key != "style" && $0.key != "line" }) { a, _ in a }
-                styleAt[k] = style
-            } else if case .string(let name)? = data.values["style"] {
-                var style = LineStyle(line: k, style: name)
-                style.extras.values = data.values.filter { $0.key != "style" && $0.key != "line" }
-                styleAt[k] = style
-            }
-        }
 
         func new(_ o: Int) -> Int { o - deletions.reduce(0) { $0 + max(0, min(o, NSMaxRange($1)) - $1.location) } }
         func spans(_ list: [Span]) -> [Span] {
@@ -225,20 +256,19 @@ extension FormatV2 {
             .sorted { $0.line < $1.line }
     }
 
-    // MARK: Reading: formatVersion 2 → 1
+    // MARK: formatVersion 2 → 1
 
-    /// Fills `note` (decoded with formatVersion 2's keys) in formatVersion 1's form.
-    func apply(to note: inout Note) {
+    /// Fills `note` in formatVersion 1's form, which has no place for styles it doesn't know or their unknown keys.
+    func applyVersion1(to note: inout Note) {
         let ns = text as NSString
         let starts = Self.lineStarts(ns)
         var insertions: [(at: Int, text: String)] = []
         var numlists: [(at: Int, options: NumlistOptions?)] = []
         var styles = styles
         var items: [(line: Int, mark: ChecklistMark)] = []
-        var data: [(line: Int, values: [String: JSONValue])] = []
         for i in styles.indices where styles[i].style == "numbered" && styles[i].numlist != nil {
             // A numbered item's unknown keys go back to its options (with no options, to its line's data).
-            styles[i].numlist!.extras = styles[i].extras
+            styles[i].numlist!.extras.values.merge(styles[i].extras.values) { a, _ in a }
             styles[i].extras = UnknownKeys()
         }
         for style in styles where style.line >= 0 && style.line < starts.count {
@@ -261,11 +291,7 @@ extension FormatV2 {
                     var mark = ChecklistMark(location: 0, kind: .item, id: id)
                     mark.extras = style.extras
                     items.append((style.line, mark))
-                } else if !style.extras.values.isEmpty {
-                    data.append((style.line, style.extras.values))
                 }
-            } else {
-                data.append((style.line, style.extras.values.merging(["style": .string(style.style)]) { a, _ in a }))
             }
         }
         insertions.sort { $0.at < $1.at }
@@ -295,6 +321,21 @@ extension FormatV2 {
             .sorted { $0.location < $1.location }
         note.collapsed = collapsed.map(lineStart)
         note.anchors = anchors.map { var a = NoteAnchor(location: lineStart($0.line), id: $0.id); a.extras = $0.extras; return a }
-        note.lineData = data.map { LineData(location: lineStart($0.line), values: $0.values) }
+        note.styles = []
+    }
+}
+
+extension Note {
+    /// `note`, in formatVersion 1's form (markers and heading marks in its text), made formatVersion 2's.
+    public init(version1 note: Note) {
+        self = note
+        FormatV2(convertingVersion1: note).apply(to: &self)
+    }
+
+    /// This note in formatVersion 1's form, as sync mapping 1 carries it.
+    public var version1: Note {
+        var note = self
+        FormatV2(self).applyVersion1(to: &note)
+        return note
     }
 }

@@ -20,7 +20,7 @@ struct TagTests {
         expect(TagParser.tags(in: "`#notag` #yes\n```\n#code\n```\n• #listed") == ["yes", "listed"])
         // A heading can hold tags.
         expect(TagParser.tags(in: "# Plans #trip") == ["trip"])
-        expect(Note(text: "a #Trip\nb").tags == ["Trip"])
+        expect(Note(version1: Note(text: "a #Trip\nb")).tags == ["Trip"])
     }
 
     /// A typed tag stays text while it's being typed, and becomes one object when it's finished.
@@ -111,8 +111,8 @@ struct TagTests {
     func tagsLoadAndSaveAsText() {
         let mark = "\u{FFFC}"
         let text = "#trip ideas \(mark)\n```\n#code\n```\nmore #x"
-        let note = Note(text: text, bold: [Span(0, 5), Span(6, 5)],
-                        links: [NoteLink(location: 12, url: "https://example.com", title: "Example")])
+        let note = Note(version1: Note(text: text, bold: [Span(0, 5), Span(6, 5)],
+                        links: [NoteLink(location: 12, url: "https://example.com", title: "Example")]))
         let e = Editor()
         e.view.setContent(NoteDocument.attributedString(note))
         expect(tagNames(e) == ["trip", "x"])
@@ -186,19 +186,19 @@ struct TagTests {
         expect(e.view.plainText == "#one#two#brandnew ")
         // Loaded again, they're tags again.
         let f = Editor()
-        f.view.setContent(NoteDocument.attributedString(Note(text: "#a#b end")))
+        f.view.setContent(NoteDocument.attributedString(Note(version1: Note(text: "#a#b end"))))
         expect(tagNames(f) == ["a", "b"])
     }
 
     /// Adding a tag puts it after the tags on the first line, or on a new first line.
     func addingATagGoesOnTheFirstLine() {
         let e = Editor()
-        e.view.setContent(NoteDocument.attributedString(Note(text: "Title #a#b\nbody")))
+        e.view.setContent(NoteDocument.attributedString(Note(version1: Note(text: "Title #a#b\nbody"))))
         expect(e.view.addTag("new"))
         expect(e.view.plainText == "Title #a#b#new\nbody")
         expect(!e.view.addTag("NEW"))  // it has it already
         let f = Editor()
-        f.view.setContent(NoteDocument.attributedString(Note(text: "# Heading\n**body** #later", bold: [Span(12, 4)])))
+        f.view.setContent(NoteDocument.attributedString(Note(version1: Note(text: "# Heading\n**body** #later", bold: [Span(12, 4)]))))
         expect(f.view.addTag("new"))
         expect(f.view.plainText == "#new\n# Heading\n**body** #later")
         // Formatting further on moves along with the text.
@@ -208,7 +208,7 @@ struct TagTests {
     /// Renaming or deleting a tag changes it everywhere it's used, tidying up after itself.
     func renamingAndDeletingTags() {
         let e = Editor()
-        e.view.setContent(NoteDocument.attributedString(Note(text: "#old\nsome #old text #Old\nend #keep #old")))
+        e.view.setContent(NoteDocument.attributedString(Note(version1: Note(text: "#old\nsome #old text #Old\nend #keep #old"))))
         expect(e.view.renameTag("old", to: "fresh"))
         expect(e.view.plainText == "#fresh\nsome #fresh text #fresh\nend #keep #fresh")
         expect(e.view.removeTag("fresh"))
@@ -216,7 +216,7 @@ struct TagTests {
         expect(!e.view.removeTag("nothere"))
         // Renaming to a tag the note has already just drops the old one.
         let f = Editor()
-        f.view.setContent(NoteDocument.attributedString(Note(text: "#a#b")))
+        f.view.setContent(NoteDocument.attributedString(Note(version1: Note(text: "#a#b"))))
         expect(f.view.renameTag("a", to: "b"))
         expect(f.view.plainText == "#b")
     }
@@ -228,23 +228,23 @@ struct TagTests {
         defer { app.cleanUp() }
         let notes = app.makeNotes()
         notes.store.load()
-        let closed = Note(text: "Shopping\n• eggs #food", isOpen: false)
-        let archived = Note(text: "#food#old\nsoup", archivedAt: Date())
+        let closed = Note(version1: Note(text: "Shopping\n• eggs #food", isOpen: false))
+        let archived = Note(version1: Note(text: "#food#old\nsoup", archivedAt: Date()))
         notes.store.save(closed)
         notes.store.save(archived)
         let open = notes.newNote()
         app.type("Open one", into: open.textView)
         expect(notes.addTag("todo", to: [closed.id, open.note.id]) == [closed.id, open.note.id])
-        expect(app.savedNote(closed.id)?.text == "#todo\nShopping\n• eggs #food")
-        expect(app.savedNote(open.note.id)?.text == "#todo\nOpen one")
+        expect(app.savedNote(closed.id)?.version1.text == "#todo\nShopping\n• eggs #food")
+        expect(app.savedNote(open.note.id)?.version1.text == "#todo\nOpen one")
         // The title skips a line of nothing but tags.
         expect(app.savedNote(closed.id)?.title == "Shopping")
         notes.renameTag("food", to: "groceries")
-        expect(app.savedNote(closed.id)?.text == "#todo\nShopping\n• eggs #groceries")
-        expect(app.savedNote(archived.id)?.text == "#groceries#old\nsoup")
+        expect(app.savedNote(closed.id)?.version1.text == "#todo\nShopping\n• eggs #groceries")
+        expect(app.savedNote(archived.id)?.version1.text == "#groceries#old\nsoup")
         notes.deleteTag("todo")
-        expect(app.savedNote(closed.id)?.text == "Shopping\n• eggs #groceries")
-        expect(app.savedNote(open.note.id)?.text == "Open one")
+        expect(app.savedNote(closed.id)?.version1.text == "Shopping\n• eggs #groceries")
+        expect(app.savedNote(open.note.id)?.version1.text == "Open one")
         notes.setColor([closed.id, open.note.id], .mint)
         expect(app.savedNote(closed.id)?.color == .mint && app.savedNote(open.note.id)?.color == .mint)
         expect(AllNotesWindowController.tagName("#Good-one") == "Good-one")
@@ -305,7 +305,7 @@ struct TagTests {
     }
 
     func archiveSearchFiltersByTag() {
-        let note = Note(text: "Trip #travel-plans\n`#code`")
+        let note = Note(version1: Note(text: "Trip #travel-plans\n`#code`"))
         expect(note.matches(["#travel"]))
         expect(note.matches(["#TRAVEL-plans", "trip"]))
         expect(!note.matches(["#plans"]))
@@ -316,7 +316,7 @@ struct TagTests {
 
     func tagsCopyAndExportAsPlainText() {
         let text = "#trip ideas\n• pack #gear"
-        let note = Note(text: text)
+        let note = Note(version1: Note(text: text))
         expect(NoteDocument.markdown(for: note) == "#trip ideas\n- pack #gear\n")
         let e = Editor()
         e.view.setContent(NoteDocument.attributedString(note))
@@ -352,8 +352,8 @@ struct TagTests {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("stickler-tags-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = NoteStore(directory: dir)
-        let a = Note(text: "#one #two"), b = Note(text: "#two")
-        var c = Note(text: "#three")
+        let a = Note(version1: Note(text: "#one #two")), b = Note(version1: Note(text: "#two"))
+        var c = Note(version1: Note(text: "#three"))
         c.archivedAt = Date()
         store.save(a)
         store.save(b)

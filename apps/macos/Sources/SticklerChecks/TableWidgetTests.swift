@@ -38,7 +38,7 @@ struct TableWidgetTests {
                                    widgets: [[[], [NoteWidget(location: 0, kind: .paste, direction: .left)]]],
                                    stamps: [[[NoteStamp(location: 3, kind: .today, date: Self.date)], []]])
         expect(content.allStamps.count == 1 && content.pasteWidgets.count == 1)
-        let note = Note(text: Self.obj, tables: [NoteTable(location: 0, content: content)])
+        let note = Note(version1: Note(text: Self.obj, tables: [NoteTable(location: 0, content: content)]))
         let data = try JSONEncoder().encode(note)
         let decoded = try JSONDecoder().decode(Note.self, from: data)
         expect(decoded.tables == note.tables)

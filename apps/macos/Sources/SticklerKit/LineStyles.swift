@@ -94,12 +94,10 @@ extension NSTextStorage {
     }
 }
 
-// shortcut: while notes are formatVersion 1 in memory, the editor moves the styles it keeps beside its text out of the
-// text when it's given content (`styled`) and back in when it saves (`markedUp`). Both go with B1 of
-// specs/initiatives/markdown-characters.md, step 3.
 extension NoteDocument {
     /// `s` (formatVersion 1's form, or already styled) with each paragraph's style in `.stLineStyle`, and the heading
-    /// marks and moved markers taken out of its text. A paragraph already carrying a style keeps it.
+    /// marks and markers taken out of its text. A paragraph already carrying a style keeps it. For text that comes
+    /// without styles: pasted Markdown (`normalizeLists` writes its markers), and checks written in formatVersion 1's form.
     static func styled(_ s: NSAttributedString) -> NSMutableAttributedString {
         let out = NSMutableAttributedString(attributedString: s)
         out.trailingLineStyle = s.trailingLineStyle
@@ -139,46 +137,6 @@ extension NoteDocument {
             s.enumerateAttribute(.stLineStyle, in: para, options: []) { value, run, _ in
                 if value == nil { s.addAttribute(.stLineStyle, value: style, range: run) }
             }
-        }
-    }
-
-    /// `s` in formatVersion 1's form: each moved style written into the text as its marker or heading marks, and no
-    /// `.stLineStyle`.
-    static func markedUp(_ s: NSAttributedString) -> NSMutableAttributedString {
-        let out = NSMutableAttributedString(attributedString: s)
-        let ns = s.string as NSString
-        for (at, text, style) in marks(of: s).reversed() {
-            var attrs = at < ns.length ? s.attributes(at: at, effectiveRange: nil) : [:]
-            for key in [NSAttributedString.Key.attachment, .stBold, .stItalic, .stStrikethrough, .stHighlight, .link] { attrs[key] = nil }
-            out.insert(NSAttributedString(string: text, attributes: attrs), at: at)
-            // A numbered item's options go back into its widget.
-            if style.stored.marker == .numbered {
-                out.addAttribute(.attachment, value: NumlistAttachment(style.numlistBlock), range: NSRange(location: at, length: 1))
-            }
-        }
-        out.removeAttribute(.stLineStyle, range: NSRange(location: 0, length: out.length))
-        return out
-    }
-
-    /// Where `markedUp` writes each moved style into `s`'s text, in order: past the line's tabs.
-    static func marks(of s: NSAttributedString) -> [(at: Int, text: String, style: LineStyleValue)] {
-        let ns = s.string as NSString
-        var starts = Array(ns.paragraphs()).map(\.location)
-        if ns.length == 0 || LineParser.isNewline(ns.character(at: ns.length - 1)) { starts.append(ns.length) }
-        return starts.compactMap { start in
-            guard let value = s.lineStyle(atParagraph: start) else { return nil }
-            let stored = value.stored
-            let text: String
-            if stored.heading > 0 {
-                text = String(repeating: "#", count: stored.heading) + " "
-            } else if let marker = stored.marker, LineStyleValue.migratedMarkers.contains(marker) {
-                text = marker.text
-            } else {
-                return nil
-            }
-            var at = start
-            while at < ns.length, ns.character(at: at) == 0x09 { at += 1 }
-            return (at, text, value)
         }
     }
 }

@@ -273,8 +273,8 @@ struct SmartChecklistTests {
     func doneSectionsAreSavedAndLoaded() throws {
         let e = Editor.smart(["[ ] a", "\t[ ] a1", "\t[ ] a2"])
         e.check(line: 1)
-        let note = Note(text: e.view.plainText, widgets: e.view.widgets, collapsed: e.collapsedParagraphs,
-                        checklist: e.view.checklistMarks)
+        let note = Note(version1: Note(text: e.view.plainText, widgets: e.view.widgets, collapsed: e.collapsedParagraphs,
+                        checklist: e.view.checklistMarks))
         let data = try JSONEncoder().encode(note)
         let loaded = try JSONDecoder().decode(Note.self, from: data)
         expect(loaded.checklist.map(\.kind) == [.item, .done, .copy])

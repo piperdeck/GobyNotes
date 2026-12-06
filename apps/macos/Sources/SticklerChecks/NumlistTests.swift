@@ -187,9 +187,9 @@ struct NumlistTests {
         e.type(":numlist one")
         let blue = NumlistFormat(style: .numbers, backgroundColor: 1)
         e.event { e.view.setNumlistFormat(blue, at: e.numlistItem(onLine: 0)!.location) }
-        let data = try JSONEncoder().encode(Note(text: e.text, widgets: e.view.widgets))
+        let data = try JSONEncoder().encode(Note(version1: Note(text: e.text, widgets: e.view.widgets)))
         let loaded = try JSONDecoder().decode(Note.self, from: data)
-        expect(loaded.widgets.first?.numlist?.format?.backgroundColor == 1)
+        expect(loaded.version1.widgets.first?.numlist?.format?.backgroundColor == 1)
         // Older notes, without one, are grey.
         let old = try JSONDecoder().decode(NumlistFormat.self, from: Data(#"{"style":"numbers","punctuation":"period","background":true}"#.utf8))
         expect(old.backgroundColor == nil)
@@ -226,7 +226,7 @@ struct NumlistTests {
         let e = Editor()
         e.type(":numlist one\ntwo")
         e.event { e.view.setNumlistFormat(NumlistFormat(style: .lowerLetters), at: e.numlistItem(onLine: 0)!.location) }
-        let note = Note(text: e.text, widgets: e.view.widgets)
+        let note = Note(version1: Note(text: e.text, widgets: e.view.widgets))
         let data = try! JSONEncoder().encode(note)
         let loaded = try! JSONDecoder().decode(Note.self, from: data)
         let f = Editor()
@@ -241,7 +241,7 @@ struct NumlistTests {
         e.tab()
         e.type("sub")
         e.event { e.view.setNumlistFormat(NumlistFormat(style: .upperRoman), at: e.numlistItem(onLine: 0)!.location) }
-        let note = Note(text: e.text, widgets: e.view.widgets)
+        let note = Note(version1: Note(text: e.text, widgets: e.view.widgets))
         expect(NoteDocument.markdown(for: note) == "1. one\n2. two\n\t1. sub\n")
         // Copied to another app, from the middle of the list, numbers are kept.
         let ns = e.text as NSString

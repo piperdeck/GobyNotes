@@ -95,10 +95,9 @@ public enum NoteFont: String, Codable, CaseIterable {
     }
 }
 
-/// One sticky note. In memory, the text is the single source of truth for structure (formatVersion 1's form):
-/// leading tabs are indentation, a leading "• ", "[ ] " or "[x] " is a list marker, and a leading "# " to "###### " is a
-/// heading. On disk it's formatVersion 2, with styles beside the text (`FormatV2`). Bold, italic, strikethrough and
-/// highlights are stored as ranges.
+/// One sticky note, in formatVersion 2's form: its text holds only what's shown (leading tabs are indentation), each
+/// line's style is in `styles`, and bold, italic, strikethrough and highlights are stored as ranges. Unlike in a file,
+/// collapsed lines, anchors and smart-checklist items are kept at character offsets (`FormatV2`).
 public struct Note: Codable, Identifiable, Equatable {
     public static let defaultFontSize: Double = 14
 
@@ -153,8 +152,9 @@ public struct Note: Codable, Identifiable, Equatable {
     public var smartChecklists: Bool?
     /// Keys this version doesn't know, written back as they were.
     public var extras = UnknownKeys()
-    /// What lines' `styles` entries hold that this form can't (see `LineData`). Not synced: mapping version 1 has no place for it.
-    public var lineData: [LineData] = []
+    /// Each styled line's style (format/NoteFormat.md, "Lines"), by its line, in order. A smart checklist item's id is
+    /// in `checklist`, not here.
+    public var styles: [LineStyle] = []
 
     public init(id: UUID = UUID(), text: String = "", bold: [Span] = [], italic: [Span] = [], strikethrough: [Span] = [], highlights: [Highlight] = [], links: [NoteLink] = [],
                 images: [NoteImage] = [], widgets: [NoteWidget] = [], tables: [NoteTable] = [], stamps: [NoteStamp] = [], collapsed: [Int] = [], anchors: [NoteAnchor] = [], checklist: [ChecklistMark] = [], fontSize: Double = Note.defaultFontSize, frame: CGRect? = nil, pinned: Bool = false, collapsedToBar: Bool = false,
@@ -227,8 +227,12 @@ public struct Note: Codable, Identifiable, Equatable {
         self.starred = archivedAt == nil && trashedAt == nil && starred
         smartChecklists = try? c.decodeIfPresent(Bool.self, forKey: .smartChecklists)
         extras = try UnknownKeys(from: decoder, known: CodingKeys.self)
-        // formatVersion 1 files have no version; 2 has styles beside the text and line data in lines.
-        guard (try? c.decodeIfPresent(Int.self, forKey: .formatVersion)) ?? 1 >= 2 else { return }
+        // formatVersion 1 files (and sync mapping 1) have no version, and are converted; 2 has styles beside the text
+        // and line data in lines.
+        guard (try? c.decodeIfPresent(Int.self, forKey: .formatVersion)) ?? 1 >= 2 else {
+            self = Note(version1: self)
+            return
+        }
         FormatV2(text: text, bold: bold, italic: italic, strikethrough: strikethrough, highlights: highlights,
                  links: links, images: images, widgets: widgets, tables: tables, stamps: stamps,
                  styles: (try? c.decodeIfPresent([LineStyle].self, forKey: .styles)) ?? [],
@@ -250,7 +254,7 @@ public struct Note: Codable, Identifiable, Equatable {
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         let version1 = encoder.userInfo[Note.formatVersionKey] as? Int == 1
-        let v2 = version1 ? FormatV2(version1: self) : FormatV2(self)
+        let v2 = version1 ? FormatV2(rawVersion1: self.version1) : FormatV2(self)
         if !version1 { try c.encode(Note.formatVersion, forKey: .formatVersion) }
         try c.encode(id, forKey: .id)
         try c.encode(v2.text, forKey: .text)
@@ -265,9 +269,10 @@ public struct Note: Codable, Identifiable, Equatable {
         if !v2.stamps.isEmpty { try c.encode(v2.stamps, forKey: .stamps) }
         if !v2.styles.isEmpty { try c.encode(v2.styles, forKey: .styles) }
         if version1 {
-            if !collapsed.isEmpty { try c.encode(collapsed, forKey: .collapsed) }
-            if !anchors.isEmpty { try c.encode(anchors, forKey: .anchors) }
-            if !checklist.isEmpty { try c.encode(checklist, forKey: .checklist) }
+            let v1 = self.version1
+            if !v1.collapsed.isEmpty { try c.encode(v1.collapsed, forKey: .collapsed) }
+            if !v1.anchors.isEmpty { try c.encode(v1.anchors, forKey: .anchors) }
+            if !v1.checklist.isEmpty { try c.encode(v1.checklist, forKey: .checklist) }
         } else {
             if !v2.collapsed.isEmpty { try c.encode(v2.collapsed, forKey: .collapsed) }
             if !v2.anchors.isEmpty { try c.encode(v2.anchors, forKey: .anchors) }

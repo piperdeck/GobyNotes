@@ -2,11 +2,6 @@ import AppKit
 import SticklerCore
 
 /// Conversions between persisted notes, the editor's attributed text, and the pasteboard.
-extension NSAttributedString.Key {
-    /// A line's `LineData` while the note is open, over its whole paragraph (newline included, so an empty line keeps it).
-    static let stLineData = NSAttributedString.Key("app.stickler.lineData")
-}
-
 enum NoteDocument {
     // MARK: Note <-> attributed string
 
@@ -17,7 +12,7 @@ enum NoteDocument {
                                  stamps: note.stamps)
         HeadingLinks.apply(note.anchors, to: s)
         SmartChecklists.apply(note.checklist, to: s)
-        apply(note.lineData, to: s)
+        apply(note.styles, to: s)
         let ns = s.string as NSString
         for start in note.collapsed where start >= 0 && start < ns.length {
             let para = ns.paragraphRange(for: NSRange(location: start, length: 0))
@@ -266,43 +261,47 @@ enum NoteDocument {
     /// A note holding what `s` holds: its text, formatting, and every object in it, each at
     /// its place in `s`. (Everything but what's collapsed, which the editor keeps track of.)
     static func content(of s: NSAttributedString) -> Note {
-        let s = markedUp(s)
         var note = Note(text: s.string, bold: spans(of: .stBold, in: s), italic: spans(of: .stItalic, in: s),
              strikethrough: spans(of: .stStrikethrough, in: s), highlights: highlights(in: s),
              links: links(in: s), images: images(in: s), widgets: widgets(in: s), tables: tables(in: s), stamps: stamps(in: s),
              anchors: HeadingLinks.anchors(in: s), checklist: SmartChecklists.marks(in: s))
-        note.lineData = lineData(in: s)
+        note.styles = styles(in: s)
         return note
     }
 
-    // MARK: Line data
+    // MARK: Line styles
 
-
-    final class LineDataValue: NSObject {
-        let values: [String: JSONValue]
-        init(_ values: [String: JSONValue]) { self.values = values }
+    /// A note's text with its lines' styles, for reading its lines (`LineParser`).
+    static func styledText(of note: Note) -> NSAttributedString {
+        let s = NSMutableAttributedString(string: note.text)
+        apply(note.styles, to: s)
+        return s
     }
 
-    static func apply(_ data: [LineData], to s: NSMutableAttributedString) {
+    /// Gives each paragraph of `s` its style from `styles` (by line), or body text.
+    static func apply(_ styles: [LineStyle], to s: NSMutableAttributedString) {
         let ns = s.string as NSString
-        // shortcut: an empty last line has no character to carry it, so its data is dropped. Goes when the editor keeps
-        // styles beside its text (specs/initiatives/markdown-characters.md, step 3).
-        for d in data where d.location >= 0 && d.location < ns.length {
-            let para = ns.paragraphRange(for: NSRange(location: d.location, length: 0))
-            if para.location == d.location { s.addAttribute(.stLineData, value: LineDataValue(d.values), range: para) }
+        var byLine = Dictionary(styles.map { ($0.line, LineStyleValue($0)) }, uniquingKeysWith: { a, _ in a })
+        var k = 0
+        for para in ns.paragraphs() {
+            s.addAttribute(.stLineStyle, value: byLine.removeValue(forKey: k) ?? .body, range: para)
+            k += 1
         }
+        // An empty last line's style has no character to carry it.
+        s.trailingLineStyle = s.lastParagraphStart == ns.length ? byLine[k] ?? .body : .body
     }
 
-    /// Each paragraph's line data, from the first of its characters to have any.
-    static func lineData(in s: NSAttributedString) -> [LineData] {
+    /// Each paragraph's style in `s` that isn't body text, by line.
+    static func styles(in s: NSAttributedString) -> [LineStyle] {
         let ns = s.string as NSString
-        var result: [LineData] = []
-        s.enumerateAttribute(.stLineData, in: NSRange(location: 0, length: s.length), options: []) { value, range, _ in
-            guard let value = value as? LineDataValue else { return }
-            let para = ns.paragraphRange(for: NSRange(location: range.location, length: 0)).location
-            if result.last?.location != para { result.append(LineData(location: para, values: value.values)) }
+        var starts = Array(ns.paragraphs()).map(\.location)
+        if s.lastParagraphStart == ns.length { starts.append(ns.length) }
+        return starts.enumerated().compactMap { k, start in
+            guard let value = s.lineStyle(atParagraph: start), !value.isBody else { return nil }
+            var style = value.style
+            style.line = k
+            return style
         }
-        return result
     }
 
     /// Replaces each chip with what other apps should see: its Markdown, or its bare address
@@ -360,7 +359,10 @@ enum NoteDocument {
     /// list looks like). Quote lines are already Markdown ("> "); one nested in another
     /// (indented deeper) gets a "> " for each level in place of its tabs, as in "> > ".
     /// Pasting back into a note turns them into markers again.
-    static func markdownExport(_ s: NSAttributedString) -> NSAttributedString {
+    /// `trailing` is the style of an empty last line, which copies of `s` don't keep.
+    static func markdownExport(_ s: NSAttributedString, trailing: LineStyleValue? = nil) -> NSAttributedString {
+        let s = NSMutableAttributedString(attributedString: s)
+        s.trailingLineStyle = trailing
         let out = NSMutableAttributedString(attributedString: s)
         let ns = s.string as NSString
         var edits: [(NSRange, String)] = []
@@ -375,7 +377,9 @@ enum NoteDocument {
                 edits.append((range, String(repeating: Marker.quote.text, count: line.indent - run.base + 1)))
             }
         }
-        for para in ns.paragraphs() {
+        var paragraphs = Array(ns.paragraphs())
+        if trailing != nil, s.lastParagraphStart == ns.length { paragraphs.append(NSRange(location: ns.length, length: 0)) }
+        for para in paragraphs {
             let prefix = LineParser.parse(s, paragraphRange: para)
             // A heading kept beside the text gets its marks.
             if prefix.heading > 0, prefix.headingMarks == nil {
@@ -389,9 +393,8 @@ enum NoteDocument {
                 // A quote line kept beside the text gets its "> " (a nested one got all of its own above).
                 case .quote: if range.length == 0, !nested.contains(prefix.start) { edits.append((range, Marker.quote.text)) }
                 case .numbered:
-                    // An item kept beside the text is counted in `s`; one in formatVersion 1's form keeps its number.
-                    let number = (s.attribute(.attachment, at: range.location, effectiveRange: nil) as? NumlistAttachment)?.block.number
-                        ?? (prefix.start < s.length ? s.attribute(.stNumlistNumber, at: prefix.start, effectiveRange: nil) as? Int : nil)
+                    // An item copied out of the editor keeps its number there; otherwise it's counted in `s`.
+                    let number = (prefix.start < s.length ? s.attribute(.stNumlistNumber, at: prefix.start, effectiveRange: nil) as? Int : nil)
                         ?? numbers[prefix.start]?.number
                     edits.append((range, "\(max(1, number ?? 1)). "))
                 }
@@ -415,11 +418,11 @@ enum NoteDocument {
                                  highlights: note.highlights,
                                  links: note.links, images: note.images, widgets: note.widgets, tables: note.tables,
                                  stamps: note.stamps)
+        apply(note.styles, to: s)
         SmartChecklists.apply(note.checklist, to: s)
-        NumberedLists.stampNumbers(in: s)
         // Links to headings in this note go to them by their Markdown names.
         let local = HeadingLinks.localizingLinks(s, noteID: note.id, headings: HeadingLinks.headings(of: note))
-        var text = markdownExport(flatteningChips(forOtherApps(emphasizing(local)))).string
+        var text = markdownExport(flatteningChips(forOtherApps(emphasizing(local))), trailing: s.trailingLineStyle).string
         if !text.isEmpty, !text.hasSuffix("\n") { text += "\n" }
         return text
     }

@@ -168,7 +168,7 @@ enum HeadingLinks {
 
     /// The headings in a saved note.
     static func headings(of note: Note) -> [NoteHeading] {
-        let ns = note.text as NSString
+        let ns = NoteDocument.styledText(of: note)
         var anchors: [Int: String] = [:]
         for anchor in note.anchors where anchors[anchor.location] == nil { anchors[anchor.location] = anchor.id }
         var texts: [Int: String] = [:]

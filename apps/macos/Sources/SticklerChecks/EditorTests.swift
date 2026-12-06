@@ -2,23 +2,67 @@ import AppKit
 @testable import SticklerCore
 @testable import SticklerKit
 
-/// Each part of what an editor saves, for checks. (The app reads them all at once, with `savedContent`.)
+/// Each part of what an editor saves, in formatVersion 1's form, for checks. (The app reads them all at once, with
+/// `savedContent`.)
 extension NoteTextView {
-    var plainText: String { savedContent.text }
-    var boldSpans: [Span] { savedContent.bold }
-    var italicSpans: [Span] { savedContent.italic }
-    var strikethroughSpans: [Span] { savedContent.strikethrough }
-    var highlightSpans: [Highlight] { savedContent.highlights }
-    var links: [NoteLink] { savedContent.links }
-    var images: [NoteImage] { savedContent.images }
-    var widgets: [NoteWidget] { savedContent.widgets }
-    var tables: [NoteTable] { savedContent.tables }
-    var stamps: [NoteStamp] { savedContent.stamps }
-    var anchors: [NoteAnchor] { savedContent.anchors }
-    var checklistMarks: [ChecklistMark] { savedContent.checklist }
+    var v1Content: Note { savedContent.version1 }
+    var plainText: String { v1Content.text }
+    var boldSpans: [Span] { v1Content.bold }
+    var italicSpans: [Span] { v1Content.italic }
+    var strikethroughSpans: [Span] { v1Content.strikethrough }
+    var highlightSpans: [Highlight] { v1Content.highlights }
+    var links: [NoteLink] { v1Content.links }
+    var images: [NoteImage] { v1Content.images }
+    var widgets: [NoteWidget] { v1Content.widgets }
+    var tables: [NoteTable] { v1Content.tables }
+    var stamps: [NoteStamp] { v1Content.stamps }
+    var anchors: [NoteAnchor] { v1Content.anchors }
+    var checklistMarks: [ChecklistMark] { v1Content.checklist }
 }
 
 /// For checks written against formatVersion 1's text, with marks and markers in it.
+extension NoteDocument {
+    /// `s` in formatVersion 1's form: each moved style written into the text as its marker or heading marks, and no
+    /// `.stLineStyle`.
+    static func markedUp(_ s: NSAttributedString) -> NSMutableAttributedString {
+        let out = NSMutableAttributedString(attributedString: s)
+        let ns = s.string as NSString
+        for (at, text, style) in marks(of: s).reversed() {
+            var attrs = at < ns.length ? s.attributes(at: at, effectiveRange: nil) : [:]
+            for key in [NSAttributedString.Key.attachment, .stBold, .stItalic, .stStrikethrough, .stHighlight, .link] { attrs[key] = nil }
+            out.insert(NSAttributedString(string: text, attributes: attrs), at: at)
+            // A numbered item's options go back into its widget.
+            if style.stored.marker == .numbered {
+                out.addAttribute(.attachment, value: NumlistAttachment(style.numlistBlock), range: NSRange(location: at, length: 1))
+            }
+        }
+        out.removeAttribute(.stLineStyle, range: NSRange(location: 0, length: out.length))
+        return out
+    }
+
+    /// Where `markedUp` writes each moved style into `s`'s text, in order: past the line's tabs.
+    static func marks(of s: NSAttributedString) -> [(at: Int, text: String, style: LineStyleValue)] {
+        let ns = s.string as NSString
+        var starts = Array(ns.paragraphs()).map(\.location)
+        if ns.length == 0 || LineParser.isNewline(ns.character(at: ns.length - 1)) { starts.append(ns.length) }
+        return starts.compactMap { start in
+            guard let value = s.lineStyle(atParagraph: start) else { return nil }
+            let stored = value.stored
+            let text: String
+            if stored.heading > 0 {
+                text = String(repeating: "#", count: stored.heading) + " "
+            } else if let marker = stored.marker, LineStyleValue.migratedMarkers.contains(marker) {
+                text = marker.text
+            } else {
+                return nil
+            }
+            var at = start
+            while at < ns.length, ns.character(at: at) == 0x09 { at += 1 }
+            return (at, text, value)
+        }
+    }
+}
+
 extension NoteTextView {
     var markedText: String { NoteDocument.markedUp(ownedStorage).string }
 
@@ -681,10 +725,10 @@ struct ModelTests {
     }
 
     func titlesSkipMarkersAndBlankLines() {
-        let note = Note(text: "\n\t• Groceries\n[ ] milk\n[x] eggs")
+        let note = Note(version1: Note(text: "\n\t• Groceries\n[ ] milk\n[x] eggs"))
         expect(note.title == "Groceries")
         expect(note.previewText == "Groceries  milk  eggs")
-        expect(Note(text: "• \n\t\n").isBlank)
+        expect(Note(version1: Note(text: "• \n\t\n")).isBlank)
     }
 
     func storeRoundTrip() throws {
@@ -693,10 +737,10 @@ struct ModelTests {
         let store = NoteStore(directory: dir)
         store.load()
         expect(store.isFirstLaunch)
-        var note = Note(text: "hello", bold: [Span(0, 2)], fontSize: 18, frame: CGRect(x: 10, y: 20, width: 200, height: 150))
+        var note = Note(version1: Note(text: "hello", bold: [Span(0, 2)], fontSize: 18, frame: CGRect(x: 10, y: 20, width: 200, height: 150)))
         store.save(note)
         note.archivedAt = Date()
-        let archived = Note(text: "old", archivedAt: Date())
+        let archived = Note(version1: Note(text: "old", archivedAt: Date()))
         store.save(archived)
 
         let reloaded = NoteStore(directory: dir)

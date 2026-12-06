@@ -168,6 +168,22 @@ struct LineStyleTests {
         }
     }
 
+    func literalMarkdownCharactersStayTextWhenSaved() throws {
+        let e = Editor()
+        e.type("# ")
+        e.undo.undo()
+        e.select(2)
+        e.type("not a heading\n1. one")
+        let note = try NoteStore.decoder.decode(Note.self, from: NoteStore.encoder.encode(e.view.savedContent))
+        expect(note.text == "# not a heading\none")
+        expect(note.styles.map(\.style) == ["numbered"] && note.styles.first?.line == 1)
+        let f = Editor()
+        f.view.setContent(NoteDocument.attributedString(note))
+        expect(f.view.string == "# not a heading\none" && f.numlistLabels == ["1."])
+        f.select(0)
+        expect(f.view.currentTextStyle == .body)
+    }
+
     func undoAfterATriggerPutsTheCharactersBackAsText() {
         let e = Editor()
         e.type("- ")
@@ -182,7 +198,7 @@ struct LineStyleTests {
         let e = Editor()
         e.type("* a\n")
         expect(e.view.string == "a\n" && e.text == "• a\n• ")
-        expect(e.view.savedContent.text == "• a\n• ")
+        expect(e.view.v1Content.text == "• a\n• ")
         // Its text comes after its marker.
         e.type("b")
         expect(e.view.string == "a\nb" && e.text == "• a\n• b")
@@ -381,9 +397,9 @@ struct HeadingTests {
     }
 
     func titleIgnoresHeadingMarks() {
-        expect(Note(text: "# Groceries\nmilk").title == "Groceries")
-        expect(Note(text: "#hashtag").title == "#hashtag")
-        let titled = Note(text: "milk\neggs", customTitle: "Shopping")
+        expect(Note(version1: Note(text: "# Groceries\nmilk")).title == "Groceries")
+        expect(Note(version1: Note(text: "#hashtag")).title == "#hashtag")
+        let titled = Note(version1: Note(text: "milk\neggs", customTitle: "Shopping"))
         expect(titled.title == "Shopping")
         expect(titled.previewText == "milk  eggs")
     }
@@ -409,7 +425,7 @@ struct StyleTests {
         expect(note.color == .yellow && note.font == .sans && note.customTitle.isEmpty)
         let encoder = JSONEncoder()
         let roundTrip = try JSONDecoder().decode(Note.self, from: encoder.encode(
-            Note(text: "x", pinned: true, color: .sage, font: .serif, customTitle: "T")))
+            Note(version1: Note(text: "x", pinned: true, color: .sage, font: .serif, customTitle: "T"))))
         expect(roundTrip.pinned && roundTrip.color == .sage && roundTrip.font == .serif)
         expect(roundTrip.customTitle == "T")
     }
@@ -558,10 +574,10 @@ struct NoteChromeTests {
         let notes = app.makeNotes()
         notes.store.load()
         let tags = String(repeating: "#todo #later\n", count: 300)
-        let controller = NoteWindowController(note: Note(text: tags + "## Real title\nbody"), store: notes.store)
+        let controller = NoteWindowController(note: Note(version1: Note(text: tags + "## Real title\nbody")), store: notes.store)
         expect(controller.liveTitle == "Real title")
-        let onlyTags = NoteWindowController(note: Note(text: tags), store: notes.store)
-        expect(onlyTags.liveTitle == Note(text: tags).title)
+        let onlyTags = NoteWindowController(note: Note(version1: Note(text: tags)), store: notes.store)
+        expect(onlyTags.liveTitle == Note(version1: Note(text: tags)).title)
     }
 
     /// A link opens an archived note where it is, in the archive.
@@ -831,6 +847,7 @@ let featureChecks: [(String, () throws -> Void)] = [
     ("HeadingTests.headingLevelsApplyAndToggle", { HeadingTests().headingLevelsApplyAndToggle() }),
     ("HeadingTests.headingReplacesListMarker", { HeadingTests().headingReplacesListMarker() }),
     ("LineStyleTests.typedMarkdownCharactersAreThrownAway", { LineStyleTests().typedMarkdownCharactersAreThrownAway() }),
+    ("LineStyleTests.literalMarkdownCharactersStayTextWhenSaved", { try LineStyleTests().literalMarkdownCharactersStayTextWhenSaved() }),
     ("LineStyleTests.undoAfterATriggerPutsTheCharactersBackAsText", { LineStyleTests().undoAfterATriggerPutsTheCharactersBackAsText() }),
     ("LineStyleTests.anEmptyLastItemKeepsItsMarker", { LineStyleTests().anEmptyLastItemKeepsItsMarker() }),
     ("LineStyleTests.findDoesntSeeMarkers", { LineStyleTests().findDoesntSeeMarkers() }),

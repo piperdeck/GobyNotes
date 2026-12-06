@@ -204,7 +204,7 @@ final class FakeDevice: SyncServer, DocumentTransport, @unchecked Sendable {
 
 @MainActor
 enum SyncEngineTests {
-    static func note(_ text: String) -> Note { Note(text: text) }
+    static func note(_ text: String) -> Note { Note(version1: Note(text: text)) }
 
     static func uploadsAndDownloads() throws {
         let server = FakeServer()

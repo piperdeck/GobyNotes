@@ -586,7 +586,7 @@ struct WidgetEditorTests {
         let saved = e.view.widgets
         expect(saved.map(\.kind) == [.sum, .end])
         expect(saved[0].direction == .up)
-        let note = Note(text: e.view.plainText, widgets: saved)
+        let note = Note(version1: Note(text: e.view.plainText, widgets: saved))
         let decoded = try JSONDecoder().decode(Note.self, from: JSONEncoder().encode(note))
         expect(decoded.widgets == saved)
         expect(decoded.title == "1")

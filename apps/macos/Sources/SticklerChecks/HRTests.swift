@@ -84,7 +84,7 @@ struct HRTests {
     }
 
     func rulesExportAsDashes() {
-        let note = Note(text: "a\n\u{FFFC}\nb", widgets: [NoteWidget(location: 2, kind: .hr)])
+        let note = Note(version1: Note(text: "a\n\u{FFFC}\nb", widgets: [NoteWidget(location: 2, kind: .hr)]))
         expect(NoteDocument.markdown(for: note) == "a\n---\nb\n")
     }
 

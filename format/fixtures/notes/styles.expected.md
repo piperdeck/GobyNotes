@@ -3,7 +3,7 @@ a callout
 	- nested bullet 🎉
 - [ ] buy milk
 ```
-- not a bullet
+• not a bullet
 ```
 1. first
 > 

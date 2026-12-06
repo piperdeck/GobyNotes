@@ -371,6 +371,8 @@ public final class NotesController {
         var note = Note(text: text)
         note.bold = [Span(ns.range(of: "Welcome to Stickler")), Span(ns.range(of: "bold"))]
         note.italic = [Span(ns.range(of: "italic"))]
+        // Written with its markers in the text, for reading here.
+        note = Note(version1: note)
         let screen = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
         let size = NSSize(width: 340, height: 330)
         note.frame = NSRect(x: screen.midX - size.width / 2, y: screen.midY - size.height / 2 + 60,

@@ -93,10 +93,10 @@ struct QuoteTests {
     }
 
     func markdownExportNestsWithMarks() {
-        let note = Note(text: "> a\n\t> b\n> c\n\n\t> d\n```\n\t> e\n```")
+        let note = Note(version1: Note(text: "> a\n\t> b\n> c\n\n\t> d\n```\n\t> e\n```"))
         expect(NoteDocument.markdown(for: note) == "> a\n> > b\n> c\n\n\t> d\n```\n\t> e\n```\n")
         // A quote that starts deeper still nests inside the shallowest line of its run.
-        let deep = Note(text: "\t> inner\n> outer")
+        let deep = Note(version1: Note(text: "\t> inner\n> outer"))
         expect(NoteDocument.markdown(for: deep) == "> > inner\n> outer\n")
     }
 

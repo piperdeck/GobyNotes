@@ -76,22 +76,14 @@ enum NumberedLists {
         Dictionary(grouping: items.values.sorted { $0.location < $1.location }, by: \.head)
     }
 
-    /// The numbered items in `s` with their options, by the start of their paragraph, and the `:end` widgets. Items
-    /// are kept beside the text (`.stLineStyle`), or in formatVersion 1's form as `numlist` attachments (`blocks`).
-    static func scan(_ s: NSAttributedString) -> (items: [Int: NumlistOptions], blocks: [Int: NumlistBlock], ends: [Int]) {
+    /// The numbered items in `s` with their options, by the start of their paragraph, and the `:end` widgets.
+    static func scan(_ s: NSAttributedString) -> (items: [Int: NumlistOptions], ends: [Int]) {
         var items: [Int: NumlistOptions] = [:]
-        var blocks: [Int: NumlistBlock] = [:]
         var ends: [Int] = []
         let ns = s.string as NSString
         let all = NSRange(location: 0, length: s.length)
         s.enumerateAttribute(.attachment, in: all, options: []) { value, range, _ in
-            if let block = (value as? NumlistAttachment)?.block {
-                for i in 0..<range.length {
-                    let start = ns.paragraphRange(for: NSRange(location: range.location + i, length: 0)).location
-                    items[start] = block.options
-                    blocks[start] = block
-                }
-            } else if let widget = value as? WidgetAttachment, widget.block.kind == .end {
+            if let widget = value as? WidgetAttachment, widget.block.kind == .end {
                 for i in 0..<range.length { ends.append(range.location + i) }
             }
         }
@@ -105,20 +97,7 @@ enum NumberedLists {
         if s.lastParagraphStart == s.length, let style = s.trailingLineStyle?.style, style.style == "numbered" {
             items[s.length] = style.numlist ?? NumlistOptions()
         }
-        return (items, blocks, ends)
-    }
-
-    /// Works out the numbers in `s` and keeps them in its items, for writing them out.
-    static func stampNumbers(in s: NSAttributedString) {
-        let (items, blocks, ends) = scan(s)
-        guard !items.isEmpty else { return }
-        let results = evaluate(s, items: items, ends: ends)
-        for (location, block) in blocks {
-            guard let item = results[location] else { continue }
-            block.number = item.number
-            block.label = item.label
-            block.format = item.format
-        }
+        return (items, ends)
     }
 }
 

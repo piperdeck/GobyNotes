@@ -71,7 +71,7 @@ enum FormatConformanceTests {
         expect(edited.widgets.map(\.extras) == widgets.map(\.extras))
         expect(edited.widgets.filter { !$0.extras.values.isEmpty }.count == 1)
         // A numbered item's unknown keys are in its line's styles entry, so read back with its options.
-        expect(edited.widgets.compactMap { $0.numlist?.extras.values["futureNumlist"] } == [.int(1)])
+        expect(edited.styles.compactMap { $0.extras.values["futureNumlist"] } == [.int(1)])
         // And on the smaller pieces: widget options, a numbered list's format, an anchor, a Done
         // header and crops.
         expect(edited.widgets.map { $0.sum?.extras } == widgets.map { $0.sum?.extras })
@@ -108,10 +108,10 @@ enum FormatConformanceTests {
             guard case .object(let o) = try JSONDecoder().decode(JSONValue.self, from: NoteStore.encoder.encode(n)) else { return .null }
             return o["styles"] ?? .null
         }
-        expect(edited.text.hasPrefix("# My Styles"))
+        expect(edited.text.hasPrefix("My Styles"))
         let before = try styles(note), after = try styles(edited)
         expect(after == before)
-        expect(edited.lineData.count == 2)
+        expect(edited.styles.contains { !LineStyle.known.contains($0.style) })
     }
 
     /// A widget of a kind this version doesn't know shows as "Unknown Widget: <its name>", is

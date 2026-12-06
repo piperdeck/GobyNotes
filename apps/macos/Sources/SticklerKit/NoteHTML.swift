@@ -60,7 +60,7 @@ enum NoteHTML {
             case paragraph
             case heading(Int)
             case bullet, unchecked, checked
-            case numbered(NumlistBlock?)
+            case numbered(NumberedLists.Item?)
             /// A fenced code block: every line from its opening fence through its closing one.
             case code([LinePrefix])
             /// Consecutive quote lines.
@@ -93,6 +93,8 @@ enum NoteHTML {
         let headings: [Int: NoteHeading]
         let tags: [NSRange]
         let answers: [Int: String]
+        /// Each numbered item, by its paragraph's start.
+        let numbered: [Int: NumberedLists.Item]
         let widgetValues: [Int: String]
         let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
@@ -111,16 +113,18 @@ enum NoteHTML {
                                                   strikethrough: note.strikethrough, highlights: note.highlights,
                                                   links: note.links, images: note.images, widgets: note.widgets,
                                                   tables: note.tables, stamps: note.stamps)
+            NoteDocument.apply(note.styles, to: s)
             SmartChecklists.apply(note.checklist, to: s)
-            NumberedLists.stampNumbers(in: s)
             let headingList = HeadingLinks.headings(of: note)
             self.s = HeadingLinks.localizingLinks(s, noteID: note.id, headings: headingList)
+            let scanned = NumberedLists.scan(self.s)
+            numbered = NumberedLists.evaluate(self.s, items: scanned.items, ends: scanned.ends)
             ns = s.string as NSString
             headings = Dictionary(headingList.map { ($0.location, $0) }, uniquingKeysWith: { a, _ in a })
             tags = TagParser.allSpans(ns)
 
             let found = s.attachments(WidgetAttachment.self).map { ($0.location, $0.attachment.block) }
-            let results = WidgetEngine.evaluate(ns, widgets: found.map {
+            let results = WidgetEngine.evaluate(s, widgets: found.map {
                 WidgetEngine.Widget(location: $0.0, kind: $0.1.kind, direction: $0.1.direction,
                                     count: $0.1.count, math: $0.1.math, sum: $0.1.sum)
             }, tables: Self.tableCells(in: s), folded: FoldParser.merged(FoldParser.sections(in: s).map(\.hidden)))
@@ -174,7 +178,7 @@ enum NoteHTML {
             case .unchecked: return .unchecked
             case .checked: return .checked
             case .numbered:
-                return .numbered((s.attribute(.attachment, at: prefix.markerLocation, effectiveRange: nil) as? NumlistAttachment)?.block)
+                return .numbered(numbered[prefix.start])
             case .quote, nil: break
             }
             let content = prefix.contentRange

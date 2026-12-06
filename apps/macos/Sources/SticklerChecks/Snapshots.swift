@@ -20,7 +20,7 @@ enum Snapshots {
 
     static func sampleNote() -> Note {
         let ns = sampleText as NSString
-        var note = Note(text: sampleText)
+        var note = Note(version1: Note(text: sampleText))
         note.bold = [Span(ns.range(of: "Weekend plans"))]
         note.italic = [Span(ns.range(of: "before noon")), Span(ns.range(of: "Remember:"))]
         note.strikethrough = [Span(ns.range(of: "Coffee"))]
@@ -42,7 +42,7 @@ enum Snapshots {
         After the quote
         """
         let ns = text as NSString
-        var note = Note(text: text)
+        var note = Note(version1: Note(text: text))
         note.italic = [Span(ns.range(of: "Proverb"))]
         note.frame = NSRect(x: 200, y: 300, width: 300, height: 330)
         return note
@@ -67,14 +67,14 @@ enum Snapshots {
         Ideas
         """
         let ns = text as NSString
-        var note = Note(text: text, collapsed: [ns.range(of: "• Packing").location, ns.range(of: "## Budget").location])
+        var note = Note(version1: Note(text: text, collapsed: [ns.range(of: "• Packing").location, ns.range(of: "## Budget").location]))
         note.frame = NSRect(x: 200, y: 300, width: 300, height: 330)
         return note
     }
 
     /// Inline and fenced code, shown with the title bar up.
     static func codeNote() -> Note {
-        var note = Note(text: """
+        var note = Note(version1: Note(text: """
         Deploy notes
         Run `make release` from the repo root, then:
         ```
@@ -83,7 +83,7 @@ enum Snapshots {
         ```
         • Check the `status` page
         Then post in #releases
-        """)
+        """))
         note.frame = NSRect(x: 200, y: 300, width: 300, height: 230)
         return note
     }
@@ -99,7 +99,7 @@ enum Snapshots {
         Call the ranger station
         """
         let ns = text as NSString
-        var note = Note(text: text, pinned: true, color: color, font: font, customTitle: "Lake weekend")
+        var note = Note(version1: Note(text: text, pinned: true, color: color, font: font, customTitle: "Lake weekend"))
         note.bold = [Span(ns.range(of: "Tent"))]
         note.italic = [Span(ns.range(of: "ranger"))]
         note.frame = NSRect(x: 200, y: 300, width: width, height: 260)
@@ -114,7 +114,7 @@ enum Snapshots {
         • Tomatoes #summer
         Not a tag: `#code`, C#, issue #42, but #this
         """
-        var note = Note(text: text, color: color)
+        var note = Note(version1: Note(text: text, color: color))
         note.frame = NSRect(x: 200, y: 300, width: 300, height: 170)
         return note
     }
@@ -178,11 +178,11 @@ enum Snapshots {
         let ns = text as NSString
         var locations: [Int] = []
         for i in 0..<ns.length where ns.character(at: i) == 0xFFFC { locations.append(i) }
-        var note = Note(text: text, images: [
+        var note = Note(version1: Note(text: text, images: [
             NoteImage(location: locations[0], file: files[0]),
             NoteImage(location: locations[1], file: files[1], maxWidth: 48, alignment: .center, background: .white),
             NoteImage(location: locations[2], file: files[2], maxWidth: 90, alignment: .right),
-        ])
+        ]))
         note.frame = NSRect(x: 200, y: 300, width: 300, height: 420)
         return note
     }
@@ -193,7 +193,7 @@ enum Snapshots {
         var content = TableContent(cells: [["Plant", "Photo"], ["Fern", ""], ["Moss", ""]], columnWidths: [nil, 120])
         content.setImage(TableImage(file: images.images[0].file), row: 1, column: 1)
         content.setImage(TableImage(file: images.images[1].file, background: .white), row: 2, column: 1)
-        var note = Note(text: "Garden\n\u{FFFC}\nend", tables: [NoteTable(location: 7, content: content)])
+        var note = Note(version1: Note(text: "Garden\n\u{FFFC}\nend", tables: [NoteTable(location: 7, content: content)]))
         note.frame = NSRect(x: 200, y: 300, width: 300, height: 360)
         return note
     }
@@ -204,9 +204,9 @@ enum Snapshots {
         let ns = text as NSString
         let first = ns.range(of: "\u{FFFC}").location
         let second = ns.range(of: "\u{FFFC}", options: .backwards).location
-        return Note(text: text, stamps: [NoteStamp(location: first, kind: .now, date: StampTests.sample),
+        return Note(version1: Note(text: text, stamps: [NoteStamp(location: first, kind: .now, date: StampTests.sample),
                                          NoteStamp(location: second, kind: .today, date: StampTests.sample.addingTimeInterval(86_400 * 3))],
-                    frame: CGRect(x: 200, y: 200, width: 340, height: 180))
+                    frame: CGRect(x: 200, y: 200, width: 340, height: 180)))
     }
 
     /// Widgets: two sums that both see one list, a word count, math and an end.
@@ -229,7 +229,7 @@ enum Snapshots {
         """
         let s = NSMutableAttributedString(string: text)
         NoteDocument.makeWidgets(in: s)
-        var note = Note(text: s.string, widgets: NoteDocument.widgets(in: s))
+        var note = Note(version1: Note(text: s.string, widgets: NoteDocument.widgets(in: s)))
         note.frame = NSRect(x: 200, y: 300, width: 300, height: 400)
         return note
     }
@@ -250,7 +250,7 @@ enum Snapshots {
         """
         let s = NSMutableAttributedString(string: text)
         NoteDocument.makeWidgets(in: s)
-        var note = Note(text: s.string, widgets: NoteDocument.widgets(in: s))
+        var note = Note(version1: Note(text: s.string, widgets: NoteDocument.widgets(in: s)))
         note.frame = NSRect(x: 200, y: 300, width: 300, height: 400)
         return note
     }
@@ -290,7 +290,7 @@ enum Snapshots {
                 : NumlistFormat(style: .upperRoman, punctuation: .parenthesis, background: false)
             widgets[i].numlist = NumlistOptions(format: format)
         }
-        var note = Note(text: text, widgets: widgets)
+        var note = Note(version1: Note(text: text, widgets: widgets))
         note.frame = NSRect(x: 200, y: 300, width: 300, height: 520)
         return note
     }
@@ -312,7 +312,7 @@ enum Snapshots {
                                         ["Fri", "Leave early", "Check in", "Walk the pier", "Bring the good camera and spare batteries"],
                                         ["Sat", "Market", "Museum", "Concert", "Tickets are in the email from June"]],
                                 columnWidths: [nil, nil, nil, nil, 140], frozenColumns: 1)
-        var note = Note(text: text, tables: [NoteTable(location: 7, content: budget), NoteTable(location: 17, content: wide)])
+        var note = Note(version1: Note(text: text, tables: [NoteTable(location: 7, content: budget), NoteTable(location: 17, content: wide)]))
         note.frame = NSRect(x: 200, y: 300, width: 340, height: 420)
         return note
     }
@@ -329,7 +329,7 @@ enum Snapshots {
         content.widgets[3][0] = [NoteWidget(location: 0, kind: .paste, direction: .left, paste: .init(overwrite: true))]
         content.formatting[0] = [CellFormatting(["bold": [Span(0, 6)]]), CellFormatting(["bold": [Span(0, 4)]])]
         content.normalize()
-        var note = Note(text: "Shopping\n\u{FFFC}\nend", tables: [NoteTable(location: 9, content: content)])
+        var note = Note(version1: Note(text: "Shopping\n\u{FFFC}\nend", tables: [NoteTable(location: 9, content: content)]))
         note.frame = NSRect(x: 200, y: 300, width: 360, height: 260)
         return note
     }
@@ -355,7 +355,7 @@ enum Snapshots {
         // The note's last line keeps no space below it.
         let last = ns.range(of: "last line, highlighted")
         highlights.append(Highlight(last.location, last.length, .blue))
-        var note = Note(text: text, bold: [Span(ns.range(of: "bold"))], highlights: highlights, color: color)
+        var note = Note(version1: Note(text: text, bold: [Span(ns.range(of: "bold"))], highlights: highlights, color: color))
         note.frame = NSRect(x: 200, y: 300, width: 300, height: 300)
         return note
     }
@@ -696,9 +696,9 @@ enum Snapshots {
         var first = sampleNote()
         first.archivedAt = Date()
         store.save(first)
-        store.save(Note(text: "Wifi password\nguest network: lakehouse-2024", archivedAt: Date().addingTimeInterval(-86_400)))
-        store.save(Note(text: "Book list #reading\n• The Overstory\n• Piranesi\n[x] Return library books",
-                        archivedAt: Date().addingTimeInterval(-9 * 86_400)))
+        store.save(Note(version1: Note(text: "Wifi password\nguest network: lakehouse-2024", archivedAt: Date().addingTimeInterval(-86_400))))
+        store.save(Note(version1: Note(text: "Book list #reading\n• The Overstory\n• Piranesi\n[x] Return library books",
+                        archivedAt: Date().addingTimeInterval(-9 * 86_400))))
         let notes = NotesController(store: store)
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             let archive = AllNotesWindowController(store: store, notes: notes)
@@ -722,9 +722,9 @@ enum Snapshots {
         var first = sampleNote()
         first.archivedAt = Date()
         store.save(first)
-        store.save(Note(text: "Wifi password\nguest network: lakehouse-2024", archivedAt: Date().addingTimeInterval(-86_400)))
-        store.save(Note(text: "Book list\n• The Overstory\n• Piranesi\n[x] Return library books",
-                        archivedAt: Date().addingTimeInterval(-9 * 86_400)))
+        store.save(Note(version1: Note(text: "Wifi password\nguest network: lakehouse-2024", archivedAt: Date().addingTimeInterval(-86_400))))
+        store.save(Note(version1: Note(text: "Book list\n• The Overstory\n• Piranesi\n[x] Return library books",
+                        archivedAt: Date().addingTimeInterval(-9 * 86_400))))
         let notes = NotesController(store: store)
 
         let archive = AllNotesWindowController(store: store, notes: notes)

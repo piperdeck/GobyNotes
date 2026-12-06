@@ -1996,7 +1996,7 @@ extension Note {
         tables = content.tables
         stamps = content.stamps
         collapsed = content.collapsed
-        lineData = content.lineData
+        styles = content.styles
         // The editor keeps anchors and checklist marks as attributes, without keys it doesn't
         // know, so those come from the ones saved before: by id, and Done headers in order.
         let anchorExtras = Dictionary(anchors.map { ($0.id, $0.extras) }, uniquingKeysWith: { a, _ in a })

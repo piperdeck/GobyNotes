@@ -5,7 +5,7 @@ import AppKit
 /// Changes from elsewhere going into an open note in place (spec, "Live editing").
 @MainActor
 enum LiveEditTests {
-    static func content(_ text: String) -> NSAttributedString { NoteDocument.attributedString(Note(text: text)) }
+    static func content(_ text: String) -> NSAttributedString { NoteDocument.attributedString(Note(version1: Note(text: text))) }
 
     static func aChangeBelowKeepsUndoAndTheCaret() {
         let e = Editor()
@@ -45,8 +45,8 @@ enum LiveEditTests {
 
     static func formattingStaysOnTheTextAround() {
         let e = Editor()
-        e.view.setContent(NoteDocument.attributedString(Note(text: "bold plain", bold: [Span(0, 4)])))
-        e.view.applyChange(from: NoteDocument.attributedString(Note(text: "bold plain text", bold: [Span(0, 4)])))
+        e.view.setContent(NoteDocument.attributedString(Note(version1: Note(text: "bold plain", bold: [Span(0, 4)]))))
+        e.view.applyChange(from: NoteDocument.attributedString(Note(version1: Note(text: "bold plain text", bold: [Span(0, 4)]))))
         expect(e.view.boldSpans == [Span(0, 4)])
         expect(e.view.plainText == "bold plain text")
     }

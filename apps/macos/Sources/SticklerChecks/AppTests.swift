@@ -72,9 +72,9 @@ struct AppTests {
         notes.store.load()
         let controller = notes.newNote()
         type("* milk\neggs", into: controller.textView)
-        expect(savedNote(controller.note.id)?.text == "")  // debounce hasn't fired yet
+        expect(savedNote(controller.note.id)?.version1.text == "")  // debounce hasn't fired yet
         wait(0.7)
-        expect(savedNote(controller.note.id)?.text == "• milk\n• eggs")
+        expect(savedNote(controller.note.id)?.version1.text == "• milk\n• eggs")
     }
 
     func quitSavesImmediately() {
@@ -106,7 +106,7 @@ struct AppTests {
         expect(notes.store.activeNotes.map(\.id) == [id])
         expect(notes.store.archivedNotes.isEmpty)
         expect(savedNote(id)?.state == .active)
-        expect(savedNote(id)?.text == "[ ] call sam")
+        expect(savedNote(id)?.version1.text == "[ ] call sam")
         expect(!notes.hasOpenNotes)
 
         notes.restore([id])
@@ -128,7 +128,7 @@ struct AppTests {
         type("pending words", into: controller.textView)
         notes.setStarred([id], true)
         expect(savedNote(id)?.starred == true)
-        expect(savedNote(id)?.text == "pending words")
+        expect(savedNote(id)?.version1.text == "pending words")
         controller.archiveNote(nil)
         expect(!notes.hasOpenNotes)
         expect(savedNote(id)?.state == .archived)
@@ -162,7 +162,7 @@ struct AppTests {
         defer { cleanUp() }
         let notes = makeNotes()
         notes.store.load()
-        let note = Note(text: "kept away", archivedAt: Date())
+        let note = Note(version1: Note(text: "kept away", archivedAt: Date()))
         notes.store.save(note)
         func window() -> NoteWindowController? {
             NSApp.windows.lazy.filter(\.isVisible).compactMap { $0.windowController as? NoteWindowController }.first { $0.note.id == note.id }
@@ -231,8 +231,8 @@ struct AppTests {
         let store = NoteStore(directory: directory)
         store.load()
         let day: TimeInterval = 86_400
-        let old = Note(text: "old", trashedAt: Date().addingTimeInterval(-31 * day))
-        let recent = Note(text: "recent", trashedAt: Date().addingTimeInterval(-29 * day))
+        let old = Note(version1: Note(text: "old", trashedAt: Date().addingTimeInterval(-31 * day)))
+        let recent = Note(version1: Note(text: "recent", trashedAt: Date().addingTimeInterval(-29 * day)))
         store.save(old)
         store.save(recent)
         expect(store.purgeTrash() == [old.id])
@@ -253,7 +253,7 @@ struct AppTests {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         for state in [Note.State.windowed, .active, .archived, .trashed] {
-            var note = Note(text: "x").moved(to: state)
+            var note = Note(version1: Note(text: "x")).moved(to: state)
             if state == .active { note.starred = true }
             let back = try decoder.decode(Note.self, from: encoder.encode(note))
             expect(back.state == state)
@@ -661,9 +661,9 @@ struct AppTests {
         defer { cleanUp() }
         let notes = makeNotes()
         notes.store.load()
-        notes.store.save(Note(text: "Wifi password\nlakehouse-2024", archivedAt: Date()))
-        notes.store.save(Note(text: "Book list\n• Piranesi", archivedAt: Date().addingTimeInterval(-60)))
-        notes.store.save(Note(text: "still open"))
+        notes.store.save(Note(version1: Note(text: "Wifi password\nlakehouse-2024", archivedAt: Date())))
+        notes.store.save(Note(version1: Note(text: "Book list\n• Piranesi", archivedAt: Date().addingTimeInterval(-60))))
+        notes.store.save(Note(version1: Note(text: "still open")))
         let all = AllNotesWindowController(store: notes.store, notes: notes)
         expect(all.collectionView.numberOfItems(inSection: 0) == 1)
         all.setSection(.archive)
@@ -695,10 +695,10 @@ struct AppTests {
         let notes = makeNotes()
         notes.store.load()
         let now = Date()
-        let a = Note(text: "a", createdAt: now.addingTimeInterval(-300), modifiedAt: now.addingTimeInterval(-10), isOpen: false)
-        let b = Note(text: "b", createdAt: now.addingTimeInterval(-100), modifiedAt: now.addingTimeInterval(-20), isOpen: false)
-        let c = Note(text: "c \u{FFFC}", stamps: [NoteStamp(location: 2, kind: .today, date: now.addingTimeInterval(-86_400 * 3))],
-                     createdAt: now.addingTimeInterval(-200), modifiedAt: now.addingTimeInterval(-30), isOpen: false, starred: true)
+        let a = Note(version1: Note(text: "a", createdAt: now.addingTimeInterval(-300), modifiedAt: now.addingTimeInterval(-10), isOpen: false))
+        let b = Note(version1: Note(text: "b", createdAt: now.addingTimeInterval(-100), modifiedAt: now.addingTimeInterval(-20), isOpen: false))
+        let c = Note(version1: Note(text: "c \u{FFFC}", stamps: [NoteStamp(location: 2, kind: .today, date: now.addingTimeInterval(-86_400 * 3))],
+                     createdAt: now.addingTimeInterval(-200), modifiedAt: now.addingTimeInterval(-30), isOpen: false, starred: true))
         [a, b, c].forEach { notes.store.save($0) }
         let all = AllNotesWindowController(store: notes.store, notes: notes)
         all.setSort(.modified)
@@ -723,11 +723,11 @@ struct AppTests {
         let notes = makeNotes()
         notes.store.load()
         let now = Date()
-        notes.store.save(Note(text: "one #Garden #work", modifiedAt: now, isOpen: false))
-        notes.store.save(Note(text: "two #garden", modifiedAt: now.addingTimeInterval(-10), isOpen: false))
-        notes.store.save(Note(text: "three #apples", modifiedAt: now.addingTimeInterval(-20), isOpen: false))
-        notes.store.save(Note(text: "old #travel #garden", modifiedAt: now.addingTimeInterval(-30), archivedAt: now))
-        notes.store.save(Note(text: "gone #trashed", trashedAt: now))
+        notes.store.save(Note(version1: Note(text: "one #Garden #work", modifiedAt: now, isOpen: false)))
+        notes.store.save(Note(version1: Note(text: "two #garden", modifiedAt: now.addingTimeInterval(-10), isOpen: false)))
+        notes.store.save(Note(version1: Note(text: "three #apples", modifiedAt: now.addingTimeInterval(-20), isOpen: false)))
+        notes.store.save(Note(version1: Note(text: "old #travel #garden", modifiedAt: now.addingTimeInterval(-30), archivedAt: now)))
+        notes.store.save(Note(version1: Note(text: "gone #trashed", trashedAt: now)))
         let all = AllNotesWindowController(store: notes.store, notes: notes)
         let keep = (all.tagSort, UserDefaults.standard.stringArray(forKey: "AllNotesTagOrder"))
         defer {
@@ -772,8 +772,8 @@ struct AppTests {
         defer { cleanUp() }
         let notes = makeNotes()
         notes.store.load()
-        notes.store.save(Note(text: "starred", isOpen: false, starred: true))
-        notes.store.save(Note(text: "plain", isOpen: false))
+        notes.store.save(Note(version1: Note(text: "starred", isOpen: false, starred: true)))
+        notes.store.save(Note(version1: Note(text: "plain", isOpen: false)))
         let all = AllNotesWindowController(store: notes.store, notes: notes)
         let keep = all.layoutMode
         defer { all.setLayout(keep); all.window?.close() }
@@ -793,7 +793,7 @@ struct AppTests {
         defer { cleanUp() }
         let notes = makeNotes()
         notes.store.load()
-        let note = Note(text: "drag me", isOpen: false)
+        let note = Note(version1: Note(text: "drag me", isOpen: false))
         notes.store.save(note)
         let all = AllNotesWindowController(store: notes.store, notes: notes)
         all.move([note.id], to: .trash)
@@ -813,7 +813,7 @@ struct AppTests {
         defer { cleanUp() }
         let notes = makeNotes()
         notes.store.load()
-        for i in 0..<40 { notes.store.save(Note(text: "note \(i)", isOpen: false)) }
+        for i in 0..<40 { notes.store.save(Note(version1: Note(text: "note \(i)", isOpen: false))) }
         let all = AllNotesWindowController(store: notes.store, notes: notes)
         let keep = all.layoutMode
         defer { all.setLayout(keep); all.window?.close() }
@@ -864,7 +864,7 @@ struct AppTests {
 
     /// Grid cards draw the top of the note.
     func gridCardsRenderTheNote() {
-        let note = Note(text: "# Shopping\n• eggs\n• flour", color: .mint)
+        let note = Note(version1: Note(text: "# Shopping\n• eggs\n• flour", color: .mint))
         let image = NotePreviewRenderer.shared.image(of: note, appearance: NSAppearance(named: .aqua)!)
         expect(image != nil)
         expect(abs((image?.size.width ?? 0) - NotePreviewRenderer.renderWidth) < 1)
@@ -872,10 +872,10 @@ struct AppTests {
         expect(NoteListItem.withoutTags("Groceries #home and more") == "Groceries and more")
         expect(NoteListItem.withoutTags("#home") == "#home")
         // A title is one set by hand, or a heading on the first line (after any line of tags).
-        expect(Note(text: "#a#b\n# Plans\nmore").explicitTitle == "Plans")
-        expect(Note(text: "just text\nmore").explicitTitle == nil)
-        expect(Note(text: "x", customTitle: "Mine").explicitTitle == "Mine")
-        expect(Note(text: "just text\nmore").previewText == "just text  more")
+        expect(Note(version1: Note(text: "#a#b\n# Plans\nmore")).explicitTitle == "Plans")
+        expect(Note(version1: Note(text: "just text\nmore")).explicitTitle == nil)
+        expect(Note(version1: Note(text: "x", customTitle: "Mine")).explicitTitle == "Mine")
+        expect(Note(version1: Note(text: "just text\nmore")).previewText == "just text  more")
         // Grid cards fill their rows.
         let size = NoteGridItem.size(forWidth: 700)
         expect(size.width >= NoteGridItem.cardSize.width && 3 * size.width + 2 * 16 + 40 <= 700)
