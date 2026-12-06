@@ -156,6 +156,8 @@ extension NoteDocument {
         let tags = tagAttachments(in: s)
         guard !tags.isEmpty else { return s }
         let out = NSMutableAttributedString(attributedString: s)
+        // The editor's text keeps its empty last line's style.
+        out.trailingLineStyle = s.trailingLineStyle
         for (location, tag) in tags.reversed() {
             var attrs = out.attributes(at: location, effectiveRange: nil)
             attrs[.attachment] = nil

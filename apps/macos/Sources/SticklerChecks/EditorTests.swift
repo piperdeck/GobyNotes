@@ -18,6 +18,43 @@ extension NoteTextView {
     var checklistMarks: [ChecklistMark] { savedContent.checklist }
 }
 
+/// For checks written against formatVersion 1's text, with marks and markers in it.
+extension NoteTextView {
+    var markedText: String { NoteDocument.markedUp(ownedStorage).string }
+
+    /// `location` in the editor's text, counted in `markedText`.
+    func v1(_ location: Int) -> Int {
+        NoteDocument.marks(of: ownedStorage).reduce(location) { $1.at <= location ? $0 + ($1.text as NSString).length : $0 }
+    }
+
+    /// `location` in `markedText`, where it starts something (a paragraph, a range): before the marks there.
+    func v1Start(_ location: Int) -> Int {
+        NoteDocument.marks(of: ownedStorage).reduce(location) { $1.at < location ? $0 + ($1.text as NSString).length : $0 }
+    }
+
+    /// `range` in `markedText`: from before any marks at its start to before any at its end.
+    func v1(_ range: NSRange) -> NSRange {
+        let start = v1Start(range.location)
+        return NSRange(location: start, length: v1Start(NSMaxRange(range)) - start)
+    }
+
+    /// `location` in `markedText`, counted in the editor's text (inside marks, where they'd be).
+    func v2(_ location: Int) -> Int {
+        var shift = 0
+        for mark in NoteDocument.marks(of: ownedStorage) {
+            let at = mark.at + shift, n = (mark.text as NSString).length
+            if location >= at + n { shift += n } else if location > at { return mark.at } else { break }
+        }
+        return location - shift
+    }
+
+    /// `range` in `markedText`, counted in the editor's text.
+    func v2(_ range: NSRange) -> NSRange {
+        let start = v2(range.location)
+        return NSRange(location: start, length: v2(NSMaxRange(range)) - start)
+    }
+}
+
 /// Drives a NoteTextView the way the keyboard would, one "event" (undo group) per keystroke.
 @MainActor
 final class Editor: NSObject, NSTextViewDelegate {
@@ -32,8 +69,19 @@ final class Editor: NSObject, NSTextViewDelegate {
 
     func undoManager(for view: NSTextView) -> UndoManager? { undo }
 
-    var text: String { view.string }
-    var caret: Int { view.selectedRange().location }
+    /// The text in formatVersion 1's form (headings' marks and markers written in), as most checks were written for;
+    /// `caret`, `select` and `attribute` count in it too.
+    var text: String { view.markedText }
+    var caret: Int { v1(view.selectedRange().location) }
+    func v1(_ location: Int) -> Int { view.v1(location) }
+    func v2(_ location: Int) -> Int { view.v2(location) }
+
+    // Folding, counted in `text`.
+    func toggleFold(atParagraph location: Int, recursive: Bool = false) {
+        view.toggleFold(atParagraph: v2(location), recursive: recursive)
+    }
+    var foldedRanges: [NSRange] { view.foldedRanges.map(view.v1) }
+    var collapsedParagraphs: [Int] { view.collapsedParagraphs.map(view.v1Start) }
 
     func event(_ body: () -> Void) {
         undo.beginUndoGrouping()
@@ -60,11 +108,12 @@ final class Editor: NSObject, NSTextViewDelegate {
     func returnKey() { press(#selector(NSResponder.insertNewline(_:))) }
 
     func select(_ location: Int, _ length: Int = 0) {
-        view.setSelectedRange(NSRange(location: location, length: length))
+        let start = v2(location)
+        view.setSelectedRange(NSRange(location: start, length: v2(location + length) - start))
     }
 
     func attribute(_ key: NSAttributedString.Key, at index: Int) -> Any? {
-        view.textStorage!.attribute(key, at: index, effectiveRange: nil)
+        view.textStorage!.attribute(key, at: v2(index), effectiveRange: nil)
     }
 
     // What widgets show, kept by the layout manager beside the text (as `Any?`, like `attribute`).
@@ -867,7 +916,7 @@ struct CodeTests {
         let e = Editor()
         e.type("# Head\n")
         // NSTextView copies typing attributes from the character before the caret: here the heading's newline.
-        e.view.typingAttributes = e.view.textStorage!.attributes(at: e.caret - 1, effectiveRange: nil)
+        e.view.typingAttributes = e.view.textStorage!.attributes(at: e.view.selectedRange().location - 1, effectiveRange: nil)
         let style = e.view.typingAttributes[.paragraphStyle] as? NSParagraphStyle
         expect(style?.paragraphSpacingBefore == 0)
     }

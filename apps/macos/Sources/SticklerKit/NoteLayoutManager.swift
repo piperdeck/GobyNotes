@@ -27,13 +27,7 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         return storage.attribute(.stFolded, at: charIndex, effectiveRange: nil) != nil
     }
 
-    func isHidden(_ charIndex: Int) -> Bool {
-        guard let storage = textStorage, charIndex >= 0, charIndex < storage.length else { return false }
-        return storage.attribute(.stFolded, at: charIndex, effectiveRange: nil) != nil
-            || storage.attribute(.stHeadingMarks, at: charIndex, effectiveRange: nil) != nil
-    }
-
-    /// Text inside a collapsed section, and a heading's marks, get no visible glyphs…
+    /// Text inside a collapsed section gets no visible glyphs…
     func layoutManager(_ layoutManager: NSLayoutManager, shouldGenerateGlyphs glyphs: UnsafePointer<CGGlyph>,
                        properties props: UnsafePointer<NSLayoutManager.GlyphProperty>,
                        characterIndexes charIndexes: UnsafePointer<Int>, font aFont: NSFont,
@@ -42,27 +36,17 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         let first = charIndexes[0], last = charIndexes[glyphRange.length - 1]
         var any = false
         storage.enumerateAttributes(in: NSRange(location: first, length: last - first + 1), options: []) { attrs, _, stop in
-            if attrs[.stFolded] != nil || attrs[.stHeadingMarks] != nil { any = true; stop.pointee = true }
+            if attrs[.stFolded] != nil { any = true; stop.pointee = true }
         }
         guard any else { return 0 }
         var properties = Array(UnsafeBufferPointer(start: props, count: glyphRange.length))
-        for i in 0..<glyphRange.length where isHidden(charIndexes[i]) && !properties[i].contains(.controlCharacter) {
-            // Null glyphs at a line's start get laid out on the line before (taking its
-            // paragraph spacing), so heading marks are zero-width control characters instead.
-            properties[i] = isFolded(charIndexes[i]) ? .null : .controlCharacter
+        for i in 0..<glyphRange.length where isFolded(charIndexes[i]) && !properties[i].contains(.controlCharacter) {
+            properties[i] = .null
         }
         properties.withUnsafeBufferPointer { buffer in
             setGlyphs(glyphs, properties: buffer.baseAddress!, characterIndexes: charIndexes, font: aFont, forGlyphRange: glyphRange)
         }
         return glyphRange.length
-    }
-
-    /// A heading's marks take no room.
-    func layoutManager(_ layoutManager: NSLayoutManager, shouldUse action: NSLayoutManager.ControlCharacterAction,
-                       forControlCharacterAt charIndex: Int) -> NSLayoutManager.ControlCharacterAction {
-        guard let storage = textStorage, charIndex < storage.length,
-              storage.attribute(.stHeadingMarks, at: charIndex, effectiveRange: nil) != nil else { return action }
-        return .zeroAdvancement
     }
 
     /// …and its lines take up no room.

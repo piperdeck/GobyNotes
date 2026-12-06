@@ -350,7 +350,7 @@ enum SmartChecklists {
     static func lineAttributes(_ line: NSAttributedString, at index: Int) -> [NSAttributedString.Key: Any] {
         guard line.length > 0 else { return [:] }
         var attrs = line.attributes(at: min(max(0, index), line.length - 1), effectiveRange: nil)
-        for key in [NSAttributedString.Key.stChecklistID, .stCollapsed, .stFolded, .stHeadingMarks, .stAnchor, .stBold, .stItalic,
+        for key in [NSAttributedString.Key.stChecklistID, .stCollapsed, .stFolded, .stAnchor, .stBold, .stItalic,
                     .stHighlight, .attachment, .stSelectionMark, .stMarker, .kern, .stAutoCloser] {
             attrs[key] = nil
         }

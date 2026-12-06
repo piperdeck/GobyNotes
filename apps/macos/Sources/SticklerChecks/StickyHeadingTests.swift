@@ -32,7 +32,7 @@ struct StickyHeadingTests {
         let text = "# A\n\(body(20))\n## B\n\(body(20))\n# C\n\(body(20))"
         let (e, _) = scrolling(text)
         let ns = text as NSString
-        let b = ns.range(of: "## B").location, c = ns.range(of: "# C").location
+        let b = e.v2(ns.range(of: "## B").location), c = e.v2(ns.range(of: "# C").location)
         expect(stuck(e, scrolledTo: 0).isEmpty)
 
         // Inside A: A sticks at the top.
@@ -61,7 +61,7 @@ struct StickyHeadingTests {
     func foldingAStuckHeadingKeepsItInPlace() {
         let text = "# A\n\(body(20))\n## B\n\(body(20))\n## D\n\(body(20))"
         let (e, _) = scrolling(text)
-        let b = (text as NSString).range(of: "## B").location
+        let b = e.v2((text as NSString).range(of: "## B").location)
         let s = stuck(e, scrolledTo: top(e, of: b) + 60)
         guard let heading = s.first(where: { $0.paragraph.location == b }) else { return expect(false) }
         let shownAt = heading.rect.minY - e.view.visibleRect.minY

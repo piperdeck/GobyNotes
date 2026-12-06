@@ -10,6 +10,7 @@ extension NoteTextView {
     /// at once become one span, and formatting changed outside it isn't picked up (the caller checks the
     /// result and replaces everything then); a change Automerge reports as patches would be exact.
     func applyChange(from content: NSAttributedString) {
+        let content = NoteDocument.styled(content)
         let old = ns, new = content.string as NSString
         var prefix = 0, suffix = 0
         while prefix < min(old.length, new.length), old.character(at: prefix) == new.character(at: prefix) { prefix += 1 }

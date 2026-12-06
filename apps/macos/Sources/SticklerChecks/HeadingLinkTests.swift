@@ -65,8 +65,10 @@ struct HeadingLinkTests {
         let id = try! require(e.view.ensureAnchor(forParagraphAt: 0))
         expect(e.view.anchors == [NoteAnchor(location: 0, id: id)])
         // Retyping the heading's text keeps the anchor, as long as some of it is left.
-        e.select(2, 9)
+        e.select(2, 8)
         e.type("Food")
+        e.select(6, 1)
+        e.backspace()
         expect(e.text.hasPrefix("# Food\n"))
         expect(e.view.anchors == [NoteAnchor(location: 0, id: id)])
         expect(e.view.headings.first?.anchor == id)
@@ -119,17 +121,17 @@ struct HeadingLinkTests {
         let controller = notes.newNote()
         let view = controller.textView
         load("# Intro\n## Details\nmore\n# Other\nlast line\n", into: view)
-        let details = (view.string as NSString).range(of: "## Details").location
+        let details = (view.string as NSString).range(of: "Details").location
         let anchor = try! require(view.ensureAnchor(forParagraphAt: details))
         // "# Intro" is collapsed, hiding the heading, and "## Details" is collapsed too.
-        view.setCollapsed(true, [NSRange(location: details, length: 11)])
-        view.setCollapsed(true, [NSRange(location: 0, length: 8)])
+        view.setCollapsed(true, [NSRange(location: details, length: 8)])
+        view.setCollapsed(true, [NSRange(location: 0, length: 6)])
         expect(!view.foldedRanges.isEmpty)
         let chip = insertChip(NoteLinkTarget(note: controller.note.id, fragment: anchor).url, into: view)
         expect(chip.displayTitle == "Intro # Details")
         view.open(chip)
         expect(view.foldedRanges.isEmpty)
-        expect(view.selectedRange() == NSRange(location: details + 10, length: 0))
+        expect(view.selectedRange() == NSRange(location: details + 7, length: 0))
         controller.window?.close()
     }
 
@@ -142,7 +144,7 @@ struct HeadingLinkTests {
         let anchor = try! require(view.ensureAnchor(forParagraphAt: 0))
         let chip = insertChip(NoteLinkTarget(note: controller.note.id, fragment: anchor).url, into: view)
         expect(chip.displayTitle == "Groceries")
-        view.setSelectedRange(NSRange(location: 11, length: 0))
+        view.setSelectedRange(NSRange(location: 9, length: 0))
         type(" and more", into: view)
         expect(chip.displayTitle == "Groceries and more")
         // A title of its own stays put.
@@ -195,16 +197,16 @@ struct HeadingLinkTests {
         let first = notes.newNote()
         let second = notes.newNote()
         load("# Top\n## Deep\ntext\n", into: second.textView)
-        let deep = (second.textView.string as NSString).range(of: "## Deep").location
+        let deep = (second.textView.string as NSString).range(of: "Deep").location
         let anchor = try! require(second.textView.ensureAnchor(forParagraphAt: deep))
-        second.textView.setCollapsed(true, [NSRange(location: 0, length: 6)])
+        second.textView.setCollapsed(true, [NSRange(location: 0, length: 4)])
         second.setCollapsed(true, animated: false)
         let chip = insertChip(NoteLinkTarget(note: second.note.id, fragment: anchor).url, into: first.textView)
         expect(chip.displayTitle == "Top # Deep")
         first.textView.open(chip)
         expect(second.isPeeking)
         expect(second.textView.foldedRanges.isEmpty)
-        expect(second.textView.selectedRange().location == deep + 7)
+        expect(second.textView.selectedRange().location == deep + 4)
         // A link to an archived note opens it, still in the archive.
         notes.store.save(Note(text: "# Kept\nold", archivedAt: Date()))
         let archived = notes.store.archivedNotes[0]

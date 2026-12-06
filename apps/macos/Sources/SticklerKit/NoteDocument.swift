@@ -266,6 +266,7 @@ enum NoteDocument {
     /// A note holding what `s` holds: its text, formatting, and every object in it, each at
     /// its place in `s`. (Everything but what's collapsed, which the editor keeps track of.)
     static func content(of s: NSAttributedString) -> Note {
+        let s = markedUp(s)
         var note = Note(text: s.string, bold: spans(of: .stBold, in: s), italic: spans(of: .stItalic, in: s),
              strikethrough: spans(of: .stStrikethrough, in: s), highlights: highlights(in: s),
              links: links(in: s), images: images(in: s), widgets: widgets(in: s), tables: tables(in: s), stamps: stamps(in: s),
@@ -372,6 +373,10 @@ enum NoteDocument {
         }
         for para in ns.paragraphs() {
             let prefix = LineParser.parse(s, paragraphRange: para)
+            // A heading kept beside the text gets its marks.
+            if prefix.heading > 0, prefix.headingMarks == nil {
+                edits.append((NSRange(location: prefix.contentStart, length: 0), String(repeating: "#", count: prefix.heading) + " "))
+            }
             if let marker = prefix.marker, let range = prefix.markerRange {
                 switch marker {
                 case .bullet: edits.append((range, "- "))
@@ -386,7 +391,7 @@ enum NoteDocument {
         }
         edits.sort { $0.0.location < $1.0.location }
         for (range, text) in edits.reversed() {
-            let attrs = out.attributes(at: range.location, effectiveRange: nil)
+            let attrs = range.location < out.length ? out.attributes(at: range.location, effectiveRange: nil) : [:]
             out.replaceCharacters(in: range, with: NSAttributedString(string: text, attributes: attrs))
         }
         return out

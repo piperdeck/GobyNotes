@@ -11,12 +11,18 @@ nonisolated(unsafe) var currentCheck = ""
 struct RequireError: Error {}
 
 func expect(_ condition: @autoclosure () -> Bool, file: StaticString = #fileID, line: UInt = #line) {
-    if !condition() { failures.append("\(currentCheck) — \(file):\(line)") }
+    if !condition() { fail("\(currentCheck) — \(file):\(line)") }
+}
+
+/// Records a failure (and, while tracing, prints it straight away, in case a later check crashes).
+func fail(_ message: String) {
+    failures.append(message)
+    if ProcessInfo.processInfo.environment["STICKLER_TRACE"] != nil { FileHandle.standardError.write(Data("✗ \(message)\n".utf8)) }
 }
 
 func require<T>(_ value: T?, file: StaticString = #fileID, line: UInt = #line) throws -> T {
     guard let value else {
-        failures.append("\(currentCheck) — required value was nil at \(file):\(line)")
+        fail("\(currentCheck) — required value was nil at \(file):\(line)")
         throw RequireError()
     }
     return value
@@ -78,10 +84,18 @@ MainActor.assumeIsolated {
     let filter = CommandLine.arguments.dropFirst().first
     var ran = 0
     LinkChipTests.stubLookups()  // Checks never look pages up on the network.
+    // For finding every failure while some checks crash: names to skip, one per line, and each name to stderr first.
+    let skip = Set((ProcessInfo.processInfo.environment["STICKLER_SKIP"] ?? "").split(separator: "\n").map(String.init))
+    let trace = ProcessInfo.processInfo.environment["STICKLER_TRACE"] != nil
+    // And where to carry on from after one crashed: the check after the one named.
+    var waiting = ProcessInfo.processInfo.environment["STICKLER_AFTER"]
     for (name, body) in allChecks + appChecks + featureChecks + linkChecks + imageChecks + cropChecks + dragChecks + widgetChecks + pasteChecks + foldChecks + tableChecks + tableFormattingChecks + tableImageChecks + tableLinkChecks + exportChecks + collapseChecks + hrChecks + quoteChecks + tagChecks + mathHelperChecks + highlightChecks + stampChecks + multiCursorChecks + tableMultiCursorChecks + headingLinkChecks + numlistChecks + smartChecklistChecks + formatChecks + tocChecks + bugs7Checks + auditChecks + tableWidgetChecks + backAndForthChecks + bugs8Checks + conformanceChecks + syncMappingChecks + syncEngineChecks + liveEditChecks + textEditChecks + indentationChecks + stickyHeadingChecks + readerLayoutChecks where filter.map({ name.contains($0) }) ?? true {
+        if let after = waiting { if name == after { waiting = nil }; continue }
+        if skip.contains(name) { continue }
+        if trace { FileHandle.standardError.write(Data("▶ \(name)\n".utf8)) }
         currentCheck = name
         ran += 1
-        do { try body() } catch { if !(error is RequireError) { failures.append("\(name) threw \(error)") } }
+        do { try body() } catch { if !(error is RequireError) { fail("\(name) threw \(error)") } }
     }
     if failures.isEmpty {
         print("✓ \(ran) checks passed")

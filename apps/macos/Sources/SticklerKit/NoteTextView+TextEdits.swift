@@ -14,7 +14,7 @@ extension NoteTextView {
     struct LineShape: Equatable {
         var indent: Int
         var marker: Marker?
-        var headingMarks: Int?
+        var heading: Int
         var isFence: Bool
         var isEmpty: Bool
         /// Nothing but spaces: a blank line ends a checklist group.
@@ -23,7 +23,7 @@ extension NoteTextView {
 
     func lineShape(ofParagraphAt location: Int) -> LineShape {
         let prefix = LineParser.parse(ownedStorage, paragraphContaining: location)
-        return LineShape(indent: prefix.indent, marker: prefix.marker, headingMarks: HeadingParser.marksRange(ns, prefix)?.length,
+        return LineShape(indent: prefix.indent, marker: prefix.marker, heading: prefix.heading,
                          isFence: CodeParser.isFence(ns, prefix), isEmpty: prefix.isContentEmpty,
                          isBlank: ns.substring(with: prefix.contentRange).trimmingCharacters(in: .whitespaces).isEmpty)
     }

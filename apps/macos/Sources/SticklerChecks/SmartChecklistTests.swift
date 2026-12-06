@@ -30,7 +30,7 @@ extension Editor {
             loc = NSMaxRange(para)
             let prefix = LineParser.parse(ns, paragraphRange: para)
             var line = String(repeating: "\t", count: prefix.indent)
-            let first = prefix.contentRange.length > 0 ? storage.attribute(.attachment, at: prefix.contentStart, effectiveRange: nil) : nil
+            let first = prefix.contentRange.length > 0 ? storage.attribute(.attachment, at: v2(prefix.contentStart), effectiveRange: nil) : nil
             if first is DoneAttachment {
                 line += "Done"
             } else if let copy = first as? CopyAttachment {
@@ -81,7 +81,7 @@ struct SmartChecklistTests {
         let header = (e.text as NSString).paragraphRange(for: NSRange(location: section.header, length: 0))
         expect(e.view.isCollapsed(header))
         // The checked item is hidden inside it.
-        expect(e.view.foldedRanges.contains { NSLocationInRange(e.lineStart(3), $0) })
+        expect(e.foldedRanges.contains { NSLocationInRange(e.lineStart(3), $0) })
         // The caret stays where the item was.
         expect(e.caret < section.header)
         // One undo puts it all back.
@@ -151,7 +151,7 @@ struct SmartChecklistTests {
         let e = Editor.smart(["[ ] a", "[ ] b", "[ ] c"])
         e.check(line: 0)
         e.check(line: 0)
-        e.view.toggleFold(atParagraph: e.lineStart(1))
+        e.toggleFold(atParagraph: e.lineStart(1))
         let before = e.checklist
         // Typing, deleting and Tab over a selection inside it do nothing.
         e.select(e.lineStart(3) + 4, 1)
@@ -273,7 +273,7 @@ struct SmartChecklistTests {
     func doneSectionsAreSavedAndLoaded() throws {
         let e = Editor.smart(["[ ] a", "\t[ ] a1", "\t[ ] a2"])
         e.check(line: 1)
-        let note = Note(text: e.view.plainText, widgets: e.view.widgets, collapsed: e.view.collapsedParagraphs,
+        let note = Note(text: e.view.plainText, widgets: e.view.widgets, collapsed: e.collapsedParagraphs,
                         checklist: e.view.checklistMarks)
         let data = try JSONEncoder().encode(note)
         let loaded = try JSONDecoder().decode(Note.self, from: data)
@@ -350,7 +350,7 @@ struct SmartChecklistTests {
         e.check(line: 1)
         e.check(line: 1)
         expect(e.checklist == ["[ ] a", "Done", "[x] b", "[x] c", "after"])
-        e.view.toggleFold(atParagraph: e.lineStart(1))
+        e.toggleFold(atParagraph: e.lineStart(1))
         let headerEnd = e.lineStart(2) - 1
         // Going down onto one goes past the section; going up stops at the end of the header.
         e.select(headerEnd)
@@ -464,7 +464,7 @@ struct SmartChecklistTests {
         // Open, too.
         let f = Editor.smart(["[ ] a", "[ ] b"])
         f.check(line: 0)
-        f.view.toggleFold(atParagraph: f.lineStart(1))
+        f.toggleFold(atParagraph: f.lineStart(1))
         f.select(LineParser.parse(f.text as NSString, paragraphContaining: f.lineStart(1)).contentEnd)
         f.returnKey()
         f.type("x")
@@ -479,14 +479,14 @@ struct SmartChecklistTests {
         expect(e.checklist == ["[ ] b", "Done", "[x] a", "", "\tafter"])
         expect(e.doneSections.count == 1 && NSMaxRange(e.doneSections[0].range) == e.lineStart(3))
         // The section stays collapsed, and the caret stays in the text.
-        expect(e.view.foldedRanges.contains { NSLocationInRange(e.lineStart(2), $0) })
+        expect(e.foldedRanges.contains { NSLocationInRange(e.lineStart(2), $0) })
         expect(e.caret == e.lineStart(4) + 3)
     }
 
     func clickingADoneItemLeavesTheCaretBe() {
         let e = Editor.smart(["[ ] a", "[ ] b", "after"])
         e.check(line: 0)
-        e.view.toggleFold(atParagraph: e.lineStart(1))
+        e.toggleFold(atParagraph: e.lineStart(1))
         e.select(e.lineStart(3) + 2)
         // While the button is down, and when it comes up, the caret doesn't go onto the item.
         e.view.isTrackingClick = true

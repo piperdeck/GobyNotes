@@ -28,7 +28,6 @@ struct FormatTests {
         e.event { e.view.toggleStrikethrough(nil) }
         expect(e.attribute(.strikethroughStyle, at: 0) == nil)   // the bullet
         expect(e.attribute(.strikethroughStyle, at: 3) != nil)   // "item"
-        expect(e.attribute(.strikethroughStyle, at: 7) == nil)   // "#"
         expect(e.attribute(.strikethroughStyle, at: 10) != nil)  // "Title"
     }
 

@@ -129,10 +129,10 @@ enum HeadingLinks {
             guard !code.contains(where: { NSLocationInRange(para.location, $0) }) else { continue }
             let prefix = LineParser.parse(source, paragraphRange: para)
             let level = HeadingParser.level(ns, prefix)
-            guard level > 0, let marks = HeadingParser.marksRange(ns, prefix) else { continue }
+            guard level > 0 else { continue }
             var text = ""
-            var run = NSMaxRange(marks)
-            for i in NSMaxRange(marks)..<prefix.contentEnd where ns.character(at: i) == 0xFFFC {
+            var run = prefix.textStart
+            for i in prefix.textStart..<prefix.contentEnd where ns.character(at: i) == 0xFFFC {
                 text += ns.substring(with: NSRange(location: run, length: i - run)) + attachmentText(i)
                 run = i + 1
             }

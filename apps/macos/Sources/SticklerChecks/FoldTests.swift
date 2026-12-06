@@ -17,41 +17,41 @@ struct FoldTests {
         let e = Editor()
         e.load("• A\n\t• a1\n\t\t• a2\n• B")
         let tall = e.view.layoutManager!.usedRect(for: e.view.textContainer!).height
-        e.view.toggleFold(atParagraph: 0)
-        expect(e.view.foldedRanges == [NSRange(location: 4, length: 13)])
+        e.toggleFold(atParagraph: 0)
+        expect(e.foldedRanges == [NSRange(location: 4, length: 13)])
         expect(lineHeight(e, at: 5) == 0)
         expect(lineHeight(e, at: 12) == 0)
         expect(lineHeight(e, at: 19) > 0)
         expect(e.view.layoutManager!.usedRect(for: e.view.textContainer!).height < tall)
-        expect(e.view.collapsedParagraphs == [0])
-        e.view.toggleFold(atParagraph: 0)
-        expect(e.view.foldedRanges.isEmpty)
+        expect(e.collapsedParagraphs == [0])
+        e.toggleFold(atParagraph: 0)
+        expect(e.foldedRanges.isEmpty)
         expect(lineHeight(e, at: 5) > 0)
     }
 
     func onlyParagraphsWithNestedLinesFold() {
         let e = Editor()
         e.load("• A\n• B\n\n\tplain\n")
-        e.view.toggleFold(atParagraph: 0)
-        expect(e.view.foldedRanges.isEmpty)
-        expect(e.view.collapsedParagraphs.isEmpty)
+        e.toggleFold(atParagraph: 0)
+        expect(e.foldedRanges.isEmpty)
+        expect(e.collapsedParagraphs.isEmpty)
     }
 
     func headingsHideTheirSection() {
         let e = Editor()
         e.load("# H\ntext\n## Sub\nmore\n\n# Next\nx")
-        e.view.toggleFold(atParagraph: 0)
+        e.toggleFold(atParagraph: 0)
         // Up to the next heading as high, keeping the blank line that sets it apart.
-        expect(e.view.foldedRanges == [NSRange(location: 4, length: 17)])
-        e.view.toggleFold(atParagraph: 0)
-        e.view.toggleFold(atParagraph: 9)
-        expect(e.view.foldedRanges == [NSRange(location: 16, length: 5)])
+        expect(e.foldedRanges == [NSRange(location: 4, length: 17)])
+        e.toggleFold(atParagraph: 0)
+        e.toggleFold(atParagraph: 9)
+        expect(e.foldedRanges == [NSRange(location: 16, length: 5)])
     }
 
     func caretSkipsHiddenLines() {
         let e = Editor()
         e.load("• A\n\t• a1\n• B")
-        e.view.toggleFold(atParagraph: 0)
+        e.toggleFold(atParagraph: 0)
         e.select(3)
         // The first → stops past the ellipsis at the end of the line.
         e.press(#selector(NSResponder.moveRight(_:)))
@@ -67,48 +67,48 @@ struct FoldTests {
         let e = Editor()
         e.load("• A\n\t• a1\n• B")
         e.select(8)
-        e.view.toggleFold(atParagraph: 0)
+        e.toggleFold(atParagraph: 0)
         expect(e.caret == 3)
     }
 
     func selectingHiddenTextExpands() {
         let e = Editor()
         e.load("• A\n\t• a1\n• B")
-        e.view.toggleFold(atParagraph: 0)
+        e.toggleFold(atParagraph: 0)
         e.select(7, 2)  // as Find would
-        expect(e.view.foldedRanges.isEmpty)
+        expect(e.foldedRanges.isEmpty)
         expect(e.view.selectedRange() == NSRange(location: 7, length: 2))
     }
 
     func collapsedStateIsSaved() throws {
         let e = Editor()
         e.load("# H\ntext\n• A\n\t• a1")
-        e.view.toggleFold(atParagraph: 9)
-        let note = Note(text: e.view.plainText, collapsed: e.view.collapsedParagraphs)
+        e.toggleFold(atParagraph: 9)
+        let note = Note(text: e.view.plainText, collapsed: e.collapsedParagraphs)
         let data = try JSONEncoder().encode(note)
         let back = try JSONDecoder().decode(Note.self, from: data)
         expect(back.collapsed == [9])
         let f = Editor()
         f.view.setContent(NoteDocument.attributedString(back))
-        expect(f.view.foldedRanges == [NSRange(location: 13, length: 5)])
+        expect(f.foldedRanges == [NSRange(location: 13, length: 5)])
     }
 
     func returnAtEndOfCollapsedLineAddsLineAfterSection() {
         let e = Editor()
         e.load("• A\n\t• a1\n• B")
-        e.view.toggleFold(atParagraph: 0)
+        e.toggleFold(atParagraph: 0)
         e.select(3)
         e.returnKey()
         expect(e.text == "• A\n\t• a1\n• \n• B")
         expect(e.caret == 12)
-        expect(e.view.collapsedParagraphs == [0])
+        expect(e.collapsedParagraphs == [0])
     }
 
     func ellipsisStandsForWhatsHidden() throws {
         let e = Editor()
         e.load("• A\n\t• a1\n\t\t• a2\n• B")
-        e.view.toggleFold(atParagraph: 4)
-        e.view.toggleFold(atParagraph: 0)
+        e.toggleFold(atParagraph: 4)
+        e.toggleFold(atParagraph: 0)
         e.view.layoutManager!.ensureLayout(for: e.view.textContainer!)
         // One ellipsis, on A's line, just after its text.
         expect(e.view.ellipsisSections.map(\.paragraph.location) == [0])
@@ -120,9 +120,9 @@ struct FoldTests {
         expect(rect.maxX < lineEnd.minX && rect.minX > lineEnd.minX - room)
         expect(rect.midY > lineEnd.minY && rect.midY < lineEnd.maxY)
         // Opened, the room goes.
-        e.view.toggleFold(atParagraph: 0)
+        e.toggleFold(atParagraph: 0)
         expect(e.attribute(.stEllipsisRoom, at: 2) == nil && e.attribute(.kern, at: 2) == nil)
-        e.view.toggleFold(atParagraph: 0)
+        e.toggleFold(atParagraph: 0)
         expect(e.view.isOverClickable(NSPoint(x: rect.midX, y: rect.midY)))
 
         // → from the end of A's text stops past the ellipsis; the caret's place is still the end of the line.
@@ -142,26 +142,26 @@ struct FoldTests {
         // Before the ellipsis, Backspace deletes from A's own text.
         e.view.placeCaretBeforeEllipsis()
         e.backspace()
-        expect(e.text == "• \n\t• a1\n\t\t• a2\n• B" && !e.view.foldedRanges.isEmpty)
+        expect(e.text == "• \n\t• a1\n\t\t• a2\n• B" && !e.foldedRanges.isEmpty)
         e.undo.undo()
         // Past it, Backspace opens everything and deletes the last letter of the last line.
         e.select(3)
         e.press(#selector(NSResponder.moveRight(_:)))
         e.backspace()
         expect(e.text == "• A\n\t• a1\n\t\t• a\n• B")
-        expect(e.view.foldedRanges.isEmpty && e.caret == 15)
+        expect(e.foldedRanges.isEmpty && e.caret == 15)
     }
 
     func typingPastTheEllipsisGoesAtTheEndOfWhatsHidden() {
         let e = Editor()
         e.load("# Top\nbody\n# Next")
-        e.view.toggleFold(atParagraph: 0)
+        e.toggleFold(atParagraph: 0)
         e.select(5)
         e.press(#selector(NSResponder.moveRight(_:)))
         e.type("!")
-        expect(e.text == "# Top\nbody!\n# Next" && e.view.foldedRanges.isEmpty)
+        expect(e.text == "# Top\nbody!\n# Next" && e.foldedRanges.isEmpty)
         // Clicking the ellipsis opens the section too.
-        e.view.toggleFold(atParagraph: 0)
+        e.toggleFold(atParagraph: 0)
         e.view.layoutManager!.ensureLayout(for: e.view.textContainer!)
         expect(e.view.ellipsisSections.count == 1)
     }
@@ -169,28 +169,28 @@ struct FoldTests {
     func returnPastTheEllipsisAddsALineAfterWhatsHidden() {
         let e = Editor()
         e.load("• A\n\t• a1\n• B")
-        e.view.toggleFold(atParagraph: 0)
+        e.toggleFold(atParagraph: 0)
         e.select(3)
         e.press(#selector(NSResponder.moveRight(_:)))
         e.returnKey()
-        expect(e.text == "• A\n\t• a1\n• \n• B" && e.caret == 12 && e.view.collapsedParagraphs == [0])
+        expect(e.text == "• A\n\t• a1\n• \n• B" && e.caret == 12 && e.collapsedParagraphs == [0])
         // A line break typed as text does the same.
         e.load("• A\n\t• a1\n• B")
-        e.view.toggleFold(atParagraph: 0)
+        e.toggleFold(atParagraph: 0)
         e.select(3)
         e.press(#selector(NSResponder.moveRight(_:)))
         e.event { e.view.insertText("\n", replacementRange: NSRange(location: NSNotFound, length: 0)) }
-        expect(e.text == "• A\n\t• a1\n• \n• B" && e.view.collapsedParagraphs == [0])
+        expect(e.text == "• A\n\t• a1\n• \n• B" && e.collapsedParagraphs == [0])
     }
 
     func deletingTheEllipsisDeletesWhatsUnderIt() {
         let e = Editor()
         e.load("• A\n\t• a1\n\t\t• a2\n• B")
-        e.view.toggleFold(atParagraph: 0)
+        e.toggleFold(atParagraph: 0)
         // Just the line's text: what's hidden stays, still collapsed.
         e.select(2, 1)
         e.backspace()
-        expect(e.text == "• \n\t• a1\n\t\t• a2\n• B" && e.view.collapsedParagraphs == [0])
+        expect(e.text == "• \n\t• a1\n\t\t• a2\n• B" && e.collapsedParagraphs == [0])
         e.undo.undo()
         // The ellipsis too (the line's break): it all goes.
         e.select(2, 2)
@@ -203,78 +203,78 @@ struct FoldTests {
     func movingCollapsedLineTakesSection() {
         let e = Editor()
         e.load("• A\n\t• a1\n• B")
-        e.view.toggleFold(atParagraph: 0)
+        e.toggleFold(atParagraph: 0)
         e.select(2)
         e.press(#selector(NoteTextView.moveLinesDown(_:)))
         expect(e.text == "• B\n• A\n\t• a1")
-        expect(e.view.collapsedParagraphs == [4])
+        expect(e.collapsedParagraphs == [4])
         e.press(#selector(NoteTextView.moveLinesUp(_:)))
         expect(e.text == "• A\n\t• a1\n• B")
-        expect(e.view.collapsedParagraphs == [0])
+        expect(e.collapsedParagraphs == [0])
     }
 
     func movingPastCollapsedSiblingHopsOverIt() {
         let e = Editor()
         e.load("• B\n• A\n\t• a1\n")
-        e.view.toggleFold(atParagraph: 4)
+        e.toggleFold(atParagraph: 4)
         e.select(2)
         e.press(#selector(NoteTextView.moveLinesDown(_:)))
         expect(e.text == "• A\n\t• a1\n• B\n")
-        expect(e.view.collapsedParagraphs == [0])
+        expect(e.collapsedParagraphs == [0])
         e.press(#selector(NoteTextView.moveLinesUp(_:)))
         expect(e.text == "• B\n• A\n\t• a1\n")
-        expect(e.view.collapsedParagraphs == [4])
+        expect(e.collapsedParagraphs == [4])
     }
 
     func movingIntoCollapsedSectionExpandsIt() {
         let e = Editor()
         e.load("• A\n\t• a1\n• B\n\t• m")
-        e.view.toggleFold(atParagraph: 0)
+        e.toggleFold(atParagraph: 0)
         e.select(e.text.utf16.count)
         e.press(#selector(NoteTextView.moveLinesUp(_:)))
         expect(e.text == "• A\n\t• a1\n\t• m\n• B")
-        expect(e.view.collapsedParagraphs.isEmpty)
-        expect(e.view.foldedRanges.isEmpty)
+        expect(e.collapsedParagraphs.isEmpty)
+        expect(e.foldedRanges.isEmpty)
 
         let f = Editor()
         f.load("\t• m\n• A\n\t• a1")
-        f.view.toggleFold(atParagraph: 5)
+        f.toggleFold(atParagraph: 5)
         f.select(2)
         f.press(#selector(NoteTextView.moveLinesDown(_:)))
         expect(f.text == "• A\n\t• m\n\t• a1")
-        expect(f.view.collapsedParagraphs.isEmpty)
+        expect(f.collapsedParagraphs.isEmpty)
 
         let g = Editor()
         g.load("text\n# H\nbody")
-        g.view.toggleFold(atParagraph: 5)
+        g.toggleFold(atParagraph: 5)
         g.select(1)
         g.press(#selector(NoteTextView.moveLinesDown(_:)))
         expect(g.text == "# H\ntext\nbody")
-        expect(g.view.collapsedParagraphs.isEmpty)
+        expect(g.collapsedParagraphs.isEmpty)
     }
 
     func typingIntoCollapsedSectionExpandsIt() {
         let e = Editor()
         e.load("# H\ntext\n\n")
-        e.view.toggleFold(atParagraph: 0)
-        expect(e.view.foldedRanges == [NSRange(location: 4, length: 5)])
+        e.toggleFold(atParagraph: 0)
+        expect(e.foldedRanges == [NSRange(location: 4, length: 5)])
         e.select(10)
         e.type("x")
         spin()
         expect(e.text == "# H\ntext\n\nx")
-        expect(e.view.collapsedParagraphs.isEmpty)
+        expect(e.collapsedParagraphs.isEmpty)
     }
 
     func optionTogglesNestedSectionsToo() {
         let e = Editor()
         e.load("# H\n• A\n\t• a1\n\t\t• a2\n• B\n\t• b1\n# Next\n• C\n\t• c1")
-        e.view.toggleFold(atParagraph: 4, recursive: false)   // A on its own first
-        e.view.toggleFold(atParagraph: 0, recursive: true)
+        e.toggleFold(atParagraph: 4, recursive: false)   // A on its own first
+        e.toggleFold(atParagraph: 0, recursive: true)
         // H, A, a1 and B collapse; the next heading's section is left alone.
-        expect(e.view.collapsedParagraphs == [0, 4, 8, 21])
-        e.view.toggleFold(atParagraph: 0, recursive: true)
-        expect(e.view.collapsedParagraphs.isEmpty)
-        expect(e.view.foldedRanges.isEmpty)
+        expect(e.collapsedParagraphs == [0, 4, 8, 21])
+        e.toggleFold(atParagraph: 0, recursive: true)
+        expect(e.collapsedParagraphs.isEmpty)
+        expect(e.foldedRanges.isEmpty)
     }
 
     func chevronSitsLeftOfTheLine() throws {

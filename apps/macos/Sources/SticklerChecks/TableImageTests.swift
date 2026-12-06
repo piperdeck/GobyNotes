@@ -466,7 +466,7 @@ struct TableImageTests {
         view.stickyHeadingsEnabled = true
         view.stickyInset = 0
         view.positionTables()
-        let table = try require(view.tableView(at: 10))
+        let table = try require(view.tableView(at: view.v2(10)))
         let clip = try require(view.enclosingScrollView?.contentView)
         func scroll(to y: CGFloat) {
             clip.scroll(to: NSPoint(x: 0, y: view.convert(NSPoint(x: 0, y: y), from: table).y))

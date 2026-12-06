@@ -9,6 +9,8 @@ import SticklerCore
 public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// The text system is built by hand (TextKit 1), so the storage must be owned here.
     let ownedStorage: NSTextStorage
+    /// The last line's style after the last edit (`settleLineStyles`).
+    var lastLineStyle: LineStyleValue?
     var isRestyling = false
     private var isReplacingContent = false
     /// How far into the text this view's own edits have reached since Undo was last cleared. NSTextView's
@@ -188,6 +190,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     public init(frame: NSRect, fontSize: CGFloat = Note.defaultFontSize) {
         style = NoteStyle(fontSize: fontSize)
         ownedStorage = NSTextStorage()
+        ownedStorage.trailingLineStyle = nil
         let layout = NoteLayoutManager()
         layout.style = style
         ownedStorage.addLayoutManager(layout)
@@ -298,8 +301,12 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             isReplacingContent = false
         }
         isRestyling = true
+        let content = NoteDocument.styled(content)
+        // What the last line's style is, for the empty last line to keep (`settleLineStyles`).
+        lastLineStyle = content.lineStyle(atParagraph: content.lastParagraphStart)
         ownedStorage.beginEditing()
         ownedStorage.setAttributedString(content)
+        ownedStorage.trailingLineStyle = content.trailingLineStyle
         NoteStyler.restyleAll(ownedStorage, style: style)
         ownedStorage.endEditing()
         isRestyling = false
@@ -360,6 +367,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// inside the edit itself would widen the edited range, and NSTextView would then move
     /// the caret to the end of the paragraph.
     private var pendingRestyle: NSRange?
+    /// Whether the edits waiting to be restyled changed any characters (see `settleLineStyles`).
+    private var pendingCharacterEdit = false
     /// The edit `shouldChangeText` let through, while it may be a text edit (see `NoteTextView+TextEdits`).
     var proposedTextEdit: ProposedTextEdit?
     /// While the edits waiting to be restyled are one text edit: where, and its line's shape before it.
@@ -388,6 +397,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         } else {
             doneSectionsCache = nil
         }
+        if editedMask.contains(.editedCharacters) { pendingCharacterEdit = true }
         if let pending = pendingRestyle {
             pendingTextEdit = nil
             pendingRestyle = delta == 0 ? NSUnionRange(pending, editedRange)
@@ -408,6 +418,13 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     private func flushPendingRestyle() {
         guard let pending = pendingRestyle else { return }
         pendingRestyle = nil
+        // Each line's style settled first, outside the edit (inside it, NSTextView would move the caret).
+        isRestyling = true
+        ownedStorage.beginEditing()
+        ownedStorage.settleLineStyles(editedRange: pending, charactersEdited: pendingCharacterEdit, last: &lastLineStyle)
+        ownedStorage.endEditing()
+        isRestyling = false
+        pendingCharacterEdit = false
         // A text edit restyles its own line, and leaves what follows from the start of each line
         // (code blocks, folds, numbering, Done sections) alone.
         let textEdit = settledTextEdit(pendingTextEdit)
@@ -460,7 +477,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
         if let paragraph = textEdit {
             // Its text may be a heading's, or hold an anchor.
-            if lineShape(ofParagraphAt: paragraph.location).headingMarks != nil || self.paragraph(paragraph, has: .stAnchor) {
+            if lineShape(ofParagraphAt: paragraph.location).heading > 0 || self.paragraph(paragraph, has: .stAnchor) {
                 signpost("Anchors") { refreshAnchors() }
             }
             signpost("Widgets") { refreshWidgets() }
@@ -565,6 +582,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             attrs[.stAnchor] = nil
             // Nor a line's data: a new line made by Return starts without it.
             attrs[.stLineData] = nil
+            // What's typed joins the line it's typed into (`settleLineStyles`).
+            attrs[.stLineStyle] = nil
             attrs[.paragraphStyle] = style.paragraphStyle(indent: 0, hasMarker: false)
             if newValue[.stCodeBlock] != nil || newValue[.stInlineCode] != nil {
                 // Code is never bold, italic or highlighted.
@@ -574,8 +593,14 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
                 attrs[.stStrikethrough] = nil
             }
             let isBold = attrs[.stBold] != nil, isItalic = attrs[.stItalic] != nil
+            // An empty last line has no character to take its look from, so a heading there is sized from its style.
+            let trailingHeading = selectedRange().location == ownedStorage.length && (ownedStorage.length == 0
+                || LineParser.isNewline(ns.character(at: ownedStorage.length - 1))) ? ownedStorage.trailingLineStyle?.stored.heading ?? 0 : 0
             if newValue[.stCodeBlock] != nil {
                 attrs[.font] = style.monoFont(bold: false, italic: false)
+            } else if trailingHeading > 0 {
+                attrs[.font] = style.headingFont(level: trailingHeading, italic: isItalic)
+                attrs[.paragraphStyle] = style.paragraphStyle(indent: 0, hasMarker: false, heading: trailingHeading)
             } else {
                 attrs[.font] = style.font(bold: isBold, italic: isItalic)
                 if newValue[.stInlineCode] != nil { attrs[.foregroundColor] = Theme.text }
@@ -592,7 +617,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     static func withoutDerivedKeys(_ attrs: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
         var attrs = attrs
         for key in [NSAttributedString.Key.stMarker, .stCodeBlock, .stInlineCode, .stAutoCloser, .attachment,
-                    .stNumberHighlight, .stMathAnswer, .stMathAnswerRoom, .stEllipsisRoom, .stMathTerm, .stCollapsed, .stFolded, .stHeadingMarks, .kern, .stChecklistID, .stSelectionMark, .stIndentShift] { attrs[key] = nil }
+                    .stNumberHighlight, .stMathAnswer, .stMathAnswerRoom, .stEllipsisRoom, .stMathTerm, .stCollapsed, .stFolded, .kern, .stChecklistID, .stSelectionMark, .stIndentShift] { attrs[key] = nil }
         return attrs
     }
 
@@ -665,7 +690,42 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     func attributesForInsertion(at range: NSRange) -> [NSAttributedString.Key: Any] {
         guard ownedStorage.length > 0 else { return typingAttributes }
         let index = range.length > 0 ? range.location : max(0, range.location - 1)
-        return Self.withoutDerivedKeys(ownedStorage.attributes(at: min(index, ownedStorage.length - 1), effectiveRange: nil))
+        var attrs = Self.withoutDerivedKeys(ownedStorage.attributes(at: min(index, ownedStorage.length - 1), effectiveRange: nil))
+        // What's inserted joins the line it goes into (`settleLineStyles`).
+        attrs[.stLineStyle] = nil
+        return attrs
+    }
+
+    /// Gives each paragraph starting at one of `changes`' locations its style, as one undoable change (with
+    /// whatever else is in the undo group).
+    func setLineStyles(_ changes: [(start: Int, style: LineStyleValue)], actionName: String? = nil) {
+        var ranges: [(NSRange, LineStyleValue)] = []
+        for (start, style) in changes {
+            if start >= ownedStorage.length {
+                setTrailingLineStyle(style)
+            } else if ownedStorage.lineStyle(atParagraph: start) != style {
+                ranges.append((ns.paragraphRange(for: NSRange(location: start, length: 0)), style))
+            }
+        }
+        guard !ranges.isEmpty, shouldChangeText(inRanges: ranges.map { NSValue(range: $0.0) }, replacementStrings: nil) else { return }
+        let selection = selectedRanges
+        ownedStorage.beginEditing()
+        for (range, style) in ranges { ownedStorage.addAttribute(.stLineStyle, value: style, range: range) }
+        ownedStorage.endEditing()
+        didChangeText()
+        selectedRanges = selection
+        if let actionName { undoManager?.setActionName(actionName) }
+    }
+
+    /// The style of an empty last line, which has no character to hold it.
+    func setTrailingLineStyle(_ style: LineStyleValue) {
+        let old = ownedStorage.trailingLineStyle ?? .body
+        guard old != style else { return }
+        undoManager?.registerUndo(withTarget: self) { $0.setTrailingLineStyle(old) }
+        ownedStorage.trailingLineStyle = style
+        lastLineStyle = style
+        refreshTypingAttributes()
+        needsDisplay = true
     }
 
     static func map(_ position: Int, through edits: [(NSRange, String)]) -> Int {
@@ -755,17 +815,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         guard caret.length == 0, selectedRanges.count == 1 else { return false }
         let prefix = linePrefix(containing: caret.location)
         guard prefix.marker == nil, !isInCodeBlock(prefix) else { return false }
-        let start = HeadingParser.marksRange(ns, prefix).map(NSMaxRange) ?? prefix.contentStart
+        let start = prefix.contentStart
         let count = caret.location - start
         guard typed == " " ? (1...HeadingParser.maxLevel).contains(count) : (0..<HeadingParser.maxLevel).contains(count)
         else { return false }
         return (start..<caret.location).allSatisfy { ns.character(at: $0) == 0x23 }
-    }
-
-    /// The hidden "#… " marks of the heading on the line holding `location`, if it is one.
-    func headingMarks(containing location: Int) -> NSRange? {
-        let prefix = linePrefix(containing: location)
-        return isInCodeBlock(prefix) ? nil : HeadingParser.marksRange(ns, prefix)
     }
 
     private func applyListShortcut(after typed: String, dashBullet: Int?) {
@@ -775,13 +829,16 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         guard caret.location >= prefix.contentStart, !isInCodeBlock(prefix) else { return }
         let lead = ns.substring(with: NSRange(location: prefix.contentStart, length: caret.location - prefix.contentStart))
         if typed == " ", applyNumlistShortcut(lead: lead, prefix: prefix, caret: caret.location) { return }
-        // A heading's marks are hidden, so "## " typed at the start of its text sets its level.
-        if typed == " ", let marks = HeadingParser.marksRange(ns, prefix) {
-            let typedMarks = ns.substring(with: NSRange(location: NSMaxRange(marks), length: caret.location - NSMaxRange(marks)))
-            let level = HeadingParser.level(typedMarks as NSString, at: 0, end: (typedMarks as NSString).length)
-            if level > 0, (typedMarks as NSString).length == level + 1 {
+        // "# " to "###### " typed at the start of a line's text (or a heading's) makes it a heading of that level, the
+        // marks thrown away; undo puts them back as text.
+        if typed == " ", prefix.marker == nil {
+            let typedMarks = lead as NSString
+            let level = HeadingParser.level(typedMarks, at: 0, end: typedMarks.length)
+            if level > 0, typedMarks.length == level + 1 {
                 asSeparateUndoStep {
-                    applyEdits([(marks, "")], selection: NSRange(location: prefix.contentStart + level + 1, length: 0))
+                    setLineStyles([(prefix.start, .heading(level))])
+                    applyEdits([(NSRange(location: prefix.contentStart, length: level + 1), "")],
+                               selection: NSRange(location: prefix.contentStart, length: 0))
                 }
                 return
             }
@@ -1066,12 +1123,19 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
         let prefix = linePrefix(containing: sel.location)
 
-        // Return at the start of a heading's text moves the heading down a line, rather than
-        // splitting its hidden marks off from its text.
-        if sel.length == 0, let marks = headingMarks(containing: sel.location), sel.location == NSMaxRange(marks),
-           sel.location < prefix.contentEnd {
+        let isHeading = prefix.heading > 0 && !isInCodeBlock(prefix)
+        // Return at the start of a heading's text moves the heading down a line, leaving body text above it.
+        if sel.length == 0, isHeading, sel.location == prefix.contentStart, sel.location < prefix.contentEnd {
             applyEdits([(NSRange(location: prefix.start, length: 0), "\n")],
                        selection: NSRange(location: sel.location + 1, length: 0))
+            setLineStyles([(prefix.start, .body)])
+            return
+        }
+        // Anywhere else in a heading, the new line is body text.
+        if isHeading {
+            super.insertNewline(sender)
+            let next = ns.paragraphRange(for: NSRange(location: selectedRange().location, length: 0)).location
+            setLineStyles([(next, .body)])
             return
         }
 
@@ -1365,12 +1429,12 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
                 return super.deleteBackward(sender)
             }
             if selectWidgetBeforeLine() { return }
-            // At the start of a heading's text, Backspace takes away its hidden marks.
-            if let marks = headingMarks(containing: sel.location), sel.location == NSMaxRange(marks) {
-                applyEdits([(marks, "")], selection: NSRange(location: marks.location, length: 0))
+            let prefix = linePrefix(containing: sel.location)
+            // At the start of a heading's text, Backspace makes it body text.
+            if prefix.heading > 0, !isInCodeBlock(prefix), sel.location == prefix.contentStart {
+                setLineStyles([(prefix.start, .body)])
                 return
             }
-            let prefix = linePrefix(containing: sel.location)
             if prefix.length > 0, sel.location == prefix.contentStart {
                 if let range = prefix.markerRange {
                     applyEdits([(range, "")], selection: NSRange(location: range.location, length: 0))
@@ -1397,9 +1461,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             let paraEnd = NSMaxRange(prefix.paragraphRange)
             if sel.location == prefix.contentEnd, paraEnd > prefix.contentEnd, paraEnd < ns.length {
                 let next = linePrefix(containing: paraEnd)
-                let marks = headingMarks(containing: paraEnd).map(\.length) ?? 0
-                if next.length + marks > 0 {
-                    let range = NSRange(location: sel.location, length: paraEnd - sel.location + next.length + marks)
+                if next.length > 0 {
+                    let range = NSRange(location: sel.location, length: paraEnd - sel.location + next.length)
                     applyEdits([(range, "")], selection: NSRange(location: sel.location, length: 0))
                     return
                 }
@@ -1439,14 +1502,6 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             if prefix.length > 0, r.location >= prefix.start, r.location < prefix.contentStart {
                 adjusted = [NSValue(range: NSRange(location: prefix.contentStart, length: 0))]
             }
-            let caret = adjusted[0].rangeValue.location
-            if let marks = headingMarks(containing: caret), caret >= marks.location, caret < NSMaxRange(marks) {
-                adjusted = [NSValue(range: NSRange(location: NSMaxRange(marks), length: 0))]
-            }
-        } else if adjusted.count == 1, let r = adjusted.first?.rangeValue, r.length > 0,
-                  let marks = headingMarks(containing: r.location), r.location > marks.location, r.location < NSMaxRange(marks) {
-            // A selection reaching into a heading's hidden marks takes them all.
-            adjusted = [NSValue(range: NSRange(location: marks.location, length: NSMaxRange(r) - marks.location))]
         }
         // Which ellipses the selection takes in (only a selection, never a caret, takes one in).
         let ellipsesBefore = selectedEllipses
@@ -1476,8 +1531,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let sel = selectedRange()
         guard sel.length == 0, selectedRanges.count == 1 else { return false }
         let prefix = linePrefix(containing: sel.location)
-        let atHeadingText = headingMarks(containing: sel.location).map { sel.location == NSMaxRange($0) } ?? false
-        guard atHeadingText || (prefix.length > 0 && sel.location == prefix.contentStart) else { return false }
+        guard prefix.length > 0 && sel.location == prefix.contentStart else { return false }
         if prefix.start > 0 {
             setSelectedRange(NSRange(location: prefix.start - 1, length: 0))
         }
@@ -1992,12 +2046,12 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             if removing {
                 if let range = prefix.markerRange { edits.append((range, "")) }
             } else if !matches(prefix) {
-                // A line has one text style: a heading's marks go with it, rather than showing as text.
-                let marks = HeadingParser.marksRange(ns, prefix)
-                let end = marks.map(NSMaxRange) ?? prefix.markerRange.map(NSMaxRange) ?? prefix.markerLocation
+                let end = prefix.markerRange.map(NSMaxRange) ?? prefix.markerLocation
                 edits.append((NSRange(location: prefix.markerLocation, length: end - prefix.markerLocation), kind.text))
             }
         }
+        // A line has one text style: a heading made a list item stops being a heading.
+        if !removing { setLineStyles(prefixes.filter { $0.heading > 0 }.map { ($0.start, .body) }) }
         applyEdits(edits, actionName: kind == .bullet ? "Bulleted List" : kind == .quote ? "Quote"
                     : kind == .numbered ? "Numbered List" : "Checklist")
     }
@@ -2395,14 +2449,14 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         guard !prefixes.isEmpty else { NSSound.beep(); return }
         let target = level > 0 && prefixes.allSatisfy { HeadingParser.level(ns, $0) == level } ? 0 : level
         var edits: [(NSRange, String)] = []
+        var styles: [(start: Int, style: LineStyleValue)] = []
         for prefix in prefixes {
-            let current = HeadingParser.level(ns, prefix)
-            guard current != target || prefix.marker != nil else { continue }
-            let marks = target > 0 ? String(repeating: "#", count: target) + " " : ""
-            let end = prefix.contentStart + (current > 0 ? current + 1 : 0)
-            edits.append((NSRange(location: prefix.markerLocation, length: end - prefix.markerLocation), marks))
+            guard prefix.heading != target || prefix.marker != nil else { continue }
+            if let range = prefix.markerRange, range.length > 0 { edits.append((range, "")) }
+            styles.append((prefix.start, .heading(target)))
         }
-        guard !edits.isEmpty else { return }
+        guard !styles.isEmpty else { return }
+        setLineStyles(styles, actionName: target > 0 ? "Heading" : "Body Text")
         applyEdits(edits, actionName: target > 0 ? "Heading" : "Body Text")
     }
 
@@ -2823,18 +2877,24 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let joined = NSMutableAttributedString()
         for (i, range) in copyRanges.enumerated() {
             if i > 0 { joined.append(NSAttributedString(string: "\n")) }
-            joined.append(ownedStorage.attributedSubstring(from: takingHeadingMarks(range)))
+            joined.append(styledFragment(range))
         }
         return joined
     }
 
-    /// A copy from the start of a heading's text to the end of it (or beyond) takes the
-    /// heading's hidden marks too, so it's still a heading when pasted.
-    func takingHeadingMarks(_ range: NSRange) -> NSRange {
-        guard range.length > 0, let marks = headingMarks(containing: range.location),
-              range.location == NSMaxRange(marks),
-              NSMaxRange(range) >= linePrefix(containing: range.location).contentEnd else { return range }
-        return NSRange(location: marks.location, length: NSMaxRange(range) - marks.location)
+    /// What's in `range`, each line with its style. A line copied only in part is body text, unless the copy takes
+    /// its text from the start to the end of it (or beyond), when it's still a heading, say, when pasted.
+    func styledFragment(_ range: NSRange) -> NSAttributedString {
+        let out = NSMutableAttributedString(attributedString: ownedStorage.attributedSubstring(from: range))
+        let fragment = out.string as NSString
+        for para in fragment.paragraphs() {
+            let source = para.location + range.location
+            let start = ns.paragraphRange(for: NSRange(location: source, length: 0)).location
+            let prefix = linePrefix(containing: source)
+            let whole = source <= prefix.contentStart && NSMaxRange(range) >= prefix.contentEnd
+            out.addAttribute(.stLineStyle, value: whole ? ownedStorage.lineStyle(atParagraph: start) ?? .body : LineStyleValue.body, range: para)
+        }
+        return out
     }
 
     public override func writeSelection(to pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
@@ -2954,13 +3014,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         var range = rangeForUserTextChange
         guard range.location != NSNotFound else { return }
         let prefix = LineParser.parse(ownedStorage, paragraphContaining: range.location)
-        // Whole lines pasted at the start of a heading's text go in above it, in front of
-        // its hidden marks, rather than into the heading.
-        if range.length == 0, incoming.string.hasSuffix("\n"), let marks = headingMarks(containing: range.location),
-           range.location == NSMaxRange(marks) {
-            range.location = prefix.start
-        }
-        // So do whole lines pasted after a line's tabs, which stay with that line.
+        // Whole lines pasted after a line's tabs (or at the start of a heading's text) go in above it: the tabs stay
+        // with that line.
         if range.length == 0, incoming.string.hasSuffix("\n"), prefix.marker == nil, range.location == prefix.contentStart {
             range.location = prefix.start
         }
@@ -2975,9 +3030,17 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         NoteDocument.normalizeLists(incoming, firstLine: mode)
         Self.reindent(incoming, base: prefix.indent, firstLineAtStart: range.location == prefix.start)
         HeadingLinks.removeDuplicateAnchors(in: incoming, existing: ownedStorage)
+        // Markdown pasted into the middle of a line is text there; at its start, it styles the line.
+        if mode == .keep, incoming.length > 0, incoming.lineStyle(atParagraph: 0) == nil {
+            incoming.addAttribute(.stLineStyle, value: LineStyleValue.body,
+                                  range: (incoming.string as NSString).paragraphRange(for: NSRange(location: 0, length: 0)))
+        }
+        let incoming = NoteDocument.styled(incoming)
+        let firstStyle = incoming.lineStyle(atParagraph: 0) ?? .body
         guard shouldChangeText(in: range, replacementString: incoming.string) else { return }
         ownedStorage.replaceCharacters(in: range, with: incoming)
         didChangeText()
+        if mode == .convert, !firstStyle.isBody { setLineStyles([(prefix.start, firstStyle)]) }
         setSelectedRange(NSRange(location: range.location + incoming.length, length: 0))
         scrollRangeToVisible(selectedRange())
     }
