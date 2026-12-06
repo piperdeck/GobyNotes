@@ -94,6 +94,13 @@ struct IndentationTests {
         // Without markers: they're not part of the text.
         expect(pb.string(forType: .string) == "one\ntwo")
         expect(pb.data(forType: .rtf) == nil && pb.data(forType: NoteDocument.noteFragmentType) == nil)
+        // Nor checkboxes, quote marks or a numbered item's label.
+        let f = Editor()
+        f.load("[ ] a\n\t[x] b\n> c\n")
+        f.type("1. d")
+        f.select(0, (f.text as NSString).length)
+        f.view.plainCopy(to: pb)
+        expect(pb.string(forType: .string) == "a\n\tb\nc\nd")
     }
 
     /// ⏎ on an empty list item outdents it or ends the list; after a heading it starts body text; in a quote

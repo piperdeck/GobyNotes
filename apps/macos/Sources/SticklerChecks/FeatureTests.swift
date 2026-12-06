@@ -206,8 +206,39 @@ struct LineStyleTests {
 
     func findDoesntSeeMarkers() {
         let e = Editor()
-        e.load("• one\n[x] two\n> three\n## four")
-        expect(e.view.string == "one\ntwo\nthree\nfour")
+        e.load("• one\n[x] two\n> three\n## four\n")
+        e.type("1. five")
+        expect(e.view.string == "one\ntwo\nthree\nfour\nfive")
+        // Find needs the window and scroll view its bar goes in.
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 400), styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let scroll = NSScrollView(frame: e.view.frame)
+        scroll.documentView = e.view
+        window.contentView = scroll
+        // Each search string is set as Use Selection for Find sets it, from a selection in a scratch text view; the
+        // user's own search string, on the find pasteboard, is put back after.
+        let pb = NSPasteboard(name: .find)
+        let saved = pb.string(forType: .string)
+        defer { pb.clearContents(); if let saved { pb.setString(saved, forType: .string) } }
+        let scratch = NSTextView()
+        scratch.usesFindBar = true
+        func act(_ view: NSTextView, _ action: NSTextFinder.Action) {
+            let item = NSMenuItem()
+            item.tag = action.rawValue
+            view.performTextFinderAction(item)
+        }
+        func findNext(_ text: String) -> NSRange {
+            scratch.string = text
+            scratch.setSelectedRange(NSRange(location: 0, length: (text as NSString).length))
+            act(scratch, .setSearchString)
+            e.select(0)
+            e.event { act(e.view, .nextMatch) }
+            return e.view.selectedRange()
+        }
+        expect(findNext("two") == NSRange(location: 4, length: 3))
+        expect(findNext("five") == NSRange(location: 19, length: 4))
+        // Markers and heading marks aren't in the text, so they're never found.
+        for marks in ["•", "[x]", "> ", "##", "1."] { expect(findNext(marks).length == 0) }
     }
 }
 
