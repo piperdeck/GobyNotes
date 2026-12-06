@@ -747,7 +747,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
                       let marker = LineParser.markerAt(ns, at, NSMaxRange(para)), LineStyleValue.migratedMarkers.contains(marker),
                       at + marker.length <= NSMaxRange(range),
                       ownedStorage.attribute(.stCodeBlock, at: para.location, effectiveRange: nil) == nil else { continue }
-                styles.append((para.location, .marker(marker)))
+                styles.append((para.location, marker == .numbered
+                    ? .numbered(from: ownedStorage.attribute(.attachment, at: at, effectiveRange: nil)) : .marker(marker)))
                 cuts.append(NSRange(location: at, length: marker.length))
             }
         }
@@ -808,6 +809,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         ownedStorage.trailingLineStyle = style
         lastLine = NSTextStorage.LastLine(style: style, isEmpty: true, start: ownedStorage.length)
         refreshTypingAttributes()
+        refreshNumlists()
         needsDisplay = true
     }
 
@@ -2981,6 +2983,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             let prefix = linePrefix(containing: source)
             let whole = source <= prefix.contentStart && NSMaxRange(range) >= prefix.contentEnd
             out.addAttribute(.stLineStyle, value: whole ? ownedStorage.lineStyle(atParagraph: start) ?? .body : LineStyleValue.body, range: para)
+            // A numbered item copied out of a list keeps its number, for other apps (`markdownExport`).
+            if whole, let number = numlistItems[start]?.number, para.length > 0 {
+                out.addAttribute(.stNumlistNumber, value: number, range: NSRange(location: para.location, length: 1))
+            }
         }
         return out
     }

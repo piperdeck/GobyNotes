@@ -281,10 +281,9 @@ enum Snapshots {
         \(n)Beta
         \(n)Gamma
         """
-        let s = NSMutableAttributedString(string: text)
-        NumberedLists.attachMissing(in: s)
-        var widgets = NoteDocument.widgets(in: s)
         let ns = text as NSString
+        var widgets: [NoteWidget] = []
+        for i in 0..<ns.length where ns.character(at: i) == 0xFFFC { widgets.append(NoteWidget(location: i, kind: .numlist)) }
         let steps = ns.range(of: "Steps").location, circled = ns.range(of: "Circled").location
         for i in widgets.indices where widgets[i].location > steps {
             let format = widgets[i].location > circled ? NumlistFormat(style: .numbers, punctuation: .circle, background: false)

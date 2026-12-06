@@ -147,8 +147,16 @@ public final class LineStyleValue: NSObject {
             style.checked = marker == .checked
             return LineStyleValue(style)
         case .quote: return LineStyleValue(LineStyle(line: 0, style: "quote"))
-        case .numbered: return LineStyleValue(LineStyle(line: 0, style: "numbered"))
+        case .numbered: return numbered(nil)
         }
+    }
+
+    /// A numbered item with its options (nil for the defaults) and any keys of its entry this version doesn't know.
+    public static func numbered(_ options: NumlistOptions?, extras: UnknownKeys = UnknownKeys()) -> LineStyleValue {
+        var style = LineStyle(line: 0, style: "numbered")
+        style.numlist = options == NumlistOptions() ? nil : options
+        style.extras = extras
+        return LineStyleValue(style)
     }
 
     public var stored: StoredLineStyle {
@@ -166,7 +174,7 @@ public final class LineStyleValue: NSObject {
 
     /// shortcut: the styles kept beside the text so far; markers of the others are still read from the characters,
     /// while specs/initiatives/markdown-characters.md, step 3, moves them one at a time. Headings always are.
-    public static let migratedMarkers: Set<Marker> = [.bullet, .unchecked, .checked, .quote]
+    public static let migratedMarkers: Set<Marker> = [.bullet, .unchecked, .checked, .quote, .numbered]
 
     public override func isEqual(_ object: Any?) -> Bool { (object as? LineStyleValue)?.style == style }
     public override var hash: Int { style.style.hashValue ^ (style.level ?? 0) }

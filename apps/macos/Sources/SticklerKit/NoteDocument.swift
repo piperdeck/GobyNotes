@@ -366,6 +366,8 @@ enum NoteDocument {
         var edits: [(NSRange, String)] = []
         let all = NSRange(location: 0, length: ns.length)
         var nested = Set<Int>()
+        let scanned = NumberedLists.scan(s)
+        let numbers = NumberedLists.evaluate(s, items: scanned.items, ends: scanned.ends)
         for run in QuoteParser.runs(s, touching: all, isCode: QuoteParser.codeTest(ns)) {
             for line in run.lines where line.indent > run.base {
                 nested.insert(line.start)
@@ -387,7 +389,10 @@ enum NoteDocument {
                 // A quote line kept beside the text gets its "> " (a nested one got all of its own above).
                 case .quote: if range.length == 0, !nested.contains(prefix.start) { edits.append((range, Marker.quote.text)) }
                 case .numbered:
+                    // An item kept beside the text is counted in `s`; one in formatVersion 1's form keeps its number.
                     let number = (s.attribute(.attachment, at: range.location, effectiveRange: nil) as? NumlistAttachment)?.block.number
+                        ?? (prefix.start < s.length ? s.attribute(.stNumlistNumber, at: prefix.start, effectiveRange: nil) as? Int : nil)
+                        ?? numbers[prefix.start]?.number
                     edits.append((range, "\(max(1, number ?? 1)). "))
                 }
             }

@@ -102,13 +102,40 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         storage.enumerateAttribute(.stLineMarker, in: charRange, options: []) { value, range, _ in
             guard let raw = value as? Int, let marker = Marker(rawValue: raw & 0xF), !isFolded(range.location),
                   let rect = lineMarkerRect(forCharacterAt: range.location, after: raw & Self.markerAfter != 0) else { return }
-            draw(marker, indent: (raw >> 4) & 0xF, faded: raw & Self.fadedMarker != 0, in: rect.offsetBy(dx: origin.x, dy: origin.y))
+            if marker == .numbered {
+                let start = (storage.string as NSString).paragraphRange(for: NSRange(location: range.location, length: 0)).location
+                drawNumlistLabel(at: start, markerRect: rect.offsetBy(dx: origin.x, dy: origin.y))
+            } else {
+                draw(marker, indent: (raw >> 4) & 0xF, faded: raw & Self.fadedMarker != 0, in: rect.offsetBy(dx: origin.x, dy: origin.y))
+            }
         }
         // An empty last line has no character to carry it.
         if NSMaxRange(charRange) >= storage.length, let rect = trailingMarkerRect(), let marker = storage.trailingLineStyle?.stored.marker,
            marker != .quote {
-            draw(marker, indent: 0, in: rect.offsetBy(dx: origin.x, dy: origin.y))
+            if marker == .numbered {
+                drawNumlistLabel(at: storage.length, markerRect: rect.offsetBy(dx: origin.x, dy: origin.y))
+            } else {
+                draw(marker, indent: 0, in: rect.offsetBy(dx: origin.x, dy: origin.y))
+            }
         }
+    }
+
+    /// The label's box of the numbered item `item`, whose marker (were it a checkbox) would be at `markerRect`: right
+    /// against its text, in the room its succession makes before it.
+    func numlistBox(_ item: NumberedLists.Item, markerRect: NSRect) -> (box: NSRect, baseline: CGFloat) {
+        let font = style.regular
+        let baseline = markerRect.midY + font.capHeight / 2
+        let slot = max(item.slot, style.markerWidth)
+        let height = ceil(font.ascender - font.descender)
+        let cell = NSRect(x: markerRect.minX + style.markerWidth - slot, y: baseline - font.descender - height, width: slot, height: height)
+        return (NumlistCell.boxRect(item.label, format: item.format, inCell: cell, font: font, style: style), baseline)
+    }
+
+    private func drawNumlistLabel(at start: Int, markerRect: NSRect) {
+        guard let item = (firstTextView as? NoteTextView)?.numlistItems[start] else { return }
+        let (box, baseline) = numlistBox(item, markerRect: markerRect)
+        NumlistCell.draw(item.label, format: item.format, in: box, baseline: baseline,
+                         metrics: NumlistCell.metrics(font: style.regular, style: style, format: item.format))
     }
 
     /// Where a marker kept beside the text is drawn, for the line whose text starts at `charIndex` (or, `after`, whose
@@ -680,7 +707,7 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         case .quote:
             break  // Quote bars are drawn with the background, joined up line to line.
         case .numbered:
-            break  // The item's attachment draws its label.
+            break  // Drawn by `drawNumlistLabel`, from its item.
         }
     }
 }

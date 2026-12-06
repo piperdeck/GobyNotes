@@ -6,6 +6,7 @@ import SticklerCore
 /// look of its first item. Nothing is seen past an `:end`.
 enum NumberedLists {
     struct Item: Equatable {
+        /// Where its paragraph starts.
         var location: Int
         var indent: Int
         var number: Int
@@ -18,9 +19,12 @@ enum NumberedLists {
         var canResume: Bool
         /// Whether it carries on from an item above.
         var continues: Bool
+        /// How far its text starts from its indentation: the same for a whole succession, so its text lines up even
+        /// when some labels are wider than others. Worked out by the editor.
+        var slot: CGFloat = 0
     }
 
-    /// `items` are the numbered items' options by the location of their marker; `ends` the
+    /// `items` are the numbered items' options by the start of their paragraph; `ends` the
     /// locations of `:end` widgets.
     static func evaluate(_ source: LineSource, items: [Int: NumlistOptions], ends: [Int],
                          defaultFormat: (Int) -> NumlistFormat = { Settings.shared.numlistFormat(forIndent: $0) }) -> [Int: Item] {
@@ -33,7 +37,10 @@ enum NumberedLists {
         // lines since; and the last item seen at each indentation, for resuming.
         var open: [Int: Item] = [:]
         var last: [Int: Item] = [:]
-        for para in s.paragraphs() {
+        var paragraphs = Array(s.paragraphs())
+        // An empty last line can be an item too.
+        if s.length == 0 || LineParser.isNewline(s.character(at: s.length - 1)) { paragraphs.append(NSRange(location: s.length, length: 0)) }
+        for para in paragraphs {
             if endLines.contains(para.location) {
                 open.removeAll()
                 last.removeAll()
@@ -41,7 +48,7 @@ enum NumberedLists {
             }
             let prefix = LineParser.parse(source, paragraphRange: para)
             let indent = prefix.indent
-            guard prefix.marker == .numbered, let options = items[prefix.markerLocation] else {
+            guard prefix.marker == .numbered, let options = items[para.location] else {
                 open = open.filter { $0.key < indent }
                 continue
             }
@@ -52,9 +59,9 @@ enum NumberedLists {
             case .restart: previous = nil
             }
             let number = (previous?.number ?? 0) + 1
-            let head = previous?.head ?? prefix.markerLocation
+            let head = previous?.head ?? para.location
             let format = previous?.format ?? options.format ?? defaultFormat(indent)
-            let item = Item(location: prefix.markerLocation, indent: indent, number: number, head: head, format: format,
+            let item = Item(location: para.location, indent: indent, number: number, head: head, format: format,
                             label: format.label(number), canResume: last[indent] != nil, continues: previous != nil)
             results[item.location] = item
             open = open.filter { $0.key < indent }
@@ -69,20 +76,34 @@ enum NumberedLists {
         Dictionary(grouping: items.values.sorted { $0.location < $1.location }, by: \.head)
     }
 
-    /// The numbered items in `s` with their options, and the `:end` widgets.
+    /// The numbered items in `s` with their options, by the start of their paragraph, and the `:end` widgets. Items
+    /// are kept beside the text (`.stLineStyle`), or in formatVersion 1's form as `numlist` attachments (`blocks`).
     static func scan(_ s: NSAttributedString) -> (items: [Int: NumlistOptions], blocks: [Int: NumlistBlock], ends: [Int]) {
         var items: [Int: NumlistOptions] = [:]
         var blocks: [Int: NumlistBlock] = [:]
         var ends: [Int] = []
-        s.enumerateAttribute(.attachment, in: NSRange(location: 0, length: s.length), options: []) { value, range, _ in
+        let ns = s.string as NSString
+        let all = NSRange(location: 0, length: s.length)
+        s.enumerateAttribute(.attachment, in: all, options: []) { value, range, _ in
             if let block = (value as? NumlistAttachment)?.block {
                 for i in 0..<range.length {
-                    items[range.location + i] = block.options
-                    blocks[range.location + i] = block
+                    let start = ns.paragraphRange(for: NSRange(location: range.location + i, length: 0)).location
+                    items[start] = block.options
+                    blocks[start] = block
                 }
             } else if let widget = value as? WidgetAttachment, widget.block.kind == .end {
                 for i in 0..<range.length { ends.append(range.location + i) }
             }
+        }
+        s.enumerateAttribute(.stLineStyle, in: all, options: []) { value, run, _ in
+            guard let style = (value as? LineStyleValue)?.style, style.style == "numbered" else { return }
+            // A line's style is its first character's.
+            for para in ns.paragraphs(in: run) where para.location >= run.location {
+                items[para.location] = style.numlist ?? NumlistOptions()
+            }
+        }
+        if s.lastParagraphStart == s.length, let style = s.trailingLineStyle?.style, style.style == "numbered" {
+            items[s.length] = style.numlist ?? NumlistOptions()
         }
         return (items, blocks, ends)
     }
@@ -91,7 +112,7 @@ enum NumberedLists {
     static func stampNumbers(in s: NSAttributedString) {
         let (items, blocks, ends) = scan(s)
         guard !items.isEmpty else { return }
-        let results = evaluate(s.string as NSString, items: items, ends: ends)
+        let results = evaluate(s, items: items, ends: ends)
         for (location, block) in blocks {
             guard let item = results[location] else { continue }
             block.number = item.number
@@ -99,33 +120,25 @@ enum NumberedLists {
             block.format = item.format
         }
     }
+}
 
-    /// Gives every numbered marker in `s` that lacks one (typed as text, or pasted) an item of
-    /// its own, looking like the item directly above it at the same indentation.
-    /// Returns whether any were made.
-    @discardableResult
-    static func attachMissing(in s: NSMutableAttributedString) -> Bool {
-        let ns = s.string as NSString
-        var made = false
-        var open: [Int: NumlistBlock] = [:]
-        for para in ns.paragraphs() {
-            let prefix = LineParser.parse(s, paragraphRange: para)
-            guard prefix.marker == .numbered else {
-                open = open.filter { $0.key < prefix.indent }
-                continue
-            }
-            let attachment = s.attribute(.attachment, at: prefix.markerLocation, effectiveRange: nil)
-            var block = (attachment as? NumlistAttachment)?.block
-            if attachment == nil {
-                let fresh = NumlistBlock(options: NumlistOptions(format: open[prefix.indent]?.options.format))
-                s.addAttribute(.attachment, value: NumlistAttachment(fresh), range: NSRange(location: prefix.markerLocation, length: 1))
-                block = fresh
-                made = true
-            }
-            open = open.filter { $0.key < prefix.indent }
-            if let block { open[prefix.indent] = block }
-        }
-        return made
+extension NSAttributedString.Key {
+    /// Transient: on the first character of a numbered item copied out of the editor, its number there (an `Int`).
+    static let stNumlistNumber = NSAttributedString.Key("app.stickler.numlistNumber")
+}
+
+extension LineStyleValue {
+    /// A numbered item's style, with the options of `attachment`'s item if it's one.
+    static func numbered(from attachment: Any?) -> LineStyleValue {
+        guard let block = (attachment as? NumlistAttachment)?.block else { return .numbered(nil) }
+        return .numbered(block.options, extras: block.extras)
+    }
+
+    /// A numbered item's options as an item, for writing it out as a `numlist` widget.
+    var numlistBlock: NumlistBlock {
+        let block = NumlistBlock(options: style.numlist ?? NumlistOptions())
+        block.extras = style.extras
+        return block
     }
 }
 
@@ -288,9 +301,13 @@ final class NumlistCell: NSTextAttachmentCell {
 
     /// Where the label's box is in a cell drawn at `cellFrame` (flipped coordinates).
     func boxRect(inCell cellFrame: NSRect, font: NSFont, style: NoteStyle?) -> NSRect {
-        let m = Self.metrics(font: font, style: style, format: block.format)
-        let label = block.label.isEmpty ? "1." : block.label
-        let width = Self.boxWidth(label, m, format: block.format)
+        Self.boxRect(block.label.isEmpty ? "1." : block.label, format: block.format, inCell: cellFrame, font: font, style: style)
+    }
+
+    /// Where `label`'s box is in a cell (the room before an item's text) at `cellFrame` (flipped coordinates).
+    static func boxRect(_ label: String, format: NumlistFormat, inCell cellFrame: NSRect, font: NSFont, style: NoteStyle?) -> NSRect {
+        let m = metrics(font: font, style: style, format: format)
+        let width = boxWidth(label, m, format: format)
         let baseline = cellFrame.maxY + font.descender
         let center = baseline - font.capHeight / 2
         let height = m.padX > 0 ? m.boxHeight : ceil(m.labelFont.ascender - m.labelFont.descender)

@@ -4,21 +4,12 @@ import SticklerCore
 extension NoteTextView {
     // MARK: Working out the numbers
 
-    /// Gives numbered markers that lack an item one, then works out every item's number and
-    /// look, and how far in each succession's text starts. Runs after every edit, since an
-    /// item's number depends on the lines above it.
+    /// Works out every item's number and look, and how far in each succession's text starts. Runs after every edit,
+    /// since an item's number depends on the lines above it.
     func refreshNumlists() {
-        guard ns.range(of: "\u{FFFC}").location != NSNotFound else { numlistItems = [:]; return }
-        isRestyling = true
-        ownedStorage.beginEditing()
-        NumberedLists.attachMissing(in: ownedStorage)
-        ownedStorage.endEditing()
-        isRestyling = false
-
-        let (options, blocks, ends) = NumberedLists.scan(ownedStorage)
-        guard !blocks.isEmpty else { numlistItems = [:]; return }
-        let items = NumberedLists.evaluate(ownedStorage, items: options, ends: ends)
-        numlistItems = items
+        let (options, _, ends) = NumberedLists.scan(ownedStorage)
+        let old = numlistItems
+        var items = NumberedLists.evaluate(ownedStorage, items: options, ends: ends)
 
         let font = style.regular
         var slots: [Int: CGFloat] = [:]
@@ -27,71 +18,71 @@ extension NoteTextView {
             let widest = members.map { NumlistCell.boxWidth($0.label, m, format: $0.format) }.max() ?? 0
             slots[head] = NumlistCell.slotWidth(widestBox: widest, m)
         }
-
-        var changed: [Int] = []
-        var indents: [(NSRange, CGFloat)] = []
-        for (location, block) in blocks {
-            guard let item = items[location] else { continue }
-            let slot = slots[item.head] ?? style.markerWidth
-            if block.number != item.number || block.label != item.label || block.format != item.format || block.slotWidth != slot {
-                block.number = item.number
-                block.label = item.label
-                block.format = item.format
-                block.slotWidth = slot
-                changed.append(location)
-            }
-            // Wrapped lines of the item's text line up with its first line.
-            let paragraph = ns.paragraphRange(for: NSRange(location: location, length: 0))
-            guard let current = ownedStorage.attribute(.paragraphStyle, at: paragraph.location, effectiveRange: nil) as? NSParagraphStyle
-            else { continue }
-            let headIndent = CGFloat(item.indent) * style.indentWidth + slot + current.firstLineHeadIndent
-            if abs(current.headIndent - headIndent) > 0.01 { indents.append((paragraph, headIndent)) }
+        var indents: [(NSRange, NSParagraphStyle)] = []
+        for (location, var item) in items {
+            item.slot = slots[item.head] ?? style.markerWidth
+            items[location] = item
+            guard location < ownedStorage.length,
+                  let current = ownedStorage.attribute(.paragraphStyle, at: location, effectiveRange: nil) as? NSParagraphStyle else { continue }
+            // A wider label than a marker's moves the item's text along, its wrapped lines and the tab stops its
+            // indentation goes to too.
+            let base = style.paragraphStyle(indent: item.indent, hasMarker: true,
+                                            shift: NoteStyler.storedShift(ownedStorage, at: location).offset, markerRoom: true)
+            let extra = item.slot - style.markerWidth
+            guard abs(current.firstLineHeadIndent - (base.firstLineHeadIndent + extra)) > 0.01
+                    || abs(current.headIndent - (base.headIndent + extra)) > 0.01 else { continue }
+            let adjusted = base.mutableCopy() as! NSMutableParagraphStyle
+            adjusted.firstLineHeadIndent += extra
+            adjusted.headIndent += extra
+            adjusted.tabStops = base.tabStops.map { NSTextTab(textAlignment: $0.alignment, location: $0.location + extra) }
+            indents.append((ns.paragraphRange(for: NSRange(location: location, length: 0)), adjusted))
         }
+        numlistItems = items
         if !indents.isEmpty {
             isRestyling = true
             ownedStorage.beginEditing()
-            for (paragraph, headIndent) in indents {
-                guard let current = ownedStorage.attribute(.paragraphStyle, at: paragraph.location, effectiveRange: nil) as? NSParagraphStyle,
-                      let adjusted = current.mutableCopy() as? NSMutableParagraphStyle else { continue }
-                adjusted.headIndent = headIndent
-                ownedStorage.addAttribute(.paragraphStyle, value: adjusted, range: paragraph)
-            }
+            for (paragraph, adjusted) in indents { ownedStorage.addAttribute(.paragraphStyle, value: adjusted, range: paragraph) }
             ownedStorage.endEditing()
             isRestyling = false
         }
-        for location in changed {
-            noteLayoutManager.invalidateLayout(forCharacterRange: NSRange(location: location, length: 1), actualCharacterRange: nil)
-            noteLayoutManager.invalidateDisplay(forCharacterRange: NSRange(location: location, length: 1))
+        // Labels are drawn beside the text, so ones that changed need drawing again.
+        for (location, item) in items where old[location] != item {
+            if location < ownedStorage.length {
+                noteLayoutManager.invalidateDisplay(forCharacterRange: ns.paragraphRange(for: NSRange(location: location, length: 0)))
+            } else {
+                needsDisplay = true
+            }
         }
     }
 
     // MARK: Making items
 
-    /// Replaces `range` (the text of an otherwise empty line) with a numbered item, keeping
-    /// the line's indentation, and leaves the caret after it. With `startsOver`, it starts a
-    /// list of its own rather than carrying on from one directly above.
+    /// Makes the line holding `range` (the text of an otherwise empty line) a numbered item, throwing that text away,
+    /// and leaves the caret at its start. With `startsOver`, it starts a list of its own rather than carrying on from
+    /// one directly above.
     func insertNumlist(replacing range: NSRange, format: NumlistFormat? = nil, startsOver: Bool = false) {
         dismissedWidgetCompletion = nil
         hideCompletionMenu()
         let prefix = LineParser.parse(ownedStorage, paragraphContaining: range.location)
         let target = NSRange(location: prefix.contentStart, length: max(0, NSMaxRange(range) - prefix.contentStart))
-        var attrs = attributesForInsertion(at: target)
-        attrs[.stBold] = nil
-        attrs[.stItalic] = nil
-        let block = NumlistBlock(options: NumlistOptions(format: format))
-        let marker = NumlistAttachment.marker(for: block, attributes: attrs)
         asSeparateUndoStep {
-            guard shouldChangeText(in: target, replacementString: marker.string) else { return }
-            ownedStorage.replaceCharacters(in: target, with: marker)
-            didChangeText()
-            // The item is new, so undoing takes it away whatever it's been told since.
-            if startsOver, numlistItems[target.location]?.continues == true {
-                block.options.start = .restart
-                refreshNumlists()
+            if target.length > 0 {
+                guard shouldChangeText(in: target, replacementString: "") else { return }
+                ownedStorage.replaceCharacters(in: target, with: "")
+                didChangeText()
+            }
+            var options = NumlistOptions(format: format)
+            setLineStyles([(prefix.start, .numbered(options))])
+            if startsOver {
+                let (items, _, ends) = NumberedLists.scan(ownedStorage)
+                if NumberedLists.evaluate(ownedStorage, items: items, ends: ends)[prefix.start]?.continues == true {
+                    options.start = .restart
+                    setLineStyles([(prefix.start, .numbered(options))])
+                }
             }
             undoManager?.setActionName("Numbered List")
         }
-        setSelectedRange(NSRange(location: target.location + marker.length, length: 0))
+        setSelectedRange(NSRange(location: target.location, length: 0))
         scrollRangeToVisible(selectedRange())
     }
 
@@ -117,9 +108,14 @@ extension NoteTextView {
     func indentEdit(_ prefix: LinePrefix, by delta: Int) -> (NSRange, String)? {
         let indent = prefix.indent + delta
         if prefix.marker == .numbered {
-            if indent < 0 { return prefix.markerRange.map { ($0, "") } }
+            if indent < 0 {
+                // The style goes straight away; the edit changes nothing.
+                return markerChanges([prefix], to: nil).first ?? (NSRange(location: prefix.start, length: 0), "")
+            }
             guard indent <= LineParser.maxIndent else { return nil }
-            return (NSRange(location: prefix.start, length: prefix.indent + 1), String(repeating: "\t", count: indent) + "\u{FFFC}")
+            // A fresh marker, made the line's style once it's in (`liftMarkers`).
+            return (NSRange(location: prefix.start, length: prefix.indent + prefix.markerLength),
+                    String(repeating: "\t", count: indent) + Marker.numbered.text)
         }
         if delta > 0, prefix.indent < LineParser.maxIndent {
             return (NSRange(location: prefix.start, length: 0), "\t")
@@ -131,28 +127,18 @@ extension NoteTextView {
 
     // MARK: Options
 
-    /// The numbered item whose label is under `point` (view coordinates), with the label's rect.
+    /// The numbered item whose label is under `point` (view coordinates), by its paragraph's start, with the label's
+    /// rect.
     func numlistLabel(at point: NSPoint) -> (index: Int, rect: NSRect)? {
-        guard let hit = attachment(NumlistAttachment.self, at: point), !noteLayoutManager.isFolded(hit.index),
-              let cell = hit.attachment.attachmentCell as? NumlistCell,
-              let box = numlistBox(at: hit.index, cell: cell) else { return nil }
-        return box.insetBy(dx: -3, dy: -3).contains(point) ? (hit.index, box) : nil
-    }
-
-    /// The label's box of the numbered item at `index`, in view coordinates.
-    private func numlistBox(at index: Int, cell: NumlistCell) -> NSRect? {
-        let lm = noteLayoutManager
-        let glyph = lm.glyphIndexForCharacter(at: index)
-        guard glyph < lm.numberOfGlyphs else { return nil }
-        let line = lm.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-        guard !line.isEmpty else { return nil }
-        let location = lm.location(forGlyphAt: glyph)
-        let size = lm.attachmentSize(forGlyphAt: glyph)
-        let font = WidgetCell.font(at: index, in: lm)
-        let baseline = line.minY + location.y
-        let frame = NSRect(x: line.minX + location.x, y: baseline - font.descender - size.height, width: size.width, height: size.height)
-        return cell.boxRect(inCell: frame, font: font, style: style)
+        let index = characterIndexForInsertion(at: point)
+        let start = index >= ns.length && ownedStorage.lastParagraphStart == ns.length
+            ? ns.length : ns.paragraphRange(for: NSRange(location: min(index, ns.length), length: 0)).location
+        guard let item = numlistItems[start], !noteLayoutManager.isFolded(start),
+              let marker = noteLayoutManager.markerRect(for: LineParser.parse(ownedStorage, paragraphContaining: start))
+        else { return nil }
+        let box = noteLayoutManager.numlistBox(item, markerRect: marker).box
             .offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+        return box.insetBy(dx: -3, dy: -3).contains(point) ? (start, box) : nil
     }
 
     /// Shows the options of the numbered item at `index`.
@@ -179,11 +165,8 @@ extension NoteTextView {
     func setNumlistContinues(_ continues: Bool, at index: Int) {
         guard let item = numlistItems[index], continues != item.continues, !continues || item.canResume else { return }
         // Left to itself, does it carry on? Then that's all it needs.
-        var options = numlistItems.keys.reduce(into: [Int: NumlistOptions]()) { all, location in
-            all[location] = (ownedStorage.attribute(.attachment, at: location, effectiveRange: nil) as? NumlistAttachment)?.block.options
-        }
+        var (options, _, ends) = NumberedLists.scan(ownedStorage)
         options[index]?.start = .auto
-        let (_, _, ends) = NumberedLists.scan(ownedStorage)
         let automatic = NumberedLists.evaluate(ownedStorage, items: options, ends: ends)[index]?.continues ?? false
         let start: NumlistOptions.Start = automatic == continues ? .auto : continues ? .resume : .restart
         replaceNumlists([index], actionName: continues ? "Continue Sequence" : "Start Over") { $0.start = start }
@@ -196,30 +179,19 @@ extension NoteTextView {
         replaceNumlists(members, actionName: "Change List Style") { $0.format = format }
     }
 
-    /// Replaces the numbered items at `locations` with changed copies, as one undoable step.
+    /// Changes the options of the numbered items whose paragraphs start at `locations`, as one undoable step.
     private func replaceNumlists(_ locations: [Int], actionName: String, _ change: (inout NumlistOptions) -> Void) {
         guard isEditable else { return }
-        var edits: [(NSRange, NSAttributedString)] = []
-        for location in locations.sorted() where location < ownedStorage.length {
-            guard let old = ownedStorage.attribute(.attachment, at: location, effectiveRange: nil) as? NumlistAttachment else { continue }
-            let block = old.block.duplicate()
-            change(&block.options)
-            guard block.options != old.block.options else { continue }
-            var attrs = Self.withoutDerivedKeys(ownedStorage.attributes(at: location, effectiveRange: nil))
-            attrs[.attachment] = NumlistAttachment(block)
-            edits.append((NSRange(location: location, length: 1), NSAttributedString(string: "\u{FFFC}", attributes: attrs)))
+        let changes: [(start: Int, style: LineStyleValue)] = locations.sorted().compactMap { start in
+            guard let old = ownedStorage.lineStyle(atParagraph: start)?.style, old.style == "numbered" else { return nil }
+            var options = old.numlist ?? NumlistOptions()
+            change(&options)
+            return (start, .numbered(options, extras: old.extras))
         }
-        guard !edits.isEmpty else { return }
-        let selection = selectedRange()
+        guard !changes.isEmpty else { return }
         breakUndoCoalescing()
-        guard shouldChangeText(inRanges: edits.map { NSValue(range: $0.0) }, replacementStrings: edits.map(\.1.string)) else { return }
-        ownedStorage.beginEditing()
-        for (range, replacement) in edits.reversed() { ownedStorage.replaceCharacters(in: range, with: replacement) }
-        ownedStorage.endEditing()
-        didChangeText()
-        undoManager?.setActionName(actionName)
+        setLineStyles(changes, actionName: actionName)
         breakUndoCoalescing()
-        setSelectedRange(selection)
     }
 }
 
