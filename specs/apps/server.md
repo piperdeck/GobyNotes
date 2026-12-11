@@ -77,9 +77,10 @@ HTTP for everything but note editing; the full protocol is in `format/SyncFormat
 
 ## Later
 
-A web app served by the server (keep the API free of native-client assumptions); passkeys; sharing by tag; mentions; a hosted version (keep storage behind interfaces, SQLite → Postgres and the images folder → object storage, and a note's live editing in one process at a time).
+A web app served by the server (keep the API free of native-client assumptions), online only ([web.md](web.md)), which needs a summaries endpoint for its note grid and search, and cookie sign-in for the API, WebSockets and images; passkeys; sharing by tag; mentions; a hosted version (keep storage behind interfaces, SQLite → Postgres and the images folder → object storage, and a note's live editing in one process at a time).
 
 ## Changes
 
 - 2026-12-03 — The first Stickler Server (0.5): accounts, invites, devices, `/api/ws` and `/api/live`, sharing, quotas, the admin panel, backup and export, Docker images for amd64 and arm64. Fixed stale per-peer sync state after a dropped connection by making each connection a new peer. Designed in [old/stickler-server.md](../old/stickler-server.md).
 - 2026-12-04 — This spec written in the specs reorganisation.
+- 2026-12-11 — Planned for the web app: a summaries endpoint and cookie sign-in ([web.md](web.md)).
