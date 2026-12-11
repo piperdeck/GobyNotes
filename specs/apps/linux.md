@@ -4,10 +4,9 @@
 
 ## Plan
 
-- In `apps/linux/`. Choose in its spec between GTK 4 and Kotlin Multiplatform with Compose for Desktop, which would reuse Android's model and sync mapping, and could be shared with [Windows](windows.md) if it makes the same choice.
-- If it's neither Swift nor Kotlin, consider writing the note ↔ Automerge mapping once in Rust with UniFFI bindings (`specs/project.md`, "Shared code"), rather than another time.
-- Notes are windows, as on the Mac, so [pinning](../features/pinning.md) and [collapsed notes](../features/collapsed-notes.md) apply where the desktop allows. Floating above other windows depends on the window manager (X11 and Wayland compositors differ), which the spec needs to settle.
-- Follows the desktop's conventions (GNOME's, if GTK) for look and interaction.
+- A Qt front end on the Rust core ([initiatives/rust-core.md](../initiatives/rust-core.md)), shared with [Windows](windows.md).
+- Notes are windows, as on the Mac, so [pinning](../features/pinning.md) and [collapsed notes](../features/collapsed-notes.md) apply where the desktop allows. Floating above other windows depends on the window manager (X11 and Wayland compositors differ), which the spec needs to settle; Qt can't override it on Wayland.
+- Follows the desktop's conventions for look and interaction, as far as Qt allows.
 - Syncs through Stickler Server like the other apps.
 
 ## Features
@@ -18,3 +17,4 @@ None built.
 
 - 2026-12-02 — Planned in [old/monorepo.md](../old/monorepo.md).
 - 2026-12-04 — Added as a future platform, with this placeholder spec.
+- 2026-12-11 — Plan changed: Qt on the Rust core, shared with Windows ([initiatives/rust-core.md](../initiatives/rust-core.md)).

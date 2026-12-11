@@ -113,7 +113,7 @@ Changing the note format, the sync mapping, the protocol or the synced settings 
 
 ### Shared code
 
-Each app is written in its platform's own language. The apps share the format, the fixtures and the sync scenarios, not code, except that a future iOS app shares the Mac's `SticklerCore`. If a platform that can use neither Swift nor Kotlin is added, consider writing the note ↔ Automerge mapping once in Rust with UniFFI bindings, in a `core/` folder. A wider version, all of a note's logic in Rust with native front ends, is proposed in [initiatives/rust-core.md](initiatives/rust-core.md).
+Today each app is written in its platform's own language, and the apps share the format, the fixtures and the sync scenarios, not code. The plan ([initiatives/rust-core.md](initiatives/rust-core.md)) is one Rust core in `core/` for every app, holding a note's logic, the sync mapping, the editing rules and undo. Front ends are native on the Mac, iOS and Android, Qt on Windows and Linux, and the browser on the web. When it starts is still to decide.
 
 ## Versions
 
@@ -134,3 +134,4 @@ Merge only when Piper asks. Always `git merge --no-ff` (even when asked to fast-
 - 2026-12-04 — Working rules moved here from Claude's memory: worktrees, not rewording pushed commits, pushing, merging only when asked, and saying what's ready.
 - 2026-12-04 — Linux added as a future platform ([apps/linux.md](apps/linux.md)).
 - 2026-12-11 — A Rust core for every app proposed ([initiatives/rust-core.md](initiatives/rust-core.md)); not decided.
+- 2026-12-11 — Shared code: the Rust core with native front ends is the plan for every app ([initiatives/rust-core.md](initiatives/rust-core.md)).

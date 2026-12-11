@@ -2,15 +2,16 @@
 
 **Goal:** a note's logic is written once, in Rust, in `core/`, and every app is a front end on top of it. That logic is loading, normalising and converting notes, the parsers, widgets, folding and numbering, the editing rules, and the note ↔ Automerge mapping. Adding a platform then means writing its front end, not porting the model again. Today Android is a line-by-line port of the Mac's model (`Parsers.kt`, `WidgetEngine.kt`, `FormatV2`, `NoteSync.kt`), and the server keeps a third copy of the mapping (`apps/server/src/mapping.ts`).
 
-**State:** proposed 2026-12-11, not started. Nothing below is decided until Piper confirms it (see "Decisions needed").
+**State:** proposed 2026-12-11, not started. The shape is decided (see "Decided"); whether and when to start isn't.
 
 ## The shape
 
 - **`core/`**, one Rust crate (or a few), with bindings:
   - **UniFFI** for Swift (Mac, iOS) and Kotlin (Android).
+  - **`cxx-qt`** or a plain C interface for Qt (Windows, Linux), since UniFFI doesn't generate C++.
   - **wasm-bindgen** for the browser ([web](../apps/web.md)) and for the server, which runs on Node.
 - **Native front ends** on the Mac (AppKit), iOS (UIKit) and Android (the custom `EditText`), because the editor is the product. Text input, keyboards, accessibility and the platform's look are where cross-platform toolkits fall short, and worst on phones.
-- **Windows and Linux** share one desktop toolkit. Qt is a fair candidate there, alongside Compose for Desktop (see the [Windows](../apps/windows.md) and [Linux](../apps/linux.md) specs). Qt isn't used on the Mac, phones or the web.
+- **Windows and Linux** share one Qt front end ([Windows](../apps/windows.md), [Linux](../apps/linux.md)). Qt isn't used on the Mac, phones or the web.
 - **The web** is the core built to WebAssembly, with a browser editor ([web.md](../apps/web.md)).
 - **The format's fixtures** (`format/fixtures`) are the core's conformance tests. The format's rules don't change: unknown data is kept and written back unchanged.
 
@@ -41,7 +42,7 @@ Extract, don't rewrite. Each step moves one piece into `core/`, replacing Androi
 | 3 | Loading, normalising and writing notes: formatVersion conversion, and JSON byte-identical to today's (`AppleJson`) | Not started |
 | 4 | Parsers (line, code, quote, heading, fold, tag), titles, previews and search | Not started |
 | 5 | Widgets: evaluation, dependencies, the display model, actions | Not started |
-| 6 | Editing rules, as an edit API | Not started |
+| 6 | Editing rules and undo, as an edit API | Not started |
 | 7 | The server's `mapping.ts` replaced by the WebAssembly build | Not started |
 | 8 | The web client ([web.md](../apps/web.md)) | Not started |
 | 9 | Windows and Linux front ends | Not started |
@@ -56,16 +57,21 @@ Extract, don't rewrite. Each step moves one piece into `core/`, replacing Androi
 - What binary size the core adds on each platform, and how long builds take.
 - Whether to keep `automerge-repo` (and its Swift and Java versions) for networking, with the core handing over documents as bytes, or to move sync into the core using a Rust `automerge-repo` implementation. Check what exists and how mature it is.
 - How the Mac's checks (`SticklerChecks`) and Android's device tests run against the core.
+- How Rust connects to Qt: `cxx-qt` or a C interface.
 
-## Decisions needed
+## Decided (2026-12-11)
 
-1. **Whether to do this at all**, and when, given the open work in [markdown-characters](markdown-characters.md), [server-sync](server-sync.md) (Android, step 5) and [android-app](android-app.md).
-2. **iOS:** its spec plans to share the Mac's `SticklerCore` and `SticklerSync`. With a Rust core, it would use the core instead.
-3. **The Windows and Linux toolkit:** Qt, Compose for Desktop, or one native toolkit per platform.
-4. **How far the core reaches:** the model and the mapping only (steps 2–5), or the editing rules too (step 6). Editing rules in the core mean one implementation of Enter, Tab and auto-pairing, but every front end then needs an adapter from its text view's edit events.
+1. **Every app uses the core, the Mac and iOS included.** The point is one backend, not two. The Mac's `SticklerCore` and `SticklerSync` are replaced step by step (each step tried on Android first). iOS doesn't start on `SticklerCore`: it starts once the core covers the model and widgets (step 5), as the core's second user on Apple platforms after the Mac.
+2. **Windows and Linux share one Qt front end.** Compose for Desktop's advantage was reusing Android's Kotlin model, which the core makes moot. Qt's text documents take inline objects (`QTextObjectInterface`) on U+FFFC, as Stickler does. Still to settle in the Windows and Linux specs: Qt Widgets or QML (Widgets' text editing is more mature), and linking Qt dynamically to stay within the LGPL. Qt can't keep a window above others on Wayland: that's the compositor's call.
+3. **The editing rules move into the core (step 6)**, so Enter, Tab, auto-pairing, break-out and the rest behave the same everywhere. With them:
+   - **Undo is the core's**, since it makes the edits. A text view's own undo (Android's snapshot stack included) goes.
+   - **Text being composed stays native:** while someone composes a character (an input method, or a long-press accent), the text view handles it alone and only the finished text goes to the core. Each front end's adapter does this, and phones are where it's tested hardest.
 
-When these are settled, update `specs/project.md` ("Shared code") and the app specs' plans.
+## Decision needed
+
+**Whether to do this, and when**, given the open work in [markdown-characters](markdown-characters.md), [server-sync](server-sync.md) (Android, step 5) and [android-app](android-app.md).
 
 ## Changes
 
 - 2026-12-11 — Proposed: a Rust core with native front ends, the engine/front-end boundary, and the steps.
+- 2026-12-11 — Decided: the Mac and iOS use the core too, Windows and Linux share a Qt front end, and the editing rules and undo move into the core. Whether and when to start is still open.
