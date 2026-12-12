@@ -2,7 +2,7 @@
 
 A person's devices sync with each other directly, without a server, for free. They need a network that reaches between them: the same local network, or a VPN they run themselves, such as Tailscale. Stickler doesn't provide one.
 
-**State:** planned (2026-12-12). Nothing is built. The protocol (pairing, the connection, images) goes into `format/` when it's built.
+**State:** aspirational (2026-12-12): set aside until there's a team to build it. This spec is a sketch, not a decision. Nothing is built. The protocol (pairing, the connection, images) goes into `format/` when it's built.
 
 ## What it does
 
@@ -28,3 +28,4 @@ A person's devices sync with each other directly, without a server, for free. Th
 
 - 2026-12-12 — Planned: syncing directly between paired devices over a LAN or VPN.
 - 2026-12-12 — Pairing is two devices at a time, with no shared peer lists; changes pass from peer to peer instead.
+- 2026-12-12 — Set aside as aspirational, until there's a team.
