@@ -35,11 +35,11 @@ The feature files, grouped:
 - **Objects in the text:** [tags](features/tags.md), [links](features/links.md), [heading-links](features/heading-links.md), [images](features/images.md), [image-cropping](features/image-cropping.md), [date-stamps](features/date-stamps.md), [tables](features/tables.md), [table-cells](features/table-cells.md)
 - **Widgets:** [widgets](features/widgets.md), [sum](features/sum.md), [count](features/count.md), [math](features/math.md), [paste-widget](features/paste-widget.md), [table-of-contents](features/table-of-contents.md), [graph](features/graph.md) (planned)
 - **Out of a note:** [export](features/export.md)
-- **Together:** [sync](features/sync.md), [sharing](features/sharing.md), [live-editing](features/live-editing.md)
+- **Together:** [sync](features/sync.md), [p2p-sync](features/p2p-sync.md) (planned), [sharing](features/sharing.md), [live-editing](features/live-editing.md), [markdown-folders](features/markdown-folders.md) (planned)
 
 ### `apps/`
 
-One file per app: [macos](apps/macos.md), [android](apps/android.md), [ios](apps/ios.md), [windows](apps/windows.md), [linux](apps/linux.md), [web](apps/web.md) and [server](apps/server.md). Each client app spec has two parts:
+One file per app: [macos](apps/macos.md), [android](apps/android.md), [ios](apps/ios.md), [windows](apps/windows.md), [linux](apps/linux.md), [web](apps/web.md), [server](apps/server.md) and [monitor](apps/monitor.md) (Stickler Monitor, a background app that keeps a Markdown folder in step). Each client app spec has two parts:
 
 1. **How the app is built**, first: its technology, folders and main types, how it stores notes, how to build, install and test it, its versions, and anything else that's about the app as a whole. Structured however suits the app.
 2. **Features**: a section for every file in `features/`, in the same order as the list above, saying how this app *designs* the feature (its look, shortcuts, menus, gestures, and anything it does differently) and how it *implements* it (the files and types, and the decisions a future session needs to know). A feature the app doesn't have yet says so, and lists what's missing.
@@ -97,7 +97,7 @@ apps/
   macos/              the Mac app (Swift, AppKit)
   android/            the Android app (Kotlin, Compose, a custom EditText)
   server/             Stickler Server (TypeScript on Node, in Docker)
-  ios/, windows/, linux/, web/   later
+  ios/, windows/, linux/, web/, monitor/   later
 spikes/automerge/     the Automerge spike and the multi-client sync simulation
 scripts/
   check-all.sh        every app's tests and the format checks
@@ -113,7 +113,7 @@ Changing the note format, the sync mapping, the protocol or the synced settings 
 
 ### Shared code
 
-Each app is written in its platform's own language. The apps share the format, the fixtures and the sync scenarios, not code, except that a future iOS app shares the Mac's `SticklerCore`. If a platform that can use neither Swift nor Kotlin is added, consider writing the note ↔ Automerge mapping once in Rust with UniFFI bindings, in a `core/` folder.
+Today each app is written in its platform's own language, and the apps share the format, the fixtures and the sync scenarios, not code. The plan ([initiatives/rust-core.md](initiatives/rust-core.md)) is one Rust core in `core/` for every app, holding a note's logic, the sync mapping, the editing rules and undo. Front ends are native on the Mac, iOS and Android, Qt on Windows and Linux, and the browser on the web. When it starts is still to decide.
 
 ## Versions
 
@@ -133,3 +133,6 @@ Merge only when Piper asks. Always `git merge --no-ff` (even when asked to fast-
 - 2026-12-04 — The specs library: `specs/` reorganised into features, apps, initiatives, long and old, with the specs as the source of truth instead of the Mac app, and branches named `<platform>/<feature>/<kind>`. See [long/2026-12-04-specs-reorg.md](long/2026-12-04-specs-reorg.md).
 - 2026-12-04 — Working rules moved here from Claude's memory: worktrees, not rewording pushed commits, pushing, merging only when asked, and saying what's ready.
 - 2026-12-04 — Linux added as a future platform ([apps/linux.md](apps/linux.md)).
+- 2026-12-11 — A Rust core for every app proposed ([initiatives/rust-core.md](initiatives/rust-core.md)); not decided.
+- 2026-12-11 — Shared code: the Rust core with native front ends is the plan for every app ([initiatives/rust-core.md](initiatives/rust-core.md)).
+- 2026-12-12 — Planned: P2P sync, Markdown folders, and Stickler Monitor as an app of its own.
