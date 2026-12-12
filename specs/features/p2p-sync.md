@@ -7,9 +7,10 @@ A person's devices sync with each other directly, without a server, for free. Th
 ## What it does
 
 - **A peer list in settings** on each device: the other devices it syncs with, each with its name, address and when it last synced. Every app can be a peer, phones included, and so can [Stickler Monitor](markdown-folders.md).
-- **Pairing:** one device shows a code or QR code and the other enters or scans it. Pairing exchanges the devices' public keys and adds each to the other's list. Pairing with a device already paired to others shares their entries, so a person's devices don't have to be paired two at a time.
+- **Pairing:** one device shows a code or QR code and the other enters or scans it. Pairing exchanges the devices' public keys and adds each to the other's list. Devices only connect to the peers in their own list.
 - **Only paired devices can connect.** Every connection is encrypted and checked against the peer list's keys, so nobody else on the network or VPN can read or change notes. Removing a device from the list stops it connecting.
 - Notes merge as with [Stickler Server](sync.md): they're Automerge documents, so edits on two devices merge without losing either, however long they were apart. Synced settings follow too ([settings](settings.md)). Images go across as files, since they aren't Automerge documents.
+- **Changes pass along:** what a device gets from one peer, it passes on to its other peers. If the laptop is paired with the phone and the desktop, the phone's changes reach the desktop through the laptop, without the phone and desktop being paired or knowing about each other.
 - A device syncs whenever a peer is reachable: on launch, on waking, when a peer appears, and as changes are made.
 
 ## What it doesn't do
@@ -26,3 +27,4 @@ A person's devices sync with each other directly, without a server, for free. Th
 ## Changes
 
 - 2026-12-12 — Planned: syncing directly between paired devices over a LAN or VPN.
+- 2026-12-12 — Pairing is two devices at a time, with no shared peer lists; changes pass from peer to peer instead.

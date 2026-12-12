@@ -7,7 +7,7 @@ A folder of Markdown files, such as an Obsidian vault, kept in step with Stickle
 ## What it does
 
 - The person chooses a folder in Monitor. Each `.md` file in it (subfolders included) is a note, and each note becomes a file.
-- **Files are tied to notes** by a `stickler-id` property in the file's front matter (Obsidian shows it as a property). A file without one becomes a new note, and gets the property. Renaming or moving a file keeps its note. Deleting a file moves its note to the trash ([note-states](note-states.md)), and trashing a note deletes its file.
+- **Files are tied to notes** by a `stickler-id` property in the file's front matter (Obsidian shows it as a property). A file without one becomes a new note, and gets the property. Renaming or moving a file keeps its note. Deleting a file **archives** its note ([note-states](note-states.md)), or trashes it if Monitor's settings say so. Archiving or trashing a note deletes its file, and unarchiving or putting it back writes the file again.
 - **Stickler → Markdown** writes what [export](export.md) writes, with these differences, so the file can come back:
   - Widgets, link chips, date stamps and other objects become placeholders with a stable ID that Obsidian doesn't show in reading view, like `<!-- stickler:sum 7f3a -->`.
   - Images are written into the folder and linked, rather than left out.
@@ -27,3 +27,4 @@ A folder of Markdown files, such as an Obsidian vault, kept in step with Stickle
 ## Changes
 
 - 2026-12-12 — Planned: Stickler Monitor keeps a Markdown folder in step with Stickler, both ways.
+- 2026-12-12 — Deleting a file archives its note by default, with an option to trash it instead.
