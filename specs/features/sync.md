@@ -1,5 +1,20 @@
 # Sync
 
+## Ways to sync
+
+Stickler's apps are free and fully usable without paying for anything, however a person syncs:
+
+| Way | For | Gives | Needs |
+| --- | --- | --- | --- |
+| None | One device | Notes on this device | Nothing |
+| [P2P](p2p-sync.md) | Free sync, no server | A person's own devices, directly | A LAN or a VPN of their own (such as Tailscale); a phone's changes arrive only while another peer is reachable |
+| Stickler Server, self-hosted (below) | Sharing, and phones' changes always arriving | Sync, [sharing](sharing.md), [live editing](live-editing.md) | Running a server |
+| Hosted Stickler Sync | Sync with nothing to set up | The same as a server | An account (planned, possibly paid) |
+
+[Markdown folders](markdown-folders.md), through Stickler Monitor, keep a folder of Markdown files in step with Stickler, and work with any of these. The rest of this spec is about Stickler Server, and the hosted version is the same thing run for the person.
+
+## Stickler Server
+
 Notes sync between a person's devices through **Stickler Server**, a server they (or someone they trust) run themselves. How the server works is in [apps/server.md](../apps/server.md); what the data looks like is in `format/SyncFormat.md`. Sharing with other people is in [sharing](sharing.md), and editing together in [live-editing](live-editing.md).
 
 ## Connecting
@@ -38,9 +53,10 @@ Keeps every note the person owns on the device. Notes others shared with them ar
 
 ## Later
 
-Version History (every change already says who made it), folder sync as another transport, a web app, passkeys.
+Version History (every change already says who made it), a web app, passkeys. Syncing a raw library folder through Dropbox or iCloud ([old/folder-sync.md](../old/folder-sync.md)) is replaced by [P2P sync](p2p-sync.md) and [markdown folders](markdown-folders.md).
 
 ## Changes
 
 - 2026-12-03 — Sync with Stickler Server on the Mac: connecting, the first sync, syncing both ways and offline, the indicator, profile, devices. See [old/stickler-server.md](../old/stickler-server.md). Folder sync ([old/folder-sync.md](../old/folder-sync.md)) put on pause.
 - 2026-12-04 — The indicator shows only in the front note, as a faint icon; pausing a note. Spec written in the specs reorganisation.
+- 2026-12-12 — Ways to sync: none, P2P, a self-hosted Stickler Server, and hosted Stickler Sync (planned), with Markdown folders through Stickler Monitor alongside any of them.

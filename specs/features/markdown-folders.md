@@ -1,0 +1,29 @@
+# Markdown folders
+
+A folder of Markdown files, such as an Obsidian vault, kept in step with Stickler notes in both directions by **Stickler Monitor**. Monitor is an optional background app installed with Stickler ([apps/monitor.md](../apps/monitor.md)). It's for people who are curious about Stickler but don't want to give up their Markdown-based notes. It works while Stickler itself isn't running.
+
+**State:** planned (2026-12-12). Nothing is built. The mapping between Markdown and notes goes into `format/` when it's built.
+
+## What it does
+
+- The person chooses a folder in Monitor. Each `.md` file in it (subfolders included) is a note, and each note becomes a file.
+- **Files are tied to notes** by a `stickler-id` property in the file's front matter (Obsidian shows it as a property). A file without one becomes a new note, and gets the property. Renaming or moving a file keeps its note. Deleting a file moves its note to the trash ([note-states](note-states.md)), and trashing a note deletes its file.
+- **Stickler → Markdown** writes what [export](export.md) writes, with these differences, so the file can come back:
+  - Widgets, link chips, date stamps and other objects become placeholders with a stable ID that Obsidian doesn't show in reading view, like `<!-- stickler:sum 7f3a -->`.
+  - Images are written into the folder and linked, rather than left out.
+  - Formatting Markdown can't show (highlight colours other than the default, text alignment, folds, image crops) is left out of the file but kept in the note.
+- **Markdown → Stickler:** when a file changes, Monitor compares it with the Markdown it last wrote there and applies **only the lines that changed** to the note, as one change made by Monitor. So what Markdown can't show survives an edit made elsewhere, on every line that wasn't touched. Deleting a placeholder deletes its object. Text typed to look like a placeholder, with an ID Stickler doesn't know, stays text.
+- **Round trips are stable:** Stickler → Markdown → Stickler leaves a note unchanged, and Markdown → Stickler → Markdown leaves a file unchanged once Monitor has written it once. Without this, Monitor and Stickler would keep rewriting each other's work. Every fixture checks it.
+- Changes reach the person's other devices through whichever [sync](sync.md) they use. Monitor is a device of its own: signed in to Stickler Server, or a [P2P](p2p-sync.md) peer.
+- **One Monitor per folder.** A folder that's itself synced (Dropbox, iCloud Drive, Obsidian Sync) and watched by Monitor on two computers would apply every edit twice. Monitor marks the folder as its own, and refuses a folder another Monitor already has.
+- On Mac, Windows and Linux. Not on Android or iOS, and no Stickler app watches files itself.
+
+## Questions to settle
+
+- Which notes go to the folder: all of them, or those with a tag, or those in a Stickler folder (if folders ever exist).
+- Where a new note made in Stickler goes in the folder, and how its file is named (from its title, kept when the title changes?).
+- What happens when two Monitors' folders are both in use for one account (two vaults).
+
+## Changes
+
+- 2026-12-12 — Planned: Stickler Monitor keeps a Markdown folder in step with Stickler, both ways.

@@ -39,6 +39,7 @@ Extract, don't rewrite. Each step moves one piece into `core/`, replacing Androi
 | --- | --- | --- |
 | 1 | Spike: `core/` crate, UniFFI into both apps, a WebAssembly build, and how it fits each build (an XCFramework for SwiftPM, `cargo-ndk` for Gradle) | Not started |
 | 2 | The note ↔ Automerge mapping, on the `automerge` crate directly | Not started |
+| 2.5 | Note storage: the core owns the library, as Automerge documents on disk, behind a storage interface each platform supplies (files on desktops and phones, the server on the web) | Not started |
 | 3 | Loading, normalising and writing notes: formatVersion conversion, and JSON byte-identical to today's (`AppleJson`) | Not started |
 | 4 | Parsers (line, code, quote, heading, fold, tag), titles, previews and search | Not started |
 | 5 | Widgets: evaluation, dependencies, the display model, actions | Not started |
@@ -46,6 +47,13 @@ Extract, don't rewrite. Each step moves one piece into `core/`, replacing Androi
 | 7 | The server's `mapping.ts` replaced by the WebAssembly build | Not started |
 | 8 | The web client ([web.md](../apps/web.md)) | Not started |
 | 9 | Windows and Linux front ends | Not started |
+| 10 | [P2P sync](../features/p2p-sync.md): pairing, encrypted connections, images | Not started |
+| 11 | [Stickler Monitor](../apps/monitor.md): Markdown in both directions, round trips checked on every fixture, running headless | Not started |
+
+### Storage
+
+- The core owns storage, so every app reads and writes notes through it. **No app watches files:** a file changed by something else is [Stickler Monitor](../apps/monitor.md)'s business, and Monitor works only on Markdown folders (Mac, Windows, Linux). Android and iOS don't watch files at all.
+- Storage is an interface, not file access inside Rust: Android reaches folders outside the app through Kotlin, and the web has no files.
 
 ### Why the mapping comes first
 
@@ -75,3 +83,4 @@ Extract, don't rewrite. Each step moves one piece into `core/`, replacing Androi
 
 - 2026-12-11 — Proposed: a Rust core with native front ends, the engine/front-end boundary, and the steps.
 - 2026-12-11 — Decided: the Mac and iOS use the core too, Windows and Linux share a Qt front end, and the editing rules and undo move into the core. Whether and when to start is still open.
+- 2026-12-12 — Note storage moves into the core (step 2.5), with no file watching in the apps; P2P sync (step 10) and Stickler Monitor (step 11) added.
