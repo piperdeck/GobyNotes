@@ -1,5 +1,7 @@
 # Initiative: Markdown characters out of the text
 
+**Decided 2026-12-12:** this initiative ends with the Mac. Android isn't usable yet, so its editor waits until it's built on the [Rust core](rust-core.md), and sync mapping 2 is written once, in the core (its step 2), instead of in Swift, Kotlin and the server first. See rust-core.md, "Taken over from Markdown characters".
+
 **Goal:** a note's text holds only what's shown. Line styles (headings, quotes, bullets, checklist items, numbered items) are stored beside the text rather than as characters in it, as [features/formatting.md](../features/formatting.md), "Markdown characters", describes. Code's backticks and fences stay in the text.
 
 **Started:** 2026-12-05, `cross-platform/formatting/changes`.
@@ -47,10 +49,10 @@ The spike ([long/2026-12-05-automerge-storage-spike.md](../long/2026-12-05-autom
 | 1 | The rule in the feature specs, and this plan | Done 2026-12-05 |
 | 1.5 | Storage spike: Automerge-only storage against JSON, blocks in both bindings | Done 2026-12-05 (`cross-platform/formatting/spike`) |
 | 2 | formatVersion 2 files: `format/`, and both apps reading and writing it, converting at the file | Done 2026-12-05 (`cross-platform/formatting/changes-2`) |
-| 3 | Editors keep styles beside their text: the Mac first (phases below), then Android. Typed Markdown characters thrown away, no hidden heading marks, Plain Copy without them; `FormatV2`'s file conversion and `lineData` go | Mac done 2026-12-06 (`macos/formatting/changes-2`, unmerged); Android not started |
-| 4 | The Mac's automerge-swift fork: reading blocks (`get_in_list` on text, or `spans`), its own `automergeFFI.xcframework` build | Not started |
-| 5 | Sync mapping 2 (blocks) and protocol 2, both apps and the server's reader. Older apps are cut off: ask Piper before. Turn the two skipped server tests back on | Not started |
-| 6 | Release on every platform at once | Not started |
+| 3 | Editors keep styles beside their text. Typed Markdown characters thrown away, no hidden heading marks, Plain Copy without them | Mac done 2026-12-06 (`cross-platform/formatting/markdown-phase-out`, unmerged). Android's moved to the [Rust core](rust-core.md) |
+| 4 | ~~The Mac's automerge-swift fork reading blocks~~ | Dropped 2026-12-12: the Mac moves to the core's mapping instead |
+| 5 | Sync mapping 2 (blocks) and protocol 2 | Moved 2026-12-12 to the [Rust core](rust-core.md), step 2, with the two skipped server tests |
+| 6 | Merge the branches below into `main`, `specs/apps/macos.md` updated, and release the Mac. Android keeps converting at the file, and sync stays on mapping 1, so no app is cut off | Next |
 
 ## Step 2: what was built
 
@@ -69,7 +71,7 @@ Piper chose the full rewrite, Mac first (2026-12-05). About 240 places in 23 fil
 - A1. `LinePrefix.heading`, worked out once in `LineParser.parse`, replacing `HeadingParser.level(ns, prefix)` at every call site. **Done** (`macos/formatting/changes`): `HeadingParser.level`/`marksRange` return `prefix.heading`/`headingMarks`; `LinePrefix.textStart` is where a line's words start.
 - A2. `LineParser.parse` reads from a `LineSource` (the text plus a way to ask a paragraph's style) rather than a bare `NSString`, at every call site. For now the style still comes from the characters. **Done** (`macos/formatting/changes`): `LineSource` and `StoredLineStyle` in `LineParser.swift`; `LinePrefix.markerLength` (0 for a stored style). Every `SticklerKit` call reads from the attributed text it came from (`ownedStorage`, `storage`, `s`), as do `HeadingLinks.headings` and `NumberedLists.evaluate`. `NSAttributedString.storedStyle` returns nil until B2. `SticklerCore`'s own calls (WidgetEngine, Tags, CodeParser, FormatV2) still pass plain text: they move in B6. Safety net for phase B: drop `NSString`'s `LineSource` conformance (or make it explicit) so the compiler lists every call still reading from plain text.
 
-**Phase B, as it's being done (`macos/formatting/changes-2`).** Not the single flip planned below but one style at a time, each commit leaving the app working and every check passing. While notes are still formatVersion 1 in memory, the editor moves the styles it keeps beside its text out of the text at its boundary: `NoteDocument.styled` (in `setContent`, paste, and changes from sync) and back in with `NoteDocument.markedUp` (in `NoteDocument.content(of:)`, so saving, sync and fragments see formatVersion 1 unchanged). `LineStyleValue.migratedMarkers` lists the markers moved so far; headings always are. The pieces:
+**Phase B, as it's being done (`cross-platform/formatting/markdown-phase-out`).** Not the single flip planned below but one style at a time, each commit leaving the app working and every check passing. While notes are still formatVersion 1 in memory, the editor moves the styles it keeps beside its text out of the text at its boundary: `NoteDocument.styled` (in `setContent`, paste, and changes from sync) and back in with `NoteDocument.markedUp` (in `NoteDocument.content(of:)`, so saving, sync and fragments see formatVersion 1 unchanged). `LineStyleValue.migratedMarkers` lists the markers moved so far; headings always are. The pieces:
 
 - `.stLineStyle` (a `LineStyleValue` wrapping a `LineStyle`) on each paragraph, read from its first character; an empty last line's in `NSAttributedString.trailingLineStyle` (an associated object, so the storage stays a plain `NSTextStorage`). An attributed string without `.stLineStyle` on a paragraph is formatVersion 1's form (read from its characters): shortcut until B1, when no attribute means body.
 - `NSTextStorage.settleLineStyles`, from `flushPendingRestyle` (not inside the edit, where NSTextView would move the caret): text inserted without a style joins its paragraph, or is body text if it starts one; a last line left empty keeps the last line's style. Only new characters and the trailing style change, so undo restores styles.
@@ -85,14 +87,14 @@ Piper chose the full rewrite, Mac first (2026-12-05). About 240 places in 23 fil
 - **B5 leftovers done (2026-12-06):** gone are `LinePrefix.headingMarks`/`textStart`, `HeadingParser.marksRange`/`stripped`, `LineStyleValue.migratedMarkers`, the `.stMarker` attribute and its drawing, `NoteStyle.kern(for:)`, `NumlistCell` as an attachment cell (now an `enum` of the drawing helpers the layout manager uses), and `NumlistBlock`'s worked-out number, label and slot. `NumlistAttachment` stays only for formatVersion 1 text until `styled` lifts it. `markerChanges` now only sets styles and returns no edits (a `shortcut:` comment: its callers still apply them).
 - **B7 done (2026-12-06):** most new-behaviour checks were already in (`LineStyleTests`, `HeadingTests`: triggers thrown away, undo after a trigger, Plain Copy of headings and bullets). `findDoesntSeeMarkers` now runs Find Next in a window (search string set the way Use Selection for Find sets it, the find pasteboard put back after) and checks words are found at their places and markers never; `IndentationTests.plainCopy` covers checklist items, quotes and numbered items.
 - Corrected: Plain Copy leaves a numbered item's label out, like every other marker (copy-and-paste.md: "no Markdown characters for styles"). `.stNumlistNumber` only gives regular Copy's Markdown the item's number.
-- **Next:** Android's step 3 (with the anchor and Backspace rules above). Then step 4.
+- **Next:** step 6, the merge. Android's step 3 and steps 4–5 went to the Rust core (2026-12-12).
 - **At the merge:** `specs/apps/macos.md` gets the step 3 changes (styles beside the text, `MarkedText`/`StyledLines`, the anchor and Backspace rules).
 - **Server tests (2026-12-06):** `test/sync.test.ts` compares the note read back through mapping 1 with `v1-objects.json` and closes its clients even when it fails, so `scripts/check-all.sh` no longer hangs. Still failing since step 2, for the same reason: `mapping.test.ts` ("every app's documents read as their notes") and `api.test.ts`'s export, which compare mapping 1's read-back (formatVersion 1's form) with the formatVersion 2 fixtures. Piper chose to skip them (`{ skip: … }`) until the server reads mapping 2: **step 5 must turn them back on.**
 - Decided by Piper (2026-12-06), replacing two choices made without asking: a heading keeps its link anchor while its line keeps its style, even with all its text retyped (`keepAnchors`/`restoreKeptAnchors` in `HeadingLinks.swift`; heading-links.md); Backspace joining a line to the one above keeps the above line's style, even when it was empty (`deleteBackward`; editing.md). Both on the Mac (checks `anchorsSurviveRetypingAHeadingWhole`, `backspaceKeepsTheStyleOfTheLineAbove`); Android's step 3 needs them too.
 
 **Piper's decisions for phase B** (2026-12-05):
 
-- **Build on the unmerged branches; merge the whole migration at once at the end.** Work on a new branch, `macos/formatting/changes-2`, off `macos/formatting/changes`, not `main`. It stacks on five unmerged branches (`cross-platform/formatting/audit`, `…/changes`, `…/spike`, `…/changes-2`, `macos/formatting/changes`). Don't merge any of them on the way: when the migration is done, Piper merges it all together.
+- **Build on the unmerged branches; merge the whole migration at once at the end.** Work on a new branch, `cross-platform/formatting/markdown-phase-out`, off `macos/formatting/changes`, not `main`. It stacks on five unmerged branches (`cross-platform/formatting/audit`, `…/changes`, `…/spike`, `…/changes-2`, `macos/formatting/changes`). Don't merge any of them on the way: when the migration is done, Piper merges it all together.
 - **Android device tests wait until Piper reconnects the Pixel.** Piper is using it, so don't run anything on it until they say it's connected. Then run `EditorTest` (with the new `lineStylesSurviveEditing`) as `specs/apps/android.md` describes (not `connectedDebugAndroidTest`, which wipes the notes), and install with `scripts/build.sh`.
 
 B1–B5 land together (there's no working state between them); B6 and B7 can follow in their own commits.
@@ -119,6 +121,7 @@ B1–B5 land together (there's no working state between them); B6 and B7 can fol
 - 2026-12-05 — Storage spike: keep JSON files, with blocks as sync mapping version 2 ([long/2026-12-05-automerge-storage-spike.md](../long/2026-12-05-automerge-storage-spike.md)).
 - 2026-12-05 — Step 2 done: formatVersion 2, with both apps converting at the file.
 - 2026-12-05 — Step 3, phase A done on the Mac: every editor read of a line's style goes through `LineParser.parse` on a `LineSource`.
-- 2026-12-05 — Step 3, phase B on the Mac, in part (`macos/formatting/changes-2`): headings, bullets, checklist items and quotes kept beside the editor's text, one style at a time.
-- 2026-12-06 — Phase B on the Mac: numbered items kept beside the text, and B1, the in-memory note is formatVersion 2 (`macos/formatting/changes-2`).
-- 2026-12-06 — Step 3 done on the Mac: B6 (readers take styles, not plain text), B5's leftovers removed, B7's checks (`macos/formatting/changes-2`).
+- 2026-12-05 — Step 3, phase B on the Mac, in part (`cross-platform/formatting/markdown-phase-out`): headings, bullets, checklist items and quotes kept beside the editor's text, one style at a time.
+- 2026-12-06 — Phase B on the Mac: numbered items kept beside the text, and B1, the in-memory note is formatVersion 2 (`cross-platform/formatting/markdown-phase-out`).
+- 2026-12-06 — Step 3 done on the Mac: B6 (readers take styles, not plain text), B5's leftovers removed, B7's checks (`cross-platform/formatting/markdown-phase-out`).
+- 2026-12-12 — Ends with the Mac: Android's editor and sync mapping 2 (with protocol 2) move to the Rust core, the Mac's automerge-swift block reading is dropped, and the branch is renamed `cross-platform/formatting/markdown-phase-out`.
