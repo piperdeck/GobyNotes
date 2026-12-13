@@ -1,4 +1,4 @@
-> **Old spec (moved here 2026-12-13).** Finished: the Mac keeps line styles beside its text, and formatVersion 2 is merged into `main` (not yet in a release). Android's editor and sync mapping 2 carry on in [initiatives/rust-core.md](../initiatives/rust-core.md).
+> **Old spec (moved here 2026-12-13).** Finished: the Mac keeps line styles beside its text, and formatVersion 2 is merged into `main` and released in 0.6. Android's editor and sync mapping 2 carry on in [initiatives/rust-core.md](../initiatives/rust-core.md).
 
 # Initiative: Markdown characters out of the text
 
@@ -54,7 +54,7 @@ The spike ([long/2026-12-05-automerge-storage-spike.md](../long/2026-12-05-autom
 | 3 | Editors keep styles beside their text. Typed Markdown characters thrown away, no hidden heading marks, Plain Copy without them | Mac done 2026-12-06 (`cross-platform/formatting/markdown-phase-out`, unmerged). Android's moved to the [Rust core](../initiatives/rust-core.md) |
 | 4 | ~~The Mac's automerge-swift fork reading blocks~~ | Dropped 2026-12-12: the Mac moves to the core's mapping instead |
 | 5 | Sync mapping 2 (blocks) and protocol 2 | Moved 2026-12-12 to the [Rust core](../initiatives/rust-core.md), step 2, with the two skipped server tests |
-| 6 | Merge the branches below into `main`, `specs/apps/macos.md` updated, and release the Mac. Android keeps converting at the file, and sync stays on mapping 1, so no app is cut off | Merged 2026-12-12 (with `cross-platform/tags/changes`); goes out in the next release |
+| 6 | Merge the branches below into `main`, `specs/apps/macos.md` updated, and release the Mac. Android keeps converting at the file, and sync stays on mapping 1, so no app is cut off | Merged 2026-12-12 (with `cross-platform/tags/changes`), released in 0.6 (2026-12-13) |
 
 ## Step 2: what was built
 
