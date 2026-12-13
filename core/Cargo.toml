@@ -47,4 +47,5 @@ opt-level = "z"
 lto = true
 codegen-units = 1
 strip = "debuginfo"
-panic = "abort"
+# Unwinding, so a panic deep in a library (sync.rs catches Automerge's cursor one) can be caught rather than ending the app.
+panic = "unwind"

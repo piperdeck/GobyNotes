@@ -209,3 +209,23 @@ fn apple_json_matches_the_fixtures_byte_for_byte() {
         assert_eq!(apple_json(&serde_json::from_str(&bytes).unwrap()), bytes, "{name}");
     }
 }
+
+/// Folds whose cursors point into another text object, as an upgraded note's can (they pointed into its mapping 1
+/// text, which the upgrade replaced): reading and saving drop them rather than failing. Automerge 0.12 panics on such
+/// a cursor instead of returning an error, which aborted the Mac app.
+#[test]
+fn folds_into_a_replaced_text_are_dropped() {
+    use automerge::{ObjType, ROOT, transaction::Transactable};
+    let note = load(&fixtures().join("notes/styles.json"));
+    assert!(note.get("collapsed").is_some_and(|c| c.as_array().is_some_and(|a| !a.is_empty())), "the fixture has folds");
+    let (mut shared, mut personal) = documents(&note);
+    // The text replaced by a new one, as the upgrade from mapping 1 does: the personal document's cursors now point
+    // into the old one.
+    let text = shared.put_object(ROOT, "text", ObjType::Text).unwrap();
+    shared.split_block(&text, 0).unwrap();
+    shared.commit();
+    assert!(sync::read(&shared, Some(&personal), None).is_ok());
+    sync::save(&note, &mut shared, &mut personal, true, MESSAGE, TIME).unwrap();
+    let back = sync::read(&shared, Some(&personal), None).unwrap();
+    assert_eq!(back.get("collapsed"), note.get("collapsed"), "the folds are written again into the new text");
+}

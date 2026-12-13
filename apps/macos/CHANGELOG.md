@@ -11,6 +11,7 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 ### Bugs
 
+- Stickler no longer quits as soon as it signs in to an updated server when a note has folded sections: their saved places pointed into the note's text from before the update.
 - An image put in a shared note now reaches the other person straight away. It only arrived when their Mac next caught up with the server.
 
 ### Tweaks

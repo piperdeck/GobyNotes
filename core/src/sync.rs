@@ -602,7 +602,11 @@ fn folds<P: ReadDoc, S: ReadDoc>(personal: &P, shared: &S, text: &ObjId, blocks:
         let Value::Scalar(s) = v else { continue };
         let ScalarValue::Bytes(bytes) = s.as_ref() else { continue };
         let Ok(cursor) = Cursor::try_from(bytes.as_slice()) else { continue };
-        let Ok(at) = shared.get_cursor_position(text, &cursor, None) else { continue };
+        // Automerge 0.12 panics, rather than returning an error, on a cursor to an op in another object, as an upgraded
+        // note's folds can be (they pointed into its mapping 1 text). shortcut: caught here (the core unwinds for it,
+        // Cargo.toml); drop the catch once Automerge returns an error.
+        let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| shared.get_cursor_position(text, &cursor, None)));
+        let Ok(Ok(at)) = found else { continue };
         out.insert(blocks.partition_point(|&b| b <= at).saturating_sub(1));
     }
     Ok(out.into_iter().collect())
