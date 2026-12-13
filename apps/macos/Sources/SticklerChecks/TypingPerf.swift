@@ -86,7 +86,7 @@ enum TypingPerf {
     /// prose between them.
     static func longNote() -> Note {
         func fixture(_ name: String) -> Note? {
-            try? SyncMappingTests.load(FormatConformanceTests.directory.appendingPathComponent("\(name).json"))
+            (try? Data(contentsOf: FormatConformanceTests.directory.appendingPathComponent("\(name).json"))).flatMap { try? NoteStore.decoder.decode(Note.self, from: $0) }
         }
         let notes = ["text", "checklist"].compactMap(fixture)
         let all = NSMutableAttributedString()

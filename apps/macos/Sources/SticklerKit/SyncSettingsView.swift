@@ -177,7 +177,7 @@ private struct ConnectedSection: View {
                 LabeledContent("Storage") {
                     VStack(alignment: .trailing, spacing: 3) {
                         ProgressView(value: Double(min(me.used, quota)), total: Double(quota)).frame(width: 160)
-                        Text("\(Self.bytes(me.used)) of \(Self.bytes(quota))").font(.caption).foregroundStyle(.secondary)
+                        Text("\(Self.bytes(Int(me.used))) of \(Self.bytes(Int(quota)))").font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }

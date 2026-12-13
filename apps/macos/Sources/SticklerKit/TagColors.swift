@@ -88,6 +88,12 @@ enum TagColors {
         save(colors)
     }
 
+    /// The colors changed underneath (another device's, through sync): tags redraw in them.
+    static func reload() {
+        cached = nil
+        save(all)
+    }
+
     private static func save(_ colors: [String: TagColor]) {
         cached = colors
         version += 1
