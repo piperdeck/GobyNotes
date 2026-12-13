@@ -41,12 +41,26 @@ Extract, don't rewrite. Each step moves one piece into `core/`, replacing Androi
 | 2 | The note ↔ Automerge mapping as **mapping version 2 (blocks)**, on the `automerge` crate directly: **used for Android's sync** ([server-sync](server-sync.md), step 5), by the Mac in place of `SticklerSync`'s mapping, and by the server through the WebAssembly build. Protocol 2 cuts older apps off (approved 2026-12-13). Sync moves into the core on `samod` | Done 2026-12-13 ([writeup](../long/2026-12-13-sync-on-the-core.md)) |
 | 3 | Note storage: the core owns the library, as Automerge documents on disk, behind a storage interface each platform supplies (files on desktops and phones, the server on the web). Done with step 2 if Android's sync needs it | Waits until after step 6 (decided 2026-12-13): sync didn't need it. To decide then: whether a note's Automerge documents or its JSON file is the library on disk |
 | 4 | Loading, normalising and writing notes: formatVersion conversion, and JSON byte-identical to today's (`AppleJson`) | Started 2026-12-13: note files on every platform ("Step 4: where it's got to") |
-| 5 | Parsers (line, code, quote, heading, fold, tag), titles, previews and search | Not started |
+| 5 | Parsers (line, code, quote, heading, fold, tag), titles, previews and search | Started 2026-12-13 ("Step 5: where it's got to") |
 | 6 | Widgets: evaluation, dependencies, the display model, actions | Not started |
 | 7 | **Windows**: the Qt front end ([windows.md](../apps/windows.md)) | Not started |
 | 8 | **iOS** ([ios.md](../apps/ios.md)), with the editing rules and undo moving into the core as an edit API, since iOS is the second native editor that needs them | Not started |
 | Later | The web client ([web.md](../apps/web.md)); Linux on the Windows front end | Not started |
 | Aspirational | [P2P sync](../features/p2p-sync.md) and [Stickler Monitor](../apps/monitor.md), if there's ever a team | — |
+
+### Step 5: where it's got to
+
+On `cross-platform/rust-core/changes`, started 2026-12-13.
+
+**Decided (2026-12-13):** the core holds the open notes (`core/src/library.rs`, `NoteLibrary`), loading and saving them through the app's storage (`NoteFiles`: its files, and how it shows a date stamp), with the files on disk as they are. Apps ask it by id, rather than sending whole notes across for each title or search (the API rules). This is the in-memory half of step 3; what's on disk is still step 3's question.
+
+**Done:**
+- `core/src/display.rs`, a port of the Mac's `Note+Display.swift`: display text, title, explicit title, preview lines, blankness, tags, and search (ignoring case and accents, `#name` for tags). Links to a note or a heading with no title of their own show what they link to, from the library. `core/tests/library.rs` tests it.
+- **Android:** `Library` is on `NoteLibrary`: it loads, saves and deletes through it, and lists, search, tag counts and labels ask it. `NoteDisplay.kt`'s ports are gone.
+
+**Left:**
+- **The Mac's display** (`Note+Display.swift`) stays for now. The Mac reads titles from notes in memory, the open one included while it's typed in, so asking the library by id would lag behind; it moves when the open note does (below).
+- **The editors' parsers** (lines, code, quotes, headings, folds), with the open note in the core and the editors sending it their edits. Android's editor first, keeping styles beside its text (formatVersion 2 in memory), then the Mac's, measured with `TypingPerf`.
 
 ### Step 4: where it's got to
 
@@ -159,3 +173,4 @@ The questions it set out with:
 - 2026-12-13 — A fold whose saved cursor points into another text object (an upgraded note's) is dropped instead of aborting the app: Automerge 0.12 panics on one, which the core now catches (it unwinds rather than aborts, at about 1.2 MB more on the Mac). `shortcut:` until Automerge returns an error; the server's WebAssembly build can't catch it, so `stickler-server export` can still fail on such a note.
 - 2026-12-13 — Released in 0.6, with sync fixes in 0.6.1 ([long/2026-12-13-sync-fixes-after-deploying.md](../long/2026-12-13-sync-fixes-after-deploying.md)). Step 3 (storage) waits until after step 6; step 4 started.
 - 2026-12-13 — Step 4: note files are read and written by the core on the Mac, Android and the server; it matched the Mac byte for byte on 212 real notes.
+- 2026-12-13 — Step 5: the core holds the open notes (`NoteLibrary`) and gives titles, previews, tags and search; Android is on it.
