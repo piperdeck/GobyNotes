@@ -1,4 +1,5 @@
 import AppKit
+import SticklerCore
 
 /// Changes from another device (or someone else's), put into the text where they happened (spec,
 /// "Live editing"), so the caret, the scroll position and Undo stay where they are.
@@ -10,6 +11,7 @@ extension NoteTextView {
     /// at once become one span, and formatting changed outside it isn't picked up (the caller checks the
     /// result and replaces everything then); a change Automerge reports as patches would be exact.
     func applyChange(from content: NSAttributedString) {
+        let content = NoteDocument.styled(content)
         let old = ns, new = content.string as NSString
         var prefix = 0, suffix = 0
         while prefix < min(old.length, new.length), old.character(at: prefix) == new.character(at: prefix) { prefix += 1 }
@@ -17,7 +19,7 @@ extension NoteTextView {
               old.character(at: old.length - 1 - suffix) == new.character(at: new.length - 1 - suffix) { suffix += 1 }
         let range = NSRange(location: prefix, length: old.length - suffix - prefix)
         let replacement = content.attributedSubstring(from: NSRange(location: prefix, length: new.length - suffix - prefix))
-        guard range.length > 0 || replacement.length > 0 else { return }
+        guard range.length > 0 || replacement.length > 0 else { return takeLineStyles(from: content) }
         let delta = replacement.length - range.length
         func map(_ at: Int) -> Int {
             if at <= range.location { return at }
@@ -43,6 +45,7 @@ extension NoteTextView {
         ownedStorage.endEditing()
         undoManager?.enableUndoRegistration()
         isApplyingChange = false
+        takeLineStyles(from: content)
         flushRestyle()
         setSelectedRanges(selections, affinity: .downstream, stillSelecting: false)
 
@@ -51,6 +54,28 @@ extension NoteTextView {
             clip.setBoundsOrigin(NSPoint(x: clip.bounds.origin.x, y: clip.bounds.origin.y + after - before))
             enclosingScrollView?.reflectScrolledClipView(clip)
         }
+    }
+
+    /// Gives each line the style it has in `content` (the same text), as a change Undo doesn't record.
+    private func takeLineStyles(from content: NSAttributedString) {
+        guard content.length == ns.length else { return }
+        var changes: [(NSRange, LineStyleValue)] = []
+        for para in ns.paragraphs() {
+            if let style = content.lineStyle(atParagraph: para.location), style != ownedStorage.lineStyle(atParagraph: para.location) {
+                changes.append((para, style))
+            }
+        }
+        let trailing = content.trailingLineStyle
+        guard !changes.isEmpty || (trailing != nil && trailing != ownedStorage.trailingLineStyle) else { return }
+        isApplyingChange = true
+        undoManager?.disableUndoRegistration()
+        ownedStorage.beginEditing()
+        for (para, style) in changes { ownedStorage.addAttribute(.stLineStyle, value: style, range: para) }
+        ownedStorage.endEditing()
+        if let trailing, trailing != ownedStorage.trailingLineStyle { setTrailingLineStyle(trailing) }
+        undoManager?.enableUndoRegistration()
+        isApplyingChange = false
+        flushRestyle()
     }
 
     private func firstVisibleCharacter() -> Int? {

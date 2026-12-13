@@ -39,7 +39,7 @@ struct TableLinkTests {
     func savesLoadsAndKeepsLinksWithTheirCells() throws {
         let content = sample()
         expect(content.allLinks.count == 2)
-        let note = Note(text: "\u{FFFC}", tables: [NoteTable(location: 0, content: content)])
+        let note = Note(version1: Note(text: "\u{FFFC}", tables: [NoteTable(location: 0, content: content)]))
         let data = try JSONEncoder().encode(note)
         let decoded = try JSONDecoder().decode(Note.self, from: data)
         expect(decoded.tables == note.tables)
@@ -78,7 +78,7 @@ struct TableLinkTests {
         expect(back?.links[1][1] == [NoteLink(location: 0, url: "https://b.dev", title: "b.dev")])
 
         // Exported with the note, and copied to other apps.
-        let note = Note(text: "\u{FFFC}", tables: [NoteTable(location: 0, content: sample())])
+        let note = Note(version1: Note(text: "\u{FFFC}", tables: [NoteTable(location: 0, content: sample())]))
         expect(NoteDocument.markdown(for: note).contains("[Alpha](https://a.dev/x)"))
     }
 

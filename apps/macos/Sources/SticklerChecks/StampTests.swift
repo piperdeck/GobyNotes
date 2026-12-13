@@ -72,8 +72,8 @@ struct StampTests {
     }
 
     func copiedOutInTheChosenFormat() {
-        let note = Note(text: "a \u{FFFC} b \u{FFFC}", stamps: [NoteStamp(location: 2, kind: .now, date: Self.sample),
-                                                              NoteStamp(location: 6, kind: .today, date: Self.sample)])
+        let note = Note(version1: Note(text: "a \u{FFFC} b \u{FFFC}", stamps: [NoteStamp(location: 2, kind: .now, date: Self.sample),
+                                                              NoteStamp(location: 6, kind: .today, date: Self.sample)]))
         with(.iso) {
             expect(NoteDocument.markdown(for: note) == "a [2026-11-19 14:30] b [2026-11-19]\n")
         }
@@ -128,7 +128,7 @@ struct StampTests {
     }
 
     func savedWithTheNote() throws {
-        let note = Note(text: "\u{FFFC}", stamps: [NoteStamp(location: 0, kind: .today, date: Self.sample)])
+        let note = Note(version1: Note(text: "\u{FFFC}", stamps: [NoteStamp(location: 0, kind: .today, date: Self.sample)]))
         let decoded = try JSONDecoder().decode(Note.self, from: try JSONEncoder().encode(note))
         expect(decoded.stamps == note.stamps)
         expect(NoteDocument.stamps(in: NoteDocument.attributedString(decoded)) == note.stamps)

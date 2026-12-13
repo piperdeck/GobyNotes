@@ -564,13 +564,13 @@ struct ImageTests {
     func imagesSaveAndLoad() throws {
         let file = try require(ImageStore.shared.add(Self.png(width: 10, height: 10), type: .png))
         let image = NoteImage(location: 6, file: file, maxWidth: 120, alignment: .right, background: .dark)
-        let note = Note(text: "Title\n\(Self.mark)\nmore", images: [image])
+        let note = Note(version1: Note(text: "Title\n\(Self.mark)\nmore", images: [image]))
         let decoded = try JSONDecoder().decode(Note.self, from: try JSONEncoder().encode(note))
         expect(decoded.images == [image])
         expect(decoded.title == "Title" && decoded.previewText == "Title  more")
         expect(!decoded.matches(["\u{FFFC}"]))
         // A note holding only an image isn't empty.
-        expect(!Note(text: Self.mark, images: [NoteImage(location: 0, file: file)]).isBlank)
+        expect(!Note(version1: Note(text: Self.mark, images: [NoteImage(location: 0, file: file)])).isBlank)
         let e = Editor()
         e.view.setContent(NoteDocument.attributedString(decoded))
         expect(e.view.images == [image])

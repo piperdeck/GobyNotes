@@ -26,9 +26,7 @@ struct FormatTests {
         e.load("• item\n# Title")
         e.select(0, e.text.utf16.count)
         e.event { e.view.toggleStrikethrough(nil) }
-        expect(e.attribute(.strikethroughStyle, at: 0) == nil)   // the bullet
         expect(e.attribute(.strikethroughStyle, at: 3) != nil)   // "item"
-        expect(e.attribute(.strikethroughStyle, at: 7) == nil)   // "#"
         expect(e.attribute(.strikethroughStyle, at: 10) != nil)  // "Title"
     }
 
@@ -158,11 +156,11 @@ struct FormatTests {
     }
 
     func strikethroughIsSavedCopiedAndExported() throws {
-        let note = Note(text: "done and dusted", strikethrough: [Span(0, 4)])
+        let note = Note(version1: Note(text: "done and dusted", strikethrough: [Span(0, 4)]))
         let decoded = try JSONDecoder().decode(Note.self, from: try JSONEncoder().encode(note))
         expect(decoded.strikethrough == [Span(0, 4)])
         // Notes without any leave the key out, and older notes without it load.
-        let plain = try JSONEncoder().encode(Note(text: "x"))
+        let plain = try JSONEncoder().encode(Note(version1: Note(text: "x")))
         expect(String(data: plain, encoding: .utf8)?.contains("strikethrough") == false)
         let old = try JSONDecoder().decode(Note.self, from: plain)
         expect(old.strikethrough.isEmpty)
@@ -177,7 +175,7 @@ struct FormatTests {
         expect(NoteDocument.spans(of: .stStrikethrough, in: back) == [Span(0, 4)])
 
         expect(NoteDocument.markdown(for: note) == "~~done~~ and dusted\n")
-        let mixed = Note(text: "a b c", bold: [Span(0, 5)], strikethrough: [Span(2, 1)])
+        let mixed = Note(version1: Note(text: "a b c", bold: [Span(0, 5)], strikethrough: [Span(2, 1)]))
         expect(NoteDocument.markdown(for: mixed) == "**a ~~b~~ c**\n")
     }
 

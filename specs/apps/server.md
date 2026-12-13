@@ -58,7 +58,7 @@ HTTP for everything but note editing; the full protocol is in `format/SyncFormat
 - `GET/PUT/DELETE /api/notes/<id>/shares`, `GET /api/users?query=`, `GET/PATCH /api/me`, `GET/PATCH/DELETE /api/devices`, `GET/PUT /api/settings` (PUT merges keys; `null` removes one), `POST /api/password`.
 - **`GET /api/ws`**: `automerge-repo`'s protocol, for the shared and personal documents. The token is checked when it opens (as a header, or `?token=` for clients that can't set headers), and the share policy checks every document asked for or sent: a note's shared document for everyone it's shared with (read-only for viewers), a personal document only for its person.
 - **`GET /api/live`**: our own WebSocket for presence and notices, as small JSON messages. Presence for a note goes only to devices that can see it; positions are UTF-16 offsets.
-- The **protocol version** decides whether a device and server can sync; a server keeps speaking older ones for at least a year.
+- The **protocol version** decides whether a device and server can sync. While Stickler is unreleased, a server needn't keep speaking older ones.
 
 ## Keeping notes safe
 
@@ -83,4 +83,5 @@ A web app served by the server (keep the API free of native-client assumptions),
 
 - 2026-12-03 — The first Stickler Server (0.5): accounts, invites, devices, `/api/ws` and `/api/live`, sharing, quotas, the admin panel, backup and export, Docker images for amd64 and arm64. Fixed stale per-peer sync state after a dropped connection by making each connection a new peer. Designed in [old/stickler-server.md](../old/stickler-server.md).
 - 2026-12-04 — This spec written in the specs reorganisation.
+- 2026-12-06 — No promise to keep speaking older protocol versions while Stickler is unreleased (was: at least a year).
 - 2026-12-11 — Planned for the web app: a summaries endpoint and cookie sign-in ([web.md](web.md)).

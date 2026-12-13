@@ -1836,9 +1836,8 @@ final class NoteListItem: NSCollectionViewItem {
 
     /// `text` without its tags, unless that leaves nothing.
     static func withoutTags(_ text: String) -> String {
-        let ns = text as NSString
         var out = text
-        for span in TagParser.allSpans(ns).reversed() {
+        for span in TagParser.allSpans(StyledLines(text, styles: [])).reversed() {
             out = (out as NSString).replacingCharacters(in: span, with: "")
         }
         let trimmed = out.split(whereSeparator: \.isWhitespace).joined(separator: " ")

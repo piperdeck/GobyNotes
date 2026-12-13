@@ -44,7 +44,7 @@ Public access in `SticklerCore` was added by a compiler-error-driven script, so 
 
 ## Storage
 
-`~/Library/Application Support/Stickler/Notes/<UUID>.json`, images in `Notes/Images/`, sync documents in `Notes/Sync/`. `STICKLER_NOTES_DIR` points the app elsewhere (for testing; never at Piper's library). Unknown keys are kept everywhere (`UnknownKeys`, `extras`). `NoteStore` writes atomically with Apple's `JSONEncoder` (`.prettyPrinted, .sortedKeys`), which defines the format's byte layout.
+`~/Library/Application Support/Stickler/Notes/<UUID>.json`, images in `Notes/Images/`, sync documents in `Notes/Sync/`. Files are formatVersion 2; in memory a `Note` is still formatVersion 1's form (markers in its text), converted by `FormatV2` (`SticklerCore`) in `Note`'s `Codable`. An encoder with `Note.formatVersionKey` set to 1 writes version 1, which `NoteSync` uses for mapping version 1. What a line's `styles` entry holds beyond that form is `Note.lineData`, kept while the note is open as `.stLineData` over its paragraph (`NoteDocument`; in `NoteStyler.preservedKeys`, cleared from typing attributes). Shortcut: an empty last line can't carry it. `STICKLER_NOTES_DIR` points the app elsewhere (for testing; never at Piper's library). Unknown keys are kept everywhere (`UnknownKeys`, `extras`). `NoteStore` writes atomically with Apple's `JSONEncoder` (`.prettyPrinted, .sortedKeys`), which defines the format's byte layout.
 
 ## Building, checks and distribution
 
@@ -203,9 +203,9 @@ Choices made without asking: the line length is in points, not characters; a sma
 
 ### Tags ([features/tags.md](../features/tags.md))
 
-**Design.** Suggestions in a list under the caret (↑/↓, Return or Tab, Escape). Click a tag in a note to color it.
+**Design.** The list is a popover under the `#` (`CompletionMenu`), with `Create “name”` on top: ↑/↓, Return or Tab, Escape. Clicking in the note, or in another window or app, puts it away. Click a tag in a note to color it.
 
-**Implementation.** `Tags` (core `TagParser`, `isTag`), `TagChip`, `TagColors` (stored under `TagColors` in user defaults), `NoteTextView+Tags`. Renaming and deleting across notes through `NotesController.editText`.
+**Implementation.** A tag is a `TagAttachment` (`TagChip.swift`) in the editor and a `NoteTag` in `Note.tagObjects` (key `tags`), so what's saved is what's shown: no conversion between saved and shown offsets. `NoteTextView+Tags`: `tagCompletionCandidate` (only with whitespace or the line's end after the caret), `nextTagCompletion` (typing reopens it; caret moves don't), `insertTag`. `mouseDown` and `NoteWindowController.windowDidResignKey` put the list away. `Note.makeTagsFromText` (core `Tags.swift`) reads a file without `tags` (`TagParser` is only for that now, and All Notes' tag names). `NoteDocument.expandingTags` spells tags out for other apps, Markdown and Plain Copy. HTML export draws a `TagAttachment` as `<span class="tag">`. Sync: `tags` is a placed list, and `NoteSync` writes and reads the `tagsAreObjects` prop. `TagColors` is stored under `TagColors` in user defaults. Renaming and deleting across notes go through `NotesController.editText`.
 
 ### Links ([features/links.md](../features/links.md))
 
@@ -326,3 +326,5 @@ Hovering a chip shows its address as a tooltip, in tables' cells too.
 - 2026-12-05 — On `macos/various/tweaks`: builds are signed with the "Stickler Dev" self-signed certificate when it's in the keychain, so the keychain stops asking for the password after every install.
 - 2026-12-05 — On `macos/various/bugs-2`: image blocks keep only their image's size (they held every open note's image files, 176 MB with Piper's notes), tables no longer read their images' files again on every layout, and image files are read memory-mapped; at rest with Piper's notes, 424 MB went to about 110 MB.
 - 2026-12-05 — One text style per line: list commands replace heading marks and leave code blocks alone, and lines made into a code block by ⌥⌘C or a typed backtick lose their markers (`cross-platform/formatting/audit`).
+- 2026-12-05 — Notes saved as formatVersion 2 (`FormatV2`), converted on reading and writing; checks `lineStylesSurviveEditing` and the `v1-*` and `styles` fixtures (`cross-platform/formatting/changes-2`).
+- 2026-12-12 — Tags are objects (`NoteTag`, `tags` in a file), made only from the list, which opens only with whitespace after the caret and offers `Create`. Automatic tag-making from typed and pasted text is gone, and so is the saved/shown offset conversion ([long/2026-12-12-tags-as-objects.md](../long/2026-12-12-tags-as-objects.md)).

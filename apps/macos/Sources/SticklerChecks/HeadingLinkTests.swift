@@ -48,7 +48,7 @@ struct HeadingLinkTests {
     }
 
     func headingsAreFoundWithSlugs() {
-        let note = Note(text: "# Shopping List!\nmilk\n## Tools & Parts\n```\n# not a heading\n```\n## Shopping list\n#tag")
+        let note = Note(version1: Note(text: "# Shopping List!\nmilk\n## Tools & Parts\n```\n# not a heading\n```\n## Shopping list\n#tag"))
         let headings = HeadingLinks.headings(of: note)
         expect(headings.map(\.text) == ["Shopping List!", "Tools & Parts", "Shopping list"])
         expect(headings.map(\.level) == [1, 2, 2])
@@ -65,8 +65,10 @@ struct HeadingLinkTests {
         let id = try! require(e.view.ensureAnchor(forParagraphAt: 0))
         expect(e.view.anchors == [NoteAnchor(location: 0, id: id)])
         // Retyping the heading's text keeps the anchor, as long as some of it is left.
-        e.select(2, 9)
+        e.select(2, 8)
         e.type("Food")
+        e.select(6, 1)
+        e.backspace()
         expect(e.text.hasPrefix("# Food\n"))
         expect(e.view.anchors == [NoteAnchor(location: 0, id: id)])
         expect(e.view.headings.first?.anchor == id)
@@ -87,11 +89,29 @@ struct HeadingLinkTests {
         expect(e.text.hasPrefix("## Fo\nod\nbread"))
         expect(e.view.anchors == [NoteAnchor(location: 0, id: id)])
         // Saved and loaded again.
-        let note = Note(text: e.view.plainText, anchors: e.view.anchors)
+        let note = Note(version1: Note(text: e.view.plainText, anchors: e.view.anchors))
         let reloaded = NoteDocument.attributedString(note)
         expect(HeadingLinks.anchors(in: reloaded) == [NoteAnchor(location: 0, id: id)])
-        expect(reloaded.attribute(.stAnchor, at: 4, effectiveRange: nil) as? String == id)
-        expect(reloaded.attribute(.stAnchor, at: 5, effectiveRange: nil) == nil)
+        expect(reloaded.attribute(.stAnchor, at: 1, effectiveRange: nil) as? String == id)
+        expect(reloaded.attribute(.stAnchor, at: 3, effectiveRange: nil) == nil)
+    }
+
+    /// A heading keeps its anchor while its line keeps its style, even with all its text retyped.
+    func anchorsSurviveRetypingAHeadingWhole() {
+        let e = Editor()
+        e.load("# Groceries\nmilk\n# Tools")
+        let id = try! require(e.view.ensureAnchor(forParagraphAt: 0))
+        e.select(2, 9)
+        e.type("Food")
+        expect(e.text.hasPrefix("# Food\n"))
+        expect(e.view.anchors == [NoteAnchor(location: 0, id: id)] && e.view.headings.first?.anchor == id)
+        // Undone, letter by letter, the old text comes back with it.
+        for _ in 0..<4 { e.undo.undo() }
+        expect(e.text.hasPrefix("# Groceries\n") && e.view.anchors == [NoteAnchor(location: 0, id: id)])
+        // Deleted whole, line and all, its anchor doesn't move to the heading that takes its place.
+        e.select(0, 17)
+        e.backspace()
+        expect(e.text == "# Tools" && e.view.anchors == [])
     }
 
     func pastedCopiesDoNotStealTheAnchor() {
@@ -119,17 +139,17 @@ struct HeadingLinkTests {
         let controller = notes.newNote()
         let view = controller.textView
         load("# Intro\n## Details\nmore\n# Other\nlast line\n", into: view)
-        let details = (view.string as NSString).range(of: "## Details").location
+        let details = (view.string as NSString).range(of: "Details").location
         let anchor = try! require(view.ensureAnchor(forParagraphAt: details))
         // "# Intro" is collapsed, hiding the heading, and "## Details" is collapsed too.
-        view.setCollapsed(true, [NSRange(location: details, length: 11)])
-        view.setCollapsed(true, [NSRange(location: 0, length: 8)])
+        view.setCollapsed(true, [NSRange(location: details, length: 8)])
+        view.setCollapsed(true, [NSRange(location: 0, length: 6)])
         expect(!view.foldedRanges.isEmpty)
         let chip = insertChip(NoteLinkTarget(note: controller.note.id, fragment: anchor).url, into: view)
         expect(chip.displayTitle == "Intro # Details")
         view.open(chip)
         expect(view.foldedRanges.isEmpty)
-        expect(view.selectedRange() == NSRange(location: details + 10, length: 0))
+        expect(view.selectedRange() == NSRange(location: details + 7, length: 0))
         controller.window?.close()
     }
 
@@ -142,7 +162,7 @@ struct HeadingLinkTests {
         let anchor = try! require(view.ensureAnchor(forParagraphAt: 0))
         let chip = insertChip(NoteLinkTarget(note: controller.note.id, fragment: anchor).url, into: view)
         expect(chip.displayTitle == "Groceries")
-        view.setSelectedRange(NSRange(location: 11, length: 0))
+        view.setSelectedRange(NSRange(location: 9, length: 0))
         type(" and more", into: view)
         expect(chip.displayTitle == "Groceries and more")
         // A title of its own stays put.
@@ -161,7 +181,7 @@ struct HeadingLinkTests {
         load("# Mine\nbody\n", into: first.textView)
         let second = notes.newNote()
         load("Recipes\n## Soup\n### Stock\n", into: second.textView)
-        notes.store.save(Note(text: "# Old Plans\nstuff", archivedAt: Date()))
+        notes.store.save(Note(version1: Note(text: "# Old Plans\nstuff", archivedAt: Date())))
         let all = first.textView.linkSuggestions()
         // This note first, then the open notes, then archived ones, each with its headings.
         expect(all.map(\.title) == ["Mine", "Mine", "Recipes", "Recipes # Soup", "Recipes # Stock", "Old Plans", "Old Plans"])
@@ -195,18 +215,18 @@ struct HeadingLinkTests {
         let first = notes.newNote()
         let second = notes.newNote()
         load("# Top\n## Deep\ntext\n", into: second.textView)
-        let deep = (second.textView.string as NSString).range(of: "## Deep").location
+        let deep = (second.textView.string as NSString).range(of: "Deep").location
         let anchor = try! require(second.textView.ensureAnchor(forParagraphAt: deep))
-        second.textView.setCollapsed(true, [NSRange(location: 0, length: 6)])
+        second.textView.setCollapsed(true, [NSRange(location: 0, length: 4)])
         second.setCollapsed(true, animated: false)
         let chip = insertChip(NoteLinkTarget(note: second.note.id, fragment: anchor).url, into: first.textView)
         expect(chip.displayTitle == "Top # Deep")
         first.textView.open(chip)
         expect(second.isPeeking)
         expect(second.textView.foldedRanges.isEmpty)
-        expect(second.textView.selectedRange().location == deep + 7)
+        expect(second.textView.selectedRange().location == deep + 4)
         // A link to an archived note opens it, still in the archive.
-        notes.store.save(Note(text: "# Kept\nold", archivedAt: Date()))
+        notes.store.save(Note(version1: Note(text: "# Kept\nold", archivedAt: Date())))
         let archived = notes.store.archivedNotes[0]
         let back = insertChip(NoteLinkTarget(note: archived.id, fragment: "kept").url, into: first.textView)
         expect(back.displayTitle == "Kept")
@@ -224,10 +244,10 @@ struct HeadingLinkTests {
         let text = "# Shopping List\nsee \u{FFFC} and \u{FFFC}"
         let ns = text as NSString
         let first = ns.range(of: "\u{FFFC}").location
-        let note = Note(id: id, text: text,
+        let note = Note(version1: Note(id: id, text: text,
                         links: [NoteLink(location: first, url: NoteLinkTarget(note: id, fragment: "habc").url, title: ""),
                                 NoteLink(location: first + 6, url: NoteLinkTarget(note: other, fragment: "hdef").url, title: "Elsewhere")],
-                        anchors: [NoteAnchor(location: 0, id: "habc")])
+                        anchors: [NoteAnchor(location: 0, id: "habc")]))
         let md = NoteDocument.markdown(for: note)
         expect(md == "# Shopping List\nsee [Shopping List](#shopping-list) and [Elsewhere](stickler://note/\(other.uuidString)#hdef)\n")
         // Pasting a link like that makes a chip again.
@@ -242,6 +262,7 @@ let headingLinkChecks: [(String, () throws -> Void)] = [
     ("HeadingLinkTests.targetsParseAndPrint", { HeadingLinkTests().targetsParseAndPrint() }),
     ("HeadingLinkTests.headingsAreFoundWithSlugs", { HeadingLinkTests().headingsAreFoundWithSlugs() }),
     ("HeadingLinkTests.anchorsSurviveEditsAndSaving", { HeadingLinkTests().anchorsSurviveEditsAndSaving() }),
+    ("HeadingLinkTests.anchorsSurviveRetypingAHeadingWhole", { HeadingLinkTests().anchorsSurviveRetypingAHeadingWhole() }),
     ("HeadingLinkTests.pastedCopiesDoNotStealTheAnchor", { HeadingLinkTests().pastedCopiesDoNotStealTheAnchor() }),
     ("HeadingLinkTests.followingALinkInTheSameNoteRevealsTheHeading", { HeadingLinkTests().followingALinkInTheSameNoteRevealsTheHeading() }),
     ("HeadingLinkTests.chipTitlesFollowTheHeading", { HeadingLinkTests().chipTitlesFollowTheHeading() }),

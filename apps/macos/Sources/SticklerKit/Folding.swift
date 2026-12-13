@@ -24,7 +24,7 @@ enum FoldParser {
         let end = NSMaxRange(para)
         guard para.length > 0, end < ns.length,
               LineParser.isNewline(ns.character(at: end - 1)), !isCode(storage, para.location) else { return nil }
-        let prefix = LineParser.parse(ns, paragraphRange: para)
+        let prefix = LineParser.parse(storage, paragraphRange: para)
         if isDoneHeader(prefix, in: storage) { return doneItems(after: para, base: prefix.indent, in: storage) }
         let level = HeadingParser.level(ns, prefix)
         var loc = end
@@ -32,7 +32,7 @@ enum FoldParser {
         while loc < ns.length {
             let next = ns.paragraphRange(for: NSRange(location: loc, length: 0))
             guard next.length > 0 else { break }
-            let line = LineParser.parse(ns, paragraphRange: next)
+            let line = LineParser.parse(storage, paragraphRange: next)
             if level > 0 {
                 let nextLevel = isCode(storage, next.location) ? 0 : HeadingParser.level(ns, line)
                 if nextLevel > 0, nextLevel <= level { break }
@@ -59,7 +59,7 @@ enum FoldParser {
         while loc < ns.length {
             let next = ns.paragraphRange(for: NSRange(location: loc, length: 0))
             guard next.length > 0, !isCode(storage, next.location) else { break }
-            let line = LineParser.parse(ns, paragraphRange: next)
+            let line = LineParser.parse(storage, paragraphRange: next)
             if line.marker?.isCheckbox == true || isDoneHeader(line, in: storage) {
                 guard line.indent >= base else { break }
             } else if line.indent <= base || isBlank(ns, line) {
@@ -123,9 +123,8 @@ extension NoteTextView {
     var foldedRanges: [NSRange] { NoteDocument.spans(of: .stFolded, in: ownedStorage).map(\.range) }
 
     /// The paragraphs that are collapsed and have something under them, by start offset.
-    /// Where the collapsed paragraphs start, in the note as it's saved.
     var collapsedParagraphs: [Int] {
-        FoldParser.sections(in: ownedStorage).map { NoteDocument.expandedLocation($0.paragraph.location, in: ownedStorage) }
+        FoldParser.sections(in: ownedStorage).map(\.paragraph.location)
     }
 
     func isCollapsed(_ para: NSRange) -> Bool {
@@ -154,7 +153,7 @@ extension NoteTextView {
         }
         var wanted: [(Int, CGFloat)] = []
         for section in ellipsisSections {
-            let prefix = LineParser.parse(ns, paragraphRange: section.paragraph)
+            let prefix = LineParser.parse(ownedStorage, paragraphRange: section.paragraph)
             let anchor = prefix.contentEnd - 1
             guard anchor >= section.paragraph.location,
                   ownedStorage.attribute(.stMathAnswerRoom, at: anchor, effectiveRange: nil) == nil else { continue }
@@ -266,7 +265,7 @@ extension NoteTextView {
         refreshFolds()
         if collapsed {
             // A caret or selection end that just got hidden moves up to the collapsed line.
-            let contentEnd = LineParser.parse(ns, paragraphRange: para).contentEnd
+            let contentEnd = LineParser.parse(ownedStorage, paragraphRange: para).contentEnd
             let sel = selectedRange()
             if foldedRanges.contains(where: { FoldParser.hides($0, caret: sel.location, in: ns) || FoldParser.hides($0, caret: NSMaxRange(sel), in: ns) }) {
                 let start = min(sel.location, contentEnd)
@@ -282,7 +281,7 @@ extension NoteTextView {
     func collapsedSection(endingAt location: Int) -> (paragraph: NSRange, hidden: NSRange)? {
         guard foldedRanges.count > 0 else { return nil }
         return FoldParser.sections(in: ownedStorage).first { section in
-            let prefix = LineParser.parse(ns, paragraphRange: section.paragraph)
+            let prefix = LineParser.parse(ownedStorage, paragraphRange: section.paragraph)
             return prefix.contentEnd == location && !FoldParser.isDoneHeader(prefix, in: ownedStorage)
                 && !noteLayoutManager.isFolded(section.paragraph.location)
         }
@@ -293,7 +292,7 @@ extension NoteTextView {
         foldedRanges.compactMap { folded -> (NSRange, NSRange)? in
             guard folded.location > 0 else { return nil }
             let para = ns.paragraphRange(for: NSRange(location: folded.location - 1, length: 0))
-            let prefix = LineParser.parse(ns, paragraphRange: para)
+            let prefix = LineParser.parse(ownedStorage, paragraphRange: para)
             guard !FoldParser.isDoneHeader(prefix, in: ownedStorage) else { return nil }
             return (para, folded)
         }
@@ -304,7 +303,7 @@ extension NoteTextView {
     func ellipsisRect(forParagraph para: NSRange) -> NSRect? {
         guard let container = textContainer else { return nil }
         let lm = noteLayoutManager
-        let prefix = LineParser.parse(ns, paragraphRange: para)
+        let prefix = LineParser.parse(ownedStorage, paragraphRange: para)
         let glyph = lm.glyphIndexForCharacter(at: prefix.contentEnd)
         guard glyph < lm.numberOfGlyphs else { return nil }
         let line = lm.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil, withoutAdditionalLayout: true)
@@ -334,7 +333,7 @@ extension NoteTextView {
 
     /// Whether the selection takes in the ellipsis, and so everything it stands for.
     func isEllipsisSelected(_ section: (paragraph: NSRange, hidden: NSRange)) -> Bool {
-        let contentEnd = LineParser.parse(ns, paragraphRange: section.paragraph).contentEnd
+        let contentEnd = LineParser.parse(ownedStorage, paragraphRange: section.paragraph).contentEnd
         return selectedRanges.map(\.rangeValue).contains { r in
             r.length > 0 && r.location <= contentEnd && NSMaxRange(r) >= NSMaxRange(section.hidden)
         }
@@ -371,7 +370,7 @@ extension NoteTextView {
     /// Puts the caret just past the ellipsis on `section`'s line: at the end of the line's
     /// text, drawn after the ellipsis.
     func placeCaretPastEllipsis(_ section: (paragraph: NSRange, hidden: NSRange)) {
-        let contentEnd = LineParser.parse(ns, paragraphRange: section.paragraph).contentEnd
+        let contentEnd = LineParser.parse(ownedStorage, paragraphRange: section.paragraph).contentEnd
         isPlacingEllipsisCaret = true
         setSelectedRange(NSRange(location: contentEnd, length: 0))
         isPlacingEllipsisCaret = false
@@ -399,9 +398,9 @@ extension NoteTextView {
         let target: Int
         if caretAtEnd {
             let last = ns.paragraphRange(for: NSRange(location: NSMaxRange(section.hidden) - 1, length: 0))
-            target = LineParser.parse(ns, paragraphRange: last).contentEnd
+            target = LineParser.parse(ownedStorage, paragraphRange: last).contentEnd
         } else {
-            target = LineParser.parse(ns, paragraphRange: section.paragraph).contentEnd
+            target = LineParser.parse(ownedStorage, paragraphRange: section.paragraph).contentEnd
         }
         setCollapsed(false, [section.paragraph])
         revealFolds(containing: [NSRange(location: target, length: 0)])
@@ -480,7 +479,7 @@ extension NoteTextView {
 
     /// The chevron of the paragraph at `para`, in view coordinates, if it's laid out.
     func chevronRect(forParagraph para: NSRange) -> NSRect? {
-        let prefix = LineParser.parse(ns, paragraphRange: para)
+        let prefix = LineParser.parse(ownedStorage, paragraphRange: para)
         let lm = noteLayoutManager
         let glyph = lm.glyphIndexForCharacter(at: prefix.markerLocation)
         guard glyph < lm.numberOfGlyphs else { return nil }
@@ -497,7 +496,8 @@ extension NoteTextView {
             let cell = lm.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
             centerY = DoneCell.labelCenterY(inCell: cell, font: WidgetCell.font(at: prefix.contentStart, in: lm))
         }
-        var x = line.minX + at.x - size - Self.chevronGap
+        // Left of the marker, which, kept beside the text, is drawn a marker's width before it.
+        var x = line.minX + at.x - size - Self.chevronGap - (prefix.marker != nil && prefix.markerLength == 0 ? style.markerWidth : 0)
         let depth = lm.threadDepth(ofParagraph: para)
         if depth > 0, let container = textContainer {
             // On a line with thread lines, the chevron sits on its own thread, the tip of the

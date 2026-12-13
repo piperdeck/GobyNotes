@@ -295,7 +295,6 @@ public final class NoteStyle {
     /// The face of code blocks' line numbers: smaller than the code itself.
     let lineNumberFont: NSFont
     private var paragraphStyles: [Int: NSParagraphStyle] = [:]
-    private var kerns: [Marker: CGFloat] = [:]
     private var headingFonts: [Int: NSFont] = [:]
 
     public init(fontSize: CGFloat, family: NoteFont = .sans) {
@@ -399,9 +398,12 @@ public final class NoteStyle {
     }
 
     /// `shift` moves the whole paragraph that many indent levels right (see `IndentShift`).
+    /// `markerRoom`: the line's marker is kept beside its text, so its first line starts a marker's width in, where its
+    /// text goes (markers in the text take that room themselves).
     func paragraphStyle(indent: Int, hasMarker: Bool, inCodeBlock: Bool = false, heading: Int = 0,
-                        endsCodeBlock: Bool = false, shift: Int = 0) -> NSParagraphStyle {
-        let key = (((indent * 4 + (hasMarker ? 1 : 0) + (inCodeBlock ? 2 : 0)) * 8 + heading) * 2 + (endsCodeBlock ? 1 : 0)) * 64 + shift
+                        endsCodeBlock: Bool = false, shift: Int = 0, markerRoom: Bool = false) -> NSParagraphStyle {
+        let key = ((((indent * 4 + (hasMarker ? 1 : 0) + (inCodeBlock ? 2 : 0)) * 8 + heading) * 2 + (endsCodeBlock ? 1 : 0)) * 64 + shift) * 2
+            + (markerRoom ? 1 : 0)
         if let cached = paragraphStyles[key] { return cached }
         let style = NSMutableParagraphStyle()
         style.lineSpacing = lineSpacing
@@ -419,26 +421,13 @@ public final class NoteStyle {
         if !inCodeBlock && heading == 0 { style.minimumLineHeight = textLineHeight }
         // Tabs then go on to the stops past the shift.
         let shifted = CGFloat(shift) * indentWidth
-        style.firstLineHeadIndent = pad + gutter + shifted
+        // Tabs go on from there to the next stop, one indent (a marker's width) further.
+        style.firstLineHeadIndent = pad + gutter + shifted + (markerRoom ? markerWidth : 0)
         style.headIndent = CGFloat(indent) * tabWidth + (hasMarker ? markerWidth : 0) + pad + gutter + shifted
         style.tailIndent = -pad
         style.lineBreakMode = .byWordWrapping
         paragraphStyles[key] = style
         return style
-    }
-
-    /// Extra advance after a marker's trailing space so the item text lands exactly at
-    /// `markerWidth`. (A numbered item's space takes back its own width instead.)
-    func kern(for marker: Marker) -> CGFloat {
-        if let k = kerns[marker] { return k }
-        let k: CGFloat
-        if marker == .numbered {
-            k = -("\u{2002}" as NSString).size(withAttributes: [.font: regular]).width
-        } else {
-            k = markerWidth - (marker.text as NSString).size(withAttributes: [.font: regular]).width
-        }
-        kerns[marker] = k
-        return k
     }
 
     var defaultAttributes: [NSAttributedString.Key: Any] {
@@ -452,7 +441,7 @@ public final class NoteStyle {
 enum NoteStyler {
     /// Attributes that survive a restyle. Underline is kept only so input-method marked text renders.
     static let preservedKeys: [NSAttributedString.Key] = [
-        .stBold, .stItalic, .stHighlight, .stStrikethrough, .stAutoCloser, .stCollapsed, .stFolded, .stAnchor, .stChecklistID, .attachment, .underlineStyle, .underlineColor, .markedClauseSegment, .textAlternatives,
+        .stBold, .stItalic, .stHighlight, .stStrikethrough, .stAutoCloser, .stCollapsed, .stFolded, .stAnchor, .stChecklistID, .stLineStyle, .attachment, .underlineStyle, .underlineColor, .markedClauseSegment, .textAlternatives,
     ]
 
     static func restyleAll(_ storage: NSTextStorage, style: NoteStyle) {
@@ -480,7 +469,7 @@ enum NoteStyler {
     static func restyle(_ storage: NSTextStorage, range: NSRange, style: NoteStyle, blocks known: [NSRange]? = nil) {
         let ns = storage.string as NSString
         guard ns.length > 0 else { return }
-        let blocks = known ?? CodeParser.fencedBlocks(ns)
+        let blocks = known ?? CodeParser.fencedBlocks(storage)
         let start = min(range.location, ns.length)
         let length = min(range.length, ns.length - start)
         var full = ns.paragraphRange(for: NSRange(location: start, length: length))
@@ -495,7 +484,7 @@ enum NoteStyler {
         for block in highlighted { full = NSUnionRange(full, block) }
         var previous = full.location > 0 ? storedShift(storage, at: full.location - 1) : IndentShift()
         func shift(of para: NSRange, inCodeBlock: Bool) -> IndentShift {
-            let prefix = LineParser.parse(ns, paragraphRange: para)
+            let prefix = LineParser.parse(storage, paragraphRange: para)
             return IndentShift(indent: prefix.indent, hasMarker: !inCodeBlock && prefix.marker != nil, after: previous)
         }
         for para in ns.paragraphs(in: full) {
@@ -533,12 +522,13 @@ enum NoteStyler {
 
     private static func styleParagraph(_ storage: NSTextStorage, ns: NSString, paragraph para: NSRange,
                                        style: NoteStyle, inCodeBlock: Bool, endsCodeBlock: Bool, shift: IndentShift) {
-        var prefix = LineParser.parse(ns, paragraphRange: para)
+        var prefix = LineParser.parse(storage, paragraphRange: para)
         if inCodeBlock { prefix = prefix.droppingQuote }
         let heading = inCodeBlock ? 0 : HeadingParser.level(ns, prefix)
         let paragraphStyle = style.paragraphStyle(indent: prefix.indent, hasMarker: prefix.marker != nil,
                                                   inCodeBlock: inCodeBlock, heading: heading,
-                                                  endsCodeBlock: endsCodeBlock, shift: inCodeBlock ? 0 : shift.offset)
+                                                  endsCodeBlock: endsCodeBlock, shift: inCodeBlock ? 0 : shift.offset,
+                                                  markerRoom: prefix.marker != nil && prefix.markerLength == 0)
         let isFence = inCodeBlock && CodeParser.isFence(ns, prefix)
         // A copy of an unchecked item in a Done section is as faded as the checked items there.
         let isCopy = !inCodeBlock && prefix.marker?.isCheckbox == true && prefix.contentRange.length > 0
@@ -594,30 +584,20 @@ enum NoteStyler {
             }
         }
 
-        if heading > 0 {
-            // The marks stay in the text, as Markdown writes them, but aren't shown.
-            let marks = NSRange(location: prefix.contentStart, length: heading + 1)
-            storage.addAttribute(.stHeadingMarks, value: heading, range: marks)
-            storage.removeAttribute(.strikethroughStyle, range: marks)
+        if let marker = prefix.marker, prefix.markerLength == 0, marker != .quote {
+            // A marker kept beside the text is drawn in the room before its text, from its first character (or, on an
+            // empty last line holding only tabs, after the last of them).
+            let after = prefix.contentStart >= NSMaxRange(para)
+            let at = after ? prefix.contentStart - 1 : prefix.contentStart
+            if at >= para.location {
+                storage.addAttribute(.stLineMarker, value: marker.rawValue | (prefix.indent << 4) | (isCopy ? NoteLayoutManager.fadedMarker : 0)
+                                     | (after ? NoteLayoutManager.markerAfter : 0), range: NSRange(location: at, length: 1))
+            }
         }
-
         guard prefix.length > 0 else { return }
         // Code's leading tabs are code, in its font, so the line keeps its height.
         storage.addAttributes([.font: inCodeBlock ? style.monoFont(bold: false, italic: false) : style.regular, .foregroundColor: Theme.text],
                               range: NSRange(location: prefix.start, length: prefix.length))
         storage.removeAttribute(.strikethroughStyle, range: NSRange(location: prefix.start, length: prefix.length))
-        if prefix.marker == .numbered {
-            // The item's attachment draws its own label and sets how far in its text starts;
-            // the en space after it takes up no room.
-            storage.addAttribute(.kern, value: style.kern(for: .numbered),
-                                 range: NSRange(location: prefix.markerLocation + 1, length: 1))
-        } else if let marker = prefix.marker {
-            let glyphs = NSRange(location: prefix.markerLocation, length: marker.length - 1)
-            storage.addAttributes([.foregroundColor: NSColor.clear,
-                                   .stMarker: marker.rawValue | (prefix.indent << 4) | (isCopy ? NoteLayoutManager.fadedMarker : 0)],
-                                  range: glyphs)
-            storage.addAttribute(.kern, value: style.kern(for: marker),
-                                 range: NSRange(location: NSMaxRange(glyphs), length: 1))
-        }
     }
 }

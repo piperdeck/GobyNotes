@@ -87,14 +87,14 @@ struct TableContentTests {
 
     func savesAndLoads() throws {
         let content = TableContent(cells: [["a", "b"]], columnWidths: [80, nil], frozenRows: 1)
-        let note = Note(text: "x\n\u{FFFC}\n", tables: [NoteTable(location: 2, content: content)])
+        let note = Note(version1: Note(text: "x\n\u{FFFC}\n", tables: [NoteTable(location: 2, content: content)]))
         let decoded = try JSONDecoder().decode(Note.self, from: try JSONEncoder().encode(note))
         expect(decoded.tables == note.tables)
         let s = NoteDocument.attributedString(decoded)
         expect(NoteDocument.tables(in: s) == note.tables)
         // Tables are content: searchable, and not blank; but they aren't part of the title.
         expect(decoded.matches(["b"]))
-        expect(!Note(text: "\u{FFFC}", tables: [NoteTable(location: 0, content: TableContent())]).isBlank)
+        expect(!Note(version1: Note(text: "\u{FFFC}", tables: [NoteTable(location: 0, content: TableContent())])).isBlank)
         expect(decoded.title == "x")
     }
 

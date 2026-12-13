@@ -87,7 +87,8 @@ public enum WidgetEngine {
 
     /// `tables` holds the text of each table's cells, by the table's location, for sums and
     /// counts that look in tables. `folded` is the text hidden in collapsed sections.
-    public static func evaluate(_ s: NSString, widgets: [Widget], tables: [Int: [[String]]] = [:], folded: [NSRange] = []) -> Results {
+    public static func evaluate(_ source: LineSource, widgets: [Widget], tables: [Int: [[String]]] = [:], folded: [NSRange] = []) -> Results {
+        let s = source.lineText
         var results = Results()
         guard !widgets.isEmpty else { return results }
         let sorted = widgets.sorted { $0.location < $1.location }
@@ -96,7 +97,7 @@ public enum WidgetEngine {
         // Math first, so sums can add up its answers.
         for widget in sorted where widget.kind == .math {
             let range = sightline(of: widget, ends: ends, in: s)
-            let area = MathArea.evaluate(s, range: range, options: widget.math)
+            let area = MathArea.evaluate(source, range: range, options: widget.math)
             results.mathAreas.append(range)
             results.answers += area.answers
             results.variables += area.variables
@@ -106,7 +107,7 @@ public enum WidgetEngine {
         var answersSeen = Set<Int>()
         let answered = results.answers.filter { $0.value != nil && answersSeen.insert($0.location).inserted }
 
-        let codeBlocks = sorted.contains { $0.kind == .sum } ? CodeParser.fencedBlocks(s) : []
+        let codeBlocks = sorted.contains { $0.kind == .sum } ? CodeParser.fencedBlocks(source) : []
 
         var seen: [NSRange: [Int]] = [:]
         var tableSeen: [TableSpot: [Int]] = [:]
@@ -119,8 +120,8 @@ public enum WidgetEngine {
                 for para in s.paragraphs(in: range) {
                     if options.ignoreCode, codeBlocks.contains(where: { NSLocationInRange(para.location, $0) }) { continue }
                     if options.ignoreCollapsed, folded.contains(where: { NSLocationInRange(para.location, $0) }) { continue }
-                    let prefix = LineParser.parse(s, paragraphRange: para)
-                    if options.ignoreHeadings, HeadingParser.marksRange(s, prefix) != nil { continue }
+                    let prefix = LineParser.parse(source, paragraphRange: para)
+                    if options.ignoreHeadings, prefix.heading > 0 { continue }
                     // A math answer is a number at the end of its line, like any other.
                     let answer = answered.first { NSLocationInRange($0.location, para) }
                     var found = sumNumbers(in: s, line: prefix.contentRange, options: options, endsWithNumber: answer != nil)
@@ -161,7 +162,7 @@ public enum WidgetEngine {
                 results.values[widget.location] = Numbers.formatSum(numbers)
             case .count:
                 // A regex that doesn't compile counts nothing.
-                results.values[widget.location] = count(s, range, options: widget.count, tables: tables, folded: folded).map(Numbers.grouped) ?? "?"
+                results.values[widget.location] = count(source, range, options: widget.count, tables: tables, folded: folded).map(Numbers.grouped) ?? "?"
             case .math, .end, .hr, .paste, .numlist, .toc, .unknown:
                 break
             }
@@ -249,9 +250,9 @@ public enum WidgetEngine {
     }
 
     /// What a `:count` counts in `range`; nil for a regex that doesn't compile.
-    static func count(_ s: NSString, _ range: NSRange, options: NoteWidget.CountOptions,
+    static func count(_ source: LineSource, _ range: NSRange, options: NoteWidget.CountOptions,
                       tables: [Int: [[String]]] = [:], folded: [NSRange] = []) -> Int? {
-        let lines = countedLines(s, range, options: options, tables: tables, folded: folded)
+        let lines = countedLines(source, range, options: options, tables: tables, folded: folded)
         // Widgets, images and links aren't words, sentences or matches, but they do part words.
         let text = lines.joined(separator: "\n").replacingOccurrences(of: "\u{FFFC}", with: " ")
         switch options.mode {
@@ -290,10 +291,11 @@ public enum WidgetEngine {
     /// marks, line breaks and widgets (images and links too), and headings, code, collapsed
     /// sections or tables as `options` says. A table's cells follow its line, each line of a
     /// cell a line of its own.
-    static func countedLines(_ s: NSString, _ range: NSRange, options: NoteWidget.CountOptions,
+    static func countedLines(_ source: LineSource, _ range: NSRange, options: NoteWidget.CountOptions,
                              tables: [Int: [[String]]] = [:], folded: [NSRange] = []) -> [String] {
+        let s = source.lineText
         guard range.length > 0 else { return [] }
-        let blocks = options.ignoreCode ? CodeParser.fencedBlocks(s) : []
+        let blocks = options.ignoreCode ? CodeParser.fencedBlocks(source) : []
         var lines: [String] = []
         func add(_ text: String) {
             // A line of nothing but widgets isn't a line at all, even a blank one.
@@ -302,12 +304,9 @@ public enum WidgetEngine {
         }
         for para in s.paragraphs(in: range) {
             if options.ignoreCollapsed, folded.contains(where: { NSLocationInRange(para.location, $0) }) { continue }
-            let prefix = LineParser.parse(s, paragraphRange: para)
-            var start = max(prefix.contentStart, range.location)
-            if let marks = HeadingParser.marksRange(s, prefix) {
-                if options.ignoreHeadings { continue }
-                start = max(start, NSMaxRange(marks))
-            }
+            let prefix = LineParser.parse(source, paragraphRange: para)
+            if prefix.heading > 0, options.ignoreHeadings { continue }
+            let start = max(prefix.contentStart, range.location)
             if blocks.contains(where: { NSLocationInRange(para.location, $0) }) { continue }
             let end = min(prefix.contentEnd, NSMaxRange(range))
             let content = NSRange(location: start, length: max(0, end - start))
@@ -318,7 +317,7 @@ public enum WidgetEngine {
                 for cell in rows.joined() {
                     let cell = cell as NSString
                     for line in cell.paragraphs() {
-                        let content = LineParser.parse(cell, paragraphRange: line).contentRange
+                        let content = LineParser.parse(MarkedText(cell), paragraphRange: line).contentRange
                         let kept = options.ignoreCode ? CodeParser.outside(CodeParser.inlineSpans(cell, in: content), in: content) : [content]
                         add(kept.map { cell.substring(with: $0) }.joined().trimmingCharacters(in: .newlines))
                     }
@@ -445,9 +444,7 @@ public struct MathLine {
     var asks = false
 
     public init(_ s: NSString, _ prefix: LinePrefix) {
-        var start = prefix.contentStart
-        // A heading's marks aren't part of the math.
-        if let marks = HeadingParser.marksRange(s, prefix) { start = max(start, NSMaxRange(marks)) }
+        let start = prefix.contentStart
         var end = prefix.contentEnd
         while end > start, Self.isSpace(s.character(at: end - 1)) { end -= 1 }
         if end > start, s.character(at: end - 1) == 0x3D, end - 1 == start || s.character(at: end - 2) != 0x3A {
@@ -529,13 +526,14 @@ public enum MathArea {
     /// variable (`a, b := 1, 2` several), and a line ending in `=` gets its answer drawn after
     /// it (`total := a + b =` does both). A line still holding an empty slot gets no answer yet.
     /// A declaration whose values don't match its names one for one gets `err` after them.
-    static func evaluate(_ s: NSString, range: NSRange, options: NoteWidget.MathOptions = .init()) -> Result {
+    static func evaluate(_ source: LineSource, range: NSRange, options: NoteWidget.MathOptions = .init()) -> Result {
+        let s = source.lineText
         var result = Result()
         var variables: [String: Double] = [:]
         for para in s.paragraphs(in: range) {
-            let prefix = LineParser.parse(s, paragraphRange: para)
+            let prefix = LineParser.parse(source, paragraphRange: para)
             guard !prefix.isContentEmpty else { continue }
-            if options.ignoreHeadings, HeadingParser.marksRange(s, prefix) != nil { continue }
+            if options.ignoreHeadings, prefix.heading > 0 { continue }
             let placeholders = placeholderRanges(s, in: prefix.contentRange)
             result.terms += placeholders.map { WidgetEngine.Term(range: $0, isPlaceholder: true) }
             let line = MathLine(s, prefix)

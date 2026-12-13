@@ -12,7 +12,7 @@ Hiding what's nested under a line, or a heading's section, and showing it again.
 
 ## Data
 
-`collapsed` in the note file: the UTF-16 start offsets of folded paragraphs. With [sync](sync.md), folds are personal: each person folds a shared note their own way, kept as Automerge cursors in their personal document.
+`collapsed` in the note file: the folded lines' numbers. With [sync](sync.md), folds are personal: each person folds a shared note their own way, kept as Automerge cursors in their personal document.
 
 ## Changes
 
@@ -20,3 +20,4 @@ Hiding what's nested under a line, or a heading's section, and showing it again.
 - 2026-11-20 — Fold controls stay the same size at every text size.
 - 2026-11-28 — The ⋯ at the end of a folded line, with the caret stop past it.
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
+- 2026-12-05 — Folds are stored as line numbers (formatVersion 2).

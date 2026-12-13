@@ -7,10 +7,12 @@ import android.text.Spanned
 import android.text.style.BackgroundColorSpan
 import android.text.style.StrikethroughSpan
 import android.text.style.StyleSpan
+import app.stickler.android.format.FormatV2
 import app.stickler.android.format.Note
 import app.stickler.android.format.Obj
 import app.stickler.android.format.Styled
 import app.stickler.android.format.int
+import app.stickler.android.format.objects
 import app.stickler.android.format.json
 import app.stickler.android.format.paragraphRange
 import app.stickler.android.format.str
@@ -54,6 +56,9 @@ object NoteContent {
         }
         for (anchor in note.anchors) anchor.int("location")?.takeIf { it in 0..s.length }?.let { set(PlaceMark("anchors", anchor), it, it, Spanned.SPAN_MARK_MARK) }
         for (loc in note.collapsed) if (loc in 0..s.length) set(PlaceMark("collapsed", JsonObject(emptyMap())), loc, loc, Spanned.SPAN_MARK_MARK)
+        for (data in note.json.objects(FormatV2.LINE_DATA)) data.int("location")?.takeIf { it in 0..s.length }?.let {
+            set(PlaceMark(FormatV2.LINE_DATA, data), it, it, Spanned.SPAN_MARK_MARK)
+        }
         return s
     }
 
@@ -89,6 +94,8 @@ object NoteContent {
         val anchors = marks.filter { it.key == "anchors" && anchorIds.add(it.json.str("id") ?: "") }
             .map { it.json.with("location" to json(paragraphRange(text, s.getSpanStart(it)).location)) }
         val collapsed = marks.filter { it.key == "collapsed" }.map { paragraphRange(text, s.getSpanStart(it)).location }.distinct().sorted()
+        val lineData = marks.filter { it.key == FormatV2.LINE_DATA }
+            .map { it.json.with("location" to json(paragraphRange(text, s.getSpanStart(it)).location)) }
         return base.with(
             "text" to json(text),
             "bold" to runs(s.getSpans(0, s.length, BoldMark::class.java)),
@@ -103,6 +110,7 @@ object NoteContent {
             "checklist" to JsonArray(checklist),
             "anchors" to JsonArray(anchors),
             "collapsed" to JsonArray(collapsed.map { json(it) }),
+            FormatV2.LINE_DATA to JsonArray(lineData).takeIf { lineData.isNotEmpty() },
         )
     }
 

@@ -28,9 +28,9 @@ extension Editor {
         while loc < ns.length {
             let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
             loc = NSMaxRange(para)
-            let prefix = LineParser.parse(ns, paragraphRange: para)
+            let prefix = LineParser.parse(MarkedText(ns), paragraphRange: para)
             var line = String(repeating: "\t", count: prefix.indent)
-            let first = prefix.contentRange.length > 0 ? storage.attribute(.attachment, at: prefix.contentStart, effectiveRange: nil) : nil
+            let first = prefix.contentRange.length > 0 ? storage.attribute(.attachment, at: v2(prefix.contentStart), effectiveRange: nil) : nil
             if first is DoneAttachment {
                 line += "Done"
             } else if let copy = first as? CopyAttachment {
@@ -56,7 +56,7 @@ extension Editor {
     /// Clicks line `n`'s checkbox (by its menu command, with the caret on the line).
     func check(line n: Int, withChildren: Bool = false) {
         // Only an item that shows can be clicked.
-        let line = LineParser.parse(text as NSString, paragraphContaining: lineStart(n))
+        let line = LineParser.parse(MarkedText(text), paragraphContaining: lineStart(n))
         view.revealFolds(containing: [NSRange(location: line.contentEnd, length: 0)])
         // A caret can't sit on a Done section's items, but their text can be selected.
         select(line.contentStart, line.contentEnd - line.contentStart)
@@ -81,7 +81,7 @@ struct SmartChecklistTests {
         let header = (e.text as NSString).paragraphRange(for: NSRange(location: section.header, length: 0))
         expect(e.view.isCollapsed(header))
         // The checked item is hidden inside it.
-        expect(e.view.foldedRanges.contains { NSLocationInRange(e.lineStart(3), $0) })
+        expect(e.foldedRanges.contains { NSLocationInRange(e.lineStart(3), $0) })
         // The caret stays where the item was.
         expect(e.caret < section.header)
         // One undo puts it all back.
@@ -109,7 +109,7 @@ struct SmartChecklistTests {
         e.check(line: 1)
         expect(e.checklist == ["[ ] a", "[ ] b", "Done", "[~] a", "\t[x] a1", "\t[x] a2", ""])
         // The copy follows its item.
-        e.select(LineParser.parse(e.text as NSString, paragraphContaining: 0).contentEnd)
+        e.select(LineParser.parse(MarkedText(e.text), paragraphContaining: 0).contentEnd)
         e.type("pple")
         expect(e.checklist == ["[ ] apple", "[ ] b", "Done", "[~] apple", "\t[x] a1", "\t[x] a2", ""])
         // Checking the item itself takes over the copy.
@@ -151,7 +151,7 @@ struct SmartChecklistTests {
         let e = Editor.smart(["[ ] a", "[ ] b", "[ ] c"])
         e.check(line: 0)
         e.check(line: 0)
-        e.view.toggleFold(atParagraph: e.lineStart(1))
+        e.toggleFold(atParagraph: e.lineStart(1))
         let before = e.checklist
         // Typing, deleting and Tab over a selection inside it do nothing.
         e.select(e.lineStart(3) + 4, 1)
@@ -195,7 +195,7 @@ struct SmartChecklistTests {
         let e = Editor.smart(["[ ] a", "[ ] b", "[ ] c"])
         e.check(line: 2)
         expect(e.checklist == ["[ ] a", "[ ] b", "Done", "[x] c", ""])
-        e.select(LineParser.parse(e.text as NSString, paragraphContaining: 0).contentEnd)
+        e.select(LineParser.parse(MarkedText(e.text), paragraphContaining: 0).contentEnd)
         e.event { e.view.insertText("\nnot a list", replacementRange: NSRange(location: NSNotFound, length: 0)) }
         expect(e.checklist == ["[ ] a", "not a list", "[ ] b", "Done", "[x] c", ""])
         e.check(line: 0)
@@ -273,8 +273,8 @@ struct SmartChecklistTests {
     func doneSectionsAreSavedAndLoaded() throws {
         let e = Editor.smart(["[ ] a", "\t[ ] a1", "\t[ ] a2"])
         e.check(line: 1)
-        let note = Note(text: e.view.plainText, widgets: e.view.widgets, collapsed: e.view.collapsedParagraphs,
-                        checklist: e.view.checklistMarks)
+        let note = Note(version1: Note(text: e.view.plainText, widgets: e.view.widgets, collapsed: e.collapsedParagraphs,
+                        checklist: e.view.checklistMarks))
         let data = try JSONEncoder().encode(note)
         let loaded = try JSONDecoder().decode(Note.self, from: data)
         expect(loaded.checklist.map(\.kind) == [.item, .done, .copy])
@@ -333,8 +333,8 @@ struct SmartChecklistTests {
         let e = Editor.smart(["[ ] a"])
         e.select(e.text.utf16.count)
         e.type("\nb")
-        e.select(e.lineStart(1) + 1)
-        e.event { e.view.insertText("x", replacementRange: NSRange(location: e.lineStart(1) + 1, length: 1)) }
+        // (Typing an "x" into its box, when markers were text.) Now it's checked by its menu command.
+        e.check(line: 1)
         expect(e.checklist == ["[ ] a", "Done", "[x] b", ""])
     }
 
@@ -350,7 +350,7 @@ struct SmartChecklistTests {
         e.check(line: 1)
         e.check(line: 1)
         expect(e.checklist == ["[ ] a", "Done", "[x] b", "[x] c", "after"])
-        e.view.toggleFold(atParagraph: e.lineStart(1))
+        e.toggleFold(atParagraph: e.lineStart(1))
         let headerEnd = e.lineStart(2) - 1
         // Going down onto one goes past the section; going up stops at the end of the header.
         e.select(headerEnd)
@@ -360,8 +360,8 @@ struct SmartChecklistTests {
         expect(e.caret == headerEnd)
         // Selecting text there, in one piece or several, still works.
         e.select(e.lineStart(2) + 4, 5)
-        expect(e.view.selectedRange() == NSRange(location: e.lineStart(2) + 4, length: 5))
-        let pieces = [NSRange(location: e.lineStart(2) + 4, length: 1), NSRange(location: e.lineStart(3) + 4, length: 1)]
+        expect(e.view.selectedRange() == e.view.v2(NSRange(location: e.lineStart(2) + 4, length: 5)))
+        let pieces = [NSRange(location: e.lineStart(2) + 4, length: 1), NSRange(location: e.lineStart(3) + 4, length: 1)].map(e.view.v2)
         e.view.setSelectedRanges(pieces.map { NSValue(range: $0) }, affinity: .downstream, stillSelecting: false)
         expect(e.view.selectedRanges.map(\.rangeValue) == pieces)
     }
@@ -446,9 +446,9 @@ struct SmartChecklistTests {
         e.check(line: 0)
         e.check(line: 0)
         expect(e.checklist == ["[ ] c", "Done", "[x] a", "\t[x] a1", "[x] b", ""])
-        e.event { e.view.deleteDoneItem(at: e.lineStart(2)) }
+        e.event { e.view.deleteDoneItem(at: e.v2(e.lineStart(2))) }
         expect(e.checklist == ["[ ] c", "Done", "[x] b", ""])
-        e.event { e.view.deleteDoneItem(at: e.lineStart(2)) }
+        e.event { e.view.deleteDoneItem(at: e.v2(e.lineStart(2))) }
         expect(e.checklist == ["[ ] c", ""])
         e.undo.undo()
         expect(e.checklist == ["[ ] c", "Done", "[x] b", ""])
@@ -457,15 +457,15 @@ struct SmartChecklistTests {
     func returnAtTheEndOfADoneHeaderStartsALineBelowTheSection() {
         let e = Editor.smart(["[ ] a", "[ ] b", "", "after"])
         e.check(line: 0)
-        e.select(LineParser.parse(e.text as NSString, paragraphContaining: e.lineStart(1)).contentEnd)
+        e.select(LineParser.parse(MarkedText(e.text), paragraphContaining: e.lineStart(1)).contentEnd)
         e.returnKey()
         e.type("x")
         expect(e.checklist == ["[ ] b", "Done", "[x] a", "x", "", "after"])
         // Open, too.
         let f = Editor.smart(["[ ] a", "[ ] b"])
         f.check(line: 0)
-        f.view.toggleFold(atParagraph: f.lineStart(1))
-        f.select(LineParser.parse(f.text as NSString, paragraphContaining: f.lineStart(1)).contentEnd)
+        f.toggleFold(atParagraph: f.lineStart(1))
+        f.select(LineParser.parse(MarkedText(f.text), paragraphContaining: f.lineStart(1)).contentEnd)
         f.returnKey()
         f.type("x")
         expect(f.checklist == ["[ ] b", "Done", "[x] a", "x", ""])
@@ -477,26 +477,26 @@ struct SmartChecklistTests {
         e.select(e.lineStart(3) + 2)
         e.tab()
         expect(e.checklist == ["[ ] b", "Done", "[x] a", "", "\tafter"])
-        expect(e.doneSections.count == 1 && NSMaxRange(e.doneSections[0].range) == e.lineStart(3))
+        expect(e.doneSections.count == 1 && NSMaxRange(e.view.v1(e.doneSections[0].range)) == e.lineStart(3))
         // The section stays collapsed, and the caret stays in the text.
-        expect(e.view.foldedRanges.contains { NSLocationInRange(e.lineStart(2), $0) })
+        expect(e.foldedRanges.contains { NSLocationInRange(e.lineStart(2), $0) })
         expect(e.caret == e.lineStart(4) + 3)
     }
 
     func clickingADoneItemLeavesTheCaretBe() {
         let e = Editor.smart(["[ ] a", "[ ] b", "after"])
         e.check(line: 0)
-        e.view.toggleFold(atParagraph: e.lineStart(1))
+        e.toggleFold(atParagraph: e.lineStart(1))
         e.select(e.lineStart(3) + 2)
         // While the button is down, and when it comes up, the caret doesn't go onto the item.
         e.view.isTrackingClick = true
-        e.view.setSelectedRanges([NSValue(range: NSRange(location: e.lineStart(2) + 5, length: 0))], affinity: .downstream, stillSelecting: true)
+        e.view.setSelectedRanges([NSValue(range: e.view.v2(NSRange(location: e.lineStart(2) + 5, length: 0)))], affinity: .downstream, stillSelecting: true)
         expect(e.caret == e.lineStart(3) + 2)
-        e.view.setSelectedRanges([NSValue(range: NSRange(location: e.lineStart(2) + 5, length: 0))], affinity: .downstream, stillSelecting: false)
+        e.view.setSelectedRanges([NSValue(range: e.view.v2(NSRange(location: e.lineStart(2) + 5, length: 0)))], affinity: .downstream, stillSelecting: false)
         expect(e.caret == e.lineStart(3) + 2)
         // Dragging across its text still selects it.
-        e.view.setSelectedRanges([NSValue(range: NSRange(location: e.lineStart(2) + 4, length: 1))], affinity: .downstream, stillSelecting: true)
-        expect(e.view.selectedRange() == NSRange(location: e.lineStart(2) + 4, length: 1))
+        e.view.setSelectedRanges([NSValue(range: e.view.v2(NSRange(location: e.lineStart(2) + 4, length: 1)))], affinity: .downstream, stillSelecting: true)
+        expect(e.view.selectedRange() == e.view.v2(NSRange(location: e.lineStart(2) + 4, length: 1)))
         e.view.isTrackingClick = false
     }
 }

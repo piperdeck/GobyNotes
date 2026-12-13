@@ -11,10 +11,11 @@ Bulleted lists, and how Return works in every kind of list. [Checklists](checkli
 
 ## Data
 
-Today: plain text, a paragraph starting (after its tabs) with `• `. See `format/NoteFormat.md`, "Text". Moving out of the text: [initiatives/markdown-characters.md](../initiatives/markdown-characters.md).
+The line's `styles` entry: `{line, style: "bullet"}`, beside the text, which holds no marker. Leading tabs in the text are the indentation. See `format/NoteFormat.md`, "Lines".
 
 ## Changes
 
 - Before 2026-11-19 — Bulleted lists, from the start.
 - 2026-12-04 — Return at the end of a line with nested lines starts a line at their level. Plain lines under an item indent from its text. Spec written, from the Mac app, in the specs reorganisation.
 - 2026-12-05 — A bullet is a line style, with no marker character kept in the text.
+- 2026-12-05 — Stored as a line style (formatVersion 2).

@@ -67,6 +67,22 @@ fun compare(note: JsonObject, fixture: File, label: String) {
 
 fun main(args: Array<String>) {
     when (args.getOrNull(0)) {
+        "blocks" -> blocks(File(args[1]), File(args[2]))
+        "merges" -> merges()
+        "costs" -> costs(File(args[1]))
+        "roundtrip2" -> {
+            // The storage spike's block model: every fixture in, saved, loaded, and rendered back to formatVersion 1.
+            val out = File(args[2]).apply { mkdirs() }
+            for (fixture in fixtures(args[1])) {
+                println(fixture.nameWithoutExtension)
+                val doc = Document()
+                doc.change { fill2(it, AppleJson.parse(fixture.readText()).jsonObject) }
+                compare(render2(doc), fixture, "blocks, in memory")
+                val saved = doc.save()
+                File(out, "${fixture.nameWithoutExtension}.v2.automerge").writeBytes(saved)
+                compare(render2(Document.load(saved)), fixture, "blocks, saved and loaded")
+            }
+        }
         "roundtrip" -> {
             val out = File(args[2]).apply { mkdirs() }
             for (fixture in fixtures(args[1])) {

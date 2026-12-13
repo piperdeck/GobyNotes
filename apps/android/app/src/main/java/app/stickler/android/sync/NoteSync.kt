@@ -1,6 +1,7 @@
 package app.stickler.android.sync
 
 import app.stickler.android.format.AppleJson
+import app.stickler.android.format.FormatV2
 import app.stickler.android.format.Note
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -38,7 +39,9 @@ object NoteSync {
     /** Range lists, and the mark each one is in the text. */
     private val rangeMarks = listOf("bold" to "bold", "italic" to "italic", "strikethrough" to "strikethrough", "highlights" to "highlight")
     /** Lists of objects with a `location` in the text. */
-    private val placedLists = listOf("links", "images", "widgets", "tables", "stamps", "checklist", "anchors")
+    private val placedLists = listOf("links", "images", "widgets", "tables", "stamps", "checklist", "anchors", "tags")
+    /** A shared prop the Mac writes: its document's tags are objects (format/SyncFormat.md, "Tags"). */
+    private const val TAGS_ARE_OBJECTS = "tagsAreObjects"
     /** Each person's own, in the personal document. `trashedAt` is also shared, when the owner trashes the note. */
     private val personalKeys = setOf("color", "fontSize", "archivedAt", "trashedAt", "closed", "starred", "collapsed")
     /** Each device's own, in no document. */
@@ -99,7 +102,9 @@ object NoteSync {
 
             val props = root(tx, "props")
             val sharedKeys = json.filterKeys { k ->
-                k != "text" && rangeMarks.none { it.first == k } && k !in placedLists && k !in personalKeys && k !in deviceKeys
+                k != "text" && rangeMarks.none { it.first == k } && k !in placedLists && k !in personalKeys && k !in deviceKeys &&
+                    // Mapping version 1 has no place for what lines' styles entries hold beyond formatVersion 1's form.
+                    k != FormatV2.LINE_DATA
             }.toMutableMap()
             if (owner) {
                 json["trashedAt"]?.let { sharedKeys["trashedAt"] = it }
@@ -187,6 +192,7 @@ object NoteSync {
             lists.getOrPut(o.list) { mutableListOf() }.add(Triple(at, o.key, JsonObject(o.fields + ("location" to JsonPrimitive(at)))))
         }
         for ((list, items) in lists) json[list] = JsonArray(items.sortedWith(compareBy({ it.first }, { it.second })).map { it.third })
+        if (json.remove(TAGS_ARE_OBJECTS) != null) json.putIfAbsent("tags", JsonArray(emptyList()))
 
         return Note.load(AppleJson.write(JsonObject(json))) ?: throw NotANoteDocument("note")
     }

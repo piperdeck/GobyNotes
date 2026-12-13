@@ -121,17 +121,18 @@ enum HeadingLinks {
 
     /// The headings in `ns` (not counting `#` lines in code blocks). `anchor` gives the
     /// anchor of a paragraph, and `attachmentText` the text to read for a U+FFFC.
-    static func headings(_ ns: NSString, anchor: (NSRange) -> String?, attachmentText: (Int) -> String) -> [NoteHeading] {
-        let code = CodeParser.fencedBlocks(ns)
+    static func headings(_ source: LineSource, anchor: (NSRange) -> String?, attachmentText: (Int) -> String) -> [NoteHeading] {
+        let ns = source.lineText
+        let code = CodeParser.fencedBlocks(source)
         var result: [NoteHeading] = []
         for para in ns.paragraphs() {
             guard !code.contains(where: { NSLocationInRange(para.location, $0) }) else { continue }
-            let prefix = LineParser.parse(ns, paragraphRange: para)
+            let prefix = LineParser.parse(source, paragraphRange: para)
             let level = HeadingParser.level(ns, prefix)
-            guard level > 0, let marks = HeadingParser.marksRange(ns, prefix) else { continue }
+            guard level > 0 else { continue }
             var text = ""
-            var run = NSMaxRange(marks)
-            for i in NSMaxRange(marks)..<prefix.contentEnd where ns.character(at: i) == 0xFFFC {
+            var run = prefix.contentStart
+            for i in prefix.contentStart..<prefix.contentEnd where ns.character(at: i) == 0xFFFC {
                 text += ns.substring(with: NSRange(location: run, length: i - run)) + attachmentText(i)
                 run = i + 1
             }
@@ -155,7 +156,7 @@ enum HeadingLinks {
     /// The headings in the editor's text (or any attributed text holding the editor's
     /// attachments and anchors).
     static func headings(in s: NSAttributedString) -> [NoteHeading] {
-        headings(s.string as NSString, anchor: { firstAnchor(in: $0, of: s) }, attachmentText: { i in
+        headings(s, anchor: { firstAnchor(in: $0, of: s) }, attachmentText: { i in
             switch s.attribute(.attachment, at: i, effectiveRange: nil) {
             case let tag as TagAttachment: return tag.text
             case let stamp as StampAttachment: return stamp.block.displayText
@@ -167,7 +168,7 @@ enum HeadingLinks {
 
     /// The headings in a saved note.
     static func headings(of note: Note) -> [NoteHeading] {
-        let ns = note.text as NSString
+        let ns = NoteDocument.styledText(of: note)
         var anchors: [Int: String] = [:]
         for anchor in note.anchors where anchors[anchor.location] == nil { anchors[anchor.location] = anchor.id }
         var texts: [Int: String] = [:]
@@ -241,7 +242,7 @@ enum HeadingLinks {
         for anchor in anchors where anchor.location >= 0 && anchor.location < ns.length {
             let para = ns.paragraphRange(for: NSRange(location: anchor.location, length: 0))
             guard para.location == anchor.location else { continue }
-            let content = LineParser.parse(ns, paragraphRange: para).contentEnd - para.location
+            let content = LineParser.parse(s, paragraphRange: para).contentEnd - para.location
             if content > 0 { s.addAttribute(.stAnchor, value: anchor.id, range: NSRange(location: para.location, length: content)) }
         }
     }
@@ -263,7 +264,7 @@ enum HeadingLinks {
         var used = Set<String>()
         var changed = false
         for (para, id) in paragraphs {
-            let contentEnd = LineParser.parse(ns, paragraphRange: para).contentEnd
+            let contentEnd = LineParser.parse(s, paragraphRange: para).contentEnd
             let content = NSRange(location: para.location, length: contentEnd - para.location)
             let keep = !used.contains(id) && content.length > 0
             if keep { used.insert(id) }
@@ -334,7 +335,7 @@ extension NoteTextView {
     func ensureAnchor(forParagraphAt location: Int) -> String? {
         guard location < ns.length else { return nil }
         let para = ns.paragraphRange(for: NSRange(location: location, length: 0))
-        let contentEnd = LineParser.parse(ns, paragraphRange: para).contentEnd
+        let contentEnd = LineParser.parse(ownedStorage, paragraphRange: para).contentEnd
         guard para.location == location, contentEnd > location else { return nil }
         if let id = ownedStorage.attribute(.stAnchor, at: location, effectiveRange: nil) as? String { return id }
         let id = HeadingLinks.newAnchorID()
@@ -345,6 +346,41 @@ extension NoteTextView {
         headingCache = nil
         onAnchorChange?()
         return id
+    }
+
+    /// Notes the anchor of each line whose text (all of it, not its line break) `ranges` replace, so a heading retyped
+    /// whole keeps its links: the anchor goes back on the line once the edit settles, if its style is the same.
+    func keepAnchors(_ ranges: [NSRange], _ strings: [String]?) {
+        guard let strings, strings.count == ranges.count else { return }
+        var shift = 0
+        for (range, string) in zip(ranges, strings).sorted(by: { $0.0.location < $1.0.location }) {
+            defer { shift += (string as NSString).length - range.length }
+            guard range.length > 0, NSMaxRange(range) <= ns.length else { continue }
+            let para = ns.paragraphRange(for: NSRange(location: range.location, length: 0))
+            let line = LineParser.parse(ownedStorage, paragraphRange: para)
+            guard range.location <= line.contentStart, NSMaxRange(range) == line.contentEnd,
+                  let id = ownedStorage.attribute(.stAnchor, at: para.location, effectiveRange: nil) as? String else { continue }
+            anchorsToKeep.append((range.location + shift, id, ownedStorage.lineStyle(atParagraph: para.location)))
+        }
+    }
+
+    /// Puts back the anchors `keepAnchors` noted, on lines that kept their style and lost their anchor.
+    func restoreKeptAnchors() {
+        guard !anchorsToKeep.isEmpty else { return }
+        defer { anchorsToKeep = [] }
+        let all = NSRange(location: 0, length: ownedStorage.length)
+        for kept in anchorsToKeep where kept.location < ns.length {
+            var elsewhere = false
+            ownedStorage.enumerateAttribute(.stAnchor, in: all, options: []) { value, _, stop in
+                if value as? String == kept.id { elsewhere = true; stop.pointee = true }
+            }
+            let para = ns.paragraphRange(for: NSRange(location: kept.location, length: 0))
+            let contentEnd = LineParser.parse(ownedStorage, paragraphRange: para).contentEnd
+            guard !elsewhere, contentEnd > para.location, ownedStorage.lineStyle(atParagraph: para.location) == kept.style,
+                  ownedStorage.attribute(.stAnchor, at: para.location, effectiveRange: nil) == nil else { continue }
+            ownedStorage.addAttribute(.stAnchor, value: kept.id, range: NSRange(location: para.location, length: contentEnd - para.location))
+            headingCache = nil
+        }
     }
 
     /// Tidies anchors after an edit, and tells other notes when the headings' text changed,
@@ -409,8 +445,8 @@ extension NoteTextView {
         let para = ns.paragraphRange(for: NSRange(location: location, length: 0))
         revealFolds(containing: [NSRange(location: para.location, length: 0)])
         if isCollapsed(para) { setCollapsed(false, [para]) }
-        let prefix = LineParser.parse(ns, paragraphRange: para)
-        let start = HeadingParser.marksRange(ns, prefix).map(NSMaxRange) ?? prefix.contentStart
+        let prefix = LineParser.parse(ownedStorage, paragraphRange: para)
+        let start = prefix.contentStart
         setSelectedRange(NSRange(location: prefix.contentEnd, length: 0))
         if let container = textContainer { noteLayoutManager.ensureLayout(for: container) }
         if let scroll = enclosingScrollView {

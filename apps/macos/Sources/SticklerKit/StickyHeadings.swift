@@ -16,7 +16,7 @@ extension NoteTextView {
     /// The heading level of `para` (0 for anything else, code included).
     func headingLevel(_ para: NSRange) -> Int {
         guard para.length > 0, ownedStorage.attribute(.stCodeBlock, at: para.location, effectiveRange: nil) == nil else { return 0 }
-        return HeadingParser.level(ns, LineParser.parse(ns, paragraphRange: para))
+        return HeadingParser.level(ns, LineParser.parse(ownedStorage, paragraphRange: para))
     }
 
     /// The lines of `para`, in view coordinates, without the paragraph's spacing above and below.

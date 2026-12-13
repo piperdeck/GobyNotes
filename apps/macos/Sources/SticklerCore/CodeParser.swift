@@ -26,11 +26,12 @@ public enum CodeParser {
 
     /// Paragraph ranges of every complete fenced block, each running from its opening fence
     /// through its closing fence. A fence with no closing partner is plain text.
-    public static func fencedBlocks(_ s: NSString) -> [NSRange] {
+    public static func fencedBlocks(_ source: LineSource) -> [NSRange] {
+        let s = source.lineText
         var blocks: [NSRange] = []
         var open: Int?
         for para in s.paragraphs() {
-            if isFence(s, LineParser.parse(s, paragraphRange: para)) {
+            if isFence(s, LineParser.parse(source, paragraphRange: para)) {
                 if let start = open {
                     blocks.append(NSRange(location: start, length: NSMaxRange(para) - start))
                     open = nil
@@ -69,16 +70,13 @@ public enum CodeParser {
     }
 }
 
-/// Markdown-style headings: a line whose text starts with "# " to "###### ". Like code,
-/// the marks stay in the text (shown dimmed) and only change how the line is displayed.
+/// Headings, kept beside the text as a line's style. In formatVersion 1's form (`MarkedText`), a line whose text starts
+/// with "# " to "###### ".
 public enum HeadingParser {
     public static let maxLevel = 6
 
     /// The heading level (1…6) of a paragraph, or 0. List items are never headings.
-    public static func level(_ s: NSString, _ prefix: LinePrefix) -> Int {
-        guard prefix.marker == nil else { return 0 }
-        return level(s, at: prefix.contentStart, end: prefix.contentEnd)
-    }
+    public static func level(_ s: NSString, _ prefix: LinePrefix) -> Int { prefix.heading }
 
     public static func level(_ s: NSString, at start: Int, end: Int) -> Int {
         var i = start
@@ -86,19 +84,6 @@ public enum HeadingParser {
         let hashes = i - start
         guard (1...maxLevel).contains(hashes), i < end, s.character(at: i) == 0x20 else { return 0 }
         return hashes
-    }
-
-    /// The "#… " marks at the start of a heading paragraph's text.
-    public static func marksRange(_ s: NSString, _ prefix: LinePrefix) -> NSRange? {
-        let level = level(s, prefix)
-        return level > 0 ? NSRange(location: prefix.contentStart, length: level + 1) : nil
-    }
-
-    /// A line's text without its heading marks.
-    public static func stripped(_ line: String) -> String {
-        let ns = line as NSString
-        let level = level(ns, at: 0, end: ns.length)
-        return level > 0 ? ns.substring(from: level + 1) : line
     }
 }
 
@@ -115,10 +100,11 @@ public enum QuoteParser {
 
     /// Every run of consecutive quote lines that touches `range`, whole. `isCode` says whether
     /// the paragraph starting at a location is inside a fenced code block.
-    public static func runs(_ s: NSString, touching range: NSRange, isCode: (Int) -> Bool) -> [Run] {
+    public static func runs(_ source: LineSource, touching range: NSRange, isCode: (Int) -> Bool) -> [Run] {
+        let s = source.lineText
         guard s.length > 0 else { return [] }
         func quote(at location: Int) -> LinePrefix? {
-            let line = LineParser.parse(s, paragraphContaining: location)
+            let line = LineParser.parse(source, paragraphContaining: location)
             guard line.isQuote, line.paragraphRange.length > 0, !isCode(line.start) else { return nil }
             return line
         }
@@ -149,8 +135,8 @@ public enum QuoteParser {
     }
 
     /// Whether the paragraph at a location of `s` is in a fenced code block.
-    public static func codeTest(_ s: NSString) -> (Int) -> Bool {
-        let blocks = CodeParser.fencedBlocks(s)
+    public static func codeTest(_ source: LineSource) -> (Int) -> Bool {
+        let blocks = CodeParser.fencedBlocks(source)
         return { location in blocks.contains { NSLocationInRange(location, $0) } }
     }
 }

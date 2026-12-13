@@ -20,6 +20,7 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 - All Notes can be resized from its edges again on Macs where the pointer flickered back to an arrow there.
 - Frozen table rows stick below any stuck headings instead of under them, and stay put when the title bar shows for a moment.
 - With auto-hiding title bars off, stuck headings and frozen table rows sit below the title bar instead of partly behind it.
+- A checkbox started on an empty line shows straight away, with the caret after it, and doesn't jump up once you type.
 
 ### Tweaks
 - A line has one text style: making a heading into a list item takes its `#` marks off, and turning lines into a code block takes their list markers off. List commands leave code blocks alone.
@@ -38,6 +39,9 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 - Return on an empty quote line under text keeps the quote going, with a blank line in it; Return on a second empty quote line ends the quote, turning both lines back into body text (a nested quote steps out a level).
 - All Notes' date filter is gone, until a calendar view takes its place.
 - Settings ▸ Appearance ▸ Appearance is now called Theme.
+- Notes are saved in note format 2: headings, bullets, checklist items, numbered items and quotes are kept beside a line's text instead of as characters in it, so Find, selecting and copying see only the text. Each note is converted the first time it's opened, and earlier versions of Stickler can't read it properly after that.
+- Tags are made only from the list of tags, which opens when you type `#` with a space or the end of the line after the caret. Its first row creates a new tag from what you've typed, and the tags that match follow, the first one picked. Escape or a click puts the list away, and typing more brings it back. A `#word` you don't choose from the list, or paste from elsewhere, stays text.
+- `#`s typed at the start of a line make it a heading only when you type the space after them, and ⌘Z puts the `#`s and the space back as text.
 
 ### Features
 

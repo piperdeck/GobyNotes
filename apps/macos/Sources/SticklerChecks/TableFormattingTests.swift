@@ -45,7 +45,7 @@ struct TableFormattingTests {
 
     func savesAndLoadsFormatting() throws {
         let content = TableContent(cells: [["Total", "4"]], formatting: [[bold([Span(0, 5)]), CellFormatting()]])
-        let note = Note(text: "\u{FFFC}", tables: [NoteTable(location: 0, content: content)])
+        let note = Note(version1: Note(text: "\u{FFFC}", tables: [NoteTable(location: 0, content: content)]))
         let data = try JSONEncoder().encode(note)
         let decoded = try JSONDecoder().decode(Note.self, from: data)
         expect(decoded.tables.first?.content.formatting == content.formatting)
@@ -68,7 +68,7 @@ struct TableFormattingTests {
                              formatting: [[bold([Span(0, 4)]), CellFormatting()],
                                           [CellFormatting(["italic": [Span(4, 4)]]), CellFormatting(["bold": [Span(0, 3)], "italic": [Span(4, 1)]])]])
         expect(t.markdown == "| **Name** | Note |\n| --- | --- |\n| big *deal* | **a<br>b** *c* |")
-        let note = Note(text: "x\n\u{FFFC}\n", tables: [NoteTable(location: 2, content: t)])
+        let note = Note(version1: Note(text: "x\n\u{FFFC}\n", tables: [NoteTable(location: 2, content: t)]))
         expect(NoteDocument.markdown(for: note).contains("| **Name** | Note |"))
     }
 

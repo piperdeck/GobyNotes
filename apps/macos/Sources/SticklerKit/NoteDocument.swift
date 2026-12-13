@@ -9,21 +9,21 @@ enum NoteDocument {
         let s = attributedString(text: note.text, bold: note.bold, italic: note.italic, strikethrough: note.strikethrough,
                                  highlights: note.highlights,
                                  links: note.links, images: note.images, widgets: note.widgets, tables: note.tables,
-                                 stamps: note.stamps)
+                                 stamps: note.stamps, tags: note.tagObjects)
         HeadingLinks.apply(note.anchors, to: s)
         SmartChecklists.apply(note.checklist, to: s)
+        apply(note.styles, to: s)
         let ns = s.string as NSString
         for start in note.collapsed where start >= 0 && start < ns.length {
             let para = ns.paragraphRange(for: NSRange(location: start, length: 0))
             if para.location == start { s.addAttribute(.stCollapsed, value: true, range: para) }
         }
-        makeTags(in: s)
         return s
     }
 
     static func attributedString(text: String, bold: [Span], italic: [Span], strikethrough: [Span] = [], highlights: [Highlight] = [], links: [NoteLink] = [],
                                  images: [NoteImage] = [], widgets: [NoteWidget] = [], tables: [NoteTable] = [],
-                                 stamps: [NoteStamp] = []) -> NSMutableAttributedString {
+                                 stamps: [NoteStamp] = [], tags: [NoteTag] = []) -> NSMutableAttributedString {
         let s = NSMutableAttributedString(string: text)
         apply(.stBold, spans: bold, to: s)
         apply(.stItalic, spans: italic, to: s)
@@ -43,6 +43,14 @@ enum NoteDocument {
         }
         for table in tables { attach(table.location, TableAttachment(TableBlock(table))) }
         for stamp in stamps { attach(stamp.location, StampAttachment(StampBlock(stamp))) }
+        for tag in tags where tag.location >= 0 && tag.location < ns.length && ns.character(at: tag.location) == 0xFFFC {
+            let attachment = TagAttachment(name: tag.name)
+            attachment.extras = tag.extras
+            attach(tag.location, attachment)
+            // Tags can't be formatted.
+            s.removeAttribute(.stBold, range: NSRange(location: tag.location, length: 1))
+            s.removeAttribute(.stItalic, range: NSRange(location: tag.location, length: 1))
+        }
         return s
     }
 
@@ -77,7 +85,7 @@ enum NoteDocument {
         let ns = s.string as NSString
         var lines: [(range: NSRange, content: NSRange, text: String)] = []
         for para in ns.paragraphs() {
-            let prefix = LineParser.parse(ns, paragraphRange: para)
+            let prefix = LineParser.parse(s, paragraphRange: para)
             // Chips already made of the links in it are read as the Markdown links they were.
             lines.append((para, NSRange(location: para.location, length: prefix.contentEnd - para.location),
                           chipsAsMarkdown(s.attributedSubstring(from: prefix.contentRange))))
@@ -126,9 +134,9 @@ enum NoteDocument {
     static func makeWidgets(in s: NSMutableAttributedString) {
         let ns = s.string as NSString
         var found: [(NSRange, NoteWidget.Kind, NoteWidget.Direction)] = []
-        let code = CodeParser.fencedBlocks(ns)
+        let code = CodeParser.fencedBlocks(s)
         for para in ns.paragraphs() {
-            let prefix = LineParser.parse(ns, paragraphRange: para)
+            let prefix = LineParser.parse(s, paragraphRange: para)
             if prefix.marker == nil, !code.contains(where: { NSLocationInRange(para.location, $0) }),
                let (kind, direction) = NoteWidget.parse(ns.substring(with: prefix.contentRange)),
                kind != .numlist {
@@ -260,10 +268,57 @@ enum NoteDocument {
     /// A note holding what `s` holds: its text, formatting, and every object in it, each at
     /// its place in `s`. (Everything but what's collapsed, which the editor keeps track of.)
     static func content(of s: NSAttributedString) -> Note {
-        Note(text: s.string, bold: spans(of: .stBold, in: s), italic: spans(of: .stItalic, in: s),
+        let tags = tagAttachments(in: s)
+        var s = s
+        if !tags.isEmpty {
+            // Tags can't be bold or italic, even inside a selection made so.
+            let plain = NSMutableAttributedString(attributedString: s)
+            for tag in tags { plain.removeAttribute(.stBold, range: NSRange(location: tag.location, length: 1)); plain.removeAttribute(.stItalic, range: NSRange(location: tag.location, length: 1)) }
+            plain.trailingLineStyle = s.trailingLineStyle
+            s = plain
+        }
+        var note = Note(text: s.string, bold: spans(of: .stBold, in: s), italic: spans(of: .stItalic, in: s),
              strikethrough: spans(of: .stStrikethrough, in: s), highlights: highlights(in: s),
              links: links(in: s), images: images(in: s), widgets: widgets(in: s), tables: tables(in: s), stamps: stamps(in: s),
              anchors: HeadingLinks.anchors(in: s), checklist: SmartChecklists.marks(in: s))
+        note.styles = styles(in: s)
+        note.tagObjects = tags.map { var tag = NoteTag(location: $0.location, name: $0.attachment.name); tag.extras = $0.attachment.extras; return tag }
+        return note
+    }
+
+    // MARK: Line styles
+
+    /// A note's text with its lines' styles, for reading its lines (`LineParser`).
+    static func styledText(of note: Note) -> NSAttributedString {
+        let s = NSMutableAttributedString(string: note.text)
+        apply(note.styles, to: s)
+        return s
+    }
+
+    /// Gives each paragraph of `s` its style from `styles` (by line), or body text.
+    static func apply(_ styles: [LineStyle], to s: NSMutableAttributedString) {
+        let ns = s.string as NSString
+        var byLine = Dictionary(styles.map { ($0.line, LineStyleValue($0)) }, uniquingKeysWith: { a, _ in a })
+        var k = 0
+        for para in ns.paragraphs() {
+            s.addAttribute(.stLineStyle, value: byLine.removeValue(forKey: k) ?? .body, range: para)
+            k += 1
+        }
+        // An empty last line's style has no character to carry it.
+        s.trailingLineStyle = s.lastParagraphStart == ns.length ? byLine[k] ?? .body : .body
+    }
+
+    /// Each paragraph's style in `s` that isn't body text, by line.
+    static func styles(in s: NSAttributedString) -> [LineStyle] {
+        let ns = s.string as NSString
+        var starts = Array(ns.paragraphs()).map(\.location)
+        if s.lastParagraphStart == ns.length { starts.append(ns.length) }
+        return starts.enumerated().compactMap { k, start in
+            guard let value = s.lineStyle(atParagraph: start), !value.isBody else { return nil }
+            var style = value.style
+            style.line = k
+            return style
+        }
     }
 
     /// Replaces each chip with what other apps should see: its Markdown, or its bare address
@@ -321,34 +376,49 @@ enum NoteDocument {
     /// list looks like). Quote lines are already Markdown ("> "); one nested in another
     /// (indented deeper) gets a "> " for each level in place of its tabs, as in "> > ".
     /// Pasting back into a note turns them into markers again.
-    static func markdownExport(_ s: NSAttributedString) -> NSAttributedString {
+    /// `trailing` is the style of an empty last line, which copies of `s` don't keep.
+    static func markdownExport(_ s: NSAttributedString, trailing: LineStyleValue? = nil) -> NSAttributedString {
+        let s = NSMutableAttributedString(attributedString: s)
+        s.trailingLineStyle = trailing
         let out = NSMutableAttributedString(attributedString: s)
         let ns = s.string as NSString
         var edits: [(NSRange, String)] = []
         let all = NSRange(location: 0, length: ns.length)
-        for run in QuoteParser.runs(ns, touching: all, isCode: QuoteParser.codeTest(ns)) {
+        var nested = Set<Int>()
+        let scanned = NumberedLists.scan(s)
+        let numbers = NumberedLists.evaluate(s, items: scanned.items, ends: scanned.ends)
+        for run in QuoteParser.runs(s, touching: all, isCode: QuoteParser.codeTest(s)) {
             for line in run.lines where line.indent > run.base {
+                nested.insert(line.start)
                 let range = NSRange(location: line.start + run.base, length: line.contentStart - line.start - run.base)
                 edits.append((range, String(repeating: Marker.quote.text, count: line.indent - run.base + 1)))
             }
         }
-        for para in ns.paragraphs() {
-            let prefix = LineParser.parse(ns, paragraphRange: para)
+        var paragraphs = Array(ns.paragraphs())
+        if trailing != nil, s.lastParagraphStart == ns.length { paragraphs.append(NSRange(location: ns.length, length: 0)) }
+        for para in paragraphs {
+            let prefix = LineParser.parse(s, paragraphRange: para)
+            if prefix.heading > 0 {
+                edits.append((NSRange(location: prefix.contentStart, length: 0), String(repeating: "#", count: prefix.heading) + " "))
+            }
             if let marker = prefix.marker, let range = prefix.markerRange {
                 switch marker {
                 case .bullet: edits.append((range, "- "))
                 case .unchecked: edits.append((range, "- [ ] "))
                 case .checked: edits.append((range, "- [x] "))
-                case .quote: break
+                // A quote line kept beside the text gets its "> " (a nested one got all of its own above).
+                case .quote: if range.length == 0, !nested.contains(prefix.start) { edits.append((range, Marker.quote.text)) }
                 case .numbered:
-                    let number = (s.attribute(.attachment, at: range.location, effectiveRange: nil) as? NumlistAttachment)?.block.number
+                    // An item copied out of the editor keeps its number there; otherwise it's counted in `s`.
+                    let number = (prefix.start < s.length ? s.attribute(.stNumlistNumber, at: prefix.start, effectiveRange: nil) as? Int : nil)
+                        ?? numbers[prefix.start]?.number
                     edits.append((range, "\(max(1, number ?? 1)). "))
                 }
             }
         }
         edits.sort { $0.0.location < $1.0.location }
         for (range, text) in edits.reversed() {
-            let attrs = out.attributes(at: range.location, effectiveRange: nil)
+            let attrs = range.location < out.length ? out.attributes(at: range.location, effectiveRange: nil) : [:]
             out.replaceCharacters(in: range, with: NSAttributedString(string: text, attributes: attrs))
         }
         return out
@@ -363,12 +433,12 @@ enum NoteDocument {
         let s = attributedString(text: note.text, bold: note.bold, italic: note.italic, strikethrough: note.strikethrough,
                                  highlights: note.highlights,
                                  links: note.links, images: note.images, widgets: note.widgets, tables: note.tables,
-                                 stamps: note.stamps)
+                                 stamps: note.stamps, tags: note.tagObjects)
+        apply(note.styles, to: s)
         SmartChecklists.apply(note.checklist, to: s)
-        NumberedLists.stampNumbers(in: s)
         // Links to headings in this note go to them by their Markdown names.
-        let local = HeadingLinks.localizingLinks(s, noteID: note.id, headings: HeadingLinks.headings(of: note))
-        var text = markdownExport(flatteningChips(forOtherApps(emphasizing(local)))).string
+        let local = HeadingLinks.localizingLinks(expandingTags(s), noteID: note.id, headings: HeadingLinks.headings(of: note))
+        var text = markdownExport(flatteningChips(forOtherApps(emphasizing(local))), trailing: s.trailingLineStyle).string
         if !text.isEmpty, !text.hasSuffix("\n") { text += "\n" }
         return text
     }
@@ -389,10 +459,8 @@ enum NoteDocument {
         let ns = s.string as NSString
         var inserts: [(Int, String)] = []
         for para in ns.paragraphs() {
-            let prefix = LineParser.parse(ns, paragraphRange: para)
-            var start = prefix.contentStart
-            if let marks = HeadingParser.marksRange(ns, prefix) { start = NSMaxRange(marks) }
-            inserts += emphasisMarks(s, marks: marks, from: start, to: prefix.contentEnd)
+            let prefix = LineParser.parse(s, paragraphRange: para)
+            inserts += emphasisMarks(s, marks: marks, from: prefix.contentStart, to: prefix.contentEnd)
         }
         guard !inserts.isEmpty else { return s }
         let out = NSMutableAttributedString(attributedString: s)
@@ -542,8 +610,8 @@ enum NoteDocument {
     /// Code is left as it is.
     static func makeHighlights(in s: NSMutableAttributedString) {
         let ns = s.string as NSString
-        let code = CodeParser.fencedBlocks(ns) + ns.paragraphs().flatMap {
-            CodeParser.inlineSpans(ns, in: LineParser.parse(ns, paragraphRange: $0).contentRange)
+        let code = CodeParser.fencedBlocks(s) + ns.paragraphs().flatMap {
+            CodeParser.inlineSpans(ns, in: LineParser.parse(s, paragraphRange: $0).contentRange)
         }
         let matches = highlightPattern.matches(in: s.string, range: NSRange(location: 0, length: ns.length))
         for match in matches.reversed() where !code.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) {
@@ -616,10 +684,10 @@ enum NoteDocument {
         var matches: [Match] = []
         var loc = 0
         var lineNumber = 0
-        let isCode = QuoteParser.codeTest(ns)
+        let isCode = QuoteParser.codeTest(s)
         while loc < ns.length || (loc == 0 && ns.length == 0) {
             let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
-            let prefix = LineParser.parse(ns, paragraphRange: para)
+            let prefix = LineParser.parse(s, paragraphRange: para)
             let line = ns.substring(with: NSRange(location: para.location, length: prefix.contentEnd - para.location))
             let lineRange = NSRange(location: 0, length: (line as NSString).length)
             if ns.length > 0, isCode(para.location) {

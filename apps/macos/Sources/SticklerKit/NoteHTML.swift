@@ -60,7 +60,7 @@ enum NoteHTML {
             case paragraph
             case heading(Int)
             case bullet, unchecked, checked
-            case numbered(NumlistBlock?)
+            case numbered(NumberedLists.Item?)
             /// A fenced code block: every line from its opening fence through its closing one.
             case code([LinePrefix])
             /// Consecutive quote lines.
@@ -91,8 +91,9 @@ enum NoteHTML {
         let s: NSAttributedString
         let ns: NSString
         let headings: [Int: NoteHeading]
-        let tags: [NSRange]
         let answers: [Int: String]
+        /// Each numbered item, by its paragraph's start.
+        let numbered: [Int: NumberedLists.Item]
         let widgetValues: [Int: String]
         let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
@@ -110,17 +111,18 @@ enum NoteHTML {
             let s = NoteDocument.attributedString(text: note.text, bold: note.bold, italic: note.italic,
                                                   strikethrough: note.strikethrough, highlights: note.highlights,
                                                   links: note.links, images: note.images, widgets: note.widgets,
-                                                  tables: note.tables, stamps: note.stamps)
+                                                  tables: note.tables, stamps: note.stamps, tags: note.tagObjects)
+            NoteDocument.apply(note.styles, to: s)
             SmartChecklists.apply(note.checklist, to: s)
-            NumberedLists.stampNumbers(in: s)
             let headingList = HeadingLinks.headings(of: note)
             self.s = HeadingLinks.localizingLinks(s, noteID: note.id, headings: headingList)
+            let scanned = NumberedLists.scan(self.s)
+            numbered = NumberedLists.evaluate(self.s, items: scanned.items, ends: scanned.ends)
             ns = s.string as NSString
             headings = Dictionary(headingList.map { ($0.location, $0) }, uniquingKeysWith: { a, _ in a })
-            tags = TagParser.allSpans(ns)
 
             let found = s.attachments(WidgetAttachment.self).map { ($0.location, $0.attachment.block) }
-            let results = WidgetEngine.evaluate(ns, widgets: found.map {
+            let results = WidgetEngine.evaluate(s, widgets: found.map {
                 WidgetEngine.Widget(location: $0.0, kind: $0.1.kind, direction: $0.1.direction,
                                     count: $0.1.count, math: $0.1.math, sum: $0.1.sum)
             }, tables: Self.tableCells(in: s), folded: FoldParser.merged(FoldParser.sections(in: s).map(\.hidden)))
@@ -135,26 +137,26 @@ enum NoteHTML {
         // MARK: Reading the lines
 
         func blocks() -> [Block] {
-            let fenced = CodeParser.fencedBlocks(ns)
-            let isCode = QuoteParser.codeTest(ns)
+            let fenced = CodeParser.fencedBlocks(s)
+            let isCode = QuoteParser.codeTest(s)
             var out: [Block] = []
             var loc = 0
             while loc < ns.length {
                 let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
-                let prefix = LineParser.parse(ns, paragraphRange: para)
+                let prefix = LineParser.parse(s, paragraphRange: para)
                 if let block = fenced.first(where: { $0.location == para.location }) {
                     var lines: [LinePrefix] = []
                     var l = block.location
                     while l < NSMaxRange(block) {
                         let p = ns.paragraphRange(for: NSRange(location: l, length: 0))
-                        lines.append(LineParser.parse(ns, paragraphRange: p).droppingQuote)
+                        lines.append(LineParser.parse(s, paragraphRange: p).droppingQuote)
                         l = NSMaxRange(p)
                     }
                     out.append(Block(kind: .code(lines), line: prefix.droppingQuote))
                     loc = NSMaxRange(block)
                     continue
                 }
-                if prefix.isQuote, let run = QuoteParser.runs(ns, touching: NSRange(location: para.location, length: 0),
+                if prefix.isQuote, let run = QuoteParser.runs(s, touching: NSRange(location: para.location, length: 0),
                                                               isCode: isCode).first(where: { $0.lines.first?.start == para.location }) {
                     var line = prefix
                     line.indent = run.base
@@ -174,7 +176,7 @@ enum NoteHTML {
             case .unchecked: return .unchecked
             case .checked: return .checked
             case .numbered:
-                return .numbered((s.attribute(.attachment, at: prefix.markerLocation, effectiveRange: nil) as? NumlistAttachment)?.block)
+                return .numbered(numbered[prefix.start])
             case .quote, nil: break
             }
             let content = prefix.contentRange
@@ -271,10 +273,7 @@ enum NoteHTML {
             case .paragraph:
                 return "<p\(indent)>\(inline(block.line.contentRange))</p>\n"
             case .heading(let level):
-                var content = block.line.contentRange
-                if let marks = HeadingParser.marksRange(ns, block.line) {
-                    content = NSRange(location: NSMaxRange(marks), length: max(0, block.line.contentEnd - NSMaxRange(marks)))
-                }
+                let content = block.line.contentRange
                 let id = headings[block.line.start].map { " id=\"\(escape($0.slug))\"" } ?? ""
                 return "<h\(level)\(id)\(indent)>\(inline(content))</h\(level)>\n"
             case .code(let lines):
@@ -350,7 +349,7 @@ enum NoteHTML {
         }
 
         private func cellText(_ cell: NSAttributedString) -> String {
-            let renderer = InlineRenderer(s: cell, tags: [], answers: [:], detector: detector)
+            let renderer = InlineRenderer(s: cell, answers: [:], detector: detector)
             return renderer.render(NSRange(location: 0, length: cell.length))
         }
 
@@ -400,8 +399,7 @@ enum NoteHTML {
         // MARK: Text
 
         func inline(_ range: NSRange) -> String {
-            let lineTags = tags.filter { NSIntersectionRange($0, range).length == $0.length }
-            return InlineRenderer(s: s, tags: lineTags, answers: answers, detector: detector).render(range)
+            InlineRenderer(s: s, answers: answers, detector: detector).render(range)
         }
 
         /// Text as it is, for code: only attachments are spelled out.
@@ -424,14 +422,12 @@ enum NoteHTML {
     @MainActor
     fileprivate struct InlineRenderer {
         let s: NSAttributedString
-        let tags: [NSRange]
         let answers: [Int: String]
         let detector: NSDataDetector?
         var ns: NSString { s.string as NSString }
 
-        init(s: NSAttributedString, tags: [NSRange], answers: [Int: String], detector: NSDataDetector?) {
+        init(s: NSAttributedString, answers: [Int: String], detector: NSDataDetector?) {
             self.s = s
-            self.tags = tags
             self.answers = answers
             self.detector = detector
         }
@@ -444,9 +440,8 @@ enum NoteHTML {
                 match.url != nil && !code.contains { NSIntersectionRange($0, match.range).length > 0 }
                     && ns.substring(with: match.range).utf16.allSatisfy { $0 != 0xFFFC }
             }
-            enum Piece { case code(NSRange), tag(NSRange), url(NSRange, URL) }
+            enum Piece { case code(NSRange), url(NSRange, URL) }
             var pieces: [(NSRange, Piece)] = code.map { ($0, .code($0)) }
-            pieces += tags.filter { t in !code.contains { NSIntersectionRange($0, t).length > 0 } }.map { ($0, .tag($0)) }
             pieces += urls.map { ($0.range, .url($0.range, $0.url!)) }
             pieces.sort { $0.0.location < $1.0.location }
 
@@ -457,8 +452,6 @@ enum NoteHTML {
                 switch piece {
                 case .code(let r):
                     out += "<code>" + codeText(r) + "</code>"
-                case .tag(let r):
-                    out += "<span class=\"tag\">" + formatted(r) + "</span>"
                 case .url(let r, let url):
                     out += "<a class=\"link url\" href=\"\(escape(url.absoluteString))\">" + formatted(r) + "</a>"
                 }
@@ -540,7 +533,7 @@ enum NoteHTML {
                 return "<time class=\"stamp \(stamp.block.kind.name)\" datetime=\"\(iso)\">\(escape(stamp.block.displayText))</time>"
             case let copy as CopyAttachment:
                 let source = copy.block.source
-                return InlineRenderer(s: source, tags: [], answers: [:], detector: detector)
+                return InlineRenderer(s: source, answers: [:], detector: detector)
                     .render(NSRange(location: 0, length: source.length))
             case let image as ImageAttachment:
                 return imageTag(image.block, cls: "inline-image")
@@ -549,6 +542,8 @@ enum NoteHTML {
                 return "<span class=\"widget paste\" data-direction=\"\(widget.block.direction.rawValue)\"><span class=\"label\">Paste</span></span>"
             case let widget as WidgetAttachment:
                 return "<span class=\"widget \(widget.block.kind.name)\">\(escape(widget.block.value))</span>"
+            case let tag as TagAttachment:
+                return "<span class=\"tag\">\(escape(tag.text))</span>"
             case is DoneAttachment:
                 return "Done"
             default:

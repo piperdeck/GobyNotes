@@ -39,21 +39,21 @@ struct WidgetEngineTests {
 
     func sumLooksDownToEnd() {
         let (s, found) = widgets("above 100\n:sum ↓\n1\n2.5\n:end\n1000")
-        let results = WidgetEngine.evaluate(s, widgets: found)
+        let results = WidgetEngine.evaluate(MarkedText(s), widgets: found)
         expect(results.values[found[0].location] == "3.5")
         expect(results.highlights.count == 2)
     }
 
     func sumLooksUp() {
         let (s, found) = widgets("4\n:end\n1\n2\n:sum ↑\n100")
-        let results = WidgetEngine.evaluate(s, widgets: found)
+        let results = WidgetEngine.evaluate(MarkedText(s), widgets: found)
         expect(found[1].direction == .up)
         expect(results.values[found[1].location] == "3")
     }
 
     func numbersKnowWhichSumsSawThem() {
         let (s, found) = widgets("5\n:sum ↑\n:sum ↓\n7\n:sum ↑")
-        let results = WidgetEngine.evaluate(s, widgets: found)
+        let results = WidgetEngine.evaluate(MarkedText(s), widgets: found)
         let sums = found.map(\.location)
         expect(results.values[found[2].location] == "12")
         let seven = results.highlights.first { s.substring(with: $0.range) == "7" }
@@ -66,7 +66,7 @@ struct WidgetEngineTests {
         func evaluate(_ text: String, _ options: NoteWidget.SumOptions = .init()) -> (NSString, [WidgetEngine.Widget], WidgetEngine.Results) {
             let (s, found) = widgets(text)
             let withOptions = found.map { w -> WidgetEngine.Widget in var w = w; if w.kind == .sum { w.sum = options }; return w }
-            return (s, withOptions, WidgetEngine.evaluate(s, widgets: withOptions))
+            return (s, withOptions, WidgetEngine.evaluate(MarkedText(s), widgets: withOptions))
         }
         let text = ":sum\n:math\n2 + 3 =\n10\n4 / 0 =\n1 + □ =\nx = 6\n7 * 2 ="
         // Everything: every number on each line, answers included: 2 + 3 + 5, 10, 4 + 0 (err), 1, 6, 7 + 2 + 14.
@@ -94,7 +94,7 @@ struct WidgetEngineTests {
             let found = NoteDocument.widgets(in: s).map {
                 WidgetEngine.Widget(location: $0.location, kind: $0.kind, direction: $0.direction, sum: options)
             }
-            return WidgetEngine.evaluate(s.string as NSString, widgets: found, tables: tables).values[found[0].location]
+            return WidgetEngine.evaluate(MarkedText(s.string as NSString), widgets: found, tables: tables).values[found[0].location]
         }
         let text = ":sum\n3 apples 2\n7 pears\nrent 100.\n`5` and \"6\" and “8” 1"
         // Everything, leaving out backticks and quotes: 3 + 2 + 7 + 100 + 1.
@@ -115,7 +115,7 @@ struct WidgetEngineTests {
         let s = NSMutableAttributedString(string: table)
         NoteDocument.makeWidgets(in: s)
         let sum = WidgetEngine.Widget(location: 0, kind: .sum, direction: .down, sum: .init(ignoreTables: false))
-        let spots = WidgetEngine.evaluate(s.string as NSString, widgets: [sum], tables: cells).tableHighlights
+        let spots = WidgetEngine.evaluate(MarkedText(s.string as NSString), widgets: [sum], tables: cells).tableHighlights
         expect(spots[.init(table: 4, row: 0, column: 0, range: NSRange(location: 0, length: 2))] == [0])
         expect(spots[.init(table: 4, row: 0, column: 1, range: NSRange(location: 2, length: 2))] == [0])
         expect(spots.count == 2)
@@ -123,14 +123,14 @@ struct WidgetEngineTests {
 
     func sumsLeaveOutCodeBlocks() {
         let (s, found) = widgets(":sum\n1\n```\n20\n```\n300 `4`")
-        expect(WidgetEngine.evaluate(s, widgets: found).values[found[0].location] == "301")
+        expect(WidgetEngine.evaluate(MarkedText(s), widgets: found).values[found[0].location] == "301")
         let (t, math) = widgets(":sum\n:math\n1 + 1 =\n```\n2 + 2 =\n```")
-        expect(WidgetEngine.evaluate(t, widgets: math).values[math[0].location] == "4")
+        expect(WidgetEngine.evaluate(MarkedText(t), widgets: math).values[math[0].location] == "4")
     }
 
     func countsWords() {
         let (s, found) = widgets(":count\nThe quick brown fox.\n# jumps over\n:end\nnot these")
-        let results = WidgetEngine.evaluate(s, widgets: found)
+        let results = WidgetEngine.evaluate(MarkedText(s), widgets: found)
         expect(results.values[found[0].location] == "6")
     }
 
@@ -152,7 +152,7 @@ struct WidgetEngineTests {
     func mathAreaAnswersAndAssigns() {
         // Only `:=` sets a variable, so a name not set yet, then `=`, can't be worked out.
         let (s, found) = widgets(":math\ncarrots := 4\nprice =\ncarrots =\nCarrots * 3 =\n3+4=\ntotal := carrots + 1 =\noops + 1 =\n5 / 0 =\nsqrt(-1) =\n3 + =\njust text\n:end\n1+1=")
-        let results = WidgetEngine.evaluate(s, widgets: found)
+        let results = WidgetEngine.evaluate(MarkedText(s), widgets: found)
         let texts = results.answers.map(\.text)
         expect(texts == ["err", "4", "12", "7", "5", "err", "err", "err", "err"])
         // Each is drawn after the line's last character.
@@ -203,11 +203,11 @@ struct WidgetEngineTests {
         let (s, found) = widgets(":math\n3 / 4 =\n1/3 + 1/6 =\n6 / 3 =\nsqrt(2) =\n3 + 1/4 =\n0 - 7/3 =")
         var withFractions = found
         withFractions[0].math = .init(fractions: true)
-        expect(WidgetEngine.evaluate(s, widgets: found).answers.map(\.text).prefix(5) == ["0.75", "0.5", "2", "1.4142135624", "3.25"])
-        let texts = WidgetEngine.evaluate(s, widgets: withFractions).answers.map(\.text)
+        expect(WidgetEngine.evaluate(MarkedText(s), widgets: found).answers.map(\.text).prefix(5) == ["0.75", "0.5", "2", "1.4142135624", "3.25"])
+        let texts = WidgetEngine.evaluate(MarkedText(s), widgets: withFractions).answers.map(\.text)
         expect(texts.prefix(5) == ["0.75 (3/4)", "0.5 (1/2)", "2", "1.4142135624", "3.25 (3 + 1/4)"] && texts[5].hasSuffix(" (-2 - 1/3)"))
         withFractions[0].math = .init(fractions: true, improper: true)
-        expect(WidgetEngine.evaluate(s, widgets: withFractions).answers.map(\.text)[4] == "3.25 (13/4)")
+        expect(WidgetEngine.evaluate(MarkedText(s), widgets: withFractions).answers.map(\.text)[4] == "3.25 (13/4)")
     }
 }
 
@@ -370,7 +370,7 @@ struct WidgetEditorTests {
         let all = NSRange(location: 0, length: s.length)
         let tables = [6: [["two words", "x"], ["one\nmore line"]]]
         let folded = [NSRange(location: 8, length: 12)]
-        func count(_ o: NoteWidget.CountOptions) -> Int? { WidgetEngine.count(s, all, options: o, tables: tables, folded: folded) }
+        func count(_ o: NoteWidget.CountOptions) -> Int? { WidgetEngine.count(MarkedText(s), all, options: o, tables: tables, folded: folded) }
         expect(count(.init(mode: .characters, ignoreCollapsed: true, ignoreTables: true)) == 8)
         expect(count(.init(mode: .words, ignoreTables: true)) == 6)
         expect(count(.init(mode: .words)) == 12)
@@ -390,8 +390,10 @@ struct WidgetEditorTests {
     }
 
     func countModes() throws {
-        let s = "# Title\nOne. Two, `three`!\n\n```\ncode line\n```\nfour cats Cat" as NSString
-        let all = NSRange(location: 0, length: s.length)
+        var title = LineStyle(line: 0, style: "heading")
+        title.level = 1
+        let s = StyledLines("Title\nOne. Two, `three`!\n\n```\ncode line\n```\nfour cats Cat", styles: [title])
+        let all = NSRange(location: 0, length: s.lineText.length)
         func count(_ o: NoteWidget.CountOptions) -> Int? { WidgetEngine.count(s, all, options: o) }
         expect(count(.init(mode: .lines)) == 6)
         expect(count(.init(mode: .lines, blankLines: true)) == 7)
@@ -463,17 +465,32 @@ struct WidgetEditorTests {
     }
 
     func sumsAndMathCanIgnoreHeadings() {
-        let (s, found) = WidgetEngineTests.widgets(":sum\n# 5 =\n3")
-        expect(WidgetEngine.evaluate(s, widgets: found).values[found[0].location] == "8")
+        // Line 1 is a heading, kept beside the text.
+        var heading = LineStyle(line: 1, style: "heading")
+        heading.level = 1
+        let (s, found) = WidgetEngineTests.widgets(":sum\n5 =\n3")
+        let sumLines = StyledLines(s as String, styles: [heading])
+        expect(WidgetEngine.evaluate(sumLines, widgets: found).values[found[0].location] == "8")
         var sum = found
         sum[0].sum = .init(ignoreHeadings: true)
-        expect(WidgetEngine.evaluate(s, widgets: sum).values[found[0].location] == "3")
+        expect(WidgetEngine.evaluate(sumLines, widgets: sum).values[found[0].location] == "3")
         // Math leaves headings alone unless told not to.
-        let (m, maths) = WidgetEngineTests.widgets(":math\n# 1 + 1 =\n2 + 2 =")
-        expect(WidgetEngine.evaluate(m, widgets: maths).answers.map(\.text) == ["4"])
+        let (m, maths) = WidgetEngineTests.widgets(":math\n1 + 1 =\n2 + 2 =")
+        let mathLines = StyledLines(m as String, styles: [heading])
+        expect(WidgetEngine.evaluate(mathLines, widgets: maths).answers.map(\.text) == ["4"])
         var all = maths
         all[0].math = .init(ignoreHeadings: false)
-        expect(WidgetEngine.evaluate(m, widgets: all).answers.map(\.text) == ["2", "4"])
+        expect(WidgetEngine.evaluate(mathLines, widgets: all).answers.map(\.text) == ["2", "4"])
+        // So does count.
+        let lines = StyledLines("a\nTitle\nb", styles: [heading])
+        expect(WidgetEngine.count(lines, NSRange(location: 0, length: 9), options: .init(mode: .lines, ignoreHeadings: true)) == 2)
+        // A quote line holding ``` isn't a fence, so the tag below it isn't in code.
+        var note = Note(text: "```\n#tag\n```")
+        note.styles = [LineStyle(line: 0, style: "quote")]
+        note.makeTagsFromText()
+        var fenced = Note(text: "```\n#tag\n```")
+        fenced.makeTagsFromText()
+        expect(note.tags == ["tag"] && fenced.tags == [])
         // Old saved options get the new ones' defaults.
         let old = try? JSONDecoder().decode(NoteWidget.MathOptions.self, from: Data(#"{"fractions":true}"#.utf8))
         expect(old == .init(fractions: true))
@@ -586,7 +603,7 @@ struct WidgetEditorTests {
         let saved = e.view.widgets
         expect(saved.map(\.kind) == [.sum, .end])
         expect(saved[0].direction == .up)
-        let note = Note(text: e.view.plainText, widgets: saved)
+        let note = Note(version1: Note(text: e.view.plainText, widgets: saved))
         let decoded = try JSONDecoder().decode(Note.self, from: JSONEncoder().encode(note))
         expect(decoded.widgets == saved)
         expect(decoded.title == "1")

@@ -10,10 +10,11 @@ Items with a box to check off.
 
 ## Data
 
-Today: plain text, `[ ] ` (unchecked) or `[x] ` (checked; `[X] ` is read too) at the start of a paragraph, after its tabs. See `format/NoteFormat.md`, "Text". Moving out of the text: [initiatives/markdown-characters.md](../initiatives/markdown-characters.md).
+The line's `styles` entry: `{line, style: "checklist", checked}`, beside the text, which holds no box characters. See `format/NoteFormat.md`, "Lines".
 
 ## Changes
 
 - Before 2026-11-19 — Checklists, from the start, with checking nested items too.
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
 - 2026-12-05 — A checklist item is a line style, with no box characters kept in the text.
+- 2026-12-05 — Stored as a line style (formatVersion 2).

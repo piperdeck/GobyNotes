@@ -9,11 +9,13 @@ struct MultiCursorTests {
     private func place(_ e: Editor, _ ranges: [NSRange]) {
         e.select(ranges[0].location, ranges[0].length)
         for range in ranges.dropFirst() {
-            e.view.addCursor(TextCursor(range), to: e.view.cursorsWithPrimary())
+            e.view.addCursor(TextCursor(e.view.v2(range)), to: e.view.cursorsWithPrimary())
         }
     }
 
-    private func carets(_ e: Editor) -> [NSRange] { e.view.cursorsWithPrimary().cursors.map(\.range) }
+    private func carets(_ e: Editor) -> [NSRange] {
+        e.view.cursorsWithPrimary().cursors.map(\.range).map { NSRange(location: e.v1($0.location), length: e.v1(NSMaxRange($0)) - e.v1($0.location)) }
+    }
 
     private func pasteboard(_ string: String) -> NSPasteboard {
         let pb = NSPasteboard(name: NSPasteboard.Name("stickler-test-\(UUID().uuidString)"))

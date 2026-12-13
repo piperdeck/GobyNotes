@@ -8,6 +8,7 @@
   "customTitle" : "Custom title",
   "font" : "mono",
   "fontSize" : 17.5,
+  "formatVersion" : 2,
   "frame" : [
     [
       120.5,
@@ -25,5 +26,8 @@
   "modifiedAt" : "2026-11-23T09:05:00Z",
   "pinned" : true,
   "smartChecklists" : false,
+  "tags" : [
+
+  ],
   "text" : "Window things\nA note with every window setting."
 }

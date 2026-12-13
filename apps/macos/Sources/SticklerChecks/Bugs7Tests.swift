@@ -130,7 +130,7 @@ struct Bugs7Tests {
             WidgetEngine.Widget(location: $0.location, kind: $0.kind, direction: $0.direction)
         }
         let s = text.string as NSString
-        let results = WidgetEngine.evaluate(s, widgets: found)
+        let results = WidgetEngine.evaluate(MarkedText(s), widgets: found)
         // Only `:=` sets a variable: `q = 5` is neither set nor worked out, so `q =` can't be.
         // More values than names is `err`; a slot or a value still to type isn't, yet.
         expect(results.answers.map(\.text) == ["7", "600", "err", "err", "err", "1, 2"])
@@ -143,7 +143,7 @@ struct Bugs7Tests {
         }
         // Commas group digits only between digits, and not inside parentheses.
         let values = "x, y := 1,200, max(1, 2)" as NSString
-        let parsed = MathLine(values, LineParser.parse(values, paragraphContaining: 0))
+        let parsed = MathLine(values, LineParser.parse(MarkedText(values), paragraphContaining: 0))
         expect(parsed.isDeclaration && parsed.names.count == 2 && !parsed.asks)
         expect(parsed.values.map { values.substring(with: $0) } == ["1,200", "max(1, 2)"])
     }
@@ -390,7 +390,7 @@ struct Bugs7Tests {
             return loc
         }
         func check(_ n: Int) {
-            let line = LineParser.parse(view.ns, paragraphContaining: lineStart(n))
+            let line = LineParser.parse(view.textStorage!, paragraphContaining: lineStart(n))
             view.revealFolds(containing: [NSRange(location: line.contentEnd, length: 0)])
             view.setSelectedRange(NSRange(location: line.contentStart, length: line.contentEnd - line.contentStart))
             view.toggleChecked(nil)

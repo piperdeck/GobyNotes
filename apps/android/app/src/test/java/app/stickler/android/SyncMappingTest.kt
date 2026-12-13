@@ -30,7 +30,11 @@ class SyncMappingTest {
     private val apps = listOf("mac", "android")
 
     private fun load(file: File) = Note.load(file.readText())!!
-    private fun expected(file: File) = (File(notesDir, file.name.removeSuffix(".json") + ".saved.json").takeIf { it.exists() } ?: file).readText()
+    /**
+     * What a fixture comes back from sync as: what this app saves it as (old files save in today's form), less what lines'
+     * styles entries hold that mapping version 1 has no place for (`FormatV2.LINE_DATA`).
+     */
+    private fun expected(file: File) = load(file).with(app.stickler.android.format.FormatV2.LINE_DATA to null).encode()
 
     private fun documents(note: Note, owner: Boolean = true): Pair<Document, Document> {
         val shared = NoteSync.newSharedDocument()

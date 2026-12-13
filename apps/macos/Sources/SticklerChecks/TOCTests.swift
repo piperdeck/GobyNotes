@@ -42,9 +42,10 @@ struct TOCTests {
         e.select(NSMaxRange(two))
         e.type("!")
         expect(first.toc.map(\.text) == ["One", "Two!", "Three"])
+        // Made body text, it's off the list.
         let one = (e.text as NSString).range(of: "# One")
-        e.select(one.location, one.length)
-        e.type("Plain")
+        e.select(one.location + 2)
+        e.event { e.view.applyHeading(level: 0) }
         expect(first.toc.map(\.text) == ["Two!", "Three"])
         expect(second.tocCurrent == 0)
     }
@@ -92,7 +93,7 @@ struct TOCTests {
         let font = WidgetCell.font(at: 0, in: e.view.layoutManager)
         let row = cell.tocRowRect(1, inCell: frame, font: font, flipped: true)
         let two = (e.text as NSString).range(of: "## Two")
-        expect(e.view.tocHeading(at: NSPoint(x: row.minX + 8, y: row.midY)) == two.location)
+        expect(e.view.tocHeading(at: NSPoint(x: row.minX + 8, y: row.midY)) == e.v2(two.location))
         expect(e.view.isOverClickable(NSPoint(x: row.minX + 8, y: row.midY)))
         expect(e.view.followTOC(at: NSPoint(x: row.minX + 8, y: row.midY)))
         expect(e.caret == NSMaxRange(two))
@@ -104,7 +105,7 @@ struct TOCTests {
         let e = Editor()
         e.loadWithWidgets(":toc\n# One\ntext\n## Two\nmore")
         let one = (e.text as NSString).range(of: "# One").location
-        e.view.toggleFold(atParagraph: one, recursive: false)
+        e.toggleFold(atParagraph: one, recursive: false)
         let container = try require(e.view.textContainer)
         e.view.layoutManager?.ensureLayout(for: container)
         let frame = try require(e.view.tocFrame(at: 0))
@@ -113,7 +114,7 @@ struct TOCTests {
         expect(e.view.followTOC(at: NSPoint(x: row.minX + 8, y: row.midY)))
         let two = (e.text as NSString).range(of: "## Two")
         expect(e.caret == NSMaxRange(two))
-        expect(!e.view.isCollapsed((e.text as NSString).paragraphRange(for: NSRange(location: one, length: 0))))
+        expect(!e.view.isCollapsed(e.view.ns.paragraphRange(for: NSRange(location: e.v2(one), length: 0))))
     }
 
     func savesAndExports() throws {
@@ -121,7 +122,7 @@ struct TOCTests {
         e.loadWithWidgets("# Shopping list\n:toc\n## Fruit & veg")
         let saved = e.view.widgets
         expect(saved.count == 1 && saved.first?.kind == .toc)
-        var note = Note(text: e.view.plainText, widgets: saved)
+        var note = Note(version1: Note(text: e.view.plainText, widgets: saved))
         note.frame = NSRect(x: 0, y: 0, width: 300, height: 300)
         let html = NoteHTML.body(for: note)
         expect(html.contains("<nav class=\"widget toc\""))

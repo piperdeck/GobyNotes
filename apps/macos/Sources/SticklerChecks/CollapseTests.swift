@@ -295,10 +295,10 @@ struct CollapseTests {
     }
 
     func collapsedStateRoundTrips() throws {
-        let note = Note(text: "x", collapsedToBar: true)
+        let note = Note(version1: Note(text: "x", collapsedToBar: true))
         let decoded = try JSONDecoder().decode(Note.self, from: JSONEncoder().encode(note))
         expect(decoded.collapsedToBar)
-        let plain = try JSONEncoder().encode(Note(text: "x"))
+        let plain = try JSONEncoder().encode(Note(version1: Note(text: "x")))
         expect(!(String(data: plain, encoding: .utf8) ?? "").contains("collapsedToBar"))
         let decodedPlain = try JSONDecoder().decode(Note.self, from: plain)
         expect(!decodedPlain.collapsedToBar)

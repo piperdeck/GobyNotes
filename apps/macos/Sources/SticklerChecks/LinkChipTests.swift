@@ -84,9 +84,9 @@ struct LinkChipTests {
             NSColor.red.setFill(); r.fill(); return true
         }
         let link = NoteLink(location: 3, url: "https://x.dev", title: "X Docs", icon: LinkChip.pngData(icon))
-        let note = Note(text: "## \(Self.chip) notes\nmore", links: [link])
+        let note = Note(version1: Note(text: "## \(Self.chip) notes\nmore", links: [link]))
         let decoded = try JSONDecoder().decode(Note.self, from: try JSONEncoder().encode(note))
-        expect(decoded.links == [link])
+        expect(decoded.version1.links == [link])
         // Stored icons are small.
         let stored = try require(NSImage(data: try require(link.icon)))
         expect(stored.representations.first.map { $0.pixelsWide <= 64 && $0.pixelsHigh <= 32 } ?? false)

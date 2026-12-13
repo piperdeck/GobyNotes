@@ -2,20 +2,125 @@ import AppKit
 @testable import SticklerCore
 @testable import SticklerKit
 
-/// Each part of what an editor saves, for checks. (The app reads them all at once, with `savedContent`.)
+/// Each part of what an editor saves, in formatVersion 1's form, for checks. (The app reads them all at once, with
+/// `savedContent`.)
 extension NoteTextView {
-    var plainText: String { savedContent.text }
-    var boldSpans: [Span] { savedContent.bold }
-    var italicSpans: [Span] { savedContent.italic }
-    var strikethroughSpans: [Span] { savedContent.strikethrough }
-    var highlightSpans: [Highlight] { savedContent.highlights }
-    var links: [NoteLink] { savedContent.links }
-    var images: [NoteImage] { savedContent.images }
-    var widgets: [NoteWidget] { savedContent.widgets }
-    var tables: [NoteTable] { savedContent.tables }
-    var stamps: [NoteStamp] { savedContent.stamps }
-    var anchors: [NoteAnchor] { savedContent.anchors }
-    var checklistMarks: [ChecklistMark] { savedContent.checklist }
+    var v1Content: Note { savedContent.version1 }
+    /// The saved text, with each tag spelled out as `#name`.
+    var plainText: String { v1Content.textWithTags }
+    var boldSpans: [Span] { v1Content.bold }
+    var italicSpans: [Span] { v1Content.italic }
+    var strikethroughSpans: [Span] { v1Content.strikethrough }
+    var highlightSpans: [Highlight] { v1Content.highlights }
+    var links: [NoteLink] { v1Content.links }
+    var images: [NoteImage] { v1Content.images }
+    var widgets: [NoteWidget] { v1Content.widgets }
+    var tables: [NoteTable] { v1Content.tables }
+    var stamps: [NoteStamp] { v1Content.stamps }
+    var anchors: [NoteAnchor] { v1Content.anchors }
+    var checklistMarks: [ChecklistMark] { v1Content.checklist }
+}
+
+extension Note {
+    /// `text` with each tag written out as `#name` (other offsets aren't moved).
+    var textWithTags: String {
+        let out = NSMutableString(string: text)
+        for tag in tagObjects.sorted(by: { $0.location > $1.location })
+        where tag.location < out.length && out.character(at: tag.location) == 0xFFFC {
+            out.replaceCharacters(in: NSRange(location: tag.location, length: 1), with: "#" + tag.name)
+        }
+        return out as String
+    }
+
+    /// `note`, in formatVersion 1's form with its tags as `#name` text, as a file saved before tags were objects is read.
+    init(taggedVersion1 note: Note) {
+        self.init(version1: note)
+        makeTagsFromText()
+    }
+}
+
+/// For checks written against formatVersion 1's text, with marks and markers in it.
+extension NoteDocument {
+    /// `s` in formatVersion 1's form: each moved style written into the text as its marker or heading marks, and no
+    /// `.stLineStyle`.
+    static func markedUp(_ s: NSAttributedString) -> NSMutableAttributedString {
+        let out = NSMutableAttributedString(attributedString: s)
+        let ns = s.string as NSString
+        for (at, text, style) in marks(of: s).reversed() {
+            var attrs = at < ns.length ? s.attributes(at: at, effectiveRange: nil) : [:]
+            for key in [NSAttributedString.Key.attachment, .stBold, .stItalic, .stStrikethrough, .stHighlight, .link] { attrs[key] = nil }
+            out.insert(NSAttributedString(string: text, attributes: attrs), at: at)
+            // A numbered item's options go back into its widget.
+            if style.stored.marker == .numbered {
+                out.addAttribute(.attachment, value: NumlistAttachment(style.numlistBlock), range: NSRange(location: at, length: 1))
+            }
+        }
+        out.removeAttribute(.stLineStyle, range: NSRange(location: 0, length: out.length))
+        return out
+    }
+
+    /// Where `markedUp` writes each moved style into `s`'s text, in order: past the line's tabs.
+    static func marks(of s: NSAttributedString) -> [(at: Int, text: String, style: LineStyleValue)] {
+        let ns = s.string as NSString
+        var starts = Array(ns.paragraphs()).map(\.location)
+        if ns.length == 0 || LineParser.isNewline(ns.character(at: ns.length - 1)) { starts.append(ns.length) }
+        return starts.compactMap { start in
+            guard let value = s.lineStyle(atParagraph: start) else { return nil }
+            let stored = value.stored
+            let text: String
+            if stored.heading > 0 {
+                text = String(repeating: "#", count: stored.heading) + " "
+            } else if let marker = stored.marker {
+                text = marker.text
+            } else {
+                return nil
+            }
+            var at = start
+            while at < ns.length, ns.character(at: at) == 0x09 { at += 1 }
+            return (at, text, value)
+        }
+    }
+}
+
+extension NoteTextView {
+    var markedText: String { NoteDocument.markedUp(ownedStorage).string }
+
+    /// `location` in the editor's text, counted in `markedText`.
+    func v1(_ location: Int) -> Int {
+        NoteDocument.marks(of: ownedStorage).reduce(location) { $1.at <= location ? $0 + ($1.text as NSString).length : $0 }
+    }
+
+    /// `location` in `markedText`, where it starts something (a paragraph, a range): before the marks there.
+    func v1Start(_ location: Int) -> Int {
+        NoteDocument.marks(of: ownedStorage).reduce(location) { $1.at < location ? $0 + ($1.text as NSString).length : $0 }
+    }
+
+    /// `range` in `markedText`: from before any marks at its start to before any at its end.
+    func v1(_ range: NSRange) -> NSRange {
+        let start = v1Start(range.location)
+        return NSRange(location: start, length: v1Start(NSMaxRange(range)) - start)
+    }
+
+    /// `location` in `markedText`, counted in the editor's text (inside marks, where they'd be).
+    func v2(_ location: Int) -> Int {
+        var shift = 0
+        for mark in NoteDocument.marks(of: ownedStorage) {
+            let at = mark.at + shift, n = (mark.text as NSString).length
+            if location >= at + n { shift += n } else if location > at { return mark.at } else { break }
+        }
+        return location - shift
+    }
+
+    /// The marker's box on the line holding `location` (counted in `markedText`).
+    func markerBox(at location: Int) -> NSRect? {
+        noteLayoutManager.markerRect(for: LineParser.parse(ownedStorage, paragraphContaining: v2(location)))
+    }
+
+    /// `range` in `markedText`, counted in the editor's text.
+    func v2(_ range: NSRange) -> NSRange {
+        let start = v2(range.location)
+        return NSRange(location: start, length: v2(NSMaxRange(range)) - start)
+    }
 }
 
 /// Drives a NoteTextView the way the keyboard would, one "event" (undo group) per keystroke.
@@ -32,8 +137,19 @@ final class Editor: NSObject, NSTextViewDelegate {
 
     func undoManager(for view: NSTextView) -> UndoManager? { undo }
 
-    var text: String { view.string }
-    var caret: Int { view.selectedRange().location }
+    /// The text in formatVersion 1's form (headings' marks and markers written in), as most checks were written for;
+    /// `caret`, `select` and `attribute` count in it too.
+    var text: String { view.markedText }
+    var caret: Int { v1(view.selectedRange().location) }
+    func v1(_ location: Int) -> Int { view.v1(location) }
+    func v2(_ location: Int) -> Int { view.v2(location) }
+
+    // Folding, counted in `text`.
+    func toggleFold(atParagraph location: Int, recursive: Bool = false) {
+        view.toggleFold(atParagraph: v2(location), recursive: recursive)
+    }
+    var foldedRanges: [NSRange] { view.foldedRanges.map(view.v1) }
+    var collapsedParagraphs: [Int] { view.collapsedParagraphs.map(view.v1Start) }
 
     func event(_ body: () -> Void) {
         undo.beginUndoGrouping()
@@ -60,11 +176,12 @@ final class Editor: NSObject, NSTextViewDelegate {
     func returnKey() { press(#selector(NSResponder.insertNewline(_:))) }
 
     func select(_ location: Int, _ length: Int = 0) {
-        view.setSelectedRange(NSRange(location: location, length: length))
+        let start = v2(location)
+        view.setSelectedRange(NSRange(location: start, length: v2(location + length) - start))
     }
 
     func attribute(_ key: NSAttributedString.Key, at index: Int) -> Any? {
-        view.textStorage!.attribute(key, at: index, effectiveRange: nil)
+        view.textStorage!.attribute(key, at: v2(index), effectiveRange: nil)
     }
 
     // What widgets show, kept by the layout manager beside the text (as `Any?`, like `attribute`).
@@ -95,6 +212,59 @@ struct ListShortcutTests {
         let e = Editor()
         e.type("- [eggs")
         expect(e.text == "[ ] eggs")
+    }
+
+    /// An empty line given a checkbox (by `-[`, or Return after an item) is laid out with its text past the box straight
+    /// away, and its box doesn't move once something's typed there.
+    func emptyItemIsLaidOutAtOnce() {
+        for typed in ["note\n-[", "-[task\n"] {
+            let e = Editor()
+            e.type(typed)
+            let lm = e.view.layoutManager!, container = e.view.textContainer!
+            lm.ensureLayout(for: container)
+            let shown = lm.extraLineFragmentUsedRect.minX
+            lm.invalidateLayout(forCharacterRange: NSRange(location: 0, length: e.view.string.utf16.count), actualCharacterRange: nil)
+            lm.ensureLayout(for: container)
+            expect(shown == lm.extraLineFragmentUsedRect.minX && shown > 0)
+            // And its box stays put once something's typed.
+            let empty = e.view.noteLayoutManager.trailingMarkerRect()
+            e.type("x")
+            lm.ensureLayout(for: container)
+            let typed = e.view.noteLayoutManager.markerRect(for: e.view.linePrefix(containing: e.view.string.utf16.count))
+            expect(empty != nil && empty == typed)
+        }
+        // On an empty line with lines after it, too: its box doesn't move up once typed into.
+        for (typed, next) in [("note", "more"), ("-[task", "more"), ("# Title", "more"), ("note", "## Heading")] {
+            let e = Editor()
+            e.type(typed + "\n" + next)
+            let nextText = next.replacingOccurrences(of: "## ", with: "")
+            e.view.setSelectedRange(NSRange(location: (e.view.string as NSString).range(of: nextText).location, length: 0))
+            e.returnKey()
+            e.view.setSelectedRange(NSRange(location: e.view.selectedRange().location - 1, length: 0))
+            e.type("-[")
+            let lm = e.view.noteLayoutManager
+            let line = { e.view.linePrefix(containing: e.view.selectedRange().location) }
+            lm.ensureLayout(for: e.view.textContainer!)
+            let empty = lm.markerRect(for: line())
+            e.type("x")
+            lm.ensureLayout(for: e.view.textContainer!)
+            expect(empty != nil && empty == lm.markerRect(for: line()))
+        }
+        // Made by Return at the end of the line above a heading.
+        for heading in ["# Big", "## Heading"] {
+            let e = Editor()
+            e.type("note\n" + heading)
+            e.view.setSelectedRange(NSRange(location: 4, length: 0))
+            e.returnKey()
+            e.type("-[")
+            let lm = e.view.noteLayoutManager
+            let line = { e.view.linePrefix(containing: e.view.selectedRange().location) }
+            lm.ensureLayout(for: e.view.textContainer!)
+            let empty = lm.markerRect(for: line())
+            e.type("x")
+            lm.ensureLayout(for: e.view.textContainer!)
+            expect(empty != nil && empty == lm.markerRect(for: line()))
+        }
     }
 
     func markdownHabitsAreForgiven() {
@@ -411,8 +581,8 @@ struct FormattingTests {
         e.event { e.view.toggleItalic(nil) }
         e.type("* loud\nquiet")
         expect(e.text == "• loud\n• quiet")
-        expect(e.view.boldSpans == [Span(0, 6)])
-        expect(e.view.italicSpans == [Span(0, 6)])
+        expect(e.view.boldSpans == [Span(2, 4)])
+        expect(e.view.italicSpans == [Span(2, 4)])
         let font = e.attribute(.font, at: 10) as! NSFont
         expect(font.fontDescriptor.symbolicTraits.intersection([.bold, .italic]).isEmpty)
     }
@@ -460,10 +630,9 @@ struct FormattingTests {
     func checkedItemsAreDimmedAndMarkersHidden() {
         let e = Editor()
         e.type("-[x] done")
-        let markerColor = e.attribute(.foregroundColor, at: 0) as? NSColor
-        expect(markerColor == .clear)
-        expect(e.attribute(.stMarker, at: 0) as? Int == Marker.checked.rawValue)
-        expect(e.attribute(.kern, at: 3) != nil)
+        // The marker isn't in the text: it's drawn before it.
+        expect(e.view.string == "done")
+        expect(e.attribute(.stLineMarker, at: 4) as? Int == Marker.checked.rawValue)
         expect(e.attribute(.foregroundColor, at: 5) as? NSColor == Theme.checkedText)
     }
 
@@ -490,7 +659,7 @@ struct FormattingTests {
         let font = e.attribute(.font, at: 5) as! NSFont
         expect(font.pointSize == 20 && !font.fontDescriptor.symbolicTraits.contains(.bold))
         expect(e.view.boldSpans.isEmpty)
-        expect(e.attribute(.foregroundColor, at: 0) as? NSColor == .clear)
+        expect(e.attribute(.stLineMarker, at: 4) != nil)
     }
 
     func nestedItemsHangIndent() {
@@ -515,7 +684,7 @@ struct FormattingTests {
     func toggleCheckedWithChildrenSetsNestedBoxes() {
         let e = Editor()
         let start = "[ ] a\n\t[ ] b\n\t\t[x] c\n\t• d\n\t\t[ ] e\n[ ] f\n\t[ ] g"
-        e.event { e.view.insertText(start, replacementRange: NSRange(location: 0, length: 0)) }
+        e.load(start)
         e.select(0)
         e.event { e.view.toggleCheckedWithChildren(nil) }
         expect(e.text == "[x] a\n\t[x] b\n\t\t[x] c\n\t• d\n\t\t[x] e\n[ ] f\n\t[ ] g")
@@ -628,10 +797,10 @@ struct ModelTests {
     }
 
     func titlesSkipMarkersAndBlankLines() {
-        let note = Note(text: "\n\t• Groceries\n[ ] milk\n[x] eggs")
+        let note = Note(version1: Note(text: "\n\t• Groceries\n[ ] milk\n[x] eggs"))
         expect(note.title == "Groceries")
         expect(note.previewText == "Groceries  milk  eggs")
-        expect(Note(text: "• \n\t\n").isBlank)
+        expect(Note(version1: Note(text: "• \n\t\n")).isBlank)
     }
 
     func storeRoundTrip() throws {
@@ -640,10 +809,10 @@ struct ModelTests {
         let store = NoteStore(directory: dir)
         store.load()
         expect(store.isFirstLaunch)
-        var note = Note(text: "hello", bold: [Span(0, 2)], fontSize: 18, frame: CGRect(x: 10, y: 20, width: 200, height: 150))
+        var note = Note(version1: Note(text: "hello", bold: [Span(0, 2)], fontSize: 18, frame: CGRect(x: 10, y: 20, width: 200, height: 150)))
         store.save(note)
         note.archivedAt = Date()
-        let archived = Note(text: "old", archivedAt: Date())
+        let archived = Note(version1: Note(text: "old", archivedAt: Date()))
         store.save(archived)
 
         let reloaded = NoteStore(directory: dir)
@@ -867,7 +1036,7 @@ struct CodeTests {
         let e = Editor()
         e.type("# Head\n")
         // NSTextView copies typing attributes from the character before the caret: here the heading's newline.
-        e.view.typingAttributes = e.view.textStorage!.attributes(at: e.caret - 1, effectiveRange: nil)
+        e.view.typingAttributes = e.view.textStorage!.attributes(at: e.view.selectedRange().location - 1, effectiveRange: nil)
         let style = e.view.typingAttributes[.paragraphStyle] as? NSParagraphStyle
         expect(style?.paragraphSpacingBefore == 0)
     }
@@ -919,6 +1088,7 @@ let allChecks: [(String, () throws -> Void)] = [
     ("ListShortcutTests.asteriskSpaceStartsBullet", { ListShortcutTests().asteriskSpaceStartsBullet() }),
     ("ListShortcutTests.dashBracketStartsChecklist", { ListShortcutTests().dashBracketStartsChecklist() }),
     ("ListShortcutTests.dashSpaceBracketStartsChecklist", { ListShortcutTests().dashSpaceBracketStartsChecklist() }),
+    ("ListShortcutTests.emptyItemIsLaidOutAtOnce", { ListShortcutTests().emptyItemIsLaidOutAtOnce() }),
     ("ListShortcutTests.markdownHabitsAreForgiven", { ListShortcutTests().markdownHabitsAreForgiven() }),
     ("ListShortcutTests.shortcutsOnlyApplyAtLineStart", { ListShortcutTests().shortcutsOnlyApplyAtLineStart() }),
     ("ListShortcutTests.undoRestoresTypedShortcut", { ListShortcutTests().undoRestoresTypedShortcut() }),

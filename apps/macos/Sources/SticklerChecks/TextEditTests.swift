@@ -24,7 +24,7 @@ struct TextEditTests {
         e.type(" ")
         expect(e.text == "> \nb")
         expect(!e.view.lastEditWasText)
-        expect(LineParser.parse(e.text as NSString, paragraphContaining: 0).marker == .quote)
+        expect(LineParser.parse(MarkedText(e.text), paragraphContaining: 0).marker == .quote)
         e.select(4)
         e.backspace()
         expect(!e.view.lastEditWasText)

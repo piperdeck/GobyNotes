@@ -2,7 +2,7 @@
 
 Six levels of heading, written in the text as Markdown.
 
-- `# ` to `###### ` (one to six `#`s and a space) typed at the start of a line makes it a heading of that level, in front of existing text too, and the `#`s and space are thrown away ([formatting](formatting.md), "Markdown characters"). Seven or more `#`s are text. Typed at the start of a heading, they change its level. Headings can also be set from the [text style](editing.md).
+- `# ` to `###### ` (one to six `#`s and a space) typed at the start of a line makes it a heading of that level, in front of existing text too, and the `#`s and space are thrown away ([formatting](formatting.md), "Markdown characters"). Seven or more `#`s are text. Typed at the start of a heading, they change its level. A `#` typed in front of a word never makes a [tag](tags.md), so `#`s typed before a line's first word wait for the space. Headings can also be set from the [text style](editing.md).
 - **No marks.** A heading's text is only its words: there are no `#` marks in it to hide or step over. Backspace at a heading's start makes it body text.
 - Return at the start of a heading's text moves the heading down a line, leaving an empty line above.
 - List items are never headings.
@@ -13,7 +13,7 @@ Six levels of heading, written in the text as Markdown.
 
 ## Data
 
-Today: plain text, a paragraph without a list marker whose text starts with one to six `#`s and a space. See `format/NoteFormat.md`, "Text". Moving out of the text: [initiatives/markdown-characters.md](../initiatives/markdown-characters.md).
+The line's `styles` entry: `{line, style: "heading", level}`, beside the text, which holds no `#` marks. See `format/NoteFormat.md`, "Lines".
 
 ## Changes
 
@@ -23,3 +23,5 @@ Today: plain text, a paragraph without a list marker whose text starts with one 
 - 2026-12-04 — Six levels instead of three (`cross-platform/headings/changes`).
 - 2026-12-04 — Sticky headings (`cross-platform/headings/changes-2`).
 - 2026-12-05 — The `#` marks aren't kept: typing them sets the level and they're thrown away; copying writes them back.
+- 2026-12-05 — Stored as a line style (formatVersion 2).
+- 2026-12-12 — `#`s typed in front of a line's first word are never a tag, so they wait for the space that makes the heading.

@@ -8,11 +8,7 @@ import SticklerSync
 extension NoteWindowController {
     /// Tells the others in the note where this Mac's cursor and selection are (as offsets in the saved text).
     func reportPresence() {
-        guard let storage = textView.textStorage else { return }
-        let ranges = textView.selectedRanges.map(\.rangeValue).map { r in
-            let start = NoteDocument.expandedLocation(r.location, in: storage)
-            return NSRange(location: start, length: NoteDocument.expandedLocation(NSMaxRange(r), in: storage) - start)
-        }
+        let ranges = textView.selectedRanges.map(\.rangeValue)
         let id = note.id
         MainActor.assumeIsolated { SyncSession.shared.present(in: id, ranges: ranges) }
     }
@@ -27,12 +23,8 @@ extension NoteWindowController {
     func showPeers(_ peers: [SyncSession.Peer]) {
         let previous = Dictionary(textView.remoteCursorsView.cursors.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         self.peers = peers
-        guard let storage = textView.textStorage else { return }
         textView.remoteCursorsView.cursors = peers.map { peer in
-            let ranges = peer.ranges.map { r in
-                let start = NoteDocument.shownLocation(r.location, in: storage)
-                return NSRange(location: start, length: max(0, NoteDocument.shownLocation(NSMaxRange(r), in: storage) - start))
-            }
+            let ranges = peer.ranges
             let old = previous[peer.device]
             return RemoteCursorsView.Cursor(id: peer.device, color: NSColor(hex: peer.user.color),
                                             label: peer.isMine ? peer.deviceName : peer.user.displayName, ranges: ranges,

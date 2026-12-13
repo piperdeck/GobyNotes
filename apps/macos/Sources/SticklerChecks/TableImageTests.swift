@@ -91,7 +91,7 @@ struct TableImageTests {
         let image = TableImage(file: try file(6, 3), background: .dark, crop: NoteImage.Crop(x: 0, y: 0, width: 0.5, height: 1))
         var content = TableContent(cells: [["a", "b"], ["c", ""]])
         content.setImage(image, row: 1, column: 1)
-        let note = Note(text: "\u{FFFC}", tables: [NoteTable(location: 0, content: content)])
+        let note = Note(version1: Note(text: "\u{FFFC}", tables: [NoteTable(location: 0, content: content)]))
         let data = try JSONEncoder().encode(note)
         let decoded = try JSONDecoder().decode(Note.self, from: data)
         expect(decoded.tables == note.tables)
@@ -406,7 +406,7 @@ struct TableImageTests {
         let text = "Top\n\u{FFFC}\n" + String(repeating: "more\n", count: 80)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("stickler-sticky-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
-        let controller = NoteWindowController(note: Note(text: text, tables: [NoteTable(location: 4, content: content)]),
+        let controller = NoteWindowController(note: Note(version1: Note(text: text, tables: [NoteTable(location: 4, content: content)])),
                                               store: NoteStore(directory: directory))
         defer { controller.window?.close() }
         let view = try require(controller.window?.contentView?.firstDescendant(of: NoteTextView.self))
@@ -459,14 +459,14 @@ struct TableImageTests {
         let text = "# Heading\n\u{FFFC}\n" + String(repeating: "more\n", count: 80)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("stickler-sticky-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
-        let controller = NoteWindowController(note: Note(text: text, tables: [NoteTable(location: 10, content: content)]),
+        let controller = NoteWindowController(note: Note(version1: Note(text: text, tables: [NoteTable(location: 10, content: content)])),
                                               store: NoteStore(directory: directory))
         defer { controller.window?.close() }
         let view = try require(controller.window?.contentView?.firstDescendant(of: NoteTextView.self))
         view.stickyHeadingsEnabled = true
         view.stickyInset = 0
         view.positionTables()
-        let table = try require(view.tableView(at: 10))
+        let table = try require(view.tableView(at: view.v2(10)))
         let clip = try require(view.enclosingScrollView?.contentView)
         func scroll(to y: CGFloat) {
             clip.scroll(to: NSPoint(x: 0, y: view.convert(NSPoint(x: 0, y: y), from: table).y))

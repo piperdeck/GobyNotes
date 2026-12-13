@@ -2,12 +2,12 @@
   "anchors" : [
     {
       "id" : "target",
-      "location" : 140
+      "line" : 18
     }
   ],
   "bold" : [
     [
-      2,
+      0,
       5
     ]
   ],
@@ -15,6 +15,7 @@
   "createdAt" : "2026-11-22T16:49:16Z",
   "font" : "sans",
   "fontSize" : 14,
+  "formatVersion" : 2,
   "id" : "00000000-0000-4000-8000-000000000003",
   "images" : [
     {
@@ -27,7 +28,7 @@
         "y" : 0
       },
       "file" : "0123456789abcdef0123456789abcdef.png",
-      "location" : 43,
+      "location" : 41,
       "maxWidth" : 240
     }
   ],
@@ -36,7 +37,7 @@
   ],
   "links" : [
     {
-      "location" : 40,
+      "location" : 38,
       "title" : "Target heading",
       "url" : "stickler:\/\/note\/00000000-0000-4000-8000-000000000003#target"
     }
@@ -47,20 +48,55 @@
     {
       "date" : "2026-11-22T16:49:16Z",
       "kind" : "today",
-      "location" : 55
+      "location" : 53
     },
     {
       "date" : "2026-11-23T09:05:00Z",
       "kind" : "now",
-      "location" : 60
+      "location" : 58
     }
   ],
-  "text" : "# Links and things\nSee  for details, or ￼.\n￼\nBought on ￼ at ￼.\n3 apples\n4 pears\n￼\n￼\n2 + 3 =\nhalf = 1\/2\n￼\n￼\n￼\n￼\n￼ first\n￼ second\n\t￼ nested\n￼\n## Target heading",
+  "styles" : [
+    {
+      "level" : 1,
+      "line" : 0,
+      "style" : "heading"
+    },
+    {
+      "line" : 14,
+      "style" : "numbered"
+    },
+    {
+      "format" : {
+        "background" : false,
+        "backgroundColor" : 2,
+        "punctuation" : "parenthesis",
+        "style" : "upperRoman"
+      },
+      "line" : 15,
+      "start" : "auto",
+      "style" : "numbered"
+    },
+    {
+      "line" : 16,
+      "start" : "restart",
+      "style" : "numbered"
+    },
+    {
+      "level" : 2,
+      "line" : 18,
+      "style" : "heading"
+    }
+  ],
+  "tags" : [
+
+  ],
+  "text" : "Links and things\nSee  for details, or ￼.\n￼\nBought on ￼ at ￼.\n3 apples\n4 pears\n￼\n￼\n2 + 3 =\nhalf = 1\/2\n￼\n￼\n￼\n￼\nfirst\nsecond\n\tnested\n￼\nTarget heading",
   "widgets" : [
     {
       "direction" : "both",
       "kind" : "sum",
-      "location" : 80,
+      "location" : 78,
       "sum" : {
         "endOfLine" : true,
         "ignoreCode" : true,
@@ -85,12 +121,12 @@
       },
       "direction" : "up",
       "kind" : "count",
-      "location" : 82
+      "location" : 80
     },
     {
       "direction" : "down",
       "kind" : "math",
-      "location" : 103,
+      "location" : 101,
       "math" : {
         "fractions" : true,
         "ignoreHeadings" : true,
@@ -100,52 +136,25 @@
     {
       "direction" : "down",
       "kind" : "end",
-      "location" : 105
+      "location" : 103
     },
     {
       "direction" : "down",
       "kind" : "hr",
-      "location" : 107
+      "location" : 105
     },
     {
       "direction" : "down",
       "kind" : "paste",
-      "location" : 109,
+      "location" : 107,
       "paste" : {
         "overwrite" : true
       }
     },
     {
       "direction" : "down",
-      "kind" : "numlist",
-      "location" : 111
-    },
-    {
-      "direction" : "down",
-      "kind" : "numlist",
-      "location" : 119,
-      "numlist" : {
-        "format" : {
-          "background" : false,
-          "backgroundColor" : 2,
-          "punctuation" : "parenthesis",
-          "style" : "upperRoman"
-        },
-        "start" : "auto"
-      }
-    },
-    {
-      "direction" : "down",
-      "kind" : "numlist",
-      "location" : 129,
-      "numlist" : {
-        "start" : "restart"
-      }
-    },
-    {
-      "direction" : "down",
       "kind" : "toc",
-      "location" : 138
+      "location" : 130
     }
   ]
 }

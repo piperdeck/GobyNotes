@@ -70,6 +70,9 @@ fun fill(tx: Transaction, note: JsonObject) {
     for ((k, v) in note) if (k != "text" && k !in rangeMarks && k !in locatedKeys) put(tx, props, k, v)
 }
 
+fun putValue(tx: Transaction, obj: ObjectId, key: String, v: JsonElement) = put(tx, obj, key, v)
+fun valueOf(doc: Read, v: AmValue): JsonElement = value(doc, v)
+
 private fun put(tx: Transaction, obj: ObjectId, key: String, v: JsonElement) {
     when (v) {
         is JsonNull -> tx.setNull(obj, key)
@@ -108,10 +111,10 @@ private fun fillObject(tx: Transaction, obj: ObjectId, v: JsonElement) {
 
 // Document → note
 
-fun render(doc: Read): JsonObject {
+fun render(doc: Read, v1Text: String? = null, fromDoc: ((Long) -> Int)? = null): JsonObject {
     val textId = (doc.get(ObjectId.ROOT, "text").get() as AmValue.Text).id
-    val text = doc.text(textId).get()
-    val off = Offsets(text)
+    val text = v1Text ?: doc.text(textId).get()
+    val from = fromDoc ?: Offsets(text)::fromDoc
     val note = mutableMapOf<String, JsonElement>("text" to JsonPrimitive(text))
 
     (doc.get(ObjectId.ROOT, "props").orElse(null) as? AmValue.Map)?.let { props ->
@@ -121,10 +124,10 @@ fun render(doc: Read): JsonObject {
     val ranges = mutableMapOf<String, MutableList<JsonArray>>()
     val places = mutableMapOf<String, Int>()  // object ID → UTF-16 location
     for (m in doc.marks(textId)) {
-        if (m.name.startsWith(objectMark)) { places[m.name.removePrefix(objectMark)] = off.fromDoc(m.start); continue }
+        if (m.name.startsWith(objectMark)) { places[m.name.removePrefix(objectMark)] = from(m.start); continue }
         val key = rangeMarks.entries.firstOrNull { it.value == m.name }?.key ?: continue
-        val loc = off.fromDoc(m.start)
-        val len = off.fromDoc(m.end) - loc
+        val loc = from(m.start)
+        val len = from(m.end) - loc
         val v = m.value
         val entry = when {
             v is AmValue.Str -> JsonArray(listOf(JsonPrimitive(loc), JsonPrimitive(len), JsonPrimitive(v.value)))

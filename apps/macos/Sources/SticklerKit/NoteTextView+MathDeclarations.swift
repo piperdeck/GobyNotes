@@ -9,7 +9,7 @@ extension NoteTextView {
     /// and not in code.
     private func mathLine(at sel: NSRange) -> (prefix: LinePrefix, line: MathLine)? {
         guard isEditable, !hasMarkedText(), !hasExtraCursors, selectedRanges.count == 1 else { return nil }
-        let prefix = LineParser.parse(ns, paragraphContaining: sel.location)
+        let prefix = LineParser.parse(ownedStorage, paragraphContaining: sel.location)
         guard sel.location >= prefix.contentStart, NSMaxRange(sel) <= prefix.contentEnd, !isInCodeBlock(prefix),
               mathArea(containing: sel.location) != nil else { return nil }
         return (prefix, MathLine(ns, prefix))
@@ -39,8 +39,7 @@ extension NoteTextView {
               let (prefix, _) = mathLine(at: sel) else { return false }
         let rest = NSRange(location: sel.location, length: prefix.contentEnd - sel.location)
         guard MathLine.trimmed(ns, rest).length == 0 else { return false }
-        var start = prefix.contentStart
-        if let marks = HeadingParser.marksRange(ns, prefix) { start = max(start, NSMaxRange(marks)) }
+        let start = prefix.contentStart
         let left = NSRange(location: start, length: sel.location - 1 - start)
         let names = MathLine.split(ns, left, digitGrouping: false)
         guard names.contains(where: { $0.length > 0 }) else { return false }

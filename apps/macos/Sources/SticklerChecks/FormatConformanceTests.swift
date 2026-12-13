@@ -69,7 +69,9 @@ enum FormatConformanceTests {
         expect(edited.images.map(\.extras) == note.images.map(\.extras))
         expect(edited.stamps.map(\.extras) == note.stamps.map(\.extras))
         expect(edited.widgets.map(\.extras) == widgets.map(\.extras))
-        expect(edited.widgets.filter { !$0.extras.values.isEmpty }.count == 2)
+        expect(edited.widgets.filter { !$0.extras.values.isEmpty }.count == 1)
+        // A numbered item's unknown keys are in its line's styles entry, so read back with its options.
+        expect(edited.styles.compactMap { $0.extras.values["futureNumlist"] } == [.int(1)])
         // And on the smaller pieces: widget options, a numbered list's format, an anchor, a Done
         // header and crops.
         expect(edited.widgets.map { $0.sum?.extras } == widgets.map { $0.sum?.extras })
@@ -89,6 +91,27 @@ enum FormatConformanceTests {
         expect(table.content.links[0][1].first?.extras.values.keys.sorted() == ["visited"])
         expect(table.content.widgets[1][1].first?.paste?.extras.values.keys.sorted() == ["clearFirst"])
         expect(table.content.allImages.first?.crop?.extras.values["unit"] == .string("fraction"))
+    }
+
+    /// formatVersion 2's line styles survive editing: a style this version doesn't know, unknown keys on a known one, and
+    /// a smart checklist item's id all come back on their lines.
+    static func lineStylesSurviveEditing() throws {
+        let url = directory.appendingPathComponent("styles.json")
+        let note = try NoteStore.decoder.decode(Note.self, from: Data(contentsOf: url))
+        let e = Editor()
+        e.view.setContent(NoteDocument.attributedString(note))
+        e.select(0)
+        e.type("My ")
+        var edited = note
+        edited.takeContent(from: e.view)
+        func styles(_ n: Note) throws -> JSONValue {
+            guard case .object(let o) = try JSONDecoder().decode(JSONValue.self, from: NoteStore.encoder.encode(n)) else { return .null }
+            return o["styles"] ?? .null
+        }
+        expect(edited.text.hasPrefix("My Styles"))
+        let before = try styles(note), after = try styles(edited)
+        expect(after == before)
+        expect(edited.styles.contains { !LineStyle.known.contains($0.style) })
     }
 
     /// A widget of a kind this version doesn't know shows as "Unknown Widget: <its name>", is
@@ -138,5 +161,6 @@ enum FormatConformanceTests {
 let conformanceChecks: [(String, () throws -> Void)] = [
     ("FormatConformanceTests.everyFixtureLoadsSavesAndExports", { try FormatConformanceTests.everyFixtureLoadsSavesAndExports() }),
     ("FormatConformanceTests.unknownKeysSurviveEditing", { try FormatConformanceTests.unknownKeysSurviveEditing() }),
+    ("FormatConformanceTests.lineStylesSurviveEditing", { try FormatConformanceTests.lineStylesSurviveEditing() }),
     ("FormatConformanceTests.unknownWidgetsAreKept", { try FormatConformanceTests.unknownWidgetsAreKept() }),
 ]

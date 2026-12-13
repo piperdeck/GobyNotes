@@ -155,6 +155,109 @@ struct CodeFormattingTests {
     }
 }
 
+/// Line styles kept beside the text (specs/features/formatting.md, "Markdown characters").
+@MainActor
+struct LineStyleTests {
+    func typedMarkdownCharactersAreThrownAway() {
+        for (typed, style) in [("- ", NoteTextView.TextStyle.bullet), ("* ", .bullet), ("-[", .checklist), ("> ", .quote), ("### ", .h3)] {
+            let e = Editor()
+            e.type(typed)
+            expect(e.view.string == "" && e.view.currentTextStyle == style)
+            e.type("x")
+            expect(e.view.string == "x" && e.view.currentTextStyle == style)
+        }
+    }
+
+    func literalMarkdownCharactersStayTextWhenSaved() throws {
+        let e = Editor()
+        e.type("# ")
+        e.undo.undo()
+        e.select(2)
+        e.type("not a heading\n1. one")
+        let note = try NoteStore.decoder.decode(Note.self, from: NoteStore.encoder.encode(e.view.savedContent))
+        expect(note.text == "# not a heading\none")
+        expect(note.styles.map(\.style) == ["numbered"] && note.styles.first?.line == 1)
+        let f = Editor()
+        f.view.setContent(NoteDocument.attributedString(note))
+        expect(f.view.string == "# not a heading\none" && f.numlistLabels == ["1."])
+        f.select(0)
+        expect(f.view.currentTextStyle == .body)
+    }
+
+    func undoAfterATriggerPutsTheCharactersBackAsText() {
+        let e = Editor()
+        e.type("- ")
+        e.undo.undo()
+        expect(e.view.string == "- " && e.view.currentTextStyle == .body)
+        e.select(2)
+        e.type("x")
+        expect(e.view.string == "- x" && e.view.currentTextStyle == .body)
+    }
+
+    func anEmptyLastItemKeepsItsMarker() {
+        let e = Editor()
+        e.type("* a\n")
+        expect(e.view.string == "a\n" && e.text == "• a\n• ")
+        expect(e.view.v1Content.text == "• a\n• ")
+        // Its text comes after its marker.
+        e.type("b")
+        expect(e.view.string == "a\nb" && e.text == "• a\n• b")
+    }
+
+    /// Backspace at the start of a line joins it to the line above, which keeps its style, even when it's empty.
+    func backspaceKeepsTheStyleOfTheLineAbove() {
+        for (text, caret, joined) in [("• a\n• \nb", 7, "• a\n• b"), ("## \nb", 4, "## b"), ("> a\n[x] b", 4, "> ab")] {
+            let e = Editor()
+            e.load(text)
+            e.select(caret)
+            e.event { e.backspace() }
+            // ("[x] b" lost its box first, as Backspace at an item's start does, so it's joined as body text.)
+            if text.hasPrefix("> ") { e.event { e.backspace() } }
+            expect(e.text == joined)
+            e.undo.undo()
+            if text.hasPrefix("> ") { e.undo.undo() }
+            expect(e.text == text)
+        }
+    }
+
+    func findDoesntSeeMarkers() {
+        let e = Editor()
+        e.load("• one\n[x] two\n> three\n## four\n")
+        e.type("1. five")
+        expect(e.view.string == "one\ntwo\nthree\nfour\nfive")
+        // Find needs the window and scroll view its bar goes in.
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 400), styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let scroll = NSScrollView(frame: e.view.frame)
+        scroll.documentView = e.view
+        window.contentView = scroll
+        // Each search string is set as Use Selection for Find sets it, from a selection in a scratch text view; the
+        // user's own search string, on the find pasteboard, is put back after.
+        let pb = NSPasteboard(name: .find)
+        let saved = pb.string(forType: .string)
+        defer { pb.clearContents(); if let saved { pb.setString(saved, forType: .string) } }
+        let scratch = NSTextView()
+        scratch.usesFindBar = true
+        func act(_ view: NSTextView, _ action: NSTextFinder.Action) {
+            let item = NSMenuItem()
+            item.tag = action.rawValue
+            view.performTextFinderAction(item)
+        }
+        func findNext(_ text: String) -> NSRange {
+            scratch.string = text
+            scratch.setSelectedRange(NSRange(location: 0, length: (text as NSString).length))
+            act(scratch, .setSearchString)
+            e.select(0)
+            e.event { act(e.view, .nextMatch) }
+            return e.view.selectedRange()
+        }
+        expect(findNext("two") == NSRange(location: 4, length: 3))
+        expect(findNext("five") == NSRange(location: 19, length: 4))
+        // Markers and heading marks aren't in the text, so they're never found.
+        for marks in ["•", "[x]", "> ", "##", "1."] { expect(findNext(marks).length == 0) }
+    }
+}
+
 @MainActor
 struct HeadingTests {
     func headingLevelsApplyAndToggle() {
@@ -166,8 +269,8 @@ struct HeadingTests {
         expect(e.caret == 4)
         let font = e.attribute(.font, at: 3) as! NSFont
         expect(font.pointSize == 21 && font.fontDescriptor.symbolicTraits.contains(.bold))
-        expect(e.attribute(.stHeadingMarks, at: 0) != nil && e.attribute(.stHeadingMarks, at: 1) != nil)
-        expect(e.attribute(.stHeadingMarks, at: 2) == nil)
+        // The marks aren't in the text: the style is kept beside it.
+        expect(e.view.string == "Hello\nworld")
         expect(e.view.currentHeadingLevel == 1)
         e.event { e.view.applyHeading(level: 2) }
         expect(e.text == "## Hello\nworld")
@@ -177,16 +280,15 @@ struct HeadingTests {
         expect(body.pointSize == 14)
     }
 
-    func headingMarksAreHidden() {
+    func headingsHaveNoMarksInTheirText() {
         let e = Editor()
         e.load("## Title\nbody")
+        expect(e.view.string == "Title\nbody")
         let layout = e.view.layoutManager!
         layout.ensureLayout(for: e.view.textContainer!)
-        for i in 0..<3 { expect(layout.propertyForGlyph(at: layout.glyphIndexForCharacter(at: i)) == .controlCharacter) }
-        expect(layout.propertyForGlyph(at: layout.glyphIndexForCharacter(at: 3)) != .null)
         // The text starts where body text does.
-        let title = layout.location(forGlyphAt: layout.glyphIndexForCharacter(at: 3)).x
-        let body = layout.location(forGlyphAt: layout.glyphIndexForCharacter(at: 9)).x
+        let title = layout.location(forGlyphAt: layout.glyphIndexForCharacter(at: 0)).x
+        let body = layout.location(forGlyphAt: layout.glyphIndexForCharacter(at: 6)).x
         expect(abs(title - body) < 0.5)
     }
 
@@ -195,7 +297,7 @@ struct HeadingTests {
         e.type("## Title")
         expect(e.text == "## Title")
         expect(e.view.currentHeadingLevel == 2)
-        expect(e.attribute(.stHeadingMarks, at: 0) != nil)
+        expect(e.view.string == "Title")
         // At the start of a heading's text, typed marks set its level.
         // Typed in front of a line's text, they make it a heading (not a tag).
         let body = Editor()
@@ -256,16 +358,16 @@ struct HeadingTests {
         let e = Editor()
         e.load("ab\n## Title\nbody")
         // From the start of the heading's text to its end: the marks go too.
-        e.view.setSelectedRange(NSRange(location: 6, length: 5))
-        expect(e.view.selectedFragment.string == "## Title")
-        e.view.setSelectedRange(NSRange(location: 6, length: 10))
-        expect(e.view.selectedFragment.string == "## Title\nbody")
+        e.select(6, 5)
+        expect(NoteDocument.markedUp(e.view.selectedFragment).string == "## Title")
+        e.select(6, 10)
+        expect(NoteDocument.markedUp(e.view.selectedFragment).string == "## Title\nbody")
         // Part of the heading's text is just text.
-        e.view.setSelectedRange(NSRange(location: 6, length: 3))
-        expect(e.view.selectedFragment.string == "Tit")
+        e.select(6, 3)
+        expect(NoteDocument.markedUp(e.view.selectedFragment).string == "Tit")
         // Pasted back as Markdown, it's a heading again.
         let pb = NSPasteboard(name: NSPasteboard.Name("stickler-test-\(UUID().uuidString)"))
-        e.view.setSelectedRange(NSRange(location: 6, length: 5))
+        e.select(6, 5)
         pb.clearContents()
         _ = e.view.writeSelection(to: pb, types: [.string])
         expect(pb.string(forType: .string) == "## Title")
@@ -274,7 +376,44 @@ struct HeadingTests {
         f.select(2)
         f.event { _ = f.view.readSelection(from: pb, type: .string) }
         expect(f.text == "x\n## Title")
-        expect(f.attribute(.stHeadingMarks, at: 2) != nil)
+        expect(f.view.string == "x\nTitle")
+    }
+
+    func undoAfterTypedMarksKeepsThemAsText() {
+        let e = Editor()
+        e.type("# ")
+        expect(e.view.string == "" && e.view.currentHeadingLevel == 1)
+        e.undo.undo()
+        // The marks are back as text, and the line is body text.
+        expect(e.view.string == "# " && e.view.currentHeadingLevel == 0)
+        e.select(2)
+        e.type("Literal")
+        expect(e.view.string == "# Literal" && e.view.currentHeadingLevel == 0)
+    }
+
+    func plainCopyLeavesHeadingMarksOut() {
+        let e = Editor()
+        e.load("## Title\nbody")
+        e.select(0, e.text.utf16.count)
+        let pb = NSPasteboard(name: NSPasteboard.Name("stickler-test-\(UUID().uuidString)"))
+        e.view.plainCopy(to: pb)
+        expect(pb.string(forType: .string) == "Title\nbody")
+    }
+
+    func anEmptyLastHeadingKeepsItsStyle() {
+        let e = Editor()
+        e.load("Top\n")
+        e.select(4)
+        e.type("## ")
+        expect(e.view.string == "Top\n" && e.view.currentHeadingLevel == 2)
+        expect(e.text == "Top\n## ")
+        e.type("Next")
+        expect(e.text == "Top\n## Next")
+        // Emptied again, it's still a heading.
+        for _ in 0..<4 { e.backspace() }
+        expect(e.view.currentHeadingLevel == 2)
+        e.backspace()
+        expect(e.view.currentHeadingLevel == 0 && e.text == "Top\n")
     }
 
     func headingReplacesListMarker() {
@@ -305,9 +444,9 @@ struct HeadingTests {
     }
 
     func titleIgnoresHeadingMarks() {
-        expect(Note(text: "# Groceries\nmilk").title == "Groceries")
-        expect(Note(text: "#hashtag").title == "#hashtag")
-        let titled = Note(text: "milk\neggs", customTitle: "Shopping")
+        expect(Note(version1: Note(text: "# Groceries\nmilk")).title == "Groceries")
+        expect(Note(version1: Note(text: "#hashtag")).title == "#hashtag")
+        let titled = Note(version1: Note(text: "milk\neggs", customTitle: "Shopping"))
         expect(titled.title == "Shopping")
         expect(titled.previewText == "milk  eggs")
     }
@@ -333,7 +472,7 @@ struct StyleTests {
         expect(note.color == .yellow && note.font == .sans && note.customTitle.isEmpty)
         let encoder = JSONEncoder()
         let roundTrip = try JSONDecoder().decode(Note.self, from: encoder.encode(
-            Note(text: "x", pinned: true, color: .sage, font: .serif, customTitle: "T")))
+            Note(version1: Note(text: "x", pinned: true, color: .sage, font: .serif, customTitle: "T"))))
         expect(roundTrip.pinned && roundTrip.color == .sage && roundTrip.font == .serif)
         expect(roundTrip.customTitle == "T")
     }
@@ -482,10 +621,10 @@ struct NoteChromeTests {
         let notes = app.makeNotes()
         notes.store.load()
         let tags = String(repeating: "#todo #later\n", count: 300)
-        let controller = NoteWindowController(note: Note(text: tags + "## Real title\nbody"), store: notes.store)
+        let controller = NoteWindowController(note: Note(version1: Note(text: tags + "## Real title\nbody")), store: notes.store)
         expect(controller.liveTitle == "Real title")
-        let onlyTags = NoteWindowController(note: Note(text: tags), store: notes.store)
-        expect(onlyTags.liveTitle == Note(text: tags).title)
+        let onlyTags = NoteWindowController(note: Note(version1: Note(text: tags)), store: notes.store)
+        expect(onlyTags.liveTitle == Note(version1: Note(text: tags)).title)
     }
 
     /// A link opens an archived note where it is, in the archive.
@@ -754,7 +893,16 @@ let featureChecks: [(String, () throws -> Void)] = [
     ("CodeFormattingTests.typingInCodeIsNeverBold", { CodeFormattingTests().typingInCodeIsNeverBold() }),
     ("HeadingTests.headingLevelsApplyAndToggle", { HeadingTests().headingLevelsApplyAndToggle() }),
     ("HeadingTests.headingReplacesListMarker", { HeadingTests().headingReplacesListMarker() }),
-    ("HeadingTests.headingMarksAreHidden", { HeadingTests().headingMarksAreHidden() }),
+    ("LineStyleTests.typedMarkdownCharactersAreThrownAway", { LineStyleTests().typedMarkdownCharactersAreThrownAway() }),
+    ("LineStyleTests.literalMarkdownCharactersStayTextWhenSaved", { try LineStyleTests().literalMarkdownCharactersStayTextWhenSaved() }),
+    ("LineStyleTests.undoAfterATriggerPutsTheCharactersBackAsText", { LineStyleTests().undoAfterATriggerPutsTheCharactersBackAsText() }),
+    ("LineStyleTests.anEmptyLastItemKeepsItsMarker", { LineStyleTests().anEmptyLastItemKeepsItsMarker() }),
+    ("LineStyleTests.backspaceKeepsTheStyleOfTheLineAbove", { LineStyleTests().backspaceKeepsTheStyleOfTheLineAbove() }),
+    ("LineStyleTests.findDoesntSeeMarkers", { LineStyleTests().findDoesntSeeMarkers() }),
+    ("HeadingTests.undoAfterTypedMarksKeepsThemAsText", { HeadingTests().undoAfterTypedMarksKeepsThemAsText() }),
+    ("HeadingTests.plainCopyLeavesHeadingMarksOut", { HeadingTests().plainCopyLeavesHeadingMarksOut() }),
+    ("HeadingTests.anEmptyLastHeadingKeepsItsStyle", { HeadingTests().anEmptyLastHeadingKeepsItsStyle() }),
+    ("HeadingTests.headingsHaveNoMarksInTheirText", { HeadingTests().headingsHaveNoMarksInTheirText() }),
     ("HeadingTests.typingHashesStillMakesAHeading", { HeadingTests().typingHashesStillMakesAHeading() }),
     ("HeadingTests.caretStaysOutOfHeadingMarks", { HeadingTests().caretStaysOutOfHeadingMarks() }),
     ("HeadingTests.backspaceAtHeadingStartMakesBodyText", { HeadingTests().backspaceAtHeadingStartMakesBodyText() }),

@@ -11,3 +11,11 @@ Schema fix, 2026-12-03: a widget of a kind the schema doesn't know is checked on
 Six heading levels, 2026-12-04: `#### ` to `###### ` now make headings of levels 4–6 (before, only 1–3). No version change: the marks are plain text, so an older app keeps them and shows the line as text.
 
 Sticky headings, 2026-12-04: the synced settings gain `stickyHeadings` (`format/Settings.md`), on by default. Settings version 1 still: older apps keep the key and ignore it.
+
+## 2 - 2026-12-05
+
+Markdown characters out of the text (`specs/features/formatting.md`, "Markdown characters"). `text` holds only what the note shows: list markers, quote marks, heading marks and numbered items' U+FFFC are gone, and each styled line has a `styles` entry (`heading` with `level`, `bullet`, `checklist` with `checked`, `quote`, `numbered` with the options its `numlist` widget had). Everything about a whole line is counted in lines rather than characters: `styles`, `collapsed`, `anchors`, and smart-checklist items (now the `id` of their line's entry). Each file says `formatVersion: 2`. A major version: an older app reads a version 2 note's lines as body text, and its line data in the wrong places. Apps read version 1 files and save them as 2; the `v1-*.json` fixtures test that, and `styles.json` the new parts. Sync is unchanged (mapping version 1 keeps notes in version 1's form).
+
+Tags as objects, 2026-12-12: a tag is a `Tag` object (`{location, name}`) on a U+FFFC, in a new `tags` key written in every file, even empty; `#word` text is text. A file without `tags` (version 1, and version 2 from before this) has its `#tag` text read as tags, once. Sync carries `tags` like the other objects, with a `tagsAreObjects` prop (`SyncFormat.md`). No version change: version 2 hasn't been released.
+
+Protocol promise dropped, 2026-12-06: servers no longer promise to speak older protocol versions for a year. Stickler is unreleased, so a protocol change can cut off older apps; they sync again once updated. No version change.

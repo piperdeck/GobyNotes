@@ -20,10 +20,18 @@ enum SyncMappingTests {
     static func bytes(_ note: Note) throws -> Data { try NoteStore.encoder.encode(note) }
     static func name(_ url: URL) -> String { url.deletingPathExtension().lastPathComponent }
 
-    /// What the Mac saves a fixture as (old files save in today's form).
+    /// What a fixture comes back from sync as: what the Mac saves it as (old files save in today's form), less what
+    /// lines' styles entries hold that mapping version 1 has no place for: styles it doesn't know, and keys it doesn't
+    /// know on any but a numbered item with options (which go with them) or a smart checklist item (with its mark).
     static func expected(_ url: URL) throws -> Data {
-        let saved = FormatConformanceTests.sibling(url, "saved.json")
-        return try Data(contentsOf: FileManager.default.fileExists(atPath: saved.path) ? saved : url)
+        var note = try load(url)
+        note.styles = note.styles.compactMap { style in
+            guard LineStyle.known.contains(style.style) else { return nil }
+            var kept = style
+            if style.style != "numbered" || style.numlist == nil { kept.extras = UnknownKeys() }
+            return kept
+        }
+        return try bytes(note)
     }
 
     static func documents(_ note: Note, owner: Bool = true) throws -> (Document, Document) {

@@ -14,7 +14,7 @@ extension NoteTextView {
     struct LineShape: Equatable {
         var indent: Int
         var marker: Marker?
-        var headingMarks: Int?
+        var heading: Int
         var isFence: Bool
         var isEmpty: Bool
         /// Nothing but spaces: a blank line ends a checklist group.
@@ -22,8 +22,8 @@ extension NoteTextView {
     }
 
     func lineShape(ofParagraphAt location: Int) -> LineShape {
-        let prefix = LineParser.parse(ns, paragraphContaining: location)
-        return LineShape(indent: prefix.indent, marker: prefix.marker, headingMarks: HeadingParser.marksRange(ns, prefix)?.length,
+        let prefix = LineParser.parse(ownedStorage, paragraphContaining: location)
+        return LineShape(indent: prefix.indent, marker: prefix.marker, heading: prefix.heading,
                          isFence: CodeParser.isFence(ns, prefix), isEmpty: prefix.isContentEmpty,
                          isBlank: ns.substring(with: prefix.contentRange).trimmingCharacters(in: .whitespaces).isEmpty)
     }
@@ -38,7 +38,7 @@ extension NoteTextView {
         guard NSMaxRange(range) <= ns.length, !Self.breaksStructure(replacement),
               !Self.breaksStructure(ns.substring(with: range) as NSString) else { return }
         let paragraph = ns.paragraphRange(for: range)
-        let prefix = LineParser.parse(ns, paragraphRange: paragraph)
+        let prefix = LineParser.parse(ownedStorage, paragraphRange: paragraph)
         guard range.location >= prefix.contentStart, NSMaxRange(range) <= prefix.contentEnd, prefix.marker != .numbered else { return }
         var special = false
         ownedStorage.enumerateAttributes(in: paragraph, options: []) { attrs, _, stop in
@@ -73,7 +73,7 @@ extension NoteTextView {
         guard let edit, edit.paragraph <= ns.length else { return nil }
         let paragraph = ns.paragraphRange(for: NSRange(location: edit.paragraph, length: 0))
         guard paragraph.location == edit.paragraph, lineShape(ofParagraphAt: edit.paragraph) == edit.shape,
-              !CodeParser.isFence(ns, LineParser.parse(ns, paragraphRange: paragraph)) else { return nil }
+              !CodeParser.isFence(ns, LineParser.parse(ownedStorage, paragraphRange: paragraph)) else { return nil }
         return paragraph
     }
 

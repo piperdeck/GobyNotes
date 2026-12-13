@@ -111,7 +111,7 @@ struct CropTests {
         let cropped = try require(e.view.images.first)
         expect(cropped.maxWidth == 25)
         // It saves with the note, and loads back the same.
-        let note = Note(text: e.text, images: [cropped])
+        let note = Note(version1: Note(text: e.text, images: [cropped]))
         let decoded = try JSONDecoder().decode(Note.self, from: try JSONEncoder().encode(note))
         expect(decoded.images == [cropped])
         let f = Editor()

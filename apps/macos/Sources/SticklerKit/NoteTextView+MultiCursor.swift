@@ -161,7 +161,7 @@ extension NoteTextView {
     /// A caret can't sit in a line's indentation or list marker.
     private func locationOutsideMarker(_ location: Int) -> Int {
         guard location <= ns.length else { return ns.length }
-        let prefix = LineParser.parse(ns, paragraphContaining: location)
+        let prefix = LineParser.parse(ownedStorage, paragraphContaining: location)
         if prefix.length > 0, location >= prefix.start, location < prefix.contentStart { return prefix.contentStart }
         return location
     }
@@ -385,9 +385,14 @@ extension NoteTextView {
         let loc = range.location
         switch selector {
         case #selector(deleteBackward(_:)), #selector(deleteBackwardByDecomposingPreviousCharacter(_:)):
-            let prefix = LineParser.parse(ns, paragraphContaining: loc)
+            let prefix = LineParser.parse(ownedStorage, paragraphContaining: loc)
             // At the start of an item's text, Backspace takes off its marker, then its indentation.
-            if prefix.length > 0, loc == prefix.contentStart {
+            if prefix.length > 0 || prefix.marker != nil, loc == prefix.contentStart {
+                if prefix.marker != nil, prefix.markerLength == 0 {
+                    // shortcut: a marker kept beside the text comes off straight away, before the cursors' edits.
+                    setLineStyles([(prefix.start, .body)])
+                    return NSRange(location: loc, length: 0)
+                }
                 return prefix.markerRange ?? NSRange(location: prefix.start, length: 1)
             }
             guard loc > 0 else { return NSRange(location: 0, length: 0) }
@@ -400,10 +405,10 @@ extension NoteTextView {
         case #selector(deleteForward(_:)):
             guard loc < ns.length else { return NSRange(location: loc, length: 0) }
             // At the end of a line, the next line's marker goes too, joining just its text.
-            let prefix = LineParser.parse(ns, paragraphContaining: loc)
+            let prefix = LineParser.parse(ownedStorage, paragraphContaining: loc)
             let paraEnd = NSMaxRange(prefix.paragraphRange)
             if loc == prefix.contentEnd, paraEnd > loc, paraEnd < ns.length {
-                let next = LineParser.parse(ns, paragraphContaining: paraEnd)
+                let next = LineParser.parse(ownedStorage, paragraphContaining: paraEnd)
                 if next.length > 0 { return NSRange(location: loc, length: paraEnd - loc + next.length) }
             }
             return ns.rangeOfComposedCharacterSequence(at: loc)
@@ -510,7 +515,7 @@ extension NoteTextView {
     func toggleCodeAtCursors() {
         let (cursors, primary) = cursorsWithPrimary()
         func span(around range: NSRange) -> NSRange? {
-            let prefix = LineParser.parse(ns, paragraphContaining: range.location)
+            let prefix = LineParser.parse(ownedStorage, paragraphContaining: range.location)
             guard !isInCodeBlock(prefix) else { return nil }
             return CodeParser.inlineSpans(ns, in: prefix.contentRange).first {
                 range.location >= $0.location && NSMaxRange(range) <= NSMaxRange($0)
@@ -530,7 +535,7 @@ extension NoteTextView {
             return
         }
         surroundAtCursors(caretText: nil, stripFormatting: true, kind: .code) { range in
-            let prefix = LineParser.parse(ns, paragraphContaining: range.location)
+            let prefix = LineParser.parse(ownedStorage, paragraphContaining: range.location)
             guard !isInCodeBlock(prefix), codeRanges(overlapping: range).isEmpty, span(around: range) == nil else { return nil }
             let fence = ns.substring(with: range).contains("`") ? "``" : "`"
             return (fence, fence)
@@ -543,8 +548,8 @@ extension NoteTextView {
         let (cursors, primary) = cursorsWithPrimary()
         let pieces = cursors.map { cursor -> (NSRange, NSAttributedString) in
             var line = "\n"
-            let prefix = LineParser.parse(ns, paragraphContaining: cursor.range.location)
-            if continuingLists, prefix.length > 0, cursor.range.location >= prefix.contentStart, !prefix.isContentEmpty,
+            let prefix = LineParser.parse(ownedStorage, paragraphContaining: cursor.range.location)
+            if continuingLists, prefix.length > 0 || prefix.marker != nil, cursor.range.location >= prefix.contentStart, !prefix.isContentEmpty,
                !isInCodeBlock(prefix) {
                 line += String(repeating: "\t", count: prefix.indent)
                 if let marker = prefix.marker { line += (marker == .checked ? Marker.unchecked : marker).text }
@@ -555,6 +560,11 @@ extension NoteTextView {
             return (cursor.range, NSAttributedString(string: line, attributes: attrs))
         }
         performMultiEdit(pieces, cursors: cursors, primary: primary, kind: .typing)
+        var shift = 0
+        liftMarkers(in: pieces.sorted { $0.0.location < $1.0.location }.map { range, text in
+            defer { shift += text.length - range.length }
+            return NSRange(location: range.location + shift, length: text.length)
+        })
     }
 
     /// Tab and Shift-Tab indent or outdent every line a cursor is on.
@@ -565,7 +575,7 @@ extension NoteTextView {
         for cursor in cursors { starts.formUnion(LineParser.paragraphStarts(ns, covering: cursor.range)) }
         var edits: [(NSRange, NSAttributedString)] = []
         for start in starts.sorted() {
-            let prefix = LineParser.parse(ns, paragraphContaining: start)
+            let prefix = LineParser.parse(ownedStorage, paragraphContaining: start)
             if delta > 0, prefix.indent < LineParser.maxIndent {
                 edits.append((NSRange(location: start, length: 0),
                               NSAttributedString(string: "\t", attributes: attributesForInsertion(at: NSRange(location: start, length: 0)))))
@@ -797,7 +807,7 @@ extension NoteTextView {
                 pieces.append(nil)
                 continue
             }
-            let prefix = LineParser.parse(ns, paragraphContaining: cursor.range.location)
+            let prefix = LineParser.parse(ownedStorage, paragraphContaining: cursor.range.location)
             let at = cursor.range.location
             let mode: NoteDocument.FirstLineMode = at == prefix.start ? .convert
                 : at == prefix.contentStart ? (prefix.marker == nil ? .convert : .strip) : .keep

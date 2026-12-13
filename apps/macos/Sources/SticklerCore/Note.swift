@@ -95,9 +95,9 @@ public enum NoteFont: String, Codable, CaseIterable {
     }
 }
 
-/// One sticky note. The text is the single source of truth for structure:
-/// leading tabs are indentation, a leading "• ", "[ ] " or "[x] " is a list marker, and a
-/// leading "# ", "## " or "### " is a heading. Bold, italic, strikethrough and highlights are stored as ranges.
+/// One sticky note, in formatVersion 2's form: its text holds only what's shown (leading tabs are indentation), each
+/// line's style is in `styles`, and bold, italic, strikethrough and highlights are stored as ranges. Unlike in a file,
+/// collapsed lines, anchors and smart-checklist items are kept at character offsets (`FormatV2`).
 public struct Note: Codable, Identifiable, Equatable {
     public static let defaultFontSize: Double = 14
 
@@ -152,6 +152,11 @@ public struct Note: Codable, Identifiable, Equatable {
     public var smartChecklists: Bool?
     /// Keys this version doesn't know, written back as they were.
     public var extras = UnknownKeys()
+    /// Each styled line's style (format/NoteFormat.md, "Lines"), by its line, in order. A smart checklist item's id is
+    /// in `checklist`, not here.
+    public var styles: [LineStyle] = []
+    /// Tags, each at a U+FFFC character in `text` (`tags` in a file).
+    public var tagObjects: [NoteTag] = []
 
     public init(id: UUID = UUID(), text: String = "", bold: [Span] = [], italic: [Span] = [], strikethrough: [Span] = [], highlights: [Highlight] = [], links: [NoteLink] = [],
                 images: [NoteImage] = [], widgets: [NoteWidget] = [], tables: [NoteTable] = [], stamps: [NoteStamp] = [], collapsed: [Int] = [], anchors: [NoteAnchor] = [], checklist: [ChecklistMark] = [], fontSize: Double = Note.defaultFontSize, frame: CGRect? = nil, pinned: Bool = false, collapsedToBar: Bool = false,
@@ -224,29 +229,65 @@ public struct Note: Codable, Identifiable, Equatable {
         self.starred = archivedAt == nil && trashedAt == nil && starred
         smartChecklists = try? c.decodeIfPresent(Bool.self, forKey: .smartChecklists)
         extras = try UnknownKeys(from: decoder, known: CodingKeys.self)
+        tagObjects = (try? c.decodeIfPresent([NoteTag].self, forKey: .tagObjects)) ?? []
+        // Written before tags were objects, its `#tag` text is its tags.
+        let tagsAsText = !c.contains(.tagObjects)
+        // formatVersion 1 files (and sync mapping 1) have no version, and are converted; 2 has styles beside the text
+        // and line data in lines.
+        guard (try? c.decodeIfPresent(Int.self, forKey: .formatVersion)) ?? 1 >= 2 else {
+            self = Note(version1: self)
+            if tagsAsText { makeTagsFromText() }
+            return
+        }
+        FormatV2(text: text, bold: bold, italic: italic, strikethrough: strikethrough, highlights: highlights,
+                 links: links, images: images, widgets: widgets, tables: tables, stamps: stamps,
+                 styles: (try? c.decodeIfPresent([LineStyle].self, forKey: .styles)) ?? [],
+                 collapsed: collapsed,
+                 anchors: (try? c.decodeIfPresent([LineAnchor].self, forKey: .anchors)) ?? [],
+                 checklist: checklist, tags: tagObjects).apply(to: &self)
+        if tagsAsText { makeTagsFromText() }
     }
+
+    /// The format version this app writes.
+    public static let formatVersion = 2
+    /// Set to 1 in an encoder's `userInfo` to write formatVersion 1, as sync mapping version 1 expects.
+    public static let formatVersionKey = CodingUserInfoKey(rawValue: "app.stickler.formatVersion")!
 
     enum CodingKeys: String, CodingKey, CaseIterable {
         case id, text, bold, italic, strikethrough, highlights, links, images, widgets, tables, stamps, collapsed, anchors, checklist, fontSize, frame, pinned, floating, collapsedToBar, color, font, customTitle
-        case createdAt, modifiedAt, archivedAt, trashedAt, closed, starred, smartChecklists
+        case createdAt, modifiedAt, archivedAt, trashedAt, closed, starred, smartChecklists, formatVersion, styles
+        case tagObjects = "tags"
     }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
+        let version1 = encoder.userInfo[Note.formatVersionKey] as? Int == 1
+        let v2 = version1 ? FormatV2(rawVersion1: self.version1) : FormatV2(self)
+        if !version1 { try c.encode(Note.formatVersion, forKey: .formatVersion) }
         try c.encode(id, forKey: .id)
-        try c.encode(text, forKey: .text)
-        try c.encode(bold, forKey: .bold)
-        try c.encode(italic, forKey: .italic)
-        if !strikethrough.isEmpty { try c.encode(strikethrough, forKey: .strikethrough) }
-        if !highlights.isEmpty { try c.encode(highlights, forKey: .highlights) }
-        if !links.isEmpty { try c.encode(links, forKey: .links) }
-        if !images.isEmpty { try c.encode(images, forKey: .images) }
-        if !widgets.isEmpty { try c.encode(widgets, forKey: .widgets) }
-        if !tables.isEmpty { try c.encode(tables, forKey: .tables) }
-        if !stamps.isEmpty { try c.encode(stamps, forKey: .stamps) }
-        if !collapsed.isEmpty { try c.encode(collapsed, forKey: .collapsed) }
-        if !anchors.isEmpty { try c.encode(anchors, forKey: .anchors) }
-        if !checklist.isEmpty { try c.encode(checklist, forKey: .checklist) }
+        try c.encode(v2.text, forKey: .text)
+        try c.encode(v2.bold, forKey: .bold)
+        try c.encode(v2.italic, forKey: .italic)
+        if !v2.strikethrough.isEmpty { try c.encode(v2.strikethrough, forKey: .strikethrough) }
+        if !v2.highlights.isEmpty { try c.encode(v2.highlights, forKey: .highlights) }
+        if !v2.links.isEmpty { try c.encode(v2.links, forKey: .links) }
+        if !v2.images.isEmpty { try c.encode(v2.images, forKey: .images) }
+        if !v2.widgets.isEmpty { try c.encode(v2.widgets, forKey: .widgets) }
+        if !v2.tables.isEmpty { try c.encode(v2.tables, forKey: .tables) }
+        if !v2.stamps.isEmpty { try c.encode(v2.stamps, forKey: .stamps) }
+        if !v2.styles.isEmpty { try c.encode(v2.styles, forKey: .styles) }
+        // Always, even empty: a note without it was saved when tags were text.
+        try c.encode(v2.tags, forKey: .tagObjects)
+        if version1 {
+            let v1 = self.version1
+            if !v1.collapsed.isEmpty { try c.encode(v1.collapsed, forKey: .collapsed) }
+            if !v1.anchors.isEmpty { try c.encode(v1.anchors, forKey: .anchors) }
+            if !v1.checklist.isEmpty { try c.encode(v1.checklist, forKey: .checklist) }
+        } else {
+            if !v2.collapsed.isEmpty { try c.encode(v2.collapsed, forKey: .collapsed) }
+            if !v2.anchors.isEmpty { try c.encode(v2.anchors, forKey: .anchors) }
+            if !v2.checklist.isEmpty { try c.encode(v2.checklist, forKey: .checklist) }
+        }
         try c.encode(fontSize, forKey: .fontSize)
         try c.encodeIfPresent(frame, forKey: .frame)
         try c.encode(pinned, forKey: .pinned)

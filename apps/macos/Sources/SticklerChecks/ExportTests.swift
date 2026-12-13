@@ -14,7 +14,7 @@ struct ExportTests {
         let ns = text as NSString
         let eggs = ns.range(of: "eggs and milk")
         let andMilk = ns.range(of: "and milk")
-        let note = Note(text: text, bold: [Span(eggs)], italic: [Span(andMilk), Span(ns.range(of: "bread"))], links: [link])
+        let note = Note(version1: Note(text: text, bold: [Span(eggs)], italic: [Span(andMilk), Span(ns.range(of: "bread"))], links: [link]))
         let md = NoteDocument.markdown(for: note)
         expect(md == "# Groceries\n- **eggs *and milk***\n- [x] *bread*\n\tplain `code` here\n[Example](https://example.com)\n:after\n")
     }
@@ -23,22 +23,22 @@ struct ExportTests {
         let text = "a bold word here"
         let ns = text as NSString
         // " bold " with its spaces, as a double-click and drag might select it.
-        let note = Note(text: text, bold: [Span(ns.range(of: " bold word "))])
+        let note = Note(version1: Note(text: text, bold: [Span(ns.range(of: " bold word "))]))
         expect(NoteDocument.markdown(for: note) == "a **bold word** here\n")
-        let whole = Note(text: "one\ntwo", italic: [Span(0, 7)])
+        let whole = Note(version1: Note(text: "one\ntwo", italic: [Span(0, 7)]))
         expect(NoteDocument.markdown(for: whole) == "*one*\n*two*\n")
     }
 
     func exportedTablesAndWidgetsAreText() {
         let text = "\u{FFFC}\n\u{FFFC}\nend"
-        let note = Note(text: text, widgets: [NoteWidget(location: 0, kind: .sum)],
-                        tables: [NoteTable(location: 2, content: TableContent(cells: [["a", "b"], ["1", "2"]]))])
+        let note = Note(version1: Note(text: text, widgets: [NoteWidget(location: 0, kind: .sum)],
+                        tables: [NoteTable(location: 2, content: TableContent(cells: [["a", "b"], ["1", "2"]]))]))
         expect(NoteDocument.markdown(for: note) == ":sum\n| a | b |\n| --- | --- |\n| 1 | 2 |\nend\n")
     }
 
     func fileNamesComeFromTitlesWithoutClashing() {
-        let a = Note(text: "Shopping\nmilk"), b = Note(text: "Shopping\neggs"), c = Note(text: "")
-        let d = Note(text: "a/b: c"), e = Note(text: "x", customTitle: "Plans")
+        let a = Note(version1: Note(text: "Shopping\nmilk")), b = Note(version1: Note(text: "Shopping\neggs")), c = Note(version1: Note(text: ""))
+        let d = Note(version1: Note(text: "a/b: c")), e = Note(version1: Note(text: "x", customTitle: "Plans"))
         let names = NoteExport.fileNames(for: [a, b, c, d, e], ext: "md", existing: ["plans.md", "Plans 1.md"])
         expect(names == ["Shopping.md", "Shopping 1.md", "\(c.id.uuidString).md", "a-b- c.md", "Plans 2.md"])
         expect(NoteExport.fileNames(for: [a], ext: "", existing: []) == ["Shopping"])
@@ -50,7 +50,7 @@ struct ExportTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         try "old".write(to: directory.appendingPathComponent("Todo.txt"), atomically: true, encoding: .utf8)
         let written = try require(waitFor { done in
-            NoteExport.write([Note(text: "Todo\n[ ] call"), Note(text: "Todo\n[x] done")], to: directory, ext: "txt") { done(try? $0.get()) }
+            NoteExport.write([Note(version1: Note(text: "Todo\n[ ] call")), Note(version1: Note(text: "Todo\n[x] done"))], to: directory, ext: "txt") { done(try? $0.get()) }
         })
         expect(written.map(\.lastPathComponent) == ["Todo 1.txt", "Todo 2.txt"])
         expect((try? String(contentsOf: written[0], encoding: .utf8)) == "Todo\n- [ ] call\n")
@@ -91,10 +91,10 @@ struct ExportTests {
         let ns = text as NSString
         let hr = ns.range(of: "\u{FFFC}").location
         let chip = ns.range(of: "\u{FFFC}", options: .backwards).location
-        let note = Note(text: text, bold: [Span(ns.range(of: "eggs"))], strikethrough: [Span(ns.range(of: "milk"))],
+        let note = Note(taggedVersion1: Note(text: text, bold: [Span(ns.range(of: "eggs"))], strikethrough: [Span(ns.range(of: "milk"))],
                         highlights: [Highlight(ns.range(of: "said").location, 4, .green)],
                         links: [NoteLink(location: chip, url: "https://apple.com", title: "Apple")],
-                        widgets: [NoteWidget(location: hr, kind: .hr)])
+                        widgets: [NoteWidget(location: hr, kind: .hr)]))
         let html = NoteHTML.body(for: note)
         expect(html.contains("<h1 id=\"groceries\">Groceries</h1>"))
         expect(html.contains("<ul class=\"list\">\n<li class=\"bullet\"><strong>eggs</strong>\n<ul class=\"list\">\n<li class=\"task checked\">"))
@@ -121,10 +121,10 @@ struct ExportTests {
             marks.append(r.location)
             search = NSRange(location: NSMaxRange(r), length: ns.length - NSMaxRange(r))
         }
-        let note = Note(text: text,
+        let note = Note(version1: Note(text: text,
                         widgets: marks[0..<3].map { NoteWidget(location: $0, kind: .numlist) } + [NoteWidget(location: marks[3], kind: .sum, direction: .up)],
                         tables: [NoteTable(location: marks[4], content: TableContent(cells: [["a", "b"], ["1", "2"]],
-                                                                                      formatting: [[CellFormatting(), CellFormatting()], [CellFormatting(), CellFormatting(["bold": [Span(0, 1)]])]]))])
+                                                                                      formatting: [[CellFormatting(), CellFormatting()], [CellFormatting(), CellFormatting(["bold": [Span(0, 1)]])]]))]))
         let html = NoteHTML.body(for: note)
         expect(html.contains("<ol class=\"list numbered\">\n<li class=\"numbered-item\" value=\"1\"><span class=\"marker\">1.</span><span class=\"item-text\">one</span></li>"))
         expect(html.contains("<li class=\"numbered-item\" value=\"2\"><span class=\"marker\">2.</span><span class=\"item-text\">two</span>\n<ol class=\"list numbered\">\n<li class=\"numbered-item\" value=\"1\"><span class=\"marker\">a.</span>"))
@@ -134,7 +134,7 @@ struct ExportTests {
     }
 
     func htmlDocumentEmbedsTheStylesheets() {
-        let html = NoteHTML.document(for: Note(text: "Hi", color: .mint, font: .serif), stylesheets: ["/* one */", "/* two */ </style>"])
+        let html = NoteHTML.document(for: Note(version1: Note(text: "Hi", color: .mint, font: .serif)), stylesheets: ["/* one */", "/* two */ </style>"])
         expect(html.hasPrefix("<!DOCTYPE html>"))
         expect(html.contains("<style id=\"stickler\">\n/* one */\n</style>"))
         expect(html.contains("<style id=\"user-1\">\n/* two */ <\\/style>\n</style>"))
@@ -187,7 +187,7 @@ struct ExportTests {
     func pdfHasPagesLinksAndThePaperAsked() throws {
         let lines = (1...120).map { "Line \($0) of a long note, long enough to wrap onto a second line on the page." }
         let text = "# Title\nVisit https://example.com today\n" + lines.joined(separator: "\n")
-        let doc = try require(pdf(Note(text: text), css: ":root { --paper-size: a5; }"))
+        let doc = try require(pdf(Note(version1: Note(text: text)), css: ":root { --paper-size: a5; }"))
         expect(doc.pageCount > 2)
         let first = try require(doc.page(at: 0))
         let box = first.bounds(for: .mediaBox)
@@ -202,11 +202,11 @@ struct ExportTests {
                                                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
         let png = try require(rep.representation(using: .png, properties: [:]))
         let file = try require(ImageStore.shared.add(png, type: .png))
-        let note = Note(text: "Photo\n\u{FFFC}\nafter", images: [NoteImage(location: 6, file: file, maxWidth: 120, alignment: .center)])
+        let note = Note(version1: Note(text: "Photo\n\u{FFFC}\nafter", images: [NoteImage(location: 6, file: file, maxWidth: 120, alignment: .center)]))
         let html = NoteHTML.body(for: note)
         expect(html.contains("<figure class=\"image center\" style=\"--max-width: 120px;\"><img alt=\"\" width=\"40\" height=\"20\" src=\"data:image/png;base64,\(png.base64EncodedString())\"></figure>"))
         // Cropped, it's the part shown.
-        let cropped = Note(text: "\u{FFFC}", images: [NoteImage(location: 0, file: file, crop: NoteImage.Crop(x: 0, y: 0, width: 0.5, height: 1))])
+        let cropped = Note(version1: Note(text: "\u{FFFC}", images: [NoteImage(location: 0, file: file, crop: NoteImage.Crop(x: 0, y: 0, width: 0.5, height: 1))]))
         expect(NoteHTML.body(for: cropped).contains("width=\"20\" height=\"20\" src=\"data:image/png;base64,"))
         let doc = try require(pdf(note))
         expect(doc.string?.contains("after") == true)
@@ -216,7 +216,7 @@ struct ExportTests {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("stickler-export-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let notes = [Note(text: "One\n• a"), Note(text: "Two")]
+        let notes = [Note(version1: Note(text: "One\n• a")), Note(version1: Note(text: "Two"))]
         let pdfs = try require(waitFor { done in NoteExport.write(notes, to: directory, ext: "pdf") { done(try? $0.get()) } })
         expect(pdfs.map(\.lastPathComponent) == ["One.pdf", "Two.pdf"])
         expect(pdfs.allSatisfy { PDFDocument(url: $0)?.pageCount == 1 })

@@ -1,0 +1,163 @@
+{
+  "anchors" : [
+    {
+      "id" : "target",
+      "line" : 18
+    }
+  ],
+  "bold" : [
+
+  ],
+  "color" : "yellow",
+  "createdAt" : "2026-11-22T16:49:16Z",
+  "font" : "sans",
+  "fontSize" : 14,
+  "formatVersion" : 2,
+  "id" : "00000000-0000-4000-8000-000000000003",
+  "images" : [
+    {
+      "alignment" : "center",
+      "background" : "dark",
+      "crop" : {
+        "height" : 0.75,
+        "width" : 0.5,
+        "x" : 0.25,
+        "y" : 0
+      },
+      "file" : "0123456789abcdef0123456789abcdef.png",
+      "location" : 42,
+      "maxWidth" : 240
+    }
+  ],
+  "italic" : [
+
+  ],
+  "links" : [
+    {
+      "icon" : "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==",
+      "location" : 21,
+      "title" : "Example page",
+      "url" : "https:\/\/example.com\/page?q=1"
+    },
+    {
+      "location" : 39,
+      "title" : "Target heading",
+      "url" : "stickler:\/\/note\/00000000-0000-4000-8000-000000000003#target"
+    }
+  ],
+  "modifiedAt" : "2026-11-23T09:05:00Z",
+  "pinned" : false,
+  "stamps" : [
+    {
+      "date" : "2026-11-22T16:49:16Z",
+      "kind" : "today",
+      "location" : 54
+    },
+    {
+      "date" : "2026-11-23T09:05:00Z",
+      "kind" : "now",
+      "location" : 59
+    }
+  ],
+  "styles" : [
+    {
+      "level" : 1,
+      "line" : 0,
+      "style" : "heading"
+    },
+    {
+      "line" : 14,
+      "style" : "numbered"
+    },
+    {
+      "format" : {
+        "background" : false,
+        "backgroundColor" : 2,
+        "punctuation" : "parenthesis",
+        "style" : "upperRoman"
+      },
+      "line" : 15,
+      "start" : "auto",
+      "style" : "numbered"
+    },
+    {
+      "line" : 16,
+      "start" : "restart",
+      "style" : "numbered"
+    },
+    {
+      "level" : 2,
+      "line" : 18,
+      "style" : "heading"
+    }
+  ],
+  "tags" : [
+
+  ],
+  "text" : "Links and things\nSee ￼ for details, or ￼.\n￼\nBought on ￼ at ￼.\n3 apples\n4 pears\n￼\n￼\n2 + 3 =\nhalf = 1\/2\n￼\n￼\n￼\n￼\nfirst\nsecond\n\tnested\n￼\nTarget heading",
+  "widgets" : [
+    {
+      "direction" : "both",
+      "kind" : "sum",
+      "location" : 79,
+      "sum" : {
+        "endOfLine" : true,
+        "ignoreCode" : true,
+        "ignoreCollapsed" : true,
+        "ignoreHeadings" : false,
+        "ignoreQuotes" : false,
+        "ignoreTables" : true
+      }
+    },
+    {
+      "count" : {
+        "blankLines" : false,
+        "ignoreCase" : true,
+        "ignoreCode" : false,
+        "ignoreCollapsed" : false,
+        "ignoreHeadings" : true,
+        "ignoreTables" : false,
+        "mode" : "regex",
+        "pattern" : "\\d+",
+        "punctuation" : true,
+        "whitespace" : true
+      },
+      "direction" : "up",
+      "kind" : "count",
+      "location" : 81
+    },
+    {
+      "direction" : "down",
+      "kind" : "math",
+      "location" : 102,
+      "math" : {
+        "fractions" : true,
+        "ignoreHeadings" : true,
+        "improper" : false
+      }
+    },
+    {
+      "direction" : "down",
+      "kind" : "end",
+      "location" : 104
+    },
+    {
+      "direction" : "down",
+      "kind" : "hr",
+      "location" : 106
+    },
+    {
+      "direction" : "down",
+      "kind" : "paste",
+      "location" : 108,
+      "paste" : {
+        "overwrite" : true
+      }
+    },
+    {
+      "direction" : "down",
+      "kind" : "toc",
+      "location" : 131
+    }
+  ]
+}

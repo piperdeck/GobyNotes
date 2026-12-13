@@ -185,7 +185,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
             end = min(ns.length, max(end * 4, 2000))
             if end < ns.length { end = NSMaxRange(ns.lineRange(for: NSRange(location: end, length: 0))) }
             let top = storage.attributedSubstring(from: NSRange(location: 0, length: end))
-            let slice = NoteDocument.content(of: NoteDocument.expandingTags(top))
+            let slice = NoteDocument.content(of: top)
             if end == ns.length || !slice.displayLines.isEmpty { return slice.title }
         } while true
     }
@@ -337,6 +337,12 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     }
 
     public func windowDidResignKey(_ notification: Notification) {
+        // Clicking outside the note puts away the tags on offer. (Choosing one makes the note key again straight away.)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.window?.isKeyWindow == false, self.textView.tagCompletion != nil,
+                  !(NSApp.keyWindow?.className.contains("Popover") ?? false) else { return }
+            self.textView.hideCompletionMenu()
+        }
         saveNow()
         peekSuppressed = false
         updatePeekEnd()
@@ -1995,7 +2001,9 @@ extension Note {
         widgets = content.widgets
         tables = content.tables
         stamps = content.stamps
+        tagObjects = content.tagObjects
         collapsed = content.collapsed
+        styles = content.styles
         // The editor keeps anchors and checklist marks as attributes, without keys it doesn't
         // know, so those come from the ones saved before: by id, and Done headers in order.
         let anchorExtras = Dictionary(anchors.map { ($0.id, $0.extras) }, uniquingKeysWith: { a, _ in a })

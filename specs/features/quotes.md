@@ -12,10 +12,11 @@ Quoted text, with a bar in the margin, that can nest.
 
 ## Data
 
-Today: plain text, `> ` at the start of a paragraph, after its tabs. See `format/NoteFormat.md`, "Text". Moving out of the text: [initiatives/markdown-characters.md](../initiatives/markdown-characters.md).
+The line's `styles` entry: `{line, style: "quote"}`, beside the text, which holds no `> `. See `format/NoteFormat.md`, "Lines".
 
 ## Changes
 
 - 2026-11-20 — Quotes, nesting by indentation, copied and pasted as Markdown.
 - 2026-12-04 — An empty quote line keeps the quote going; a second one ends it. Spec written, from the Mac app, in the specs reorganisation.
 - 2026-12-05 — `> ` isn't kept: typing it makes a quote line and it's thrown away.
+- 2026-12-05 — Stored as a line style (formatVersion 2).

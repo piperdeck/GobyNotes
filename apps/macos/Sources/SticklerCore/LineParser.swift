@@ -9,10 +9,9 @@ extension NSAttributedString.Key {
     public static let stHighlight = NSAttributedString.Key("app.stickler.highlight")
     /// User-applied strikethrough.
     public static let stStrikethrough = NSAttributedString.Key("app.stickler.strikethrough")
-    /// Display-only: marks the glyphs of a list marker that the layout manager draws itself.
-    public static let stMarker = NSAttributedString.Key("app.stickler.marker")
-    /// Display-only: a heading's "#… " marks, which take no room and are never drawn.
-    public static let stHeadingMarks = NSAttributedString.Key("app.stickler.headingMarks")
+    /// Display-only: on the first character of a line whose marker is kept beside its text, the marker the layout
+    /// manager draws in the room before it.
+    public static let stLineMarker = NSAttributedString.Key("app.stickler.lineMarker")
     /// Display-only: the paragraph is part of a fenced ``` code block (fence lines included).
     public static let stCodeBlock = NSAttributedString.Key("app.stickler.codeBlock")
     /// Display-only: inline `code`, backticks included.
@@ -56,16 +55,23 @@ public struct LinePrefix: Equatable {
     public var contentEnd: Int
     public var indent: Int
     public var marker: Marker?
+    /// The heading level (1…6), or 0. Every reader of a line's heading goes through this
+    /// (`HeadingParser.level(_:_:)` returns it), so it can stop coming from the text's "#" marks
+    /// (specs/initiatives/markdown-characters.md, step 3).
+    public var heading: Int = 0
 
     public var start: Int { paragraphRange.location }
     public var markerLocation: Int { start + indent }
+    /// How many characters the marker takes in the text: its text's length, or 0 for a style kept
+    /// beside the text (`LineSource.storedStyle`).
+    public var markerLength: Int = 0
     /// Total prefix length: tabs plus marker (with its space).
-    public var length: Int { indent + (marker?.length ?? 0) }
+    public var length: Int { indent + markerLength }
     public var contentStart: Int { start + length }
     public var contentRange: NSRange { NSRange(location: contentStart, length: max(0, contentEnd - contentStart)) }
     public var isContentEmpty: Bool { contentEnd <= contentStart }
     public var markerRange: NSRange? {
-        marker.map { NSRange(location: markerLocation, length: $0.length) }
+        marker.map { _ in NSRange(location: markerLocation, length: markerLength) }
     }
     public var isQuote: Bool { marker == .quote }
 
@@ -77,17 +83,178 @@ public struct LinePrefix: Equatable {
         plain.marker = nil
         return plain
     }
+
+    init(paragraphRange: NSRange, contentEnd: Int, indent: Int, marker: Marker?, string s: NSString) {
+        self.paragraphRange = paragraphRange
+        self.contentEnd = contentEnd
+        self.indent = indent
+        self.marker = marker
+        markerLength = marker?.length ?? 0
+        // List items are never headings.
+        heading = marker == nil ? HeadingParser.level(s, at: contentStart, end: contentEnd) : 0
+    }
+}
+
+/// A line's style kept beside the text rather than written into it.
+public struct StoredLineStyle: Equatable {
+    public var marker: Marker?
+    public var heading: Int
+
+    public init(marker: Marker? = nil, heading: Int = 0) {
+        self.marker = marker
+        self.heading = heading
+    }
+}
+
+extension NSAttributedString.Key {
+    /// A paragraph's text style (a `LineStyleValue`), read from its first character. Set over the whole paragraph,
+    /// newline included; an empty last paragraph keeps its style in `trailingLineStyle`.
+    public static let stLineStyle = NSAttributedString.Key("app.stickler.lineStyle")
+}
+
+/// A line's style as the text storage holds it: a `styles` entry (format/NoteFormat.md, "Lines") without its line.
+public final class LineStyleValue: NSObject {
+    public let style: LineStyle
+
+    public init(_ style: LineStyle) {
+        var style = style
+        style.line = 0
+        self.style = style
+    }
+
+    public static let body = LineStyleValue(LineStyle(line: 0, style: "body"))
+
+    public static func heading(_ level: Int) -> LineStyleValue {
+        guard level > 0 else { return body }
+        var style = LineStyle(line: 0, style: "heading")
+        style.level = min(level, HeadingParser.maxLevel)
+        return LineStyleValue(style)
+    }
+
+    public static func marker(_ marker: Marker?) -> LineStyleValue {
+        switch marker {
+        case nil: return body
+        case .bullet: return LineStyleValue(LineStyle(line: 0, style: "bullet"))
+        case .unchecked, .checked:
+            var style = LineStyle(line: 0, style: "checklist")
+            style.checked = marker == .checked
+            return LineStyleValue(style)
+        case .quote: return LineStyleValue(LineStyle(line: 0, style: "quote"))
+        case .numbered: return numbered(nil)
+        }
+    }
+
+    /// A numbered item with its options (nil for the defaults) and any keys of its entry this version doesn't know.
+    public static func numbered(_ options: NumlistOptions?, extras: UnknownKeys = UnknownKeys()) -> LineStyleValue {
+        var style = LineStyle(line: 0, style: "numbered")
+        style.numlist = options == NumlistOptions() ? nil : options
+        style.extras = extras
+        return LineStyleValue(style)
+    }
+
+    public var stored: StoredLineStyle {
+        switch style.style {
+        case "heading": return StoredLineStyle(heading: min(max(style.level ?? 1, 1), HeadingParser.maxLevel))
+        case "bullet": return StoredLineStyle(marker: .bullet)
+        case "checklist": return StoredLineStyle(marker: style.checked == true ? .checked : .unchecked)
+        case "quote": return StoredLineStyle(marker: .quote)
+        case "numbered": return StoredLineStyle(marker: .numbered)
+        default: return StoredLineStyle()
+        }
+    }
+
+    public var isBody: Bool { stored == StoredLineStyle() && style.extras.values.isEmpty && style.style == "body" }
+
+    public override func isEqual(_ object: Any?) -> Bool { (object as? LineStyleValue)?.style == style }
+    public override var hash: Int { style.style.hashValue ^ (style.level ?? 0) }
+}
+
+nonisolated(unsafe) private var trailingLineStyleKey: UInt8 = 0
+
+private final class TrailingLineStyleBox: NSObject {
+    var style: LineStyleValue?
+}
+
+extension NSAttributedString {
+    /// Where text that keeps its styles beside it (the editor's) keeps its empty last paragraph's style, which has no
+    /// character to carry it. Nil (rather than body) in text that doesn't keep styles that way.
+    public var trailingLineStyle: LineStyleValue? {
+        get {
+            (objc_getAssociatedObject(self, &trailingLineStyleKey) as? TrailingLineStyleBox).map { $0.style ?? .body }
+        }
+        set {
+            let box = objc_getAssociatedObject(self, &trailingLineStyleKey) as? TrailingLineStyleBox ?? TrailingLineStyleBox()
+            box.style = newValue
+            objc_setAssociatedObject(self, &trailingLineStyleKey, box, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        }
+    }
+}
+
+/// What `LineParser` reads lines from: text, and the style kept for each paragraph, where the
+/// source keeps styles beside its text. Plain text keeps them in its characters (formatVersion 1's
+/// form: markers and heading marks); attributed text keeps them in `.stLineStyle`.
+public protocol LineSource {
+    var lineText: NSString { get }
+    /// The style kept for the paragraph starting at `start`, or nil to read it from the characters.
+    func storedStyle(atParagraph start: Int) -> StoredLineStyle?
+}
+
+
+/// Text in formatVersion 1's form, its styles in its characters: old files, sync mapping 1, pasted Markdown, and
+/// table cells (which have no styles of their own).
+public struct MarkedText: LineSource {
+    public let lineText: NSString
+    public init(_ text: NSString) { lineText = text }
+    public init(_ text: String) { lineText = text as NSString }
+    public func storedStyle(atParagraph start: Int) -> StoredLineStyle? { nil }
+}
+
+/// Text in formatVersion 2's form and its `styles` (by line): what a `Note` holds. A line without an entry is body text.
+public struct StyledLines: LineSource {
+    public let lineText: NSString
+    let styleAt: [Int: StoredLineStyle]
+
+    public init(_ text: String, styles: [LineStyle]) {
+        lineText = text as NSString
+        let starts = FormatV2.lineStarts(lineText)
+        styleAt = Dictionary(styles.filter { starts.indices.contains($0.line) }.map { (starts[$0.line], LineStyleValue($0).stored) },
+                             uniquingKeysWith: { a, _ in a })
+    }
+
+    public func storedStyle(atParagraph start: Int) -> StoredLineStyle? { styleAt[start] ?? StoredLineStyle() }
+}
+
+extension Note {
+    /// The note's text with its styles, for reading its lines.
+    public var lines: StyledLines { StyledLines(text, styles: styles) }
+}
+
+extension NSAttributedString: LineSource {
+    public var lineText: NSString { string as NSString }
+    public func storedStyle(atParagraph start: Int) -> StoredLineStyle? { lineStyle(atParagraph: start)?.stored }
+
+    /// The style of the paragraph starting at `start`: its first character's, or for an empty last paragraph, the
+    /// trailing style. Nil where there's none, which is text in formatVersion 1's
+    /// form, its styles in its characters.
+    /// shortcut: nil reads the characters while notes are still formatVersion 1 in memory; becomes body when the
+    /// in-memory `Note` is formatVersion 2 (specs/initiatives/markdown-characters.md, B1).
+    public func lineStyle(atParagraph start: Int) -> LineStyleValue? {
+        if start < length { return attribute(.stLineStyle, at: start, effectiveRange: nil) as? LineStyleValue }
+        return trailingLineStyle
+    }
 }
 
 public enum LineParser {
     public static let maxIndent = 10
 
-    public static func parse(_ s: NSString, paragraphContaining location: Int) -> LinePrefix {
+    public static func parse(_ source: LineSource, paragraphContaining location: Int) -> LinePrefix {
+        let s = source.lineText
         let loc = max(0, min(location, s.length))
-        return parse(s, paragraphRange: s.paragraphRange(for: NSRange(location: loc, length: 0)))
+        return parse(source, paragraphRange: s.paragraphRange(for: NSRange(location: loc, length: 0)))
     }
 
-    public static func parse(_ s: NSString, paragraphRange para: NSRange) -> LinePrefix {
+    public static func parse(_ source: LineSource, paragraphRange para: NSRange) -> LinePrefix {
+        let s = source.lineText
         var contentEnd = NSMaxRange(para)
         while contentEnd > para.location, isNewline(s.character(at: contentEnd - 1)) {
             contentEnd -= 1
@@ -98,11 +265,16 @@ public enum LineParser {
             indent += 1
             i += 1
         }
-        let marker = markerAt(s, i, contentEnd)
-        return LinePrefix(paragraphRange: para, contentEnd: contentEnd, indent: indent, marker: marker)
+        if let stored = source.storedStyle(atParagraph: para.location) {
+            var prefix = LinePrefix(paragraphRange: para, contentEnd: contentEnd, indent: indent, marker: stored.marker, string: s)
+            prefix.markerLength = 0
+            prefix.heading = stored.marker == nil ? stored.heading : 0
+            return prefix
+        }
+        return LinePrefix(paragraphRange: para, contentEnd: contentEnd, indent: indent, marker: markerAt(s, i, contentEnd), string: s)
     }
 
-    static func markerAt(_ s: NSString, _ i: Int, _ end: Int) -> Marker? {
+    public static func markerAt(_ s: NSString, _ i: Int, _ end: Int) -> Marker? {
         if i + 2 <= end, s.character(at: i) == 0x3E, s.character(at: i + 1) == 0x20 {  // "> "
             return .quote
         }
@@ -146,16 +318,6 @@ public enum LineParser {
         return starts
     }
 
-    /// Each line's text with indentation and list markers removed.
-    public static func contentLines(of text: String) -> [String] {
-        let ns = text as NSString
-        var lines: [String] = []
-        for para in ns.paragraphs() {
-            let prefix = parse(ns, paragraphRange: para)
-            lines.append(ns.substring(with: prefix.contentRange))
-        }
-        return lines
-    }
 }
 
 extension NSString {

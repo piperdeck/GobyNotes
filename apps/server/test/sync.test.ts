@@ -35,19 +35,23 @@ test("a note goes up from one device and down to another of the same account, an
 
   const phone = await user(t, "alex2").then(() => call(t, "POST", "/api/sessions", null, { username: "alex", password: alex.password, deviceName: "Alex's Pixel", platform: "Android" }))
   const other = await client(t, phone.json.token)
-  const handle = await other.repo.find(docId)
-  const personal = await other.repo.find(entry.personalDocument as DocumentId)
-  const want = readFileSync(`${fixtures}notes/objects.json`, "utf8")
-  const device = JSON.parse(want)
-  // The server's empty personal document reads with the format's defaults; the device keys are its own.
-  const got = note(handle.doc(), personal.doc(), device)
-  assert.equal(got.text, device.text)
-  assert.deepEqual(got.links, device.links)
-  assert.deepEqual(personal.doc(), { props: {}, collapsed: [] })
-  // The server reads the same note (it never writes it).
-  assert.equal(write(note(t.server.document(docId)!, null, device)).length > 0, true)
-  c.close()
-  other.close()
+  try {
+    const handle = await other.repo.find(docId)
+    const personal = await other.repo.find(entry.personalDocument as DocumentId)
+    // Sync mapping 1 carries formatVersion 1's form (structure in the text), so that's what the note reads back as.
+    const device = JSON.parse(readFileSync(`${fixtures}notes/v1-objects.json`, "utf8"))
+    // The server's empty personal document reads with the format's defaults; the device keys are its own.
+    const got = note(handle.doc(), personal.doc(), device)
+    assert.equal(got.text, device.text)
+    assert.deepEqual(got.links, device.links)
+    assert.deepEqual(personal.doc(), { props: {}, collapsed: [] })
+    // The server reads the same note (it never writes it).
+    assert.equal(write(note(t.server.document(docId)!, null, device)).length > 0, true)
+  } finally {
+    // Open clients would keep the server from stopping, so a failure would hang the run.
+    c.close()
+    other.close()
+  }
 })
 
 test("POST /api/notes is idempotent for its owner and refused to anyone else", async () => {

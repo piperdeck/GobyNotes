@@ -188,7 +188,7 @@ struct PasteWidgetTests {
         e.event { change?(.init(overwrite: true)) }
         let widget = try require(e.view.widgets.first)
         expect(widget.paste == .init(overwrite: true) && widget.direction == .up && widget.text == ":paste ↑")
-        let decoded = try JSONDecoder().decode(Note.self, from: JSONEncoder().encode(Note(text: e.view.plainText, widgets: e.view.widgets)))
+        let decoded = try JSONDecoder().decode(Note.self, from: JSONEncoder().encode(Note(version1: Note(text: e.view.plainText, widgets: e.view.widgets))))
         expect(decoded.widgets.first?.paste?.overwrite == true)
         e.undo.undo()
         expect(e.view.widgets.first?.paste == nil)

@@ -17,7 +17,7 @@ struct MathHelperTests {
             WidgetEngine.Widget(location: $0.location, kind: $0.kind, direction: $0.direction)
         }
         let ns = s.string as NSString
-        let results = WidgetEngine.evaluate(ns, widgets: found)
+        let results = WidgetEngine.evaluate(MarkedText(ns), widgets: found)
         // The name being set too, but not a line math doesn't work out, or past the `:end`.
         expect(results.terms.map { ns.substring(with: $0.range) } == ["x", "2", "1,200.5", "x", "4", "□", "7"])
         expect(results.terms.map(\.isPlaceholder) == [false, false, false, false, false, true, false])

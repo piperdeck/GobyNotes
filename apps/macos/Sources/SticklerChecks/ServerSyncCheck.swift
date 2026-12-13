@@ -70,7 +70,7 @@ enum ServerSyncCheck {
             if !ok { failures.append(what) }
         }
 
-        var note = Note(text: "Synced through the server \(UUID().uuidString.prefix(6))\nfirst line")
+        var note = Note(version1: Note(text: "Synced through the server \(UUID().uuidString.prefix(6))\nfirst line"))
         a.store.save(note)
         try wait { try await a.engine.catchUp() }
         try wait { try await b.engine.catchUp() }

@@ -14,10 +14,10 @@ extension Editor {
         while loc < ns.length {
             let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
             loc = NSMaxRange(para)
-            let prefix = LineParser.parse(ns, paragraphRange: para)
+            let prefix = LineParser.parse(MarkedText(ns), paragraphRange: para)
             var line = String(repeating: "\t", count: prefix.indent)
             if prefix.marker == .numbered {
-                line += "[" + (view.numlistItems[prefix.markerLocation]?.label ?? "?") + "] "
+                line += "[" + (view.numlistItems[view.v2(prefix.start)]?.label ?? "?") + "] "
             } else if let range = prefix.markerRange {
                 line += ns.substring(with: range)
             }
@@ -187,9 +187,9 @@ struct NumlistTests {
         e.type(":numlist one")
         let blue = NumlistFormat(style: .numbers, backgroundColor: 1)
         e.event { e.view.setNumlistFormat(blue, at: e.numlistItem(onLine: 0)!.location) }
-        let data = try JSONEncoder().encode(Note(text: e.text, widgets: e.view.widgets))
+        let data = try JSONEncoder().encode(Note(version1: Note(text: e.text, widgets: e.view.widgets)))
         let loaded = try JSONDecoder().decode(Note.self, from: data)
-        expect(loaded.widgets.first?.numlist?.format?.backgroundColor == 1)
+        expect(loaded.version1.widgets.first?.numlist?.format?.backgroundColor == 1)
         // Older notes, without one, are grey.
         let old = try JSONDecoder().decode(NumlistFormat.self, from: Data(#"{"style":"numbers","punctuation":"period","background":true}"#.utf8))
         expect(old.backgroundColor == nil)
@@ -226,7 +226,7 @@ struct NumlistTests {
         let e = Editor()
         e.type(":numlist one\ntwo")
         e.event { e.view.setNumlistFormat(NumlistFormat(style: .lowerLetters), at: e.numlistItem(onLine: 0)!.location) }
-        let note = Note(text: e.text, widgets: e.view.widgets)
+        let note = Note(version1: Note(text: e.text, widgets: e.view.widgets))
         let data = try! JSONEncoder().encode(note)
         let loaded = try! JSONDecoder().decode(Note.self, from: data)
         let f = Editor()
@@ -241,11 +241,11 @@ struct NumlistTests {
         e.tab()
         e.type("sub")
         e.event { e.view.setNumlistFormat(NumlistFormat(style: .upperRoman), at: e.numlistItem(onLine: 0)!.location) }
-        let note = Note(text: e.text, widgets: e.view.widgets)
+        let note = Note(version1: Note(text: e.text, widgets: e.view.widgets))
         expect(NoteDocument.markdown(for: note) == "1. one\n2. two\n\t1. sub\n")
         // Copied to another app, from the middle of the list, numbers are kept.
         let ns = e.text as NSString
-        let second = ns.paragraphRange(for: NSRange(location: e.numlistItem(onLine: 1)!.location, length: 0))
+        let second = ns.paragraphRange(for: NSRange(location: e.view.v1Start(e.numlistItem(onLine: 1)!.location), length: 0))
         let pb = NSPasteboard(name: NSPasteboard.Name("stickler-test-\(UUID().uuidString)"))
         defer { pb.releaseGlobally() }
         e.select(second.location, ns.length - second.location)
@@ -286,15 +286,14 @@ struct NumlistTests {
         let e = Editor()
         e.type(":numlist one")
         let first = try require(e.numlistItem(onLine: 0))
-        let block = try require((e.attribute(.attachment, at: first.location) as? NumlistAttachment)?.block)
-        expect(block.slotWidth == e.view.style.markerWidth)
+        expect(first.slot == e.view.style.markerWidth)
         e.event { e.view.setNumlistFormat(NumlistFormat(style: .upperRoman), at: first.location) }
         for _ in 0..<7 { e.type("\nx") }
         // VIII. is wider than a marker: the whole list moves its text along, wrapped lines too.
-        let roman = try require((e.attribute(.attachment, at: first.location) as? NumlistAttachment)?.block)
-        expect(roman.slotWidth > e.view.style.markerWidth)
-        let style = e.attribute(.paragraphStyle, at: first.location) as? NSParagraphStyle
-        expect(style?.headIndent == roman.slotWidth)
+        let roman = try require(e.numlistItem(onLine: 0))
+        expect(roman.slot > e.view.style.markerWidth)
+        let style = e.view.ownedStorage.attribute(.paragraphStyle, at: roman.location, effectiveRange: nil) as? NSParagraphStyle
+        expect(style?.firstLineHeadIndent == roman.slot && style?.headIndent == roman.slot)
     }
 }
 

@@ -1,0 +1,154 @@
+{
+  "anchors" : [
+    {
+      "id" : "target",
+      "location" : 141
+    }
+  ],
+  "bold" : [
+
+  ],
+  "color" : "yellow",
+  "createdAt" : "2026-11-22T16:49:16Z",
+  "font" : "sans",
+  "fontSize" : 14,
+  "id" : "00000000-0000-4000-8000-000000000003",
+  "images" : [
+    {
+      "alignment" : "center",
+      "background" : "dark",
+      "crop" : {
+        "height" : 0.75,
+        "width" : 0.5,
+        "x" : 0.25,
+        "y" : 0
+      },
+      "file" : "0123456789abcdef0123456789abcdef.png",
+      "location" : 44,
+      "maxWidth" : 240
+    }
+  ],
+  "italic" : [
+
+  ],
+  "links" : [
+    {
+      "icon" : "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==",
+      "location" : 23,
+      "title" : "Example page",
+      "url" : "https:\/\/example.com\/page?q=1"
+    },
+    {
+      "location" : 41,
+      "title" : "Target heading",
+      "url" : "stickler:\/\/note\/00000000-0000-4000-8000-000000000003#target"
+    }
+  ],
+  "modifiedAt" : "2026-11-23T09:05:00Z",
+  "pinned" : false,
+  "stamps" : [
+    {
+      "date" : "2026-11-22T16:49:16Z",
+      "kind" : "today",
+      "location" : 56
+    },
+    {
+      "date" : "2026-11-23T09:05:00Z",
+      "kind" : "now",
+      "location" : 61
+    }
+  ],
+  "text" : "# Links and things\nSee ￼ for details, or ￼.\n￼\nBought on ￼ at ￼.\n3 apples\n4 pears\n￼\n￼\n2 + 3 =\nhalf = 1\/2\n￼\n￼\n￼\n￼\n￼ first\n￼ second\n\t￼ nested\n￼\n## Target heading",
+  "widgets" : [
+    {
+      "direction" : "both",
+      "kind" : "sum",
+      "location" : 81,
+      "sum" : {
+        "endOfLine" : true,
+        "ignoreCode" : true,
+        "ignoreCollapsed" : true,
+        "ignoreHeadings" : false,
+        "ignoreQuotes" : false,
+        "ignoreTables" : true
+      }
+    },
+    {
+      "count" : {
+        "blankLines" : false,
+        "ignoreCase" : true,
+        "ignoreCode" : false,
+        "ignoreCollapsed" : false,
+        "ignoreHeadings" : true,
+        "ignoreTables" : false,
+        "mode" : "regex",
+        "pattern" : "\\d+",
+        "punctuation" : true,
+        "whitespace" : true
+      },
+      "direction" : "up",
+      "kind" : "count",
+      "location" : 83
+    },
+    {
+      "direction" : "down",
+      "kind" : "math",
+      "location" : 104,
+      "math" : {
+        "fractions" : true,
+        "ignoreHeadings" : true,
+        "improper" : false
+      }
+    },
+    {
+      "direction" : "down",
+      "kind" : "end",
+      "location" : 106
+    },
+    {
+      "direction" : "down",
+      "kind" : "hr",
+      "location" : 108
+    },
+    {
+      "direction" : "down",
+      "kind" : "paste",
+      "location" : 110,
+      "paste" : {
+        "overwrite" : true
+      }
+    },
+    {
+      "direction" : "down",
+      "kind" : "numlist",
+      "location" : 112
+    },
+    {
+      "direction" : "down",
+      "kind" : "numlist",
+      "location" : 120,
+      "numlist" : {
+        "format" : {
+          "background" : false,
+          "backgroundColor" : 2,
+          "punctuation" : "parenthesis",
+          "style" : "upperRoman"
+        },
+        "start" : "auto"
+      }
+    },
+    {
+      "direction" : "down",
+      "kind" : "numlist",
+      "location" : 130,
+      "numlist" : {
+        "start" : "restart"
+      }
+    },
+    {
+      "direction" : "down",
+      "kind" : "toc",
+      "location" : 139
+    }
+  ]
+}

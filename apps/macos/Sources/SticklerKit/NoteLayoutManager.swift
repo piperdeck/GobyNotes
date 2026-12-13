@@ -27,13 +27,7 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         return storage.attribute(.stFolded, at: charIndex, effectiveRange: nil) != nil
     }
 
-    func isHidden(_ charIndex: Int) -> Bool {
-        guard let storage = textStorage, charIndex >= 0, charIndex < storage.length else { return false }
-        return storage.attribute(.stFolded, at: charIndex, effectiveRange: nil) != nil
-            || storage.attribute(.stHeadingMarks, at: charIndex, effectiveRange: nil) != nil
-    }
-
-    /// Text inside a collapsed section, and a heading's marks, get no visible glyphs…
+    /// Text inside a collapsed section gets no visible glyphs…
     func layoutManager(_ layoutManager: NSLayoutManager, shouldGenerateGlyphs glyphs: UnsafePointer<CGGlyph>,
                        properties props: UnsafePointer<NSLayoutManager.GlyphProperty>,
                        characterIndexes charIndexes: UnsafePointer<Int>, font aFont: NSFont,
@@ -42,27 +36,17 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         let first = charIndexes[0], last = charIndexes[glyphRange.length - 1]
         var any = false
         storage.enumerateAttributes(in: NSRange(location: first, length: last - first + 1), options: []) { attrs, _, stop in
-            if attrs[.stFolded] != nil || attrs[.stHeadingMarks] != nil { any = true; stop.pointee = true }
+            if attrs[.stFolded] != nil { any = true; stop.pointee = true }
         }
         guard any else { return 0 }
         var properties = Array(UnsafeBufferPointer(start: props, count: glyphRange.length))
-        for i in 0..<glyphRange.length where isHidden(charIndexes[i]) && !properties[i].contains(.controlCharacter) {
-            // Null glyphs at a line's start get laid out on the line before (taking its
-            // paragraph spacing), so heading marks are zero-width control characters instead.
-            properties[i] = isFolded(charIndexes[i]) ? .null : .controlCharacter
+        for i in 0..<glyphRange.length where isFolded(charIndexes[i]) && !properties[i].contains(.controlCharacter) {
+            properties[i] = .null
         }
         properties.withUnsafeBufferPointer { buffer in
             setGlyphs(glyphs, properties: buffer.baseAddress!, characterIndexes: charIndexes, font: aFont, forGlyphRange: glyphRange)
         }
         return glyphRange.length
-    }
-
-    /// A heading's marks take no room.
-    func layoutManager(_ layoutManager: NSLayoutManager, shouldUse action: NSLayoutManager.ControlCharacterAction,
-                       forControlCharacterAt charIndex: Int) -> NSLayoutManager.ControlCharacterAction {
-        guard let storage = textStorage, charIndex < storage.length,
-              storage.attribute(.stHeadingMarks, at: charIndex, effectiveRange: nil) != nil else { return action }
-        return .zeroAdvancement
     }
 
     /// …and its lines take up no room.
@@ -82,12 +66,11 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         }
         let charRange = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
 
-        // Draw everything except marker glyphs. Skipping them (rather than relying on a clear
-        // text color) keeps selection and find highlighting from revealing "[ ]" or "•".
+        // Draw everything except folded text and empty math slots.
         var cursor = glyphsToShow.location
         var skipped: [NSRange] = []
         storage.enumerateAttributes(in: charRange, options: []) { attrs, range, _ in
-            if attrs[.stMarker] != nil || attrs[.stFolded] != nil { skipped.append(range) }
+            if attrs[.stFolded] != nil { skipped.append(range) }
         }
         // An empty math slot is drawn as a box of its own.
         skipped += Self.overlapping(mathTerms, charRange, \.range).filter(\.isPlaceholder)
@@ -104,16 +87,79 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         }
         drawMathAnswers(in: charRange, at: origin)
 
-        var drawn = Set<Int>()
-        storage.enumerateAttribute(.stMarker, in: charRange, options: []) { value, range, _ in
-            guard let raw = value as? Int, let marker = Marker(rawValue: raw & 0xF), !isFolded(range.location) else { return }
-            var full = NSRange()
-            _ = storage.attribute(.stMarker, at: range.location, longestEffectiveRange: &full,
-                                  in: NSRange(location: 0, length: storage.length))
-            guard drawn.insert(full.location).inserted,
-                  let rect = markerRect(forCharacterAt: full.location) else { return }
-            draw(marker, indent: (raw >> 4) & 0xF, faded: raw & Self.fadedMarker != 0, in: rect.offsetBy(dx: origin.x, dy: origin.y))
+        // Markers kept beside the text, in the room before it.
+        storage.enumerateAttribute(.stLineMarker, in: charRange, options: []) { value, range, _ in
+            guard let raw = value as? Int, let marker = Marker(rawValue: raw & 0xF), !isFolded(range.location),
+                  let rect = lineMarkerRect(forCharacterAt: range.location, after: raw & Self.markerAfter != 0) else { return }
+            if marker == .numbered {
+                let start = (storage.string as NSString).paragraphRange(for: NSRange(location: range.location, length: 0)).location
+                drawNumlistLabel(at: start, markerRect: rect.offsetBy(dx: origin.x, dy: origin.y))
+            } else {
+                draw(marker, indent: (raw >> 4) & 0xF, faded: raw & Self.fadedMarker != 0, in: rect.offsetBy(dx: origin.x, dy: origin.y))
+            }
         }
+        // An empty last line has no character to carry it.
+        if NSMaxRange(charRange) >= storage.length, let rect = trailingMarkerRect(), let marker = storage.trailingLineStyle?.stored.marker,
+           marker != .quote {
+            if marker == .numbered {
+                drawNumlistLabel(at: storage.length, markerRect: rect.offsetBy(dx: origin.x, dy: origin.y))
+            } else {
+                draw(marker, indent: 0, in: rect.offsetBy(dx: origin.x, dy: origin.y))
+            }
+        }
+    }
+
+    /// The label's box of the numbered item `item`, whose marker (were it a checkbox) would be at `markerRect`: right
+    /// against its text, in the room its succession makes before it.
+    func numlistBox(_ item: NumberedLists.Item, markerRect: NSRect) -> (box: NSRect, baseline: CGFloat) {
+        let font = style.regular
+        let baseline = markerRect.midY + font.capHeight / 2
+        let slot = max(item.slot, style.markerWidth)
+        let height = ceil(font.ascender - font.descender)
+        let cell = NSRect(x: markerRect.minX + style.markerWidth - slot, y: baseline - font.descender - height, width: slot, height: height)
+        return (NumlistCell.boxRect(item.label, format: item.format, inCell: cell, font: font, style: style), baseline)
+    }
+
+    private func drawNumlistLabel(at start: Int, markerRect: NSRect) {
+        guard let item = (firstTextView as? NoteTextView)?.numlistItems[start] else { return }
+        let (box, baseline) = numlistBox(item, markerRect: markerRect)
+        NumlistCell.draw(item.label, format: item.format, in: box, baseline: baseline,
+                         metrics: NumlistCell.metrics(font: style.regular, style: style, format: item.format))
+    }
+
+    /// Where a marker kept beside the text is drawn, for the line whose text starts at `charIndex` (or, `after`, whose
+    /// last tab it is), in text-container coordinates.
+    func lineMarkerRect(forCharacterAt charIndex: Int, after: Bool = false) -> NSRect? {
+        guard var rect = markerRect(forCharacterAt: charIndex) else { return nil }
+        if after {
+            let glyph = glyphIndexForCharacter(at: charIndex)
+            let container = textContainer(forGlyphAt: glyph, effectiveRange: nil)
+            if let container { rect.origin.x = boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container).maxX }
+        }
+        rect.origin.x -= style.markerWidth
+        return rect
+    }
+
+    /// Where the marker of an empty last line goes, if it has one.
+    func trailingMarkerRect() -> NSRect? {
+        guard let storage = textStorage, storage.trailingLineStyle?.stored.marker != nil,
+              storage.lastParagraphStart == storage.length else { return nil }
+        let line = extraLineFragmentRect
+        guard !line.isEmpty else { return nil }
+        let d = style.checkboxDiameter
+        // Its text would start where the typing attributes' paragraph style puts it.
+        let indent = (firstTextView?.typingAttributes[.paragraphStyle] as? NSParagraphStyle)?.firstLineHeadIndent ?? style.markerWidth
+        let centerY = line.minY + style.regular.ascender - style.regular.capHeight / 2
+        return NSRect(x: line.minX + indent - style.markerWidth, y: (centerY - d / 2).rounded(), width: d, height: d)
+    }
+
+    /// The marker's box for the line `prefix`, wherever its marker is (in the text or beside it), in text-container
+    /// coordinates.
+    func markerRect(for prefix: LinePrefix) -> NSRect? {
+        guard let storage = textStorage else { return nil }
+        if prefix.contentStart < NSMaxRange(prefix.paragraphRange) { return lineMarkerRect(forCharacterAt: prefix.contentStart) }
+        if prefix.contentStart > prefix.start { return lineMarkerRect(forCharacterAt: prefix.contentStart - 1, after: true) }
+        return prefix.start == storage.length ? trailingMarkerRect() : nil
     }
 
     /// Code backgrounds go down first, so the selection highlight is drawn over them.
@@ -176,7 +222,7 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         var numbered: [(NSRange, Int)] = []
         var number = 0
         for para in ns.paragraphs(in: block) {
-            if CodeParser.isFence(ns, LineParser.parse(ns, paragraphRange: para).droppingQuote) {
+            if CodeParser.isFence(ns, LineParser.parse(storage, paragraphRange: para).droppingQuote) {
                 number = 0
             } else {
                 number += 1
@@ -299,7 +345,7 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                 let attrs = storage.attributes(at: i, effectiveRange: nil)
                 let attachment = attrs[.attachment]
                 let skip = LineParser.isNewline(ns.character(at: i)) || attrs[.stInlineCode] != nil
-                    || attrs[.stCodeBlock] != nil || attrs[.stFolded] != nil || attrs[.stMarker] != nil
+                    || attrs[.stCodeBlock] != nil || attrs[.stFolded] != nil
                     || (attachment != nil && !(attachment is LinkChipAttachment))
                 if skip { flush(i) } else if pieceStart == nil { pieceStart = i }
             }
@@ -313,7 +359,7 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     func threadDepth(ofParagraph range: NSRange) -> Int {
         guard let storage = textStorage, range.location > 0, range.length > 0, !isFolded(range.location) else { return 0 }
         let ns = storage.string as NSString
-        let prefix = LineParser.parse(ns, paragraphRange: range)
+        let prefix = LineParser.parse(storage, paragraphRange: range)
         guard prefix.indent > 0, prefix.marker == nil,
               storage.attribute(.stCodeBlock, at: range.location, effectiveRange: nil) == nil,
               HeadingParser.level(ns, prefix) == 0 else { return 0 }
@@ -406,7 +452,7 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     private func drawQuoteBars(in charRange: NSRange, container: NSTextContainer, at origin: NSPoint) {
         guard let storage = textStorage else { return }
         let ns = storage.string as NSString
-        let runs = QuoteParser.runs(ns, touching: charRange) { location in
+        let runs = QuoteParser.runs(storage, touching: charRange) { location in
             storage.attribute(.stCodeBlock, at: location, effectiveRange: nil) != nil
         }
         guard !runs.isEmpty else { return }
@@ -602,12 +648,16 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         guard !line.isEmpty else { return nil }
         let glyph = location(forGlyphAt: glyphIndex)
         let d = style.checkboxDiameter
-        let centerY = line.minY + glyph.y - style.regular.capHeight / 2
+        // An empty line's newline isn't put on the baseline (it sits lower), so its baseline is where text would put it.
+        let isEmptyLine = textStorage.map { LineParser.isNewline(($0.string as NSString).character(at: charIndex)) } ?? false
+        let centerY = line.minY + (isEmptyLine ? style.regular.ascender : glyph.y) - style.regular.capHeight / 2
         return NSRect(x: line.minX + glyph.x, y: (centerY - d / 2).rounded(), width: d, height: d)
     }
 
-    /// In a marker's `stMarker` value: drawn faded, for a copy in a Done section.
+    /// In a marker's `stLineMarker` value: drawn faded, for a copy in a Done section.
     static let fadedMarker = 1 << 8
+    /// In a `stLineMarker` value: the character it's on is a line's last tab, and its text (none) starts after it.
+    static let markerAfter = 1 << 9
 
     private func draw(_ marker: Marker, indent: Int, faded: Bool = false, in box: NSRect) {
         NSGraphicsContext.saveGraphicsState()
@@ -647,7 +697,7 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         case .quote:
             break  // Quote bars are drawn with the background, joined up line to line.
         case .numbered:
-            break  // The item's attachment draws its label.
+            break  // Drawn by `drawNumlistLabel`, from its item.
         }
     }
 }

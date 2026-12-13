@@ -9,7 +9,7 @@ struct IndentationTests {
     private func x(_ e: Editor, of text: String) -> CGFloat {
         let layout = e.view.layoutManager!
         layout.ensureLayout(for: e.view.textContainer!)
-        let g = layout.glyphIndexForCharacter(at: (e.text as NSString).range(of: text).location)
+        let g = layout.glyphIndexForCharacter(at: e.v2((e.text as NSString).range(of: text).location))
         return layout.lineFragmentRect(forGlyphAt: g, effectiveRange: nil).minX + layout.location(forGlyphAt: g).x
     }
 
@@ -91,8 +91,16 @@ struct IndentationTests {
         e.press(#selector(NoteTextView.toggleBold(_:)))
         e.select(0, (e.text as NSString).length)
         e.view.plainCopy(to: pb)
-        expect(pb.string(forType: .string) == "• one\ntwo")
+        // Without markers: they're not part of the text.
+        expect(pb.string(forType: .string) == "one\ntwo")
         expect(pb.data(forType: .rtf) == nil && pb.data(forType: NoteDocument.noteFragmentType) == nil)
+        // Nor checkboxes, quote marks or a numbered item's label.
+        let f = Editor()
+        f.load("[ ] a\n\t[x] b\n> c\n")
+        f.type("1. d")
+        f.select(0, (f.text as NSString).length)
+        f.view.plainCopy(to: pb)
+        expect(pb.string(forType: .string) == "a\n\tb\nc\nd")
     }
 
     /// ⏎ on an empty list item outdents it or ends the list; after a heading it starts body text; in a quote
@@ -176,12 +184,12 @@ struct IndentationTests {
         expect(abs(x(e, of: "under P") - (x(e, of: "P\n") + w)) < 0.5)
         // Thread lines go between the item's text and the nested line's.
         let lm = e.view.noteLayoutManager
-        let deeper = (e.text as NSString).range(of: "\t\tdeeper").location
+        let deeper = e.v2((e.text as NSString).range(of: "\t\tdeeper").location)
         expect(lm.indentShift(ofParagraphAt: deeper).threadOffset(level: 1) == 1)
         expect(lm.indentShift(ofParagraphAt: deeper).threadOffset(level: 2) == 1)
         // A thread at a level whose parent is plain isn't moved.
         e.load("A\n\t• b\n\t\tz")
-        let z = (e.text as NSString).range(of: "\t\tz").location
+        let z = e.v2((e.text as NSString).range(of: "\t\tz").location)
         expect(lm.indentShift(ofParagraphAt: z).threadOffset(level: 1) == 0)
         expect(lm.indentShift(ofParagraphAt: z).threadOffset(level: 2) == 1)
         expect(abs(x(e, of: "z") - (x(e, of: "b") + w)) < 0.5)
@@ -197,7 +205,7 @@ struct IndentationTests {
         expect(e.text.hasPrefix("• A\n"))
         expect(abs(x(e, of: "plain") - (x(e, of: "A") + w)) < 0.5)
         expect(abs(x(e, of: "deeper") - (before + w)) < 0.5)
-        expect(abs(x(e, of: "B") - x(e, of: "• A")) < 0.5)
+        expect(abs(x(e, of: "B") - (x(e, of: "A") - w)) < 0.5)
         e.event { e.view.toggleBulletList(nil) }
         expect(abs(x(e, of: "deeper") - before) < 0.5)
     }
@@ -209,7 +217,7 @@ struct IndentationTests {
         let incremental = ns.paragraphs().map { e.view.noteLayoutManager.indentShift(ofParagraphAt: $0.location) }
         var previous = IndentShift()
         for (i, para) in ns.paragraphs().enumerated() {
-            let prefix = LineParser.parse(ns, paragraphRange: para)
+            let prefix = LineParser.parse(e.view.ownedStorage, paragraphRange: para)
             previous = IndentShift(indent: prefix.indent, hasMarker: prefix.marker != nil, after: previous)
             expect(incremental[i] == previous)
             expect(IndentShift(raw: previous.raw) == previous)

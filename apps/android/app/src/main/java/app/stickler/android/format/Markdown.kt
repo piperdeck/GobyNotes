@@ -293,7 +293,10 @@ class Markdown(
                 edits += Span(line.start + run.base, line.contentStart - line.start - run.base) to Marker.QUOTE.text.repeat(line.indent - run.base + 1)
             }
         }
+        // A marker's characters in code are code: only formatVersion 1's form has them, and it never had any there.
+        val code = CodeParser.fencedBlocks(ns)
         for (para in paragraphs(ns)) {
+            if (code.any { para.location >= it.location && para.location < it.end }) continue
             val p = LineParser.parse(ns, para)
             val range = p.markerRange ?: continue
             when (p.marker) {

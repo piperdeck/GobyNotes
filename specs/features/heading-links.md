@@ -12,17 +12,19 @@ A [link chip](links.md) can go to another note, or to a heading in this note or 
 
 - It has a note icon. Unless given a title of its own it shows the note's title, then a faded #, then the heading (just the heading when it's also the note's title), as they are now, following them as they're edited.
 - **Following it** brings the note forward (opening it if it's collapsed or archived), scrolls the heading to the top, unfolds any folded section hiding it and its own, and puts the caret at its end.
-- The link keeps finding the heading however its text changes, as long as the heading isn't deleted whole (or moved to another note). Then the chip is greyed out with an ✕ for its icon, and says Missing Heading unless it has its own title; likewise for a deleted note. It can be pointed somewhere else.
+- The link keeps finding the heading however its text changes, even all of it retyped, as long as its line keeps its style and the heading isn't deleted whole (or moved to another note). Then the chip is greyed out with an ✕ for its icon, and says Missing Heading unless it has its own title; likewise for a deleted note. It can be pointed somewhere else.
 - A copied heading doesn't take its anchor with it.
 - In a shared note, a link to a note the reader can't see says "Note not shared with you" and does nothing.
 - [Exported](export.md), a link to a heading in the same note is `[title](#heading-name)`; one to another note keeps its `stickler://` address.
 
 ## Data
 
-A heading that's linked to gets an anchor in `anchors`: `{location, id}`, where its line starts. See `format/NoteFormat.md`.
+A heading that's linked to gets an anchor in `anchors`: `{line, id}`. See `format/NoteFormat.md`.
 
 ## Changes
 
 - 2026-11-28 — Links to headings and notes, with suggestions in the link editor, Copy Link items and dead links greyed out.
 - 2026-12-03 — Links to notes not shared with the reader.
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
+- 2026-12-05 — Anchors are stored by line number (formatVersion 2).
+- 2026-12-06 — A heading keeps its anchor when all its text is retyped, as long as its line keeps its style.

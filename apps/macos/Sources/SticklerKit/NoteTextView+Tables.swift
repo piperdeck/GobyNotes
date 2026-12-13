@@ -255,7 +255,7 @@ extension NoteTextView {
             guard loc < ns.length, LineParser.isNewline(ns.character(at: loc)) else { return false }
             table = tableView(at: loc + 1)
         } else {
-            let line = LineParser.parse(ns, paragraphContaining: loc)
+            let line = LineParser.parse(ownedStorage, paragraphContaining: loc)
             guard loc <= line.contentStart, line.start > 0 else { return false }
             table = tableView(at: ns.paragraphRange(for: NSRange(location: line.start - 1, length: 0)).location)
         }

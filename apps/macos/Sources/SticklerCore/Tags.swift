@@ -4,8 +4,8 @@ import Foundation
 /// bracket or quote, followed by letters, digits, `_` and `-`, with at least one letter
 /// (so `#1` and `issue #42` aren't tags). Tags can also sit right next to each other with
 /// nothing between them: `#one#two` is two tags. `# ` with a space is a heading, never a tag, and
-/// nothing in code is a tag. In a saved note a tag is this text; in the editor it's a single
-/// object (`TagAttachment`), made from the text as it's loaded, pasted or typed.
+/// nothing in code is a tag. Tags are objects (`NoteTag`), so this only reads notes saved when tags were text
+/// (`Note.makeTagsFromText`), and tag names typed elsewhere.
 public enum TagParser {
     /// Whether `c` can be part of a tag's name.
     public static func isNameCharacter(_ c: unichar) -> Bool {
@@ -67,35 +67,36 @@ public enum TagParser {
 
     /// The tags in the paragraphs `range` touches, `#` included, skipping inline code and any
     /// paragraph `inCodeBlock` says is in a code block.
-    public static func spans(_ ns: NSString, inParagraphsOf range: NSRange, isTag: ((Int) -> Bool)? = nil,
+    public static func spans(_ source: LineSource, inParagraphsOf range: NSRange, isTag: ((Int) -> Bool)? = nil,
                       inCodeBlock: (NSRange) -> Bool) -> [NSRange] {
+        let ns = source.lineText
         guard ns.length > 0 else { return [] }
         let start = min(range.location, ns.length)
         let all = ns.paragraphRange(for: NSRange(location: start, length: min(range.length, ns.length - start)))
         var found: [NSRange] = []
         for para in ns.paragraphs(in: all) {
             guard !inCodeBlock(para) else { continue }
-            let prefix = LineParser.parse(ns, paragraphRange: para)
+            let prefix = LineParser.parse(source, paragraphRange: para)
             found += spans(ns, in: prefix.contentRange, skipping: CodeParser.inlineSpans(ns, in: prefix.contentRange), isTag: isTag)
         }
         return found
     }
 
-    /// Every tag in `ns`, `#` included, outside code.
-    public static func allSpans(_ ns: NSString) -> [NSRange] {
-        let blocks = CodeParser.fencedBlocks(ns)
-        return spans(ns, inParagraphsOf: NSRange(location: 0, length: ns.length)) { para in
+    /// Every tag in `source`, `#` included, outside code.
+    public static func allSpans(_ source: LineSource) -> [NSRange] {
+        let blocks = CodeParser.fencedBlocks(source)
+        return spans(source, inParagraphsOf: NSRange(location: 0, length: source.lineText.length)) { para in
             blocks.contains { NSLocationInRange(para.location, $0) }
         }
     }
 
     /// Every tag in a note's text, without its `#`, in order, each spelling once. Code blocks
     /// and inline code are skipped.
-    public static func tags(in text: String) -> [String] {
-        let ns = text as NSString
+    public static func tags(in source: LineSource) -> [String] {
+        let ns = source.lineText
         var seen = Set<String>()
         var tags: [String] = []
-        for span in allSpans(ns) {
+        for span in allSpans(source) {
             let name = ns.substring(with: NSRange(location: span.location + 1, length: span.length - 1))
             if seen.insert(name).inserted { tags.append(name) }
         }
@@ -134,9 +135,77 @@ public struct TagCount: Equatable {
     }
 }
 
+/// A tag: a U+FFFC in a note's text, with its name (format/NoteFormat.md, "Objects in the text"). Only choosing one
+/// while typing makes a tag: `#word` text is text.
+public struct NoteTag: Codable, Equatable {
+    public var location: Int
+    /// Without its `#`.
+    public var name: String
+    /// Keys this version doesn't know, written back as they were.
+    public var extras = UnknownKeys()
+
+    public init(location: Int, name: String) {
+        self.location = location
+        self.name = name
+    }
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case location, name }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        location = try c.decode(Int.self, forKey: .location)
+        name = try c.decode(String.self, forKey: .name)
+        extras = try UnknownKeys(from: decoder, known: CodingKeys.self)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(location, forKey: .location)
+        try c.encode(name, forKey: .name)
+        try extras.encode(to: encoder)
+    }
+}
+
 extension Note {
-    /// The note's tags, without their `#`.
-    public var tags: [String] { TagParser.tags(in: text) }
+    /// The note's tags, without their `#`, in order, each spelling once.
+    public var tags: [String] {
+        var seen = Set<String>()
+        return tagObjects.sorted { $0.location < $1.location }.map(\.name).filter { seen.insert($0).inserted }
+    }
+
+    /// Turns `#tag` text (outside code) into tags, moving every offset after each to match. A note saved before tags
+    /// were objects (no `tags` key) is read this way, once.
+    mutating func makeTagsFromText() {
+        let spans = TagParser.allSpans(lines)
+        guard !spans.isEmpty else { return }
+        let ns = text as NSString
+        // A tag's `#` becomes its U+FFFC; its name goes from the text.
+        let cuts = spans.map { NSRange(location: $0.location + 1, length: $0.length - 1) }
+        func new(_ o: Int) -> Int { o - cuts.reduce(0) { $0 + max(0, min(o, NSMaxRange($1)) - $1.location) } }
+        func moved<T>(_ list: [T], _ at: WritableKeyPath<T, Int>) -> [T] { list.map { var o = $0; o[keyPath: at] = new(o[keyPath: at]); return o } }
+        func ranges(_ list: [Span]) -> [Span] {
+            list.compactMap { s in let a = new(s.location), b = new(s.location + s.length); return b > a ? Span(a, b - a) : nil }
+        }
+        let out = NSMutableString(string: ns)
+        for span in spans.reversed() { out.replaceCharacters(in: span, with: "\u{FFFC}") }
+        tagObjects = (tagObjects + spans.map { NoteTag(location: $0.location, name: ns.substring(with: NSRange(location: $0.location + 1, length: $0.length - 1))) })
+            .map { var t = $0; t.location = new(t.location); return t }.sorted { $0.location < $1.location }
+        text = out as String
+        bold = ranges(bold)
+        italic = ranges(italic)
+        strikethrough = ranges(strikethrough)
+        highlights = highlights.compactMap { h in
+            let a = new(h.location), b = new(h.location + h.length); return b > a ? Highlight(a, b - a, h.color) : nil
+        }
+        links = moved(links, \.location)
+        images = moved(images, \.location)
+        widgets = moved(widgets, \.location)
+        tables = moved(tables, \.location)
+        stamps = moved(stamps, \.location)
+        checklist = moved(checklist, \.location)
+        anchors = moved(anchors, \.location)
+        collapsed = collapsed.map(new)
+    }
 
     /// Whether the note has a tag starting with `query` (no `#`), ignoring case.
     public func hasTag(startingWith query: String) -> Bool {
