@@ -65,11 +65,17 @@ mv "$APP/Contents/Resources/LICENSE" "$APP/Contents/Resources/highlight.js-LICEN
 SDK_VERSION="$(xcrun --show-sdk-version)"
 BIN_OUT="$APP/Contents/MacOS/Stickler"
 vtool -set-build-version macos 14.0 "$SDK_VERSION" -replace -output "$BIN_OUT" "$BIN_OUT"
-# Signing with the same certificate every build keeps the Keychain's "Always Allow" for the sync
-# token; an ad hoc signature changes with every build, so macOS would ask for the password again.
-# "Stickler Dev" is a self-signed code-signing certificate in the login keychain (specs/apps/macos.md).
-IDENTITY="Stickler Dev"
-security find-identity -p codesigning | grep -q "\"$IDENTITY\"" || IDENTITY=-
+# The Keychain lets a build read the sync token without asking only if it's signed by the same team:
+# an "Apple Development" certificate (a free Apple ID's, made in Xcode) has a team ID, so "Always
+# Allow" lasts. A certificate without one ("Stickler Dev", self-signed) keeps the app's identity, but
+# the Keychain's partition list still sees each build as new (its code hash) and asks again; ad hoc,
+# the last resort, changes everything every build (specs/apps/macos.md).
+CERTS="$(security find-identity -v -p codesigning)"
+IDENTITY="$(echo "$CERTS" | sed -n 's/.*"\(Apple Development: [^"]*\)".*/\1/p' | head -1)"
+if [ -z "$IDENTITY" ]; then
+    IDENTITY="Stickler Dev"
+    security find-identity -p codesigning | grep -q "\"$IDENTITY\"" || IDENTITY=-
+fi
 codesign --force --sign "$IDENTITY" "$APP"
 
 if [ "${1:-}" = "install" ]; then
