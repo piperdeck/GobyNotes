@@ -7,11 +7,11 @@ Stickler's apps are free and fully usable without paying for anything, however a
 | Way | For | Gives | Needs |
 | --- | --- | --- | --- |
 | None | One device | Notes on this device | Nothing |
-| [P2P](p2p-sync.md) | Free sync, no server | A person's own devices, directly | A LAN or a VPN of their own (such as Tailscale); a phone's changes arrive only while another peer is reachable |
+| [P2P](p2p-sync.md) (aspirational) | Free sync, no server | A person's own devices, directly | A LAN or a VPN of their own (such as Tailscale); a phone's changes arrive only while another peer is reachable |
 | Stickler Server, self-hosted (below) | Sharing, and phones' changes always arriving | Sync, [sharing](sharing.md), [live editing](live-editing.md) | Running a server |
 | Hosted Stickler Sync | Sync with nothing to set up | The same as a server | An account (planned, possibly paid) |
 
-[Markdown folders](markdown-folders.md), through Stickler Monitor, keep a folder of Markdown files in step with Stickler, and work with any of these. The rest of this spec is about Stickler Server, and the hosted version is the same thing run for the person.
+[Markdown folders](markdown-folders.md) (aspirational), through Stickler Monitor, keep a folder of Markdown files in step with Stickler, and work with any of these. The rest of this spec is about Stickler Server, and the hosted version is the same thing run for the person.
 
 ## Stickler Server
 
@@ -53,10 +53,20 @@ Keeps every note the person owns on the device. Notes others shared with them ar
 
 ## Later
 
-Version History (every change already says who made it), a web app, passkeys. Syncing a raw library folder through Dropbox or iCloud ([old/folder-sync.md](../old/folder-sync.md)) is replaced by [P2P sync](p2p-sync.md) and [markdown folders](markdown-folders.md).
+Version History (every change already says who made it), a web app, passkeys.
+
+**End-to-end encryption** (needed before a hosted service, not for a self-hosted server among friends). Possible with sync, sharing and live editing kept, because Automerge merges on devices: each note gets its own key, changes are encrypted before they leave a device, sharing encrypts the note's key to the other person's public key, and removing someone moves the note to a new key. Ink & Switch's Keyhive (keys and access) and Beelay (a sync server that can't read what it syncs) are built for this; check how mature they are first. What it costs:
+- The server stops being an Automerge peer and stores encrypted chunks; devices compact history.
+- Everything the server does by reading notes goes: admin titles, export from the server, and the web app's summaries and search ([web.md](../apps/web.md)). **Until this is decided, don't add server features that read notes.**
+- A forgotten password loses notes unless there's a recovery key.
+- People need a way to check they're sharing with the right key (codes to compare, as in Signal).
+- The web app is the weak point: a compromised server could serve code that takes keys.
+- Who shares with whom, note sizes and timing stay visible to the server.
+The encryption would live in the Rust core ([initiatives/rust-core.md](../initiatives/rust-core.md)). The stopgap for hosting without it is encryption on the server's disks and an honest privacy policy. Syncing a raw library folder through Dropbox or iCloud ([old/folder-sync.md](../old/folder-sync.md)) is replaced by [P2P sync](p2p-sync.md) and [markdown folders](markdown-folders.md).
 
 ## Changes
 
 - 2026-12-03 — Sync with Stickler Server on the Mac: connecting, the first sync, syncing both ways and offline, the indicator, profile, devices. See [old/stickler-server.md](../old/stickler-server.md). Folder sync ([old/folder-sync.md](../old/folder-sync.md)) put on pause.
 - 2026-12-04 — The indicator shows only in the front note, as a faint icon; pausing a note. Spec written in the specs reorganisation.
 - 2026-12-12 — Ways to sync: none, P2P, a self-hosted Stickler Server, and hosted Stickler Sync (planned), with Markdown folders through Stickler Monitor alongside any of them.
+- 2026-12-12 — P2P and Markdown folders marked aspirational. End-to-end encryption's design and costs recorded under Later.

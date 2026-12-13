@@ -1,6 +1,6 @@
 # Stickler Monitor
 
-**Not started.** This is a placeholder, so the plan has a home; give it a real spec (structure, design, and how it does each part of [markdown folders](../features/markdown-folders.md)) before starting.
+**Aspirational** (2026-12-12): set aside until there's a team. This is a placeholder, so the plan has a home; give it a real spec (structure, design, and how it does each part of [markdown folders](../features/markdown-folders.md)) before starting.
 
 ## Plan
 
@@ -17,3 +17,4 @@ None built.
 ## Changes
 
 - 2026-12-12 — Planned: an optional background app that keeps a Markdown folder in step with Stickler.
+- 2026-12-12 — Set aside as aspirational, until there's a team.

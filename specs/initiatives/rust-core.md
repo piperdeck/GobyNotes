@@ -2,7 +2,7 @@
 
 **Goal:** a note's logic is written once, in Rust, in `core/`, and every app is a front end on top of it. That logic is loading, normalising and converting notes, the parsers, widgets, folding and numbering, the editing rules, and the note ↔ Automerge mapping. Adding a platform then means writing its front end, not porting the model again. Today Android is a line-by-line port of the Mac's model (`Parsers.kt`, `WidgetEngine.kt`, `FormatV2`, `NoteSync.kt`), and the server keeps a third copy of the mapping (`apps/server/src/mapping.ts`).
 
-**State:** proposed 2026-12-11, not started. The shape is decided (see "Decided"); whether and when to start isn't.
+**State:** decided, not started. It starts once [markdown-characters](markdown-characters.md)'s Mac work is merged, and takes over that initiative's last steps (see "Taken over from Markdown characters"), in the order of the roadmap in `specs/project.md` ("Roadmap"): steps 1–3 unblock Android's sync, steps 4–6 come before Windows, and step 8 is iOS.
 
 ## The shape
 
@@ -37,18 +37,24 @@ Extract, don't rewrite. Each step moves one piece into `core/`, replacing Androi
 
 | # | Step | State |
 | --- | --- | --- |
-| 1 | Spike: `core/` crate, UniFFI into both apps, a WebAssembly build, and how it fits each build (an XCFramework for SwiftPM, `cargo-ndk` for Gradle) | Not started |
-| 2 | The note ↔ Automerge mapping, on the `automerge` crate directly | Not started |
-| 2.5 | Note storage: the core owns the library, as Automerge documents on disk, behind a storage interface each platform supplies (files on desktops and phones, the server on the web) | Not started |
-| 3 | Loading, normalising and writing notes: formatVersion conversion, and JSON byte-identical to today's (`AppleJson`) | Not started |
-| 4 | Parsers (line, code, quote, heading, fold, tag), titles, previews and search | Not started |
-| 5 | Widgets: evaluation, dependencies, the display model, actions | Not started |
-| 6 | Editing rules and undo, as an edit API | Not started |
-| 7 | The server's `mapping.ts` replaced by the WebAssembly build | Not started |
-| 8 | The web client ([web.md](../apps/web.md)) | Not started |
-| 9 | Windows and Linux front ends | Not started |
-| 10 | [P2P sync](../features/p2p-sync.md): pairing, encrypted connections, images | Not started |
-| 11 | [Stickler Monitor](../apps/monitor.md): Markdown in both directions, round trips checked on every fixture, running headless | Not started |
+| 1 | Spike: `core/` crate, UniFFI into both apps, a WebAssembly build, and how it fits each build (an XCFramework for SwiftPM, `cargo-ndk` for Gradle) | Next, after [markdown-characters](markdown-characters.md) |
+| 2 | The note ↔ Automerge mapping as **mapping version 2 (blocks)**, on the `automerge` crate directly: **used for Android's sync** ([server-sync](server-sync.md), step 5), by the Mac in place of `SticklerSync`'s mapping, and by the server through the WebAssembly build. Protocol 2 cuts older apps off (ask Piper first) | Not started |
+| 3 | Note storage: the core owns the library, as Automerge documents on disk, behind a storage interface each platform supplies (files on desktops and phones, the server on the web). Done with step 2 if Android's sync needs it | Not started |
+| 4 | Loading, normalising and writing notes: formatVersion conversion, and JSON byte-identical to today's (`AppleJson`) | Not started |
+| 5 | Parsers (line, code, quote, heading, fold, tag), titles, previews and search | Not started |
+| 6 | Widgets: evaluation, dependencies, the display model, actions | Not started |
+| 7 | **Windows**: the Qt front end ([windows.md](../apps/windows.md)) | Not started |
+| 8 | **iOS** ([ios.md](../apps/ios.md)), with the editing rules and undo moving into the core as an edit API, since iOS is the second native editor that needs them | Not started |
+| Later | The web client ([web.md](../apps/web.md)); Linux on the Windows front end | Not started |
+| Aspirational | [P2P sync](../features/p2p-sync.md) and [Stickler Monitor](../apps/monitor.md), if there's ever a team | — |
+
+### Taken over from Markdown characters
+
+Decided 2026-12-12: [markdown-characters](markdown-characters.md) ends with the Mac, and its remaining work comes here, so it's written once instead of in Swift, Kotlin and TypeScript first.
+
+- **Step 2 is sync mapping 2**, Automerge's block model, as that initiative's storage spike found ([long/2026-12-05-automerge-storage-spike.md](../long/2026-12-05-automerge-storage-spike.md)): each paragraph starts with a block holding its style. With it come protocol 2 (older apps stop syncing; the promise to keep older protocols is already gone), the server reading mapping 2 (the WebAssembly build replacing `mapping.ts`, moved up from "Later"), and turning back on the two server tests skipped since then (`mapping.test.ts`, "every app's documents read as their notes", and `api.test.ts`'s export). The Mac's automerge-swift fork never gets block reading: the Mac moves to the core's mapping instead.
+- **Android's editor keeps styles beside its text** once the core's model gives it formatVersion 2 notes in memory (steps 4–5). Until then Android converts at the file (`FormatV2`), as it does today. `NoteEditText` and `Styler` draw styles from spans instead of hiding marks, with the Mac's rules: typed triggers thrown away, a heading retyped whole keeps its anchor, Backspace joining lines keeps the above line's style.
+- **Until step 2, unknown line styles don't sync**: mapping 1 can't carry them.
 
 ### Storage
 
@@ -57,7 +63,7 @@ Extract, don't rewrite. Each step moves one piece into `core/`, replacing Androi
 
 ### Why the mapping comes first
 
-- Android's sync is blocked on `automerge-java` 0.0.9, which can't give a change a commit message ([server-sync](server-sync.md), step 5), and it would like `utf16-indexing`. A core that uses the `automerge` crate directly avoids both, so step 2 could replace that initiative's Android work instead of patching `automerge-java`.
+- Android's sync is blocked on `automerge-java` 0.0.9, which can't give a change a commit message ([server-sync](server-sync.md), step 5), and it would like `utf16-indexing`. A core that uses the `automerge` crate directly avoids both, so step 2 replaces that initiative's Android work instead of patching `automerge-java` (decided 2026-12-12).
 - The mapping is self-contained, already has fixtures, and exists three times today.
 
 ### Step 1: what the spike answers
@@ -69,18 +75,18 @@ Extract, don't rewrite. Each step moves one piece into `core/`, replacing Androi
 
 ## Decided (2026-12-11)
 
-1. **Every app uses the core, the Mac and iOS included.** The point is one backend, not two. The Mac's `SticklerCore` and `SticklerSync` are replaced step by step (each step tried on Android first). iOS doesn't start on `SticklerCore`: it starts once the core covers the model and widgets (step 5), as the core's second user on Apple platforms after the Mac.
+1. **Every app uses the core, the Mac and iOS included.** The point is one backend, not two. The Mac's `SticklerCore` and `SticklerSync` are replaced step by step (each step tried on Android first). iOS doesn't start on `SticklerCore`: it starts once the core covers the model and widgets (step 6), after Windows.
 2. **Windows and Linux share one Qt front end.** Compose for Desktop's advantage was reusing Android's Kotlin model, which the core makes moot. Qt's text documents take inline objects (`QTextObjectInterface`) on U+FFFC, as Stickler does. Still to settle in the Windows and Linux specs: Qt Widgets or QML (Widgets' text editing is more mature), and linking Qt dynamically to stay within the LGPL. Qt can't keep a window above others on Wayland: that's the compositor's call.
-3. **The editing rules move into the core (step 6)**, so Enter, Tab, auto-pairing, break-out and the rest behave the same everywhere. With them:
+3. **The editing rules move into the core (step 8, with iOS)**, so Enter, Tab, auto-pairing, break-out and the rest behave the same everywhere. With them:
    - **Undo is the core's**, since it makes the edits. A text view's own undo (Android's snapshot stack included) goes.
    - **Text being composed stays native:** while someone composes a character (an input method, or a long-press accent), the text view handles it alone and only the finished text goes to the core. Each front end's adapter does this, and phones are where it's tested hardest.
 
-## Decision needed
-
-**Whether to do this, and when**, given the open work in [markdown-characters](markdown-characters.md), [server-sync](server-sync.md) (Android, step 5) and [android-app](android-app.md).
+4. **When (2026-12-12):** after Markdown characters, with the mapping first so it carries Android's sync, then the model before Windows, then iOS. P2P and Monitor are aspirational.
 
 ## Changes
 
 - 2026-12-11 — Proposed: a Rust core with native front ends, the engine/front-end boundary, and the steps.
 - 2026-12-11 — Decided: the Mac and iOS use the core too, Windows and Linux share a Qt front end, and the editing rules and undo move into the core. Whether and when to start is still open.
 - 2026-12-12 — Note storage moves into the core (step 2.5), with no file watching in the apps; P2P sync (step 10) and Stickler Monitor (step 11) added.
+- 2026-12-12 — Decided when: steps reordered around the roadmap (Android sync on the core's mapping, then the model, Windows, iOS); the editing rules move in with iOS; P2P and Monitor aspirational.
+- 2026-12-12 — Takes over Markdown characters' last steps: sync mapping 2 (blocks) and protocol 2 in step 2, with the server's WebAssembly reader moved up; Android's editor without markers with the core's model.

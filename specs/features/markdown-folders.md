@@ -2,7 +2,7 @@
 
 A folder of Markdown files, such as an Obsidian vault, kept in step with Stickler notes in both directions by **Stickler Monitor**. Monitor is an optional background app installed with Stickler ([apps/monitor.md](../apps/monitor.md)). It's for people who are curious about Stickler but don't want to give up their Markdown-based notes. It works while Stickler itself isn't running.
 
-**State:** planned (2026-12-12). Nothing is built. The mapping between Markdown and notes goes into `format/` when it's built.
+**State:** aspirational (2026-12-12): set aside until there's a team to build it. This spec is a sketch, not a decision. Nothing is built. The mapping between Markdown and notes goes into `format/` when it's built.
 
 ## What it does
 
@@ -28,3 +28,4 @@ A folder of Markdown files, such as an Obsidian vault, kept in step with Stickle
 
 - 2026-12-12 — Planned: Stickler Monitor keeps a Markdown folder in step with Stickler, both ways.
 - 2026-12-12 — Deleting a file archives its note by default, with an option to trash it instead.
+- 2026-12-12 — Set aside as aspirational, until there's a team.
