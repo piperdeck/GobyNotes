@@ -2,8 +2,7 @@ import * as A from "@automerge/automerge"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { write } from "../src/appleJson.ts"
-import { newPersonalDocument, note } from "../src/mapping.ts"
+import { newPersonalDocument, note, noteFile } from "../src/mapping.ts"
 
 const format = new URL("../../../format/fixtures/", import.meta.url).pathname
 const notes = readdirSync(format + "notes").filter((f) => f.endsWith(".json") && !f.endsWith(".saved.json"))
@@ -23,16 +22,15 @@ test("the core's documents read as their notes, byte for byte", () => {
 
     const shared = A.load(readFileSync(`${format}sync/${name}.shared.automerge`))
     const personal = A.load(readFileSync(`${format}sync/${name}.personal.automerge`))
-    assert.equal(write(note(shared, personal, device)), expected(name), name)
+    assert.equal(noteFile(note(shared, personal, device)), expected(name), name)
   }
 })
 
 test("the merge scenarios' documents read as merged.json", () => {
-  // The server doesn't write notes, so it reads each merged.json's own bytes back: the writer is checked
-  // on every shape the merges produce.
+  // Each merged.json's own bytes back through the core's writer: it's checked on every shape the merges produce.
   for (const dir of readdirSync(format + "sync/merges")) {
     const want = readFileSync(`${format}sync/merges/${dir}/merged.json`, "utf8")
-    assert.equal(write(JSON.parse(want)), want, dir)
+    assert.equal(noteFile(JSON.parse(want)), want, dir)
   }
 })
 

@@ -5,8 +5,7 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { configFromEnv, VERSION } from "./config.ts"
 import { open } from "./db.ts"
-import { write } from "./appleJson.ts"
-import { note } from "./mapping.ts"
+import { note, noteFile } from "./mapping.ts"
 import { loadDocument } from "./storage.ts"
 import { Store } from "./store.ts"
 import { Server } from "./server.ts"
@@ -61,7 +60,7 @@ switch (command ?? "serve") {
       const shared = loadDocument(store.db, m.doc_id)
       if (!shared) continue
       const n = note(shared, loadDocument(store.db, m.personal_doc_id))
-      writeFileSync(join(notesDir, `${m.note_id.toUpperCase()}.json`), write(n))
+      writeFileSync(join(notesDir, `${m.note_id.toUpperCase()}.json`), noteFile(n))
       count++
       const files = [...((n.images as any[]) ?? []), ...((n.tables as any[]) ?? []).flatMap((t) => t.images ?? [])].map((i) => i?.file)
       for (const f of files) {

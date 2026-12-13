@@ -503,7 +503,11 @@ fn is_uuid(s: &str) -> bool {
 
 /// Now, as notes store dates: ISO 8601 in UTC with no fractional seconds.
 pub fn iso_date_now() -> String {
+    #[cfg(not(target_arch = "wasm32"))]
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    // WebAssembly has no clock of its own (`SystemTime::now` panics there): JavaScript's.
+    #[cfg(target_arch = "wasm32")]
+    let secs = (crate::wasm::now() / 1000.0) as i64;
     iso_date(secs)
 }
 

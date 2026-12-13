@@ -1,6 +1,5 @@
 import * as A from "@automerge/automerge"
 import { createRequire } from "node:module"
-import type { Json } from "./appleJson.ts"
 
 /**
  * Reading notes from their documents (format/SyncFormat.md), through the Rust core's mapping built to WebAssembly
@@ -9,12 +8,20 @@ import type { Json } from "./appleJson.ts"
  */
 const core = createRequire(import.meta.url)("../../../core/build/wasm/stickler_core.js") as {
   readNote(shared: Uint8Array, personal?: Uint8Array, device?: string): string
+  writeNoteFile(note: string): string
 }
+
+export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 
 export const MAPPING_VERSION = 2
 
 type Doc = A.Doc<any>
 type JsonObject = { [key: string]: Json }
+
+/** A note as its file, byte for byte as the apps write it (format/NoteFormat.md, "JSON"): the core's writer. */
+export function noteFile(note: JsonObject): string {
+  return core.writeNoteFile(JSON.stringify(note))
+}
 
 /** A new, empty personal document: the only document the server ever writes, so its one change says so. */
 export function newPersonalDocument(): Uint8Array {
