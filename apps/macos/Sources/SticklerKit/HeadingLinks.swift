@@ -1,5 +1,6 @@
 import AppKit
 import SticklerCore
+import SticklerRust
 
 extension NSAttributedString.Key {
     /// Persisted: the paragraph holding it can be linked to, by this id (a String). It covers
@@ -121,9 +122,9 @@ enum HeadingLinks {
 
     /// The headings in `ns` (not counting `#` lines in code blocks). `anchor` gives the
     /// anchor of a paragraph, and `attachmentText` the text to read for a U+FFFC.
-    static func headings(_ source: LineSource, anchor: (NSRange) -> String?, attachmentText: (Int) -> String) -> [NoteHeading] {
+    static func headings(_ source: LineSource, code known: [NSRange]? = nil, anchor: (NSRange) -> String?, attachmentText: (Int) -> String) -> [NoteHeading] {
         let ns = source.lineText
-        let code = CodeParser.fencedBlocks(source)
+        let code = known ?? coreNote(of: source).fencedRanges
         var result: [NoteHeading] = []
         for para in ns.paragraphs() {
             guard !code.contains(where: { NSLocationInRange(para.location, $0) }) else { continue }
@@ -155,8 +156,8 @@ enum HeadingLinks {
 
     /// The headings in the editor's text (or any attributed text holding the editor's
     /// attachments and anchors).
-    static func headings(in s: NSAttributedString) -> [NoteHeading] {
-        headings(s, anchor: { firstAnchor(in: $0, of: s) }, attachmentText: { i in
+    static func headings(in s: NSAttributedString, code: [NSRange]? = nil) -> [NoteHeading] {
+        headings(s, code: code, anchor: { firstAnchor(in: $0, of: s) }, attachmentText: { i in
             switch s.attribute(.attachment, at: i, effectiveRange: nil) {
             case let tag as TagAttachment: return tag.text
             case let stamp as StampAttachment: return stamp.block.displayText
@@ -326,7 +327,7 @@ extension NoteTextView {
     /// The headings in this note as it stands, worked out again only after an edit.
     var headings: [NoteHeading] {
         if let cached = headingCache { return cached }
-        let found = HeadingLinks.headings(in: ownedStorage)
+        let found = HeadingLinks.headings(in: ownedStorage, code: fencedBlocks)
         headingCache = found
         return found
     }

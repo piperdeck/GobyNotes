@@ -1,5 +1,6 @@
 import AppKit
 import SticklerCore
+import SticklerRust
 
 /// The editor's text keeps each paragraph's style as `.stLineStyle` on its first character (set over the whole paragraph
 /// when it's given one), and an empty last paragraph's as its `trailingLineStyle`. After each edit, `settleLineStyles`
@@ -102,7 +103,7 @@ extension NoteDocument {
         let out = NSMutableAttributedString(attributedString: s)
         out.trailingLineStyle = s.trailingLineStyle
         let ns = NSString(string: s.string)
-        let code = CodeParser.fencedBlocks(s)
+        let code = s.coreNote.fencedRanges
         for para in Array(ns.paragraphs()).reversed() {
             guard s.lineStyle(atParagraph: para.location) == nil else { continue }
             var value = LineStyleValue.body

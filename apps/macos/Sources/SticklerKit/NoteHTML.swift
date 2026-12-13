@@ -1,5 +1,6 @@
 import AppKit
 import SticklerCore
+import SticklerRust
 
 /// A note as an HTML document, for HTML and PDF export. The HTML says what each part of the note
 /// is (headings, lists, checkboxes, quotes, code, tables, widgets…) and leaves how it looks to
@@ -64,7 +65,7 @@ enum NoteHTML {
             /// A fenced code block: every line from its opening fence through its closing one.
             case code([LinePrefix])
             /// Consecutive quote lines.
-            case quote(QuoteParser.Run)
+            case quote(QuoteRun)
             case table(TableContent)
             case widget(WidgetBlock)
             case image(ImageBlock)
@@ -89,6 +90,8 @@ enum NoteHTML {
     @MainActor
     fileprivate final class Renderer {
         let s: NSAttributedString
+        /// Its structure, from the core.
+        let core: OpenNote
         let ns: NSString
         let headings: [Int: NoteHeading]
         let answers: [Int: String]
@@ -116,8 +119,8 @@ enum NoteHTML {
             SmartChecklists.apply(note.checklist, to: s)
             let headingList = HeadingLinks.headings(of: note)
             self.s = HeadingLinks.localizingLinks(s, noteID: note.id, headings: headingList)
-            let scanned = NumberedLists.scan(self.s)
-            numbered = NumberedLists.evaluate(self.s, items: scanned.items, ends: scanned.ends)
+            core = self.s.coreNote
+            numbered = core.numberedItems()
             ns = s.string as NSString
             headings = Dictionary(headingList.map { ($0.location, $0) }, uniquingKeysWith: { a, _ in a })
 
@@ -125,7 +128,7 @@ enum NoteHTML {
             let results = WidgetEngine.evaluate(s, widgets: found.map {
                 WidgetEngine.Widget(location: $0.0, kind: $0.1.kind, direction: $0.1.direction,
                                     count: $0.1.count, math: $0.1.math, sum: $0.1.sum)
-            }, tables: Self.tableCells(in: s), folded: FoldParser.merged(FoldParser.sections(in: s).map(\.hidden)))
+            }, tables: Self.tableCells(in: s), folded: FoldParser.merged(core.foldSections(of: s.foldedParagraphs).map(\.hidden)))
             widgetValues = results.values
             answers = Dictionary(results.answers.map { ($0.location, $0.text) }, uniquingKeysWith: { a, _ in a })
         }
@@ -137,8 +140,7 @@ enum NoteHTML {
         // MARK: Reading the lines
 
         func blocks() -> [Block] {
-            let fenced = CodeParser.fencedBlocks(s)
-            let isCode = QuoteParser.codeTest(s)
+            let fenced = core.fencedRanges
             var out: [Block] = []
             var loc = 0
             while loc < ns.length {
@@ -156,8 +158,8 @@ enum NoteHTML {
                     loc = NSMaxRange(block)
                     continue
                 }
-                if prefix.isQuote, let run = QuoteParser.runs(s, touching: NSRange(location: para.location, length: 0),
-                                                              isCode: isCode).first(where: { $0.lines.first?.start == para.location }) {
+                if prefix.isQuote, let run = core.quoteRuns(touching: NSRange(location: para.location, length: 0), in: s)
+                    .first(where: { $0.lines.first?.start == para.location }) {
                     var line = prefix
                     line.indent = run.base
                     out.append(Block(kind: .quote(run), line: line))

@@ -87,6 +87,11 @@ MainActor.assumeIsolated {
         currentCheck = name
         ran += 1
         do { try body() } catch { if !(error is RequireError) { fail("\(name) threw \(error)") } }
+        // The core's mirror of each open note answered as the Swift parsers do (NoteTextView+Core).
+        if let first = NoteTextView.coreMismatches.first {
+            fail("\(name): the core's open note disagrees (\(NoteTextView.coreMismatches.count)×): \(first)")
+            NoteTextView.coreMismatches = []
+        }
     }
     if failures.isEmpty {
         print("✓ \(ran) checks passed")

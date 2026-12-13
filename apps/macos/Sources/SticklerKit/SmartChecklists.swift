@@ -1,5 +1,6 @@
 import AppKit
 import SticklerCore
+import SticklerRust
 
 extension NSAttributedString.Key {
     /// Persisted: the checklist item on this paragraph has a copy, with this id, in its group's
@@ -258,9 +259,9 @@ enum SmartChecklists {
         var base: Int
     }
 
-    static func lines(in s: NSAttributedString) -> [Line] {
+    static func lines(in s: NSAttributedString, code known: [NSRange]? = nil) -> [Line] {
         let ns = s.string as NSString
-        let code = CodeParser.fencedBlocks(s)
+        let code = known ?? s.coreNote.fencedRanges
         var lines: [Line] = []
         for para in ns.paragraphs() {
             let prefix = LineParser.parse(s, paragraphRange: para)

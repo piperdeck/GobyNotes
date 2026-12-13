@@ -16,7 +16,7 @@ let package = Package(
         .target(name: "SticklerCore", dependencies: ["SticklerRust"], swiftSettings: settings),
         // Stickler Server sync, on the core: the account, the connection, and the store as the core's host.
         .target(name: "SticklerSync", dependencies: ["SticklerCore", "SticklerRust"], swiftSettings: settings),
-        .target(name: "SticklerKit", dependencies: ["SticklerCore", "SticklerSync"], swiftSettings: settings),
+        .target(name: "SticklerKit", dependencies: ["SticklerCore", "SticklerSync", "SticklerRust"], swiftSettings: settings),
         .executableTarget(name: "Stickler", dependencies: ["SticklerKit"], swiftSettings: settings),
         // Editor and storage checks: `swift run SticklerChecks`
         .executableTarget(name: "SticklerChecks", dependencies: ["SticklerCore", "SticklerKit", "SticklerSync", "SticklerRust"],

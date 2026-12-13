@@ -1,8 +1,10 @@
+> **Old initiative (moved here 2026-12-13).** Its phases are done or tracked elsewhere: sync shipped in 0.6 ([initiatives/server-sync.md](../initiatives/server-sync.md), step 5); the gaps and features not built are in each feature's section of [apps/android.md](../apps/android.md); the polish is that spec's last section; what's next for Android is in the roadmap (`specs/project.md`) and [initiatives/rust-core.md](../initiatives/rust-core.md).
+
 # Initiative: Stickler for Android
 
 **Goal:** an Android app with every feature, as [apps/android.md](../apps/android.md) designs it.
 
-**Started:** 2026-12-02. The original spec is [old/android-app.md](../old/android-app.md). Its sync phase described folder sync, which is on pause: Android syncs through Stickler Server instead ([server-sync.md](server-sync.md), step 5).
+**Started:** 2026-12-02. The original spec is [old/android-app.md](android-app.md). Its sync phase described folder sync, which is on pause: Android syncs through Stickler Server instead ([server-sync.md](../initiatives/server-sync.md), step 5).
 
 ## Phases
 
@@ -10,7 +12,7 @@
 | --- | --- | --- |
 | 1 | Format and basics: the model with lossless round-trips, grid, editor, archive, text features, images shown, widgets/tables/stamps read-only, settings, export | Done 2026-12-03 (0.5, `feature/android`) |
 | 2 | Full editing: widgets, stamps, image resizing and cropping, the table editor, folding, undo, Markdown paste and rich copy, share-to-Stickler, keyboard shortcuts | Done 2026-12-03 (0.5) |
-| 3 | Sync, through Stickler Server | Not started: see [server-sync.md](server-sync.md), step 5 |
+| 3 | Sync, through Stickler Server | Not started: see [server-sync.md](../initiatives/server-sync.md), step 5 |
 | 4 | Polish: home screen widget, performance (50,000 characters, 30 images), accessibility | Not started |
 | — | Features added on the Mac since, or skipped so far (below) | Not started |
 

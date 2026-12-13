@@ -24,80 +24,9 @@ enum NumberedLists {
         var slot: CGFloat = 0
     }
 
-    /// `items` are the numbered items' options by the start of their paragraph; `ends` the
-    /// locations of `:end` widgets.
-    static func evaluate(_ source: LineSource, items: [Int: NumlistOptions], ends: [Int],
-                         defaultFormat: (Int) -> NumlistFormat = { Settings.shared.numlistFormat(forIndent: $0) }) -> [Int: Item] {
-        guard !items.isEmpty else { return [:] }
-        let s = source.lineText
-        let endLines = Set(ends.filter { $0 >= 0 && $0 < s.length }
-            .map { s.paragraphRange(for: NSRange(location: $0, length: 0)).location })
-        var results: [Int: Item] = [:]
-        // The item each indentation could carry on from directly, with nothing but deeper
-        // lines since; and the last item seen at each indentation, for resuming.
-        var open: [Int: Item] = [:]
-        var last: [Int: Item] = [:]
-        var paragraphs = Array(s.paragraphs())
-        // An empty last line can be an item too.
-        if s.length == 0 || LineParser.isNewline(s.character(at: s.length - 1)) { paragraphs.append(NSRange(location: s.length, length: 0)) }
-        for para in paragraphs {
-            if endLines.contains(para.location) {
-                open.removeAll()
-                last.removeAll()
-                continue
-            }
-            let prefix = LineParser.parse(source, paragraphRange: para)
-            let indent = prefix.indent
-            guard prefix.marker == .numbered, let options = items[para.location] else {
-                open = open.filter { $0.key < indent }
-                continue
-            }
-            let previous: Item?
-            switch options.start {
-            case .auto: previous = open[indent]
-            case .resume: previous = last[indent]
-            case .restart: previous = nil
-            }
-            let number = (previous?.number ?? 0) + 1
-            let head = previous?.head ?? para.location
-            let format = previous?.format ?? options.format ?? defaultFormat(indent)
-            let item = Item(location: para.location, indent: indent, number: number, head: head, format: format,
-                            label: format.label(number), canResume: last[indent] != nil, continues: previous != nil)
-            results[item.location] = item
-            open = open.filter { $0.key < indent }
-            open[indent] = item
-            last[indent] = item
-        }
-        return results
-    }
-
     /// The members of each succession, by its head, in order.
     static func successions(_ items: [Int: Item]) -> [Int: [Item]] {
         Dictionary(grouping: items.values.sorted { $0.location < $1.location }, by: \.head)
-    }
-
-    /// The numbered items in `s` with their options, by the start of their paragraph, and the `:end` widgets.
-    static func scan(_ s: NSAttributedString) -> (items: [Int: NumlistOptions], ends: [Int]) {
-        var items: [Int: NumlistOptions] = [:]
-        var ends: [Int] = []
-        let ns = s.string as NSString
-        let all = NSRange(location: 0, length: s.length)
-        s.enumerateAttribute(.attachment, in: all, options: []) { value, range, _ in
-            if let widget = value as? WidgetAttachment, widget.block.kind == .end {
-                for i in 0..<range.length { ends.append(range.location + i) }
-            }
-        }
-        s.enumerateAttribute(.stLineStyle, in: all, options: []) { value, run, _ in
-            guard let style = (value as? LineStyleValue)?.style, style.style == "numbered" else { return }
-            // A line's style is its first character's.
-            for para in ns.paragraphs(in: run) where para.location >= run.location {
-                items[para.location] = style.numlist ?? NumlistOptions()
-            }
-        }
-        if s.lastParagraphStart == s.length, let style = s.trailingLineStyle?.style, style.style == "numbered" {
-            items[s.length] = style.numlist ?? NumlistOptions()
-        }
-        return (items, ends)
     }
 }
 

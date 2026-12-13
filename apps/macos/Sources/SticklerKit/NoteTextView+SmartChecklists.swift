@@ -170,7 +170,7 @@ extension NoteTextView {
     /// from its group, or split one.
     func checklistMove(_ block: NSRange, past neighbor: NSRange, up: Bool) -> (block: NSRange, neighbor: NSRange)? {
         guard smartChecklistsEnabled else { return (block, neighbor) }
-        let lines = SmartChecklists.lines(in: ownedStorage)
+        let lines = SmartChecklists.lines(in: ownedStorage, code: fencedBlocks)
         var block = block, neighbor = neighbor
         for group in SmartChecklists.groups(lines) {
             guard let h = group.lines.first(where: { lines[$0].isHeader }) else { continue }

@@ -1,6 +1,6 @@
 # Stickler for Android
 
-The Android app. What each feature does is in [specs/features/](../../specs/features), how this app designs and builds it in [specs/apps/android.md](../../specs/apps/android.md), and what's left to do in [specs/initiatives/android-app.md](../../specs/initiatives/android-app.md). Kotlin, Jetpack Compose with Material 3 for the screens, and a custom `EditText` (`NoteEditText`) for the note itself.
+The Android app. What each feature does is in [specs/features/](../../specs/features), how this app designs and builds it in [specs/apps/android.md](../../specs/apps/android.md), and what isn't built yet in that spec's "Not built" and "Gaps" notes. Kotlin, Jetpack Compose with Material 3 for the screens, and a custom `EditText` (`NoteEditText`) for the note itself.
 
 Run everything from this folder (`apps/android`).
 
