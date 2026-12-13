@@ -3,6 +3,7 @@ package app.stickler.android
 import app.stickler.android.format.Note
 import app.stickler.android.format.json
 import app.stickler.android.format.keptOffset
+import app.stickler.android.format.retype
 import app.stickler.android.sync.LibraryHost
 import app.stickler.android.sync.SyncedSettings
 import kotlinx.coroutines.delay
@@ -47,6 +48,28 @@ class SyncTest {
         assertEquals(5, keptOffset(old, "Hello there, world", 5))
         assertEquals(15, keptOffset(old, "Hello, my world", 11))
         assertEquals(5, keptOffset(old, "Hello", 8))
+    }
+
+    @Test fun removingStorageLeavesNoEmptyFolders() {
+        val dir = Files.createTempDirectory("stickler-host").toFile()
+        val host = LibraryHost(Library(File(dir, "library")), File(dir, "library"), {}, { "{}" }, {})
+        host.put("sync/docs/abc/1", byteArrayOf(1))
+        host.put("sync/state.json", byteArrayOf(2))
+        host.remove("sync/docs/abc/1")
+        assertEquals(listOf("state.json"), File(dir, "library/sync").list()!!.toList())
+        dir.deleteRecursively()
+    }
+
+    @Test fun textTypedWhileAChangeArrivesIsTypedAgain() {
+        fun apply(saved: String, typed: String, incoming: String) =
+            retype(saved, typed, incoming)?.let { incoming.substring(0, it.start) + it.text + incoming.substring(it.end) } ?: incoming
+        // Typed at the end while someone else added to the end too; typed at the start while they changed the middle.
+        assertEquals("Hello world?!", apply("Hello world", "Hello world?", "Hello world!"))
+        assertEquals("Oh Hello there", apply("Hello world", "Oh Hello world", "Hello there"))
+        // A deletion carries over; an object's character doesn't.
+        assertEquals("Hello there", apply("Hello world", "Hello world", "Hello there"))
+        assertEquals("Hell there", apply("Hello world", "Hell world", "Hello there"))
+        assertEquals("Hello there", apply("Hello world", "Hello world￼", "Hello there"))
     }
 
     private class Device(dir: File) {

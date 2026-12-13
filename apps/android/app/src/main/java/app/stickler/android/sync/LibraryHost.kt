@@ -51,7 +51,11 @@ class LibraryHost(
         }.toList()
     }
     override fun put(key: String, data: ByteArray) = Library.writeAtomically(file(key), data)
-    override fun remove(key: String) { file(key).delete() }
+    override fun remove(key: String) {
+        // The folders a key's file was in go once they're empty, so signing out leaves none behind.
+        var f: File? = file(key).takeIf { it.delete() }?.parentFile
+        while (f != null && f != root && f.list()?.isEmpty() == true) { f.delete(); f = f.parentFile }
+    }
 
     override fun event(event: SyncEvent) = events(event)
     override fun settings() = settings.invoke()

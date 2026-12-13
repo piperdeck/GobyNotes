@@ -18,3 +18,22 @@ fun keptOffset(old: String, new: String, offset: Int): Int {
         else -> prefix
     }.coerceIn(0, new.length)
 }
+
+/**
+ * Text typed in an open note while a change from elsewhere was on its way: `saved` is the note as last saved, `typed`
+ * the editor's text since, and `incoming` the note from elsewhere. Gives the typing as a replacement of `incoming`'s
+ * range `start until end` with `text`, where `keptOffset` puts it, or null when there's nothing to carry over.
+ */
+data class Retype(val start: Int, val end: Int, val text: String)
+
+fun retype(saved: String, typed: String, incoming: String): Retype? {
+    val prefix = saved.commonPrefixWith(typed).length
+    var suffix = 0
+    while (suffix < minOf(saved.length, typed.length) - prefix && saved[saved.length - 1 - suffix] == typed[typed.length - 1 - suffix]) suffix++
+    val text = typed.substring(prefix, typed.length - suffix)
+    // An object's character stands for a span the text alone can't carry.
+    if (text.contains('￼') || (text.isEmpty() && prefix == saved.length - suffix)) return null
+    val start = keptOffset(saved, incoming, prefix)
+    val end = keptOffset(saved, incoming, saved.length - suffix).coerceAtLeast(start)
+    return Retype(start, end, text)
+}

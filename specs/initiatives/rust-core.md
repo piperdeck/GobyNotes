@@ -62,10 +62,10 @@ Branch `cross-platform/sync/changes-2`, started 2026-12-13.
 - **The UniFFI API** (`core/src/ffi.rs`): `Server` (the HTTP API), `startSync` and `SyncClient` (the session), `lookUp`, with `Host` as a foreign trait; async calls run on a Tokio runtime the core owns, awaited from Swift concurrency and Kotlin coroutines (each app's `CoreTests` makes one). With sync exported, the core is 4.0 MB on the Mac and 5.4 MB on Android arm64 once stripped as the apps ship it (2.5 MB compressed in the APK), from 3–4 MB unstripped before: still under automerge-java's 6.4 MB, which it replaces.
 - **The apps' own mapping 1 checks** keep only their in-memory round trips, since the shared fixtures are mapping 2's. The Mac and Android can't sync with a protocol 2 server until they're on the core.
 
-- **Android syncs on it**: `LibraryHost` (the core's `SyncHost` over the library), `Sync` (the account, the token in the Keystore, background catch-up), Settings ▸ Sync, Share…, presence and pausing in the editor; automerge-java is gone and the app is 64-bit only. Its unit tests sync two libraries through a real server; the device tests and the UI still need a phone.
+- **Android syncs on it**: `LibraryHost` (the core's `SyncHost` over the library), `Sync` (the account, the token in the Keystore, background catch-up), Settings ▸ Sync, Share…, presence and pausing in the editor; automerge-java is gone and the app is 64-bit only. Its unit tests sync two libraries through a real server. Tried on a Pixel 8 Pro (2026-12-13) against a local test server, with a second device and another account on the core: the device tests pass (the core loads, and Android checks certificates), and signing in, the first upload, notes and edits both ways, presence and cursors, pausing and resuming, Share… both ways, a viewer's read-only note with "Shared by", and signing out all work.
 - **The Mac is on it**: `SticklerSync` is `CoreHost` (the core's `SyncHost` over the `NoteStore`), `SyncSession` on the core's `SyncClient`, and `ServerAPI` over its `Server`; `SticklerKit`'s `SyncedSettings` syncs the settings. `NoteSync`, `SyncEngine`, `RepoTransport`, `LiveSocket`, automerge-swift and automerge-repo-swift are gone. `swift run SticklerChecks server-sync` syncs three Macs through a real server.
 
-**Next:** try Android on a phone (the device tests, and the sync screens), then merge.
+**Next:** merge, when Piper says.
 
 **Choices made without asking**, confirmed by Piper 2026-12-13:
 - A line's anchor is a key of its block (`anchor`), beside `type`, `parents` and `attrs`, rather than an object placed by a mark.
@@ -75,6 +75,8 @@ Branch `cross-platform/sync/changes-2`, started 2026-12-13.
 - The core's names that would clash with Swift's and Foundation's are `SyncHost`, `SyncEvent`, `SyncStatus` and `TextRange` (were `Host`, `Event`, `Status`, `Range`).
 - The Mac keeps the core's documents in `Notes/sync/` (the old `Notes/Sync/`, the file system ignoring case). The Swift engine's `.automerge` files there are deleted at launch, and its `state.json`, which the core can't read, is started afresh: no server reads mapping 1, so nothing in them could sync again.
 - The Mac sends synced settings when user defaults change, comparing with the last ones sent or taken, so a setting it doesn't understand from another device is never written back.
+- On Android, text typed in an open note while a change from elsewhere is on its way is typed again into it (`retype` in `format/Changes.kt`), rather than waiting for step 8. Keys arriving in bursts of a few milliseconds can still lose one; typing at a person's pace didn't.
+- The apps' hosts remove a storage key's folders once they're empty, so signing out leaves no empty folders behind.
 - The server's image is built from the repository's root: `docker build -f apps/server/Dockerfile -t stickler-server:dev .` (`apps/server/CLAUDE.md`).
 
 ### Taken over from Markdown characters
@@ -137,3 +139,4 @@ The questions it set out with:
 - 2026-12-13 — Decided: the core trusts the device's certificates; Android is 64-bit only.
 - 2026-12-13 — Step 2: the rest of sync in the core (the session, `/api/live`, pausing, synced settings, the whole HTTP API), and its UniFFI API.
 - 2026-12-13 — Step 2: the Mac moves onto the core's sync, without automerge-swift; Android was already on it.
+- 2026-12-13 — Step 2: Android tried on a phone; text typed while a change arrives is kept, and signing out leaves no empty folders.

@@ -137,6 +137,15 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import java.time.Instant
 
+/** Types again what was typed while a change from elsewhere arrived ([retype]); it saves and goes up as typing does. */
+private fun retype(editor: NoteEditText, saved: String, typed: String, incoming: String) {
+    val r = app.stickler.android.format.retype(saved, typed, incoming) ?: return
+    val text = editor.text ?: return
+    if (r.end > text.length) return
+    text.replace(r.start, r.end, r.text)
+    editor.setSelection(r.start + r.text.length)
+}
+
 /** A note, full screen in its color. Archived and trashed notes open read-only, with Restore. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -205,9 +214,11 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
 
     LaunchedEffect(changes) { if (changes > 0) { delay(500); save() } }
     // Changes from elsewhere go into the open note in place. Before they're read, what's waiting here is saved, so the
-    // two merge. shortcut: keystrokes typed in the moment between that save and the change arriving are lost; put
-    // changes in as edits of the text (as the Mac's NoteTextView+Changes does) when the editing rules move into the
-    // core (rust-core step 8).
+    // two merge; text typed in the moment between that save and the change arriving is typed again into it.
+    // shortcut: only text is carried over that way, not a style changed in that moment, and keys arriving in bursts of
+    // a few milliseconds (adb's `input text`) can still lose one on a Pixel 8 Pro, though typing at a person's pace
+    // didn't; put changes in as edits of the text (as the Mac's NoteTextView+Changes does) when the editing rules move
+    // into the core (rust-core step 8).
     DisposableEffect(id) {
         Sync.flushers[id] = { save() }
         onDispose { Sync.flushers.remove(id); Sync.leave(id) }
@@ -215,8 +226,12 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
     LaunchedEffect(id) {
         library.notes.map { it[id] }.distinctUntilChanged().collect { stored ->
             if (stored == note) return@collect
+            val saved = note?.text
+            val typed = if (saved != null && stored != null && !readOnly) editor.content(note!!).text.takeIf { it != saved } else null
             note = stored
-            if (stored != null) editor.loadFromElsewhere(stored)
+            if (stored == null) return@collect
+            editor.loadFromElsewhere(stored)
+            if (typed != null) retype(editor, saved!!, typed, stored.text)
         }
     }
     LaunchedEffect(selection, role) { Sync.present(id, listOf(editor.selectionStart until editor.selectionEnd)) }

@@ -121,7 +121,17 @@ final class CoreHost: SyncHost, @unchecked Sendable {
         } catch { NSLog("Stickler: couldn't save \(key): \(error)") }
     }
 
-    func remove(key: String) { try? FileManager.default.removeItem(at: file(key)) }
+    func remove(key: String) {
+        guard (try? FileManager.default.removeItem(at: file(key))) != nil else { return }
+        // The folders a key's file was in go once they're empty, so signing out leaves none behind.
+        let root = store.directory.standardizedFileURL.path
+        var folder = file(key).deletingLastPathComponent().standardizedFileURL
+        while folder.path.count > root.count, folder.path.hasPrefix(root),
+              (try? FileManager.default.contentsOfDirectory(atPath: folder.path))?.isEmpty == true {
+            try? FileManager.default.removeItem(at: folder)
+            folder = folder.deletingLastPathComponent()
+        }
+    }
 
     // MARK: The session
 
