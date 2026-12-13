@@ -298,7 +298,8 @@ impl Engine {
                 self.hold(&mut live, id, shared, personal);
                 if self.note(id).is_some() { self.write(&mut live, id)?; } else { live.seen.remove(id); }
             }
-            self.render(&mut live, id)?;
+            // One note that can't be read (still in mapping 1, with no device yet to rewrite it) holds up no others.
+            if let Err(e) = self.render(&mut live, id) { eprintln!("Stickler: note {id} not read: {e}"); }
         }
         let ids: Vec<String> = self.0.host.note_ids().iter().map(|i| key(i)).collect();
         for id in ids {
@@ -448,7 +449,9 @@ impl Engine {
     fn render(&self, live: &mut Live, id: &str) -> Result<()> {
         if live.state.paused.contains(id) { return Ok(()); }
         let Some((shared, personal)) = live.docs.get(id) else { return Ok(()) };
-        if live.seen.get(id) == Some(&heads(shared, personal)) { return Ok(()); }
+        // A note still in mapping 1 is rewritten in mapping 2 (by `write`) by a device that has it, changed or not.
+        let old = shared.with_document(|s| sync::is_mapping_2(s).is_ok_and(|v| !v));
+        if !old && live.seen.get(id) == Some(&heads(shared, personal)) { return Ok(()); }
         // The window's waiting edits are saved and written in first, so they merge rather than being overwritten.
         self.0.host.flush_edits(id.into());
         if self.note(id).is_some() { self.write(live, id)?; }
