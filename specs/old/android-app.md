@@ -1,4 +1,4 @@
-> **Old spec (moved here 2026-12-04).** Superseded by [apps/android.md](../apps/android.md) and [initiatives/android-app.md](../initiatives/android-app.md). Its sync section describes folder sync, which is on pause.
+> **Old spec (moved here 2026-12-04).** Superseded by [apps/android.md](../apps/android.md), and by an initiative since finished ([android-app-initiative.md](android-app-initiative.md)). Its sync section describes folder sync, which is on pause.
 
 #spec #stickler #android
 

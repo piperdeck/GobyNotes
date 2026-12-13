@@ -2,7 +2,7 @@
 
 A native Android app. On a phone, notes live in a grid and open full screen, rather than in windows. Notes **behave** exactly as the features describe (they hold the same things, compute the same answers, and round-trip byte for byte), but they **look** like native Android notes, built from Material 3, as if Stickler had been designed for Android first. Wherever the Mac follows a macOS convention, Android follows Android's.
 
-Code in `apps/android/`. Build steps and folders in `apps/android/README.md`; user-visible changes in `apps/android/CHANGELOG.md`. The work still to do is in [initiatives/android-app.md](../initiatives/android-app.md).
+Code in `apps/android/`. Build steps and folders in `apps/android/README.md`; user-visible changes in `apps/android/CHANGELOG.md`. What isn't built yet is in each feature's section below ("Not built", "Gaps"); what comes next for Android is in the roadmap (`specs/project.md`) and [initiatives/rust-core.md](../initiatives/rust-core.md).
 
 ## Ground rules
 
@@ -59,6 +59,8 @@ Code in `apps/android/`. Build steps and folders in `apps/android/README.md`; us
 ### All Notes ([features/all-notes.md](../features/all-notes.md))
 
 **Design.** `HomeScreen`: the app bar has no title: ☰, then the search bar (with `#tag` terms; covers archived notes too), then the tag filter (#, a menu). Below it, a staggered grid of Material cards in their colors (title, start of text, first image): starred notes in their own area above the rest, ended by a full-width break so the rest start below every starred card (no headings), each group newest first. A Medium FAB (+) in the bottom right corner. Long-press selects: the FAB gives way to a floating toolbar at the bottom right (Star, Color, Archive, Delete) with Cancel (✕) as its button; tapping empty space in the grid also stops selecting; a selected card gets a 2 dp border in its own color's opposite tone (the dark value on light notes, the light value on dark ones). Swipe to archive with an Undo snackbar. Opening a note grows its card to fill the screen and closing shrinks it back (220 ms, emphasized easing), the card's contents cross-fading with the open note's rather than scaling; a new note grows out of the + button, and its card stays out of the grid until it's closed. Notes opened from search or a link just appear. No list layout, sorting choices, date filter, tag sorting, renaming or colors yet. *Gap: a card shows only a title set by hand, not a first-line heading as the title.*
+
+*Gap: a card shows only a title set by hand, not a heading on the note's first line as [features/all-notes.md](../features/all-notes.md) says (the core's `NoteSummary.explicitTitle` has it).*
 
 **Implementation.** `HomeScreen`, `ArchiveScreen`, with titles, previews, tags and search from `Library` (the core's). The open/close animation is a `SharedTransitionLayout` around an `AnimatedContent` of the screens in `App` (screens otherwise switch at once); `Modifier.noteBounds(id)` in `Common.kt` pairs a grid card (and the FAB, as `new`) with the editor through `sharedBounds`, with `scaleToBounds(ContentScale.None)` so nothing is scaled, and the incoming side fading in twice as fast as the outgoing fades out so the grid doesn't show through. `App`'s `fresh` is the note just made with +.
 
@@ -264,3 +266,4 @@ A home screen widget (Glance) showing one chosen note, read-only, tapping to ope
 - 2026-12-13 — Fold chevrons and others' cursors clipped to the editor (Compose doesn't clip its view, so they drew over the app bar), stuck headings no longer draw the line below them, presence in formatVersion 2 offsets, and changes from elsewhere put in as edits (`android/various/bugs`). The note is styled again whenever its colors change (`renderer.colors`), since the styler puts them into its spans and a note opening was styled before they were known.
 - 2026-12-13 — Note files are read and written by the Rust core; `AppleJson` and the Kotlin normalising are gone.
 - 2026-12-13 — The Rust core's library holds the notes and gives titles, previews, tags and search; links to notes with no title of their own show the note's title, as on the Mac (they read "Missing Note").
+- 2026-12-13 — The Android initiative moved to `old/` (`old/android-app-initiative.md`): its phases are done or tracked here. The All Notes title gap recorded under All Notes.

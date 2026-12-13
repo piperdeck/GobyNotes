@@ -9,6 +9,10 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 ## Unreleased
 
+### Tweaks
+
+- Code blocks, folding, quotes and numbered lists are worked out by Stickler's shared core, the code every Stickler app will use, so they behave the same everywhere. Nothing changes in how they look or work here.
+
 ## 0.6.1 - 2026-12-13
 
 ### Bugs
