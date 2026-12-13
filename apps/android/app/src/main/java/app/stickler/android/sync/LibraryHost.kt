@@ -7,8 +7,8 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import uniffi.stickler_core.Event
-import uniffi.stickler_core.Host
+import uniffi.stickler_core.SyncEvent
+import uniffi.stickler_core.SyncHost
 import uniffi.stickler_core.Stored
 import java.io.File
 
@@ -16,11 +16,11 @@ import java.io.File
  * The app's side of the core's sync (core/src/engine.rs, `Host`): the library's notes as their files' JSON, its
  * images, and storage for the documents under `<root>/sync/`. The core calls it from its own threads.
  */
-class SyncHost(
+class LibraryHost(
     private val library: Library,
     private val root: File,
     /** What the session says changed. */
-    private val events: (Event) -> Unit,
+    private val events: (SyncEvent) -> Unit,
     /** The device's synced settings (format/Settings.md), and applying the account's. */
     private val settings: () -> String,
     private val applySettings: (String) -> Unit,
@@ -28,7 +28,7 @@ class SyncHost(
     private val flush: (String) -> Unit = {},
     /** A note shared with this person arriving: this person's own values for it. */
     private val arriving: (Note) -> Note = { it },
-) : Host {
+) : SyncHost {
     override fun noteIds() = library.notes.value.keys.toList()
     override fun note(id: String) = library.note(id)?.encode()
     override fun saveNote(json: String) { Note.load(json)?.let { library.save(it, fromSync = true) } }
@@ -53,7 +53,7 @@ class SyncHost(
     override fun put(key: String, data: ByteArray) = Library.writeAtomically(file(key), data)
     override fun remove(key: String) { file(key).delete() }
 
-    override fun event(event: Event) = events(event)
+    override fun event(event: SyncEvent) = events(event)
     override fun settings() = settings.invoke()
     override fun applySettings(json: String) = applySettings.invoke(json)
 

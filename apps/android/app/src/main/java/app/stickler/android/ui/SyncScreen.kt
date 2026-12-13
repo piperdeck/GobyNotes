@@ -56,7 +56,7 @@ import kotlinx.coroutines.launch
 import uniffi.stickler_core.Device
 import uniffi.stickler_core.FoundServer
 import uniffi.stickler_core.Profile
-import uniffi.stickler_core.Status
+import uniffi.stickler_core.SyncStatus
 import uniffi.stickler_core.SyncFailure
 
 /** A failure in words to show. */
@@ -158,11 +158,11 @@ private fun Connect() {
 }
 
 /** The connection state in words (spec, "While connected"). */
-fun Status.words(): String = when (this) {
-    Status.Connected -> "Connected"
-    Status.Connecting -> "Connecting…"
-    Status.Offline -> "Offline · changes saved here"
-    is Status.Failed -> message
+fun SyncStatus.words(): String = when (this) {
+    SyncStatus.Connected -> "Connected"
+    SyncStatus.Connecting -> "Connecting…"
+    SyncStatus.Offline -> "Offline · changes saved here"
+    is SyncStatus.Failed -> message
 }
 
 @Composable
@@ -193,7 +193,7 @@ private fun Connected() {
             ListItem(headlineContent = { Text(status.words()) },
                 supportingContent = { Text(lastError ?: lastSynced?.let { "Last synced " + DateUtils.getRelativeTimeSpanString(it.toEpochMilli()) } ?: a.server) })
         }
-        if (status is Status.Failed) item {
+        if (status is SyncStatus.Failed) item {
             Button({ Sync.signOut() }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) { Text("Sign In Again") }
         } else item {
             OutlinedButton({ Sync.syncNow() }, modifier = Modifier.padding(horizontal = 16.dp)) { Text("Sync Now") }

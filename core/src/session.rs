@@ -3,7 +3,7 @@
 //! note, and signing out. The app keeps the token (the Keychain, Android's encrypted preferences) and hands it in.
 
 use crate::api::{self, Api, ApiError, Info, NoteEntry, Profile};
-use crate::engine::{Engine, EngineError, Host};
+use crate::engine::{Engine, EngineError, SyncHost};
 use crate::live::{LiveEvent, LiveSocket};
 use futures::StreamExt;
 use serde::{Deserialize, Serialize};
@@ -14,7 +14,7 @@ use std::time::Duration;
 
 /// The connection, as Settings ▸ Sync shows it.
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
-pub enum Status {
+pub enum SyncStatus {
     Connected,
     Connecting,
     /// Changes are saved on the device, and go up when it's back.
@@ -25,7 +25,7 @@ pub enum Status {
 
 /// A UTF-16 range of a note's saved text: a cursor (length 0) or a selection.
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
-pub struct Range {
+pub struct TextRange {
     pub location: u32,
     pub length: u32,
 }
@@ -37,13 +37,13 @@ pub struct Peer {
     pub device_name: String,
     pub user: Profile,
     pub is_mine: bool,
-    pub ranges: Vec<Range>,
+    pub ranges: Vec<TextRange>,
 }
 
 /// Something the app shows changed.
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
-pub enum Event {
-    Status { status: Status, last_synced: Option<i64>, last_error: Option<String> },
+pub enum SyncEvent {
+    Status { status: SyncStatus, last_synced: Option<i64>, last_error: Option<String> },
     /// Who else is in a note (none, when they've all left).
     Peers { note: String, peers: Vec<Peer> },
     /// This person's profile, as the server last said.
@@ -63,19 +63,19 @@ struct SettingsState {
 
 #[derive(Default)]
 struct State {
-    status: Option<Status>,
+    status: Option<SyncStatus>,
     last_synced: Option<i64>,
     last_error: Option<String>,
     peers: HashMap<String, Vec<Peer>>,
     /// The notes open here, with where this device's cursors are in each.
-    here: HashMap<String, Vec<Range>>,
+    here: HashMap<String, Vec<TextRange>>,
     presence_to_send: HashSet<String>,
     live: Option<Arc<LiveSocket>>,
     stopped: bool,
 }
 
 struct Inner {
-    host: Arc<dyn Host>,
+    host: Arc<dyn SyncHost>,
     engine: Engine,
     username: String,
     state: Mutex<State>,
@@ -119,17 +119,17 @@ pub async fn plan(api: &Api, local: &[String]) -> Result<Plan, ApiError> {
 
 impl Session {
     /// Starts syncing as a signed-in device (`api` has its token), and keeps at it until `stop` or `sign_out`.
-    pub async fn start(host: Arc<dyn Host>, api: Api, username: &str, device: &str) -> Result<Session, EngineError> {
+    pub async fn start(host: Arc<dyn SyncHost>, api: Api, username: &str, device: &str) -> Result<Session, EngineError> {
         let engine = Engine::start(host.clone(), api.clone(), username, device).await?;
         let session = Session(Arc::new(Inner { host, engine: engine.clone(), username: username.into(), state: Mutex::default() }));
-        session.set_status(Status::Connecting);
+        session.set_status(SyncStatus::Connecting);
 
         let mut connections = engine.connect()?;
         let weak = Arc::downgrade(&session.0);
         tokio::spawn(async move {
             while let Some(up) = connections.next().await {
                 let Some(session) = upgrade(&weak) else { return };
-                if up { session.sync_now().await; } else if !matches!(session.status(), Status::Failed { .. }) { session.set_status(Status::Offline); }
+                if up { session.sync_now().await; } else if !matches!(session.status(), SyncStatus::Failed { .. }) { session.set_status(SyncStatus::Offline); }
             }
         });
 
@@ -156,14 +156,14 @@ impl Session {
     /// The API, signed in as this device: the account, devices and sharing.
     pub fn api(&self) -> &Api { self.0.engine.api() }
 
-    pub fn status(&self) -> Status { self.0.state.lock().unwrap().status.clone().unwrap_or(Status::Offline) }
+    pub fn status(&self) -> SyncStatus { self.0.state.lock().unwrap().status.clone().unwrap_or(SyncStatus::Offline) }
 
-    fn set_status(&self, status: Status) {
+    fn set_status(&self, status: SyncStatus) {
         let event = {
             let mut s = self.0.state.lock().unwrap();
-            if s.status.as_ref() == Some(&status) && status != Status::Connected { return; }
+            if s.status.as_ref() == Some(&status) && status != SyncStatus::Connected { return; }
             s.status = Some(status.clone());
-            Event::Status { status, last_synced: s.last_synced, last_error: s.last_error.clone() }
+            SyncEvent::Status { status, last_synced: s.last_synced, last_error: s.last_error.clone() }
         };
         self.0.host.event(event);
     }
@@ -171,7 +171,7 @@ impl Session {
     /// Catches up with the server now (Sync Now, waking, reconnecting, a notice).
     pub async fn sync_now(&self) {
         if self.0.state.lock().unwrap().stopped { return; }
-        if self.status() != Status::Connected { self.set_status(Status::Connecting); }
+        if self.status() != SyncStatus::Connected { self.set_status(SyncStatus::Connecting); }
         let result = match self.0.engine.catch_up().await {
             Ok(()) => self.sync_settings().await.map_err(EngineError::from),
             e => e,
@@ -183,13 +183,13 @@ impl Session {
                     s.last_synced = Some(crate::engine::now());
                     s.last_error = None;
                 }
-                self.0.host.event(Event::Notes { notes: self.0.engine.entries().await });
-                self.set_status(Status::Connected);
+                self.0.host.event(SyncEvent::Notes { notes: self.0.engine.entries().await });
+                self.set_status(SyncStatus::Connected);
             }
             Err(EngineError::Api(e)) if e.code == "signed_out" => self.failed("Signed out. Sign in again to keep syncing.").await,
             Err(e) => {
                 self.0.state.lock().unwrap().last_error = Some(e.to_string());
-                self.set_status(Status::Offline);
+                self.set_status(SyncStatus::Offline);
             }
         }
     }
@@ -200,14 +200,14 @@ impl Session {
         let note = m["note"].as_str().map(str::to_uppercase);
         match m["type"].as_str() {
             Some("hello") => {
-                if let Ok(profile) = serde_json::from_value(m["user"].clone()) { self.0.host.event(Event::Profile { profile }); }
+                if let Ok(profile) = serde_json::from_value(m["user"].clone()) { self.0.host.event(SyncEvent::Profile { profile }); }
             }
             Some("presence") => {
                 let Some(note) = note else { return };
                 let (Ok(user), Some(device)) = (serde_json::from_value::<Profile>(m["user"].clone()), m["device"]["id"].as_str()) else { return };
                 if !self.0.state.lock().unwrap().here.contains_key(&note) || self.0.engine.paused().await.contains(&note) { return; }
                 let ranges = m["ranges"].as_array().into_iter().flatten().filter_map(|r| {
-                    Some(Range { location: r.get(0)?.as_u64()? as u32, length: r.get(1)?.as_u64()? as u32 })
+                    Some(TextRange { location: r.get(0)?.as_u64()? as u32, length: r.get(1)?.as_u64()? as u32 })
                 }).collect();
                 let peer = Peer { device: device.into(), device_name: m["device"]["name"].as_str().unwrap_or_default().into(),
                                   is_mine: user.username == self.0.username, user, ranges };
@@ -217,7 +217,7 @@ impl Session {
                     match list.iter_mut().find(|p| p.device == peer.device) { Some(p) => *p = peer, None => list.push(peer) }
                     list.clone()
                 };
-                self.0.host.event(Event::Peers { note, peers });
+                self.0.host.event(SyncEvent::Peers { note, peers });
             }
             Some("left") => {
                 let (Some(note), Some(device)) = (note, m["device"].as_str()) else { return };
@@ -229,7 +229,7 @@ impl Session {
                     if peers.is_empty() { s.peers.remove(&note); }
                     peers
                 };
-                self.0.host.event(Event::Peers { note, peers });
+                self.0.host.event(SyncEvent::Peers { note, peers });
             }
             Some("notice") => match m["kind"].as_str() {
                 Some("signedOut") => self.failed("Signed out. Sign in again to keep syncing.").await,
@@ -245,7 +245,7 @@ impl Session {
     // Presence
 
     /// This device is in `note`, with its cursors and selections at `ranges`. Sent at most every 50 ms.
-    pub fn present(&self, note: &str, ranges: Vec<Range>) {
+    pub fn present(&self, note: &str, ranges: Vec<TextRange>) {
         let note = note.to_uppercase();
         {
             let mut s = self.0.state.lock().unwrap();
@@ -276,7 +276,7 @@ impl Session {
         self.send_leave(&note).await;
     }
 
-    async fn send_presence(&self, note: &str, ranges: &[Range]) {
+    async fn send_presence(&self, note: &str, ranges: &[TextRange]) {
         // A note the server doesn't have yet has nobody else in it; a paused one is left.
         if self.0.engine.role(note).await.is_none() || self.0.engine.paused().await.contains(note) { return; }
         let ranges: Vec<_> = ranges.iter().take(100).map(|r| [r.location, r.length]).collect();
@@ -294,7 +294,7 @@ impl Session {
 
     fn clear_peers(&self) {
         let notes: Vec<String> = self.0.state.lock().unwrap().peers.drain().map(|(k, _)| k).collect();
-        for note in notes { self.0.host.event(Event::Peers { note, peers: vec![] }); }
+        for note in notes { self.0.host.event(SyncEvent::Peers { note, peers: vec![] }); }
     }
 
     // Pausing
@@ -307,11 +307,11 @@ impl Session {
             self.send_leave(&note).await;
             self.0.engine.pause(&note).await;
             if self.0.state.lock().unwrap().peers.remove(&note).is_some() {
-                self.0.host.event(Event::Peers { note, peers: vec![] });
+                self.0.host.event(SyncEvent::Peers { note, peers: vec![] });
             }
         } else {
             self.0.engine.resume(&note).await?;
-            self.0.host.event(Event::Notes { notes: self.0.engine.entries().await });
+            self.0.host.event(SyncEvent::Notes { notes: self.0.engine.entries().await });
             let ranges = self.0.state.lock().unwrap().here.get(&note).cloned();
             if let Some(ranges) = ranges { self.send_presence(&note, &ranges).await; }
         }
@@ -335,7 +335,7 @@ impl Session {
         let mut s = self.settings_state();
         s.pending.extend(changes);
         self.save_settings_state(&s);
-        if self.status() == Status::Connected { self.send_settings(&mut s).await?; }
+        if self.status() == SyncStatus::Connected { self.send_settings(&mut s).await?; }
         Ok(())
     }
 
@@ -368,7 +368,7 @@ impl Session {
 
     async fn failed(&self, message: &str) {
         self.stop().await;
-        self.set_status(Status::Failed { message: message.into() });
+        self.set_status(SyncStatus::Failed { message: message.into() });
     }
 
     /// Stops syncing: the connections close. Saves still go into the documents, and go up after the next `start`.

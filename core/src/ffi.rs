@@ -1,10 +1,10 @@
 //! What the apps call through UniFFI: `Server` (the HTTP API, for signing in and the account) and `SyncClient` (a
-//! signed-in device's sync), with the app's side as the foreign trait `Host` (engine.rs). Async calls run on a Tokio
+//! signed-in device's sync), with the app's side as the foreign trait `SyncHost` (engine.rs). Async calls run on a Tokio
 //! runtime the core owns, so the apps await them from their own (Swift concurrency, Kotlin coroutines).
 
 use crate::api::{self, Api, ApiError, Device, Info, Me, NoteEntry, Profile, Share, SignedIn};
-use crate::engine::{EngineError, Host};
-use crate::session::{self, Plan, Range, Session, Status};
+use crate::engine::{EngineError, SyncHost};
+use crate::session::{self, Plan, TextRange, Session, SyncStatus};
 use std::sync::{Arc, LazyLock, Mutex};
 
 static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
@@ -136,13 +136,13 @@ impl Server {
 }
 
 /// A signed-in device's sync (specs/features/sync.md): its notes kept in step with the server, presence, the synced
-/// settings. What changes is told to the app through `Host::event`.
+/// settings. What changes is told to the app through `SyncHost::event`.
 #[derive(uniffi::Object)]
 pub struct SyncClient(Session);
 
 /// Starts syncing as the device `server` is signed in as (its token, the account's `username`, the `device` ID).
 #[uniffi::export]
-pub async fn start_sync(host: Arc<dyn Host>, server: Arc<Server>, username: String, device: String) -> Result<Arc<SyncClient>> {
+pub async fn start_sync(host: Arc<dyn SyncHost>, server: Arc<Server>, username: String, device: String) -> Result<Arc<SyncClient>> {
     let api = server.api();
     let session = run(async move { Session::start(host, api, &username, &device).await }).await?;
     Ok(Arc::new(SyncClient(session)))
@@ -150,7 +150,7 @@ pub async fn start_sync(host: Arc<dyn Host>, server: Arc<Server>, username: Stri
 
 #[uniffi::export]
 impl SyncClient {
-    pub fn status(&self) -> Status { self.0.status() }
+    pub fn status(&self) -> SyncStatus { self.0.status() }
 
     /// Catches up with the server now (Sync Now, waking).
     pub async fn sync_now(&self) { let s = self.0.clone(); run(async move { s.sync_now().await }).await }
@@ -176,7 +176,7 @@ impl SyncClient {
     }
 
     /// This device is in the note, with its cursors and selections here (UTF-16, in the saved text).
-    pub fn present(&self, id: String, ranges: Vec<Range>) {
+    pub fn present(&self, id: String, ranges: Vec<TextRange>) {
         let s = self.0.clone();
         RUNTIME.spawn(async move { s.present(&id, ranges) });
     }

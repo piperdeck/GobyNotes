@@ -54,7 +54,7 @@ import androidx.compose.material.icons.outlined.PauseCircle
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.CloudDone
-import uniffi.stickler_core.Status
+import uniffi.stickler_core.SyncStatus
 import app.stickler.android.sync.Sync
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Redo
@@ -328,8 +328,8 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
                         else {
                             val (icon, words) = when {
                                 paused -> Icons.Outlined.PauseCircle to "Paused"
-                                syncStatus is Status.Connected -> Icons.Outlined.CloudDone to "Connected"
-                                syncStatus is Status.Connecting -> Icons.Outlined.CloudSync to "Syncing"
+                                syncStatus is SyncStatus.Connected -> Icons.Outlined.CloudDone to "Connected"
+                                syncStatus is SyncStatus.Connecting -> Icons.Outlined.CloudSync to "Syncing"
                                 else -> Icons.Outlined.CloudOff to "Disconnected"
                             }
                             Icon(icon, "$words. Choose to ${if (paused) "resume" else "pause"} syncing this note.", tint = ink.copy(alpha = 0.45f))

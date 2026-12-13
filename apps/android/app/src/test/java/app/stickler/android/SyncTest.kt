@@ -3,7 +3,7 @@ package app.stickler.android
 import app.stickler.android.format.Note
 import app.stickler.android.format.json
 import app.stickler.android.format.keptOffset
-import app.stickler.android.sync.SyncHost
+import app.stickler.android.sync.LibraryHost
 import app.stickler.android.sync.SyncedSettings
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -16,16 +16,16 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
-import uniffi.stickler_core.Event
+import uniffi.stickler_core.SyncEvent
 import uniffi.stickler_core.Server
-import uniffi.stickler_core.Status
+import uniffi.stickler_core.SyncStatus
 import uniffi.stickler_core.SyncClient
 import uniffi.stickler_core.startSync
 import java.io.File
 import java.nio.file.Files
 
 /** Android's side of sync on the Rust core: its settings as the synced settings, and two libraries syncing through a
- * real Stickler Server (core/tests/server.mjs) with [SyncHost], on this computer. */
+ * real Stickler Server (core/tests/server.mjs) with [LibraryHost], on this computer. */
 class SyncTest {
     private val repo = generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "core/tests/server.mjs").isFile }
 
@@ -51,13 +51,13 @@ class SyncTest {
 
     private class Device(dir: File) {
         val library = Library(File(dir, "library")).also { it.load() }
-        val events = mutableListOf<Event>()
+        val events = mutableListOf<SyncEvent>()
         var applied: JsonObject? = null
-        val host = SyncHost(library, File(dir, "library"), { synchronized(events) { events += it } },
+        val host = LibraryHost(library, File(dir, "library"), { synchronized(events) { events += it } },
             settings = { SyncedSettings.json(AppSettings(defaultColor = "mint")).toString() },
             applySettings = { applied = Json.parseToJsonElement(it).jsonObject })
         lateinit var client: SyncClient
-        fun status() = synchronized(events) { events.filterIsInstance<Event.Status>().lastOrNull()?.status }
+        fun status() = synchronized(events) { events.filterIsInstance<SyncEvent.Status>().lastOrNull()?.status }
     }
 
     private suspend fun until(what: String, check: () -> Boolean) {
@@ -84,7 +84,7 @@ class SyncTest {
                     library.changed = { id -> runBlocking { client.noteChanged(id) } }
                 }
             }
-            until("both to connect") { phone.status() == Status.Connected && tablet.status() == Status.Connected }
+            until("both to connect") { phone.status() == SyncStatus.Connected && tablet.status() == SyncStatus.Connected }
             // The first device's settings went up to the empty account; the second took them.
             until("the account's settings on the tablet") { tablet.applied?.get("defaultColor") == JsonPrimitive("mint") }
 

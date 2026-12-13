@@ -2,12 +2,12 @@
 //! ported from the Mac's `SyncEngine`), on `samod`, the Rust automerge-repo.
 //!
 //! Each note on the server has its shared document and this person's personal document, kept in the app's storage
-//! (`Host`) by `samod`. Each save of a note is written into them as one change with a message saying who made it,
+//! (`SyncHost`) by `samod`. Each save of a note is written into them as one change with a message saying who made it,
 //! which `samod` sends up; changes that come down are read back into a note and handed to the app. On each connection,
 //! `catch_up` matches the device's notes with the server's.
 //!
 //! The app keeps its notes (until the core owns them, rust-core step 4). It tells the engine when it saved one
-//! (`note_changed`), and the engine hands it notes that changed elsewhere (`Host::save_note`). Handing a note back to
+//! (`note_changed`), and the engine hands it notes that changed elsewhere (`SyncHost::save_note`). Handing a note back to
 //! the engine that came from it changes nothing, so the app needn't tell the two apart.
 
 use crate::api::{Api, ApiError, NoteEntry};
@@ -34,7 +34,7 @@ pub struct Stored {
 /// What the app supplies: its notes, its images, and storage for the documents and the engine's state.
 /// Called from the engine's threads; each call should return quickly.
 #[uniffi::export(with_foreign)]
-pub trait Host: Send + Sync {
+pub trait SyncHost: Send + Sync {
     /// The IDs of every note the app has.
     fn note_ids(&self) -> Vec<String>;
     /// A note's JSON, as its file holds it.
@@ -59,7 +59,7 @@ pub trait Host: Send + Sync {
     fn put(&self, key: String, data: Vec<u8>);
     fn remove(&self, key: String);
     /// Something the app shows changed: the connection, who's in a note, the account (`Session`).
-    fn event(&self, event: crate::session::Event);
+    fn event(&self, event: crate::session::SyncEvent);
     /// The device's own values of the synced settings (format/Settings.md), as one JSON object, for an account that
     /// has none yet.
     fn settings(&self) -> String;
@@ -112,7 +112,7 @@ struct Live {
 }
 
 struct Inner {
-    host: Arc<dyn Host>,
+    host: Arc<dyn SyncHost>,
     api: Api,
     repo: Repo,
     /// Each change's commit message (format/SyncFormat.md, "Who made a change").
@@ -127,7 +127,7 @@ pub struct Engine(Arc<Inner>);
 
 impl Engine {
     /// Loads the documents from storage. Works offline: saves queue in the documents until `connect`.
-    pub async fn start(host: Arc<dyn Host>, api: Api, user: &str, device: &str) -> Result<Engine> {
+    pub async fn start(host: Arc<dyn SyncHost>, api: Api, user: &str, device: &str) -> Result<Engine> {
         let repo = Repo::build_tokio().with_storage(HostStorage(host.clone())).load().await;
         let state: State = host.load(STATE_KEY.into()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let message = serde_json::json!({ "device": device, "user": user }).to_string();
@@ -507,7 +507,7 @@ fn doc_id(id: &str) -> Result<DocumentId> {
 
 /// The app's storage, as `samod`'s: keys under `sync/docs/`.
 #[derive(Clone)]
-struct HostStorage(Arc<dyn Host>);
+struct HostStorage(Arc<dyn SyncHost>);
 
 impl HostStorage {
     fn path(key: &StorageKey) -> String {

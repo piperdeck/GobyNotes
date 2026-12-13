@@ -9,8 +9,8 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use stickler_core::api::Api;
-use stickler_core::engine::{Host, Stored};
-use stickler_core::session::{Event, Range, Session, Status};
+use stickler_core::engine::{SyncHost, Stored};
+use stickler_core::session::{SyncEvent, TextRange, Session, SyncStatus};
 
 /// An app in memory: its notes, images, storage, synced settings, and what the session told it.
 #[derive(Default)]
@@ -20,12 +20,12 @@ struct App {
     storage: Mutex<BTreeMap<String, Vec<u8>>>,
     settings: Mutex<String>,
     applied: Mutex<Vec<Json>>,
-    events: Mutex<Vec<Event>>,
+    events: Mutex<Vec<SyncEvent>>,
     /// Typing waiting in an open note's editor, saved when the engine asks (`flush_edits`).
     typing: Mutex<Option<String>>,
 }
 
-impl Host for App {
+impl SyncHost for App {
     fn note_ids(&self) -> Vec<String> { self.notes.lock().unwrap().keys().cloned().collect() }
     fn note(&self, id: String) -> Option<String> { self.notes.lock().unwrap().get(&id).cloned() }
     fn save_note(&self, json: String) {
@@ -47,7 +47,7 @@ impl Host for App {
     }
     fn put(&self, key: String, data: Vec<u8>) { self.storage.lock().unwrap().insert(key, data); }
     fn remove(&self, key: String) { self.storage.lock().unwrap().remove(&key); }
-    fn event(&self, event: Event) { self.events.lock().unwrap().push(event); }
+    fn event(&self, event: SyncEvent) { self.events.lock().unwrap().push(event); }
     fn settings(&self) -> String { self.settings.lock().unwrap().clone() }
     fn apply_settings(&self, json: String) { self.applied.lock().unwrap().push(serde_json::from_str(&json).unwrap()); }
 }
@@ -56,7 +56,7 @@ impl App {
     fn text(&self, id: &str) -> String {
         self.note(id.into()).map(|j| serde_json::from_str::<Json>(&j).unwrap()["text"].as_str().unwrap().to_string()).unwrap_or_default()
     }
-    fn saw(&self, check: impl Fn(&Event) -> bool) -> bool { self.events.lock().unwrap().iter().any(check) }
+    fn saw(&self, check: impl Fn(&SyncEvent) -> bool) -> bool { self.events.lock().unwrap().iter().any(check) }
     fn last_settings(&self) -> Option<Json> { self.applied.lock().unwrap().last().cloned() }
 }
 
@@ -98,8 +98,8 @@ async fn devices_sync_through_the_server() {
 
     // The Mac connects first, to an account with no settings: its own go up.
     let (mac, mac_session) = device(&base, &user, &password, "Mac", json!({ "defaultColor": "blue" })).await;
-    until("the Mac to connect", async || mac_session.status() == Status::Connected).await;
-    assert!(mac.saw(|e| matches!(e, Event::Profile { profile: p } if p.username == "piper")), "hello gives the profile");
+    until("the Mac to connect", async || mac_session.status() == SyncStatus::Connected).await;
+    assert!(mac.saw(|e| matches!(e, SyncEvent::Profile { profile: p } if p.username == "piper")), "hello gives the profile");
     assert_eq!(mac.last_settings(), None);
     let (phone, phone_session) = device(&base, &user, &password, "Pixel", json!({ "defaultColor": "green" })).await;
     until("the phone to take the account's settings", async || phone.last_settings() == Some(json!({ "defaultColor": "blue" }))).await;
@@ -151,19 +151,19 @@ async fn devices_sync_through_the_server() {
 
     // Shared with another account, it arrives there by itself (a notice), and they see each other in it.
     let (sam, sam_session) = device(&base, &s("other"), &s("otherPassword"), "Sam's Mac", json!({})).await;
-    until("Sam to connect", async || sam_session.status() == Status::Connected).await;
+    until("Sam to connect", async || sam_session.status() == SyncStatus::Connected).await;
     mac_session.api().share(&id, "sam", "editor").await.unwrap();
     until("the shared note at Sam's", async || both(sam.text(&id))).await;
     assert_eq!(sam_session.engine().role(&id).await.as_deref(), Some("editor"));
     until("Sam in the note, on the Mac", async || {
-        sam_session.present(&id, vec![Range { location: 5, length: 0 }]);
-        mac_session.present(&id, vec![Range { location: 0, length: 3 }]);
-        mac.saw(|e| matches!(e, Event::Peers { peers, .. }
-            if peers.iter().any(|p| p.user.username == "sam" && !p.is_mine && p.ranges == [Range { location: 5, length: 0 }])))
+        sam_session.present(&id, vec![TextRange { location: 5, length: 0 }]);
+        mac_session.present(&id, vec![TextRange { location: 0, length: 3 }]);
+        mac.saw(|e| matches!(e, SyncEvent::Peers { peers, .. }
+            if peers.iter().any(|p| p.user.username == "sam" && !p.is_mine && p.ranges == [TextRange { location: 5, length: 0 }])))
     }).await;
     sam_session.leave(&id).await;
     until("Sam to leave the note, on the Mac", async || {
-        mac.events.lock().unwrap().iter().rev().find_map(|e| match e { Event::Peers { peers, .. } => Some(peers.is_empty()), _ => None }) == Some(true)
+        mac.events.lock().unwrap().iter().rev().find_map(|e| match e { SyncEvent::Peers { peers, .. } => Some(peers.is_empty()), _ => None }) == Some(true)
     }).await;
 
     // A synced setting changed on the phone reaches the Mac; one set back to its default goes.
@@ -192,7 +192,7 @@ async fn devices_sync_through_the_server() {
     // Signed out from elsewhere, the phone stops.
     let phone_device = mac_session.api().devices().await.unwrap().into_iter().find(|d| d.name == "Pixel").unwrap().id;
     mac_session.api().sign_out(&phone_device).await.unwrap();
-    until("the phone to stop", async || matches!(phone_session.status(), Status::Failed { .. })).await;
+    until("the phone to stop", async || matches!(phone_session.status(), SyncStatus::Failed { .. })).await;
 
     for session in [mac_session, phone_session, sam_session] { session.stop().await; }
     drop(server.stdin.take().map(|mut s| s.flush()));

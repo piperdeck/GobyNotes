@@ -28,16 +28,16 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
-import uniffi.stickler_core.Event
+import uniffi.stickler_core.SyncEvent
 import uniffi.stickler_core.FoundServer
 import uniffi.stickler_core.Me
 import uniffi.stickler_core.NoteEntry
 import uniffi.stickler_core.Peer
 import uniffi.stickler_core.Plan
 import uniffi.stickler_core.Profile
-import uniffi.stickler_core.Range
+import uniffi.stickler_core.TextRange
 import uniffi.stickler_core.Server
-import uniffi.stickler_core.Status
+import uniffi.stickler_core.SyncStatus
 import uniffi.stickler_core.SyncClient
 import uniffi.stickler_core.SyncFailure
 import uniffi.stickler_core.startSync
@@ -64,7 +64,7 @@ object Sync {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val account = MutableStateFlow<Account?>(null)
-    val status = MutableStateFlow<Status>(Status.Offline)
+    val status = MutableStateFlow<SyncStatus>(SyncStatus.Offline)
     val lastSynced = MutableStateFlow<Instant?>(null)
     val lastError = MutableStateFlow<String?>(null)
     /** The notes on the server, by ID (upper case), with this person's role in each and its owner. */
@@ -101,7 +101,7 @@ object Sync {
         val token = tokens.token
         if (token == null) {
             account.value = saved
-            status.value = Status.Failed("Signed out. Sign in again to keep syncing.")
+            status.value = SyncStatus.Failed("Signed out. Sign in again to keep syncing.")
             return
         }
         start(saved, token)
@@ -117,24 +117,24 @@ object Sync {
 
     private fun settings(): AppSettings = runBlocking { Prefs.settings(context).first() }
 
-    private fun host() = SyncHost(
+    private fun host() = LibraryHost(
         Library.shared, File(context.filesDir, "library"), ::received,
         settings = { SyncedSettings.json(settings()).toString() },
         applySettings = { json -> runBlocking { Prefs.update(context) { SyncedSettings.apply(Json.parseToJsonElement(json).jsonObject) } } },
         flush = { id -> flushers[id]?.let { save -> runBlocking(Dispatchers.Main) { save() } } },
-        arriving = { note -> settings().let { SyncHost.arrived(note, it.defaultColor, it.defaultFontSize) } },
+        arriving = { note -> settings().let { LibraryHost.arrived(note, it.defaultColor, it.defaultFontSize) } },
     )
 
-    private fun received(event: Event) {
+    private fun received(event: SyncEvent) {
         when (event) {
-            is Event.Status -> {
+            is SyncEvent.Status -> {
                 lastSynced.value = event.lastSynced?.let { Instant.ofEpochSecond(it) }
                 lastError.value = event.lastError
                 status.value = event.status
             }
-            is Event.Peers -> peers.value = if (event.peers.isEmpty()) peers.value - event.note else peers.value + (event.note to event.peers)
-            is Event.Profile -> profile.value = event.profile
-            is Event.Notes -> notes.value = event.notes.associateBy { it.id.uppercase() }
+            is SyncEvent.Peers -> peers.value = if (event.peers.isEmpty()) peers.value - event.note else peers.value + (event.note to event.peers)
+            is SyncEvent.Profile -> profile.value = event.profile
+            is SyncEvent.Notes -> notes.value = event.notes.associateBy { it.id.uppercase() }
         }
     }
 
@@ -175,14 +175,14 @@ object Sync {
         Tls.start(context)
         val server = Server(account.server, token)
         this.server = server
-        status.value = Status.Connecting
+        status.value = SyncStatus.Connecting
         val ready = CompletableDeferred<SyncClient>().also { client = it }
         // Saves made while it starts wait for it.
         Library.shared.changed = { id -> scope.launch { runCatching { ready.await().noteChanged(id) }.onFailure { Log.w("Stickler", "Note $id not synced", it) } } }
         scope.launch {
             val c = try { startSync(host(), server, account.username, account.deviceId) } catch (e: SyncFailure) {
                 lastError.value = e.words()
-                status.value = Status.Offline
+                status.value = SyncStatus.Offline
                 return@launch
             }
             ready.complete(c)
@@ -211,7 +211,7 @@ object Sync {
     /** This device is in the note, with its cursors and selections at these UTF-16 ranges of its saved text. */
     fun present(note: String, ranges: List<IntRange>) {
         if (!client.isCompleted) return
-        client.getCompleted().present(note, ranges.map { Range(it.first.toUInt(), (it.last - it.first + 1).toUInt()) })
+        client.getCompleted().present(note, ranges.map { TextRange(it.first.toUInt(), (it.last - it.first + 1).toUInt()) })
     }
 
     fun leave(note: String) {
@@ -273,7 +273,7 @@ object Sync {
         client = CompletableDeferred()
         server = null
         account.value = null
-        status.value = Status.Offline
+        status.value = SyncStatus.Offline
         lastSynced.value = null; lastError.value = null; profile.value = null; me.value = null
         notes.value = emptyMap(); peers.value = emptyMap(); paused.value = emptySet()
     }

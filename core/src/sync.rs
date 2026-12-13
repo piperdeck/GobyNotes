@@ -20,7 +20,7 @@ pub type Note = Map<String, Json>;
 
 pub const MAPPING_VERSION: i64 = 2;
 
-/// Range lists, and the mark each one is in the text.
+/// TextRange lists, and the mark each one is in the text.
 const RANGE_MARKS: [(&str, &str); 4] = [("bold", "bold"), ("italic", "italic"), ("strikethrough", "strikethrough"), ("highlights", "highlight")];
 /// Lists of objects on a U+FFFC, each placed by a mark named for its key.
 const PLACED: [&str; 7] = ["links", "images", "widgets", "tables", "stamps", "tags", "checklist"];
