@@ -142,3 +142,4 @@ The questions it set out with:
 - 2026-12-13 — Step 2: Android tried on a phone; text typed while a change arrives is kept, and signing out leaves no empty folders.
 - 2026-12-13 — Step 2: images in a change from elsewhere are fetched when it arrives (they were only at catch-up), and go up before the change that uses them; checked between two accounts sharing a note, on the core, the Mac and Android.
 - 2026-12-13 — Step 2 done and merged ([long/2026-12-13-sync-on-the-core.md](../long/2026-12-13-sync-on-the-core.md)).
+- 2026-12-13 — A fold whose saved cursor points into another text object (an upgraded note's) is dropped instead of aborting the app: Automerge 0.12 panics on one, which the core now catches (it unwinds rather than aborts, at about 1.2 MB more on the Mac). `shortcut:` until Automerge returns an error; the server's WebAssembly build can't catch it, so `stickler-server export` can still fail on such a note.
