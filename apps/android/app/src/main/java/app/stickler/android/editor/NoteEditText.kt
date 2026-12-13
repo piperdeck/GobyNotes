@@ -1,6 +1,7 @@
 package app.stickler.android.editor
 
 import app.stickler.android.format.keptOffset
+import app.stickler.android.format.shiftedOffset
 
 import android.annotation.SuppressLint
 import android.content.ClipData
@@ -108,6 +109,11 @@ class NoteEditText(context: Context) : EditText(context) {
                 formatBefore = typingFormat(start)
             }
             override fun onTextChanged(s: CharSequence, start: Int, before: Int, count: Int) {
+                // Others' cursors stay with the characters they're beside until they say where they've moved.
+                if (remoteCursors.isNotEmpty()) remoteCursors = remoteCursors.map { c ->
+                    val a = shiftedOffset(c.location, start, before, count)
+                    c.copy(location = a, length = shiftedOffset(c.location + c.length, start, before, count) - a)
+                }
                 if (!applying) edit = Triple(start, before, count)
             }
             override fun afterTextChanged(e: Editable) {
@@ -135,18 +141,35 @@ class NoteEditText(context: Context) : EditText(context) {
 
     fun content(base: Note): Note = NoteContent.note(base, text!!)
 
-    /** The note as it changed elsewhere, put in place: the caret and selection stay after the characters they followed,
-     * and the scroll stays. */
+    /** The note as it changed elsewhere, put in place as an edit of only what changed, so the keyboard's word in
+     * progress isn't lost or typed again: the caret and selection stay after the characters they followed, and the
+     * scroll stays. */
     fun loadFromElsewhere(note: Note) {
-        val old = text?.toString() ?: ""
+        val e = text ?: return load(note)
+        val old = e.toString()
+        val fresh = NoteContent.editable(note, highlightColor)
+        val new = fresh.toString()
         val (start, end) = selectionStart to selectionEnd
         val scroll = scrollY
-        load(note)
-        if (start >= 0) setSelection(keptOffset(old, note.text, start), keptOffset(old, note.text, end))
+        val prefix = old.commonPrefixWith(new).length
+        var suffix = 0
+        while (suffix < minOf(old.length, new.length) - prefix && old[old.length - 1 - suffix] == new[new.length - 1 - suffix]) suffix++
+        applying = true
+        if (prefix < old.length - suffix || prefix < new.length - suffix) e.replace(prefix, old.length - suffix, new, prefix, new.length - suffix)
+        // The note's own data (formatting, objects, line marks) anywhere may have changed too: it's taken whole.
+        for (kind in noteSpans) for (span in e.getSpans(0, e.length, kind)) e.removeSpan(span)
+        for (kind in noteSpans) for (span in fresh.getSpans(0, fresh.length, kind)) e.setSpan(span, fresh.getSpanStart(span), fresh.getSpanEnd(span), fresh.getSpanFlags(span))
+        applying = false
+        restyle()
+        if (start >= 0) setSelection(keptOffset(old, new, start), keptOffset(old, new, end))
         scrollTo(scrollX, scroll)
     }
 
-    /** Another device's cursor or selection in the note, in its person's color (specs/features/live-editing.md). */
+    private val noteSpans = listOf(BoldMark::class.java, ItalicMark::class.java, StrikeMark::class.java, HighlightMark::class.java,
+        ObjectSpan::class.java, PlaceMark::class.java)
+
+    /** Another device's cursor or selection in the note, in its person's color (specs/features/live-editing.md), at
+     * offsets in this editor's text. */
     data class RemoteCursor(val location: Int, val length: Int, val color: Int)
     var remoteCursors: List<RemoteCursor> = emptyList()
         set(value) { if (field != value) { field = value; invalidate() } }
@@ -1094,6 +1117,12 @@ class NoteEditText(context: Context) : EditText(context) {
     override fun onDraw(canvas: android.graphics.Canvas) {
         super.onDraw(canvas)
         val l = layout ?: return
+        // Compose doesn't clip the editor's view to its bounds, so what's drawn here would show over the app bar and
+        // toolbar: everything stays in the view, and what goes with lines of text stays where the text is shown.
+        canvas.save()
+        canvas.clipRect(scrollX, scrollY, scrollX + width, scrollY + height)
+        canvas.save()
+        canvas.clipRect(scrollX, scrollY + extendedPaddingTop, scrollX + width, scrollY + height - extendedPaddingBottom)
         if (remoteCursors.isNotEmpty()) drawRemoteCursors(canvas, l)
         val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             color = renderer.colors.muted; style = android.graphics.Paint.Style.STROKE; strokeWidth = density * 2
@@ -1112,6 +1141,7 @@ class NoteEditText(context: Context) : EditText(context) {
             if (renderer.folded.any { start >= it.location && start < it.end }) continue
             chevron(start)
         }
+        canvas.restore()
         // Stuck headings, innermost first so one being pushed up slides under the ones above it: the note's color,
         // then the text laid out again where the heading is drawn, then its chevron.
         stuck = stickyHeadingsNow()
@@ -1121,6 +1151,9 @@ class NoteEditText(context: Context) : EditText(context) {
             canvas.clipRect(scrollX.toFloat(), h.top, (scrollX + width).toFloat(), h.top + h.height)
             canvas.drawPaint(paperPaint)
             chevron(h.start, h.offset)
+            // The layout draws every line its clip touches, rounded out to whole pixels: ending a pixel short keeps the
+            // line below (and a chip or widget on it drawn taller than its line) out of the band.
+            canvas.clipRect(scrollX.toFloat(), h.top, (scrollX + width).toFloat(), h.top + h.height - 1)
             canvas.translate(totalPaddingLeft.toFloat(), totalPaddingTop + h.offset)
             l.draw(canvas)
             canvas.restore()
@@ -1146,6 +1179,7 @@ class NoteEditText(context: Context) : EditText(context) {
             fill.color = 0xFFFFFFFF.toInt()
             canvas.drawCircle(h.x, h.y, density * 3, fill)
         }
+        canvas.restore()
     }
 
     // MARK: Resizing images
