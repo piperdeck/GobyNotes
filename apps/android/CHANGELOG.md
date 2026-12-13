@@ -6,6 +6,7 @@ Stickler for Android shares its version line with the other Stickler apps (see "
 
 ### Tweaks
 - The home grid no longer has "Starred" and "Others" headings: a gap sets starred notes apart instead.
+- Reads and writes note format 2 and tags saved as objects, so notes saved by the Mac open and save correctly.
 
 ### Features
 - Headings go down to H6: type `#### ` to `###### `, or keep tapping Heading, which now cycles H1 to H6 and back to body.

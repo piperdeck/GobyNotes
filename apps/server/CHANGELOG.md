@@ -4,6 +4,10 @@ Stickler Server shares its version line with the Stickler apps (`specs/project.m
 
 ## Unreleased
 
+### Tweaks
+
+- The admin panel and export read tags saved as objects by newer apps.
+
 ## 0.5 - 2026-12-03
 
 ### Features
