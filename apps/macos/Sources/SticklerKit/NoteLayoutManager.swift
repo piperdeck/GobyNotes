@@ -4,6 +4,14 @@ import SticklerCore
 /// Draws list markers. The marker characters ("•", "[ ]", "[x]") stay in the text but their
 /// glyphs are never drawn; this draws a crisp bullet or round checkbox in their place.
 final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
+    /// The last step of the storage reporting an edit: from here, what it still says is pending is a new batch, which the
+    /// core hasn't seen (`NoteTextView.isReportingEdit`).
+    override func processEditing(for textStorage: NSTextStorage, edited editMask: NSTextStorageEditActions, range newCharRange: NSRange,
+                                 changeInLength delta: Int, invalidatedRange invalidatedCharRange: NSRange) {
+        super.processEditing(for: textStorage, edited: editMask, range: newCharRange, changeInLength: delta, invalidatedRange: invalidatedCharRange)
+        (firstTextView as? NoteTextView)?.isReportingEdit = false
+    }
+
     var style = NoteStyle(fontSize: Note.defaultFontSize)
     var palette = NotePalette.of(.yellow)
     /// Called whenever a pass of layout finishes, which may have moved the note's tables.

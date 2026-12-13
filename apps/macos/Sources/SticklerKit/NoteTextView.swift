@@ -12,6 +12,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     let ownedStorage: NSTextStorage
     /// The note as the Rust core keeps it while it's open, every edit mirrored to it (`NoteTextView+Core`).
     let coreNote = OpenNote(text: "", styles: [])
+    /// While the storage reports an edit, from its delegate to its layout manager (`NoteLayoutManager.processEditing`):
+    /// the core has it already, though the storage still says it's pending.
+    var isReportingEdit = false
     /// The last line's style after the last edit (`settleLineStyles`).
     var lastLine = NSTextStorage.LastLine()
     var isRestyling = false
@@ -1221,7 +1224,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             return
         }
         if sel.length == 0, sel.location == prefix.contentEnd, isCollapsed(prefix.paragraphRange),
-           let hidden = FoldParser.hiddenRange(ofParagraph: prefix.paragraphRange, in: ownedStorage) {
+           let hidden = hiddenRange(ofParagraph: prefix.paragraphRange) {
             // Return at the end of a collapsed line starts the next line after what it hides.
             var end = NSMaxRange(hidden)
             if end > 0, LineParser.isNewline(ns.character(at: end - 1)) { end -= 1 }

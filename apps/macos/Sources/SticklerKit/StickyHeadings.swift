@@ -80,7 +80,7 @@ extension NoteTextView {
         func consider(_ para: NSRange) -> Bool {
             let level = headingLevel(para)
             guard level > 0, !isCollapsed(para), let band = headingBand(para),
-                  let section = FoldParser.hiddenRange(ofParagraph: para, in: ownedStorage) else { return true }
+                  let section = hiddenRange(ofParagraph: para) else { return true }
             let kept = stack.filter { $0.level < level }
             guard band.minY < top + kept.reduce(0, { $0 + $1.band.height }) else { return false }
             stack = kept + [(para, level, band, bottom(of: section, folded: folded))]
