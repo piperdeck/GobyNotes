@@ -38,12 +38,56 @@ extension NoteTextView {
         var location = covered.location
         while location < NSMaxRange(covered) {
             let para = ns.paragraphRange(for: NSRange(location: location, length: 0))
-            let style = ownedStorage.lineStyle(atParagraph: location)?.style
-            let done = FoldParser.isDoneHeader(LineParser.parse(ownedStorage, paragraphRange: para), in: ownedStorage)
-            styles.append(ParagraphStyle(location: UInt32(location), style: style?.style ?? "body", level: UInt32(max(0, style?.level ?? 0)), done: done))
+            styles.append(paragraphStyle(at: location, para))
             location = NSMaxRange(para)
         }
         return styles
+    }
+
+    /// The style, Done header, numbering and `:end` widget of the paragraph `para` starting at `location`.
+    private func paragraphStyle(at location: Int, _ para: NSRange) -> ParagraphStyle {
+        let style = ownedStorage.lineStyle(atParagraph: location)?.style
+        let done = para.length > 0 && FoldParser.isDoneHeader(LineParser.parse(ownedStorage, paragraphRange: para), in: ownedStorage)
+        var ends = false
+        if para.length > 0 {
+            ownedStorage.enumerateAttribute(.attachment, in: para, options: []) { value, _, stop in
+                if let widget = value as? WidgetAttachment, widget.block.kind == .end { ends = true; stop.pointee = true }
+            }
+        }
+        let numbering = style?.style == "numbered"
+            ? NumberingOptions(start: (style?.numlist ?? NumlistOptions()).start.rawValue, format: style?.numlist?.format.map(Self.coreFormat))
+            : nil
+        return ParagraphStyle(location: UInt32(location), style: style?.style ?? "body", level: UInt32(max(0, style?.level ?? 0)),
+                              done: done, numbering: numbering, endsLists: ends)
+    }
+
+    static func coreFormat(_ f: NumlistFormat) -> NumberFormat {
+        NumberFormat(style: f.style.rawValue, punctuation: f.punctuation.rawValue, background: f.background, backgroundColor: f.backgroundColor.map(Int32.init))
+    }
+
+    /// Every numbered item, counted, from the core (`NumberedLists.evaluate`).
+    func numberedItems() -> [Int: NumberedLists.Item] {
+        syncCore()
+        let ns = ownedStorage.string as NSString
+        let trailing = ownedStorage.lastParagraphStart == ns.length ? paragraphStyle(at: ns.length, NSRange(location: ns.length, length: 0)) : nil
+        let defaults = (0..<max(1, Settings.shared.numlistLevels.count)).map { Self.coreFormat(Settings.shared.numlistFormat(forIndent: $0)) }
+        var items: [Int: NumberedLists.Item] = [:]
+        for i in coreNote.numbering(defaults: defaults, trailing: trailing) {
+            let f = i.format
+            let format = NumlistFormat(style: NumlistFormat.Style(rawValue: f.style) ?? .numbers, punctuation: NumlistFormat.Punctuation(rawValue: f.punctuation) ?? .period,
+                                       background: f.background, backgroundColor: f.backgroundColor.map(Int.init))
+            items[Int(i.location)] = NumberedLists.Item(location: Int(i.location), indent: Int(i.indent), number: Int(i.number), head: Int(i.head),
+                                                        format: format, label: i.label, canResume: i.canResume, continues: i.continues)
+        }
+        #if DEBUG
+        let (options, ends) = NumberedLists.scan(ownedStorage)
+        let swift = NumberedLists.evaluate(ownedStorage, items: options, ends: ends)
+        func key(_ d: [Int: NumberedLists.Item]) -> [String] {
+            d.values.sorted { $0.location < $1.location }.map { "\($0.location) \($0.indent) \($0.number) \($0.head) \($0.label) \($0.canResume) \($0.continues) \(Self.coreFormat($0.format))" }
+        }
+        if key(items) != key(swift) { Self.coreMismatches.append("numbered items \(key(items)) where Swift has \(key(swift))\n\(debugParagraphs)") }
+        #endif
+        return items
     }
 
     /// Mismatches between the core's answers and the Swift parsers', in a debug build (the checks fail on any).
@@ -91,6 +135,29 @@ extension NoteTextView {
             let style = ownedStorage.lineStyle(atParagraph: p.location)?.style
             return "    \(p) \(ns.substring(with: p).debugDescription) \(style?.style ?? "-")\(style?.level.map { "\($0)" } ?? "")\(folded ? " folded" : "")\(FoldParser.isDoneHeader(LineParser.parse(ownedStorage, paragraphRange: p), in: ownedStorage) ? " done" : "")\(code ? " code" : "")"
         }.joined(separator: "\n") + "\n    core styles \(coreNote.debugStyles())" + "\n    core text \(coreNote.text() == ownedStorage.string ? "same" : "differs: \(coreNote.text().debugDescription)")"
+    }
+
+    /// A run of consecutive quote lines, as `QuoteParser.Run` has it.
+    struct QuoteRun {
+        var lines: [LinePrefix]
+        var base: Int
+    }
+
+    /// Every run of consecutive quote lines that touches `range`, whole, from the core (`QuoteParser.runs`).
+    func quoteRuns(touching range: NSRange) -> [QuoteRun] {
+        syncCore()
+        let runs = coreNote.quoteRuns(location: UInt32(range.location), length: UInt32(range.length)).map { run in
+            QuoteRun(lines: run.lines.map { LineParser.parse(ownedStorage, paragraphRange: NSRange(location: Int($0.paragraph.location), length: Int($0.paragraph.length))) },
+                     base: Int(run.base))
+        }
+        #if DEBUG
+        let storage = ownedStorage
+        let swift = QuoteParser.runs(storage, touching: range, isCode: { storage.attribute(.stCodeBlock, at: $0, effectiveRange: nil) != nil })
+        if runs.map({ $0.lines.map(\.paragraphRange) }) != swift.map({ $0.lines.map(\.paragraphRange) }) || runs.map(\.base) != swift.map(\.base) {
+            Self.coreMismatches.append("quote runs touching \(range): \(runs.map { ($0.lines.map(\.paragraphRange), $0.base) }) where Swift has \(swift.map { ($0.lines.map(\.paragraphRange), $0.base) })\n\(debugParagraphs)")
+        }
+        #endif
+        return runs
     }
 
     /// Every complete fenced code block in the note, from the core.

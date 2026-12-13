@@ -458,11 +458,9 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     /// A bar to the left of each quote line, joined up through the quote. A line quoted inside
     /// another (indented deeper) gets the outer quote's bar as well as its own.
     private func drawQuoteBars(in charRange: NSRange, container: NSTextContainer, at origin: NSPoint) {
-        guard let storage = textStorage else { return }
+        guard let storage = textStorage, let view = firstTextView as? NoteTextView else { return }
         let ns = storage.string as NSString
-        let runs = QuoteParser.runs(storage, touching: charRange) { location in
-            storage.attribute(.stCodeBlock, at: location, effectiveRange: nil) != nil
-        }
+        let runs = view.quoteRuns(touching: charRange)
         guard !runs.isEmpty else { return }
         Theme.quoteBar.setFill()
         let width = quoteBarWidth

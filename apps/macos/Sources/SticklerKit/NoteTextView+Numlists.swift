@@ -7,9 +7,8 @@ extension NoteTextView {
     /// Works out every item's number and look, and how far in each succession's text starts. Runs after every edit,
     /// since an item's number depends on the lines above it.
     func refreshNumlists() {
-        let (options, ends) = NumberedLists.scan(ownedStorage)
         let old = numlistItems
-        var items = NumberedLists.evaluate(ownedStorage, items: options, ends: ends)
+        var items = numberedItems()
 
         let font = style.regular
         var slots: [Int: CGFloat] = [:]

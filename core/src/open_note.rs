@@ -20,6 +20,59 @@ pub struct ParagraphStyle {
     pub level: u32,
     /// A Done section's header: the paragraph is one U+FFFC, a smart checklist's Done mark.
     pub done: bool,
+    /// A numbered item's options: where its count comes from, and its format (none: the default for its indent).
+    pub numbering: Option<NumberingOptions>,
+    /// It holds an `:end` widget, which ends every numbered list above it.
+    pub ends_lists: bool,
+}
+
+/// A numbered item's own options (`NumlistOptions`): `start` is `auto`, `resume` or `restart`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct NumberingOptions {
+    pub start: String,
+    pub format: Option<NumberFormat>,
+}
+
+/// How a numbered list's labels look (`NumlistFormat`): `style` is `numbers`, `upperRoman`, `lowerRoman`,
+/// `upperLetters` or `lowerLetters`; `punctuation` `period`, `parenthesis`, `parentheses`, `dash`, `none`, `circle` or
+/// `square`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct NumberFormat {
+    pub style: String,
+    pub punctuation: String,
+    pub background: bool,
+    pub background_color: Option<i32>,
+}
+
+/// A numbered item, counted (`NumberedLists.Item`).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct NumberedItem {
+    /// Where its paragraph starts.
+    pub location: u32,
+    pub indent: u32,
+    pub number: u32,
+    /// Where the first item of its succession starts.
+    pub head: u32,
+    pub format: NumberFormat,
+    pub label: String,
+    /// There's an earlier item at its indent it could resume from.
+    pub can_resume: bool,
+    /// It carries on from an earlier item.
+    pub continues: bool,
+}
+
+/// A run of consecutive quote lines: each line's paragraph and indent, and `base`, the shallowest indent among them (the
+/// outer quote's level).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct QuoteRun {
+    pub lines: Vec<QuoteLine>,
+    pub base: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct QuoteLine {
+    pub paragraph: TextSpan,
+    pub indent: u32,
 }
 
 /// A folded paragraph and what it hides.
@@ -45,6 +98,8 @@ struct Style {
     style: String,
     level: u32,
     done: bool,
+    numbering: Option<NumberingOptions>,
+    ends_lists: bool,
 }
 
 impl Style {
@@ -65,6 +120,7 @@ struct State {
     styles: Vec<Style>,
     /// Worked out since the last edit.
     blocks: Option<Vec<Span>>,
+    paras: Option<Vec<Para>>,
 }
 
 #[derive(Default)]
@@ -99,6 +155,7 @@ impl State {
         self.styles.splice(from..to, std::iter::repeat_n(kept, added));
         self.text.splice(at..end, new);
         self.blocks = None;
+        self.paras = None;
     }
 
     fn set_styles(&mut self, mut styles: Vec<ParagraphStyle>) {
@@ -110,7 +167,7 @@ impl State {
             let target = (p.location as usize).min(self.text.len());
             index += self.text[at..target].iter().filter(|c| is_newline(**c)).count();
             at = target;
-            if let Some(slot) = self.styles.get_mut(index) { *slot = Style { style: p.style, level: p.level, done: p.done }; }
+            if let Some(slot) = self.styles.get_mut(index) { *slot = Style { style: p.style, level: p.level, done: p.done, numbering: p.numbering, ends_lists: p.ends_lists }; }
         }
         self.blocks = None;
     }
@@ -118,6 +175,13 @@ impl State {
     fn blocks(&mut self) -> &[Span] {
         if self.blocks.is_none() { self.blocks = Some(fenced_blocks(&self.text, &self.styles)); }
         self.blocks.as_ref().unwrap()
+    }
+
+    /// The paragraphs and code blocks, worked out once per edit.
+    fn structure(&mut self) -> (&[Para], &[Span]) {
+        if self.paras.is_none() { self.paras = Some(paragraphs(&self.text)); }
+        if self.blocks.is_none() { self.blocks = Some(fenced_blocks(&self.text, &self.styles)); }
+        (self.paras.as_ref().unwrap(), self.blocks.as_ref().unwrap())
     }
 }
 
@@ -128,7 +192,7 @@ impl OpenNote {
     pub fn new(text: String, styles: Vec<ParagraphStyle>) -> std::sync::Arc<Self> {
         let text: Vec<u16> = text.encode_utf16().collect();
         let count = paragraph_count(&text);
-        let note = OpenNote { state: Mutex::new(Mirror { base: State { text, styles: vec![Style::default(); count], blocks: None }, pending: None }) };
+        let note = OpenNote { state: Mutex::new(Mirror { base: State { text, styles: vec![Style::default(); count], blocks: None, paras: None }, pending: None }) };
         note.set_styles(styles);
         std::sync::Arc::new(note)
     }
@@ -170,10 +234,10 @@ impl OpenNote {
     pub fn hidden_range(&self, location: u32) -> Option<TextSpan> {
         let mut m = self.state.lock().unwrap();
         let s = m.current();
-        let blocks = s.blocks().to_vec();
-        let paras = paragraphs(&s.text);
-        let k = paras.iter().position(|p| p.start == location as usize)?;
-        hidden(&s.text, &s.styles, &paras, &blocks, k).map(Into::into)
+        s.structure();
+        let (paras, blocks) = (s.paras.as_ref().unwrap(), s.blocks.as_ref().unwrap());
+        let k = paras.binary_search_by_key(&(location as usize), |p| p.start).ok()?;
+        hidden(&s.text, &s.styles, paras, blocks, k).map(Into::into)
     }
 
     /// Every folded paragraph with something to hide, and what it hides (`FoldParser.sections`). Which paragraphs are
@@ -181,13 +245,91 @@ impl OpenNote {
     pub fn fold_sections(&self, folded: Vec<u32>) -> Vec<FoldSection> {
         let mut m = self.state.lock().unwrap();
         let s = m.current();
-        let blocks = s.blocks().to_vec();
-        let paras = paragraphs(&s.text);
-        (0..paras.len()).filter(|&k| folded.contains(&(paras[k].start as u32))).filter_map(|k| {
-            let hidden = hidden(&s.text, &s.styles, &paras, &blocks, k)?;
+        s.structure();
+        let (paras, blocks) = (s.paras.as_ref().unwrap(), s.blocks.as_ref().unwrap());
+        folded.iter().filter_map(|f| paras.binary_search_by_key(&(*f as usize), |p| p.start).ok()).filter_map(|k| {
+            let hidden = hidden(&s.text, &s.styles, paras, blocks, k)?;
             let p = paras[k];
             Some(FoldSection { paragraph: Span::new(p.start, p.next - p.start).into(), hidden: hidden.into() })
         }).collect()
+    }
+
+    /// Every run of consecutive quote lines that touches the range from `location` (`length` long), whole
+    /// (`QuoteParser.runs`). A quote line in code isn't one.
+    pub fn quote_runs(&self, location: u32, length: u32) -> Vec<QuoteRun> {
+        let mut m = self.state.lock().unwrap();
+        let s = m.current();
+        s.structure();
+        let (paras, blocks) = (s.paras.as_ref().unwrap(), s.blocks.as_ref().unwrap());
+        let quote = |k: usize| {
+            let p = paras[k];
+            s.styles.get(k).is_some_and(|st| st.style == "quote") && p.next > p.start && !blocks.iter().any(|b| b.contains(p.start))
+        };
+        let at = (location as usize).min(s.text.len());
+        let end = (location + length) as usize;
+        // The paragraph holding `location` (at the end of the text, the last one), and back to its quote's first line.
+        let mut k = paras.partition_point(|p| p.start <= at).saturating_sub(1);
+        while k > 0 && quote(k - 1) { k -= 1; }
+        let mut runs = Vec::new();
+        let mut current: Vec<QuoteLine> = Vec::new();
+        let finish = |current: &mut Vec<QuoteLine>, runs: &mut Vec<QuoteRun>| {
+            if current.is_empty() { return; }
+            let base = current.iter().map(|l| l.indent).min().unwrap_or(0);
+            runs.push(QuoteRun { lines: std::mem::take(current), base });
+        };
+        while k < paras.len() {
+            let p = paras[k];
+            if p.next == p.start { break; }
+            if quote(k) {
+                current.push(QuoteLine { paragraph: Span::new(p.start, p.next - p.start).into(), indent: indent(&s.text, &p) as u32 });
+            } else {
+                finish(&mut current, &mut runs);
+                if p.start > end { break; }
+            }
+            k += 1;
+        }
+        finish(&mut current, &mut runs);
+        runs
+    }
+
+    /// Every numbered item, counted (`NumberedLists.evaluate`). `defaults` are the formats for each indent's items that
+    /// have none of their own (deeper indents take turns with them); `trailing`, the style of the empty last line, which
+    /// the editor keeps apart from the text, when there is one.
+    pub fn numbering(&self, defaults: Vec<NumberFormat>, trailing: Option<ParagraphStyle>) -> Vec<NumberedItem> {
+        let mut m = self.state.lock().unwrap();
+        let s = m.current();
+        s.structure();
+        let paras = s.paras.as_ref().unwrap();
+        let default = Style::default();
+        let mut styles: Vec<&Style> = (0..paras.len()).map(|k| s.styles.get(k).unwrap_or(&default)).collect();
+        let last = trailing.map(|t| Style { style: t.style, level: t.level, done: t.done, numbering: t.numbering, ends_lists: t.ends_lists });
+        if let (Some(last), Some(p)) = (&last, paras.last()) { if p.start == p.end && p.start == s.text.len() { *styles.last_mut().unwrap() = last; } }
+        let mut out = Vec::new();
+        // The item each indent could carry on from directly, with nothing but deeper lines since; and the last item at
+        // each indent, for resuming.
+        let mut open: std::collections::BTreeMap<u32, NumberedItem> = Default::default();
+        let mut latest: std::collections::BTreeMap<u32, NumberedItem> = Default::default();
+        for (k, p) in paras.iter().enumerate() {
+            let style = styles[k];
+            if style.ends_lists { open.clear(); latest.clear(); continue; }
+            let indent = indent(&s.text, p) as u32;
+            if style.style != "numbered" { open.retain(|i, _| *i < indent); continue; }
+            let options = style.numbering.clone().unwrap_or(NumberingOptions { start: "auto".into(), format: None });
+            let previous = match options.start.as_str() { "resume" => latest.get(&indent), "restart" => None, _ => open.get(&indent) }.cloned();
+            let number = previous.as_ref().map_or(0, |p| p.number) + 1;
+            let format = previous.as_ref().map(|p| p.format.clone()).or(options.format)
+                .unwrap_or_else(|| defaults.get(indent as usize % defaults.len().max(1)).cloned().unwrap_or(NumberFormat {
+                    style: "numbers".into(), punctuation: "period".into(), background: true, background_color: None }));
+            let item = NumberedItem {
+                location: p.start as u32, indent, number, head: previous.as_ref().map_or(p.start as u32, |p| p.head),
+                label: label(number, &format), format, can_resume: latest.contains_key(&indent), continues: previous.is_some(),
+            };
+            open.retain(|i, _| *i < indent);
+            open.insert(indent, item.clone());
+            latest.insert(indent, item.clone());
+            out.push(item);
+        }
+        out
     }
 
     /// Each paragraph's style as the core has it (`style level`, `done`), for checking the mirror.
@@ -261,6 +403,42 @@ fn hidden(text: &[u16], styles: &[Style], paras: &[Para], blocks: &[Span], k: us
     (last > p.next).then(|| Span::new(p.next, last - p.next))
 }
 
+/// A numbered item's whole label: `3.`, `c)`, `(iii)`… (`NumlistFormat.label`).
+pub fn label(n: u32, format: &NumberFormat) -> String {
+    let counter = match format.style.as_str() {
+        "upperRoman" => roman(n).unwrap_or_else(|| n.to_string()),
+        "lowerRoman" => roman(n).map(|r| r.to_lowercase()).unwrap_or_else(|| n.to_string()),
+        "upperLetters" => letters(n).to_uppercase(),
+        "lowerLetters" => letters(n),
+        _ => n.to_string(),
+    };
+    match format.punctuation.as_str() {
+        "parenthesis" => format!("{counter})"),
+        "parentheses" => format!("({counter})"),
+        "dash" => format!("{counter}–"),
+        "none" | "circle" | "square" => counter,
+        _ => format!("{counter}."),
+    }
+}
+
+/// 1 → a, 26 → z, 27 → aa… 703 → aaa.
+fn letters(n: u32) -> String {
+    if n == 0 { return "0".into(); }
+    let (mut n, mut out) = (n, Vec::new());
+    while n > 0 { n -= 1; out.push((b'a' + (n % 26) as u8) as char); n /= 26; }
+    out.iter().rev().collect()
+}
+
+/// Roman numerals up to 3999; none beyond.
+fn roman(n: u32) -> Option<String> {
+    if !(1..=3999).contains(&n) { return None; }
+    let table = [(1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"), (50, "L"), (40, "XL"), (10, "X"),
+                 (9, "IX"), (5, "V"), (4, "IV"), (1, "I")];
+    let (mut n, mut out) = (n, String::new());
+    for (value, numeral) in table { while n >= value { out.push_str(numeral); n -= value; } }
+    Some(out)
+}
+
 /// Paragraphs: a text with n breaks has n + 1 (the last one empty after a final break).
 fn paragraph_count(text: &[u16]) -> usize { text.iter().filter(|c| is_newline(**c)).count() + 1 }
 
@@ -300,7 +478,7 @@ fn fenced_blocks(text: &[u16], styles: &[Style]) -> Vec<Span> {
 mod tests {
     use super::*;
 
-    fn style(location: u32, style: &str) -> ParagraphStyle { ParagraphStyle { location, style: style.into(), level: 0, done: false } }
+    fn style(location: u32, style: &str) -> ParagraphStyle { ParagraphStyle { location, style: style.into(), level: 0, done: false, numbering: None, ends_lists: false } }
 
     #[test]
     fn a_batch_in_progress_is_previewed_and_its_edit_replaces_the_preview() {
@@ -315,8 +493,37 @@ mod tests {
     }
 
     #[test]
+    fn quote_runs() {
+        let quote = |location| ParagraphStyle { location, style: "quote".into(), level: 0, done: false, numbering: None, ends_lists: false };
+        // Two quotes, the first with a line quoted inside it; a run is found whole from any line of it.
+        let n = OpenNote::new("x\na\n\tb\nc\ny\nd".into(), vec![quote(2), quote(4), quote(7), quote(11)]);
+        let lines = |runs: Vec<QuoteRun>| runs.iter().map(|r| (r.lines.iter().map(|l| (l.paragraph.location, l.indent)).collect::<Vec<_>>(), r.base)).collect::<Vec<_>>();
+        assert_eq!(lines(n.quote_runs(5, 0)), [(vec![(2, 0), (4, 1), (7, 0)], 0)]);
+        assert_eq!(lines(n.quote_runs(0, 12)), [(vec![(2, 0), (4, 1), (7, 0)], 0), (vec![(11, 0)], 0)]);
+    }
+
+    #[test]
+    fn numbering() {
+        let item = |location, start: &str| ParagraphStyle { location, style: "numbered".into(), level: 0, done: false,
+            numbering: Some(NumberingOptions { start: start.into(), format: None }), ends_lists: false };
+        let defaults = vec![
+            NumberFormat { style: "numbers".into(), punctuation: "period".into(), background: true, background_color: None },
+            NumberFormat { style: "lowerLetters".into(), punctuation: "parenthesis".into(), background: true, background_color: None },
+        ];
+        // 1., a), b) nested, 2. carrying on past them; text ends a list, and `resume` carries on from the last item at its
+        // indent, the new list's 1.
+        let n = OpenNote::new("a\n\tb\n\tc\nd\ntext\ne\nf".into(),
+            vec![item(0, "auto"), item(2, "auto"), item(5, "auto"), item(8, "auto"), item(15, "auto"), item(17, "resume")]);
+        let labels: Vec<_> = n.numbering(defaults, None).into_iter().map(|i| (i.label, i.continues)).collect();
+        assert_eq!(labels, [("1.".into(), false), ("a)".into(), false), ("b)".into(), true), ("2.".into(), true),
+                            ("1.".into(), false), ("2.".into(), true)]);
+        assert_eq!(roman(1994).as_deref(), Some("MCMXCIV"));
+        assert_eq!((letters(27), letters(703)), ("aa".into(), "aaa".into()));
+    }
+
+    #[test]
     fn folds() {
-        let heading = |location, level| ParagraphStyle { location, style: "heading".into(), level, done: false };
+        let heading = |location, level| ParagraphStyle { location, style: "heading".into(), level, done: false, numbering: None, ends_lists: false };
         // A heading hides its section, up to the next heading as high, but not the blank line before that.
         let n = OpenNote::new("Top\na\n\tb\n\nNext\nc".into(), vec![heading(0, 1), heading(10, 1)]);
         assert_eq!(n.hidden_range(0), Some(TextSpan { location: 4, length: 5 }));

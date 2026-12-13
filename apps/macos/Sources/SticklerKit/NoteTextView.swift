@@ -468,8 +468,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         let after = NSMaxRange(around) < ns.length ? NSMaxRange(ns.paragraphRange(for: NSRange(location: NSMaxRange(around), length: 0))) : ns.length
         var redraw = NSRange(location: before, length: after - before)
         // So do whole quotes beside it: a line can change which bars every line of its quote gets.
-        let storage = ownedStorage
-        for run in QuoteParser.runs(storage, touching: redraw, isCode: { storage.attribute(.stCodeBlock, at: $0, effectiveRange: nil) != nil }) {
+        for run in quoteRuns(touching: redraw) {
             if let first = run.lines.first, let last = run.lines.last {
                 redraw = NSUnionRange(redraw, NSUnionRange(first.paragraphRange, last.paragraphRange))
             }
