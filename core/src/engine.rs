@@ -279,7 +279,19 @@ impl Engine {
             live.state.entries.insert(id.clone(), entry.clone());
             if !live.docs.contains_key(id) {
                 // A note another device has only just registered may not have its documents up yet: the next catch-up has it.
-                let (shared, personal) = match (self.fetch(&entry.document).await, self.fetch(&entry.personal_document).await) {
+                // The server has nothing for a document of a note this device has (an older server emptied small
+                // ones, or an upload stopped after registering): it's made again from the note, to be held and go up
+                // from the next start (samod won't look in storage again for one it found nowhere).
+                let made = |personal: bool| -> Option<Vec<u8>> {
+                    let note = self.note(id)?;
+                    if !personal && entry.role == "viewer" { return None; }
+                    let (mut s, mut p) = (sync::new_shared_document(), sync::new_personal_document());
+                    sync::save(&note, &mut s, &mut p, entry.role != "editor", &self.0.message, now()).ok()?;
+                    Some(if personal { p.save() } else { s.save() })
+                };
+                let shared = self.fetch_or_make(&entry.document, || made(false)).await;
+                let personal = self.fetch_or_make(&entry.personal_document, || made(true)).await;
+                let (shared, personal) = match (shared, personal) {
                     (Ok(s), Ok(p)) => (s, p),
                     (Err(e), _) | (_, Err(e)) => { eprintln!("Stickler: note {id} not fetched yet: {e}"); continue; }
                 };
@@ -332,6 +344,18 @@ impl Engine {
     async fn fetch(&self, id: &str) -> Result<DocHandle> {
         self.0.repo.find(doc_id(id)?).await.map_err(|_| EngineError::Other("stopped".into()))?
             .ok_or_else(|| EngineError::Other(format!("the server doesn't have document {id}")))
+    }
+
+    /// A document from storage or the server. One the server has nothing for is put in storage as `made` gives it, if it
+    /// gives one, for the next start.
+    async fn fetch_or_make(&self, id: &str, made: impl FnOnce() -> Option<Vec<u8>>) -> Result<DocHandle> {
+        let found = self.fetch(id).await;
+        if let Err(EngineError::Other(e)) = &found && e.starts_with("the server doesn't have")
+            && self.0.host.load_prefix(format!("{DOCS}/{}/", doc_id(id)?).into()).is_empty() && let Some(bytes) = made() {
+            eprintln!("Stickler: the server has nothing for document {id}; made again from the note, held from the next start");
+            self.0.host.put(format!("{DOCS}/{}/snapshot/new", doc_id(id)?).into(), bytes);
+        }
+        found
     }
 
     /// A document from storage only.

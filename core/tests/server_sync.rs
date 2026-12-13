@@ -241,3 +241,41 @@ async fn devices_sync_through_the_server() {
     drop(server.stdin.take().map(|mut s| s.flush()));
     let _ = server.wait();
 }
+
+/// A note whose documents the server has nothing for (an older server emptied small ones; or its upload stopped after
+/// registering it) is made again from the device's copy, and reaches the account's other devices.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn documents_the_server_lost_are_made_again() {
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/server.mjs");
+    let mut server = Command::new("node").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("node");
+    let mut line = String::new();
+    BufReader::new(server.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    let info: Json = serde_json::from_str(&line).expect("the server's details");
+    let s = |k: &str| info[k].as_str().unwrap().to_string();
+    let (base, user, password) = (s("base"), s("username"), s("password"));
+
+    let fixture = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../format/fixtures/notes/styles.json")).unwrap();
+    let note: Json = serde_json::from_str(&fixture).unwrap();
+    let id = note["id"].as_str().unwrap().to_string();
+    let mut api = Api::new(&base, None);
+    let signed = api.sign_in(&user, &password, "Mac", "Test", "0.6").await.unwrap();
+    api.register(&id).await.unwrap();
+
+    let mac = Arc::new(App::default());
+    *mac.settings.lock().unwrap() = "{}".into();
+    mac.save_note(fixture.clone());
+    let first = Session::start(mac.clone(), api.clone(), &user, &signed.device.id).await.unwrap();
+    until("the Mac to connect", async || first.status() == SyncStatus::Connected).await;
+    first.stop().await;
+    // From the next start, the document it made goes up.
+    let mac_session = Session::start(mac.clone(), api, &user, &signed.device.id).await.unwrap();
+    let (phone, phone_session) = device(&base, &user, &password, "Pixel", json!({})).await;
+    until("the note on the phone", async || {
+        phone_session.sync_now().await;
+        phone.text(&id) == note["text"].as_str().unwrap()
+    }).await;
+    for s in [mac_session, phone_session] { s.stop().await; }
+    drop(server.stdin.take());
+    server.wait().unwrap();
+}
