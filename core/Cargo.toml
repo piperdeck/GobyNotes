@@ -13,7 +13,8 @@ crate-type = ["lib", "staticlib", "cdylib"]
 automerge = { version = "0.12", features = ["utf16-indexing"] }
 uniffi = "0.33"
 thiserror = "2"
-serde_json = "1"
+# float_roundtrip: a number read from a note is written back exactly as it was.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 # Myers diff for a note's text against its document, by grapheme with blocks for lines (automerge's own isn't public).
 similar = "2"
 unicode-segmentation = "1"

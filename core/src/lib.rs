@@ -6,6 +6,8 @@ use automerge::{AutoCommit, ObjType, ReadDoc, ROOT};
 
 uniffi::setup_scaffolding!();
 
+pub mod note;
+pub mod parse;
 pub mod sync;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod api;
@@ -27,6 +29,34 @@ mod wasm;
 pub enum CoreError {
     #[error("not a note document: {0}")]
     NotANoteDocument(String),
+    #[error("not a note: {0}")]
+    NotANote(String),
+}
+
+/// A note's file, of any format version, read as formatVersion 2's note (its JSON, keys this version doesn't know
+/// included), or none when it isn't a note (`note::load`).
+#[uniffi::export]
+pub fn read_note_file(file: String) -> Option<String> {
+    note::load(&file).ok().map(|n| serde_json::Value::Object(n).to_string())
+}
+
+/// A note (formatVersion 2's JSON) as its file, as every Stickler app writes it (`note::save`).
+#[uniffi::export]
+pub fn write_note_file(note: String) -> Result<String, CoreError> {
+    Ok(note::save(&note_json(&note)?))
+}
+
+/// A note's JSON, in either format version, with its keys as the Mac's decoder leaves them (`note::normalize`).
+#[uniffi::export]
+pub fn normalize_note(note: String) -> Result<String, CoreError> {
+    Ok(serde_json::Value::Object(note::normalize(note_json(&note)?)).to_string())
+}
+
+fn note_json(note: &str) -> Result<note::Note, CoreError> {
+    match serde_json::from_str(note) {
+        Ok(serde_json::Value::Object(o)) => Ok(o),
+        _ => Err(CoreError::NotANote("not a JSON object".into())),
+    }
 }
 
 /// What a note document holds, as the front ends see it. Lengths are UTF-16 code units, as everywhere in Stickler.
