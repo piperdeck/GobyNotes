@@ -36,17 +36,24 @@ class Library(root: File) {
 
     fun note(id: String) = _notes.value[id]
 
-    @Synchronized
-    fun save(note: Note) {
-        if (_notes.value[note.id] == note && file(note.id).exists()) return
-        writeAtomically(file(note.id), note.encode().toByteArray())
-        _notes.value = _notes.value + (note.id to note)
+    /** Told of each note saved or deleted here, but not of those sync saves or deletes ([Sync]). */
+    @Volatile var changed: ((String) -> Unit)? = null
+
+    fun save(note: Note, fromSync: Boolean = false) {
+        synchronized(this) {
+            if (_notes.value[note.id] == note && file(note.id).exists()) return
+            writeAtomically(file(note.id), note.encode().toByteArray())
+            _notes.value = _notes.value + (note.id to note)
+        }
+        if (!fromSync) changed?.invoke(note.id)
     }
 
-    @Synchronized
-    fun delete(id: String) {
-        file(id).delete()
-        _notes.value = _notes.value - id
+    fun delete(id: String, fromSync: Boolean = false) {
+        synchronized(this) {
+            file(id).delete()
+            _notes.value = _notes.value - id
+        }
+        if (!fromSync) changed?.invoke(id)
     }
 
     /** Deletes the notes that have been in the trash for 30 days, as the Mac does. */

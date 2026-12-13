@@ -15,6 +15,8 @@ documentfile = "1.1.0"
 automerge = "0.0.9"
 # The Rust core's Kotlin bindings (UniFFI) call it through JNA: the aar on devices, the jar in unit tests.
 jna = "5.19.1"
+work = "2.10.1"
+rustlsVerifier = "0.1.1"
 testExtJunit = "1.3.0"
 testRunner = "1.7.0"
 
@@ -32,6 +34,8 @@ datastore-preferences = { module = "androidx.datastore:datastore-preferences", v
 documentfile = { module = "androidx.documentfile:documentfile", version.ref = "documentfile" }
 automerge = { module = "org.automerge:automerge", version.ref = "automerge" }
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
+work = { module = "androidx.work:work-runtime-ktx", version.ref = "work" }
+rustls-verifier = { module = "rustls:rustls-platform-verifier", version.ref = "rustlsVerifier" }
 automerge-androidnative = { module = "org.automerge:androidnative", version.ref = "automerge" }
 androidx-test-ext-junit = { module = "androidx.test.ext:junit", version.ref = "testExtJunit" }
 androidx-test-runner = { module = "androidx.test:runner", version.ref = "testRunner" }

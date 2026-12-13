@@ -1,0 +1,97 @@
+package app.stickler.android
+
+import app.stickler.android.format.Note
+import app.stickler.android.format.json
+import app.stickler.android.sync.SyncHost
+import app.stickler.android.sync.SyncedSettings
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import uniffi.stickler_core.Event
+import uniffi.stickler_core.Server
+import uniffi.stickler_core.Status
+import uniffi.stickler_core.SyncClient
+import uniffi.stickler_core.startSync
+import java.io.File
+import java.nio.file.Files
+
+/** Android's side of sync on the Rust core: its settings as the synced settings, and two libraries syncing through a
+ * real Stickler Server (core/tests/server.mjs) with [SyncHost], on this computer. */
+class SyncTest {
+    private val repo = generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "core/tests/server.mjs").isFile }
+
+    @Test fun settingsMapToTheSyncedKeys() {
+        val mine = AppSettings(defaultColor = "mint", spellCheck = false, widgetAliases = mapOf("sum" to "total"))
+        val json = SyncedSettings.json(mine)
+        assertEquals(JsonPrimitive(false), json["spellChecking"])
+        assertEquals(mine, SyncedSettings.apply(json))
+        // A key that's missing, or a value Android doesn't understand, is the default; keys it doesn't know are ignored.
+        val other = SyncedSettings.apply(Json.parseToJsonElement("""{"defaultColor": "ultraviolet", "stampFormat": "custom", "codeLineNumbers": false}""").jsonObject)
+        assertEquals(AppSettings(), other)
+        assertEquals(setOf("defaultColor"), SyncedSettings.changes(AppSettings(), AppSettings(defaultColor = "dusk")).keys)
+    }
+
+    private class Device(dir: File) {
+        val library = Library(File(dir, "library")).also { it.load() }
+        val events = mutableListOf<Event>()
+        var applied: JsonObject? = null
+        val host = SyncHost(library, File(dir, "library"), { synchronized(events) { events += it } },
+            settings = { SyncedSettings.json(AppSettings(defaultColor = "mint")).toString() },
+            applySettings = { applied = Json.parseToJsonElement(it).jsonObject })
+        lateinit var client: SyncClient
+        fun status() = synchronized(events) { events.filterIsInstance<Event.Status>().lastOrNull()?.status }
+    }
+
+    private suspend fun until(what: String, check: () -> Boolean) {
+        val end = System.currentTimeMillis() + 15_000
+        while (!check()) {
+            assertTrue("timed out waiting for $what", System.currentTimeMillis() < end)
+            delay(50)
+        }
+    }
+
+    @Test fun twoLibrariesSyncThroughAServer(): Unit = runBlocking {
+        val node = runCatching { ProcessBuilder("node", "--version").start().waitFor() == 0 }.getOrDefault(false)
+        assumeTrue("needs Node and the server's npm install", node && File(repo, "apps/server/node_modules").isDirectory)
+        val server = ProcessBuilder("node", File(repo, "core/tests/server.mjs").path).redirectError(ProcessBuilder.Redirect.INHERIT).start()
+        try {
+            val info = Json.parseToJsonElement(server.inputStream.bufferedReader().readLine()).jsonObject
+            fun s(k: String) = info[k]!!.jsonPrimitive.content
+            val tmp = Files.createTempDirectory("stickler-sync").toFile()
+            val (phone, tablet) = listOf("Pixel", "Tablet").map { name ->
+                Device(File(tmp, name)).apply {
+                    val api = Server(s("base"), null)
+                    val signed = api.signIn(s("username"), s("password"), name, "Android", "test")
+                    client = startSync(host, api, signed.user.profile.username, signed.device.id)
+                    library.changed = { id -> runBlocking { client.noteChanged(id) } }
+                }
+            }
+            until("both to connect") { phone.status() == Status.Connected && tablet.status() == Status.Connected }
+            // The first device's settings went up to the empty account; the second took them.
+            until("the account's settings on the tablet") { tablet.applied?.get("defaultColor") == JsonPrimitive("mint") }
+
+            // A note saved on the phone arrives on the tablet, file for file; an edit there comes back.
+            val note = Note.new(color = "dusk").with("text" to json("From the phone"))
+            phone.library.save(note)
+            // The server announces new notes to nobody: the tablet finds it when it catches up (Sync Now, coming back).
+            until("the note on the tablet") { runBlocking { tablet.client.syncNow() }; tablet.library.note(note.id)?.text == "From the phone" }
+            assertEquals(note.encode(), tablet.library.note(note.id)!!.encode())
+            tablet.library.save(tablet.library.note(note.id)!!.with("text" to json("From the phone, edited on the tablet")))
+            until("the edit on the phone") { phone.library.note(note.id)?.text == "From the phone, edited on the tablet" }
+
+            for (d in listOf(phone, tablet)) d.client.stop()
+            tmp.deleteRecursively()
+        } finally {
+            server.outputStream.close()
+            server.waitFor()
+        }
+    }
+}

@@ -32,6 +32,9 @@ android)
     # The JVM unit tests load the same code built for this computer.
     cargo build -q --release -p stickler-core && mkdir -p "$out/host" && cp target/release/libstickler_core.dylib "$out/host/"
     bindgen target/release/libstickler_core.dylib --language kotlin --out-dir "$out/kotlin"
+    # The certificate verifier's Kotlin side, as the Maven repository its crate ships (rustls-platform-verifier's README).
+    verifier=$(cargo metadata -q --format-version 1 | python3 -c 'import json,sys,os; print(next(os.path.dirname(p["manifest_path"]) for p in json.load(sys.stdin)["packages"] if p["name"] == "rustls-platform-verifier-android"))')
+    cp -R "$verifier/maven" "$out/maven"
     ;;
 wasm)
     cargo build -q --release -p stickler-core --target wasm32-unknown-unknown

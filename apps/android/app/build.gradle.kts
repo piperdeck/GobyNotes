@@ -57,6 +57,8 @@ dependencies {
     implementation(libs.automerge)
     implementation(libs.automerge.androidnative)
     implementation(libs.jna) { artifact { type = "aar" } }
+    implementation(libs.rustls.verifier)
+    implementation(libs.work)
     testImplementation(libs.jna)
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.test.ext.junit)

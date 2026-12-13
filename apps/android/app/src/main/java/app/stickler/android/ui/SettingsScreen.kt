@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import app.stickler.android.format.Macro
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -39,22 +40,32 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import app.stickler.android.AppSettings
 import app.stickler.android.Prefs
+import app.stickler.android.sync.Sync
 import app.stickler.android.format.StampFormat
 import kotlinx.coroutines.launch
 import java.time.Instant
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(back: () -> Unit) {
+fun SettingsScreen(back: () -> Unit, openSync: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val s by Prefs.settings(context).collectAsState(AppSettings())
-    fun update(change: (AppSettings) -> AppSettings) { scope.launch { Prefs.update(context, change) } }
+    fun update(change: (AppSettings) -> AppSettings) {
+        scope.launch { Prefs.update(context, change).let { (old, new) -> Sync.settingsChanged(old, new) } }
+    }
 
     Scaffold(topBar = {
         TopAppBar(title = { Text("Settings") }, navigationIcon = { IconButton(back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } })
     }) { padding ->
         LazyColumn(contentPadding = padding) {
+            item {
+                val account by Sync.account.collectAsState()
+                val status by Sync.status.collectAsState()
+                ListItem(headlineContent = { Text("Sync") },
+                    supportingContent = { Text(account?.let { "${it.serverName} · ${status.words()}" } ?: "Off") },
+                    modifier = Modifier.clickable(onClick = openSync))
+            }
             item { Header("New notes") }
             item { ListItem(headlineContent = { Text("Color") }, supportingContent = { ColorPicker(s.defaultColor) { c -> update { it.copy(defaultColor = c) } } }) }
             item {
@@ -109,7 +120,7 @@ fun SettingsScreen(back: () -> Unit) {
 }
 
 @Composable
-private fun Header(text: String) {
+internal fun Header(text: String) {
     Column(Modifier.padding(start = 16.dp, top = 24.dp, bottom = 8.dp)) {
         Text(text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
     }

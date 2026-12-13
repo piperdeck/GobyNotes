@@ -1862,6 +1862,7 @@ dependencies = [
  "automerge",
  "base64 0.22.1",
  "futures",
+ "jni",
  "reqwest",
  "rustls",
  "rustls-platform-verifier",

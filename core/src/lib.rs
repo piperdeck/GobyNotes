@@ -17,6 +17,8 @@ pub mod live;
 pub mod session;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod ffi;
+#[cfg(target_os = "android")]
+mod android;
 
 #[cfg(target_arch = "wasm32")]
 mod wasm;

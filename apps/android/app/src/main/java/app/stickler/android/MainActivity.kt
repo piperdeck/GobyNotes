@@ -16,6 +16,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.core.content.IntentCompat
 import app.stickler.android.format.Note
 import app.stickler.android.format.label
+import app.stickler.android.sync.Sync
 import kotlinx.coroutines.flow.first
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -70,6 +71,7 @@ import app.stickler.android.ui.ArchiveScreen
 import app.stickler.android.ui.EditorScreen
 import app.stickler.android.ui.HomeScreen
 import app.stickler.android.ui.SettingsScreen
+import app.stickler.android.ui.SyncScreen
 
 /** Text and images shared to Stickler from another app, waiting for the user to pick a note for them. */
 data class Shared(val text: String?, val images: List<String>)
@@ -81,8 +83,15 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         Library.init(applicationContext)
+        Sync.init(applicationContext)
         if (savedInstanceState == null) receive(intent)
         setContent { SticklerTheme { App(shared.value) { shared.value = null } } }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Android can't keep the connection in the background: coming back catches up.
+        Sync.syncNow()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -157,7 +166,8 @@ fun App(shared: Shared? = null, done: () -> Unit = {}) {
                     when {
                         screen == "home" -> HomeScreen(open = { push("note:$it") }, openNew = { fresh = it; push("note:$it") }, openDrawer = openDrawer, hidden = fresh)
                         screen == "archive" || screen == "trash" -> ArchiveScreen(trash = screen == "trash", open = { push("note:$it") }, openDrawer = openDrawer)
-                        screen == "settings" -> SettingsScreen(back = ::pop)
+                        screen == "settings" -> SettingsScreen(back = ::pop, openSync = { push("sync") })
+                        screen == "sync" -> SyncScreen(back = ::pop)
                         screen.startsWith("note:") -> {
                             val id = screen.removePrefix("note:")
                             Box(Modifier.fillMaxSize().noteBounds(if (id == fresh) "new" else id)) {
