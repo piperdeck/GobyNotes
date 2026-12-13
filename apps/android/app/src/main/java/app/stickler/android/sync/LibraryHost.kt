@@ -50,11 +50,13 @@ class LibraryHost(
             if (key.startsWith(prefix)) Stored(key, f.readBytes()) else null
         }.toList()
     }
-    override fun put(key: String, data: ByteArray) = Library.writeAtomically(file(key), data)
-    override fun remove(key: String) {
+    // One at a time: the core stores and removes from several threads, and a folder emptied by one mustn't go while
+    // another puts a file in it.
+    override fun put(key: String, data: ByteArray) = synchronized(this) { Library.writeAtomically(file(key), data) }
+    override fun remove(key: String) = synchronized(this) {
         // The folders a key's file was in go once they're empty, so signing out leaves none behind.
         var f: File? = file(key).takeIf { it.delete() }?.parentFile
-        while (f != null && f != root && f.list()?.isEmpty() == true) { f.delete(); f = f.parentFile }
+        while (f != null && f != root && f.delete()) f = f.parentFile
     }
 
     override fun event(event: SyncEvent) = events(event)

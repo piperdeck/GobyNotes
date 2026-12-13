@@ -113,23 +113,30 @@ final class CoreHost: SyncHost, @unchecked Sendable {
         }
     }
 
+    /// The core stores and removes from several threads at once: a folder emptied by one mustn't go while another puts
+    /// a file in it (compacting a document writes its new snapshot as it removes the old pieces).
+    private let storage = NSLock()
+
     func put(key: String, data: Data) {
         let url = file(key)
-        do {
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: url, options: .atomic)
-        } catch { NSLog("Stickler: couldn't save \(key): \(error)") }
+        storage.withLock {
+            do {
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: url, options: .atomic)
+            } catch { NSLog("Stickler: couldn't save \(key): \(error)") }
+        }
     }
 
     func remove(key: String) {
-        guard (try? FileManager.default.removeItem(at: file(key))) != nil else { return }
-        // The folders a key's file was in go once they're empty, so signing out leaves none behind.
-        let root = store.directory.standardizedFileURL.path
-        var folder = file(key).deletingLastPathComponent().standardizedFileURL
-        while folder.path.count > root.count, folder.path.hasPrefix(root),
-              (try? FileManager.default.contentsOfDirectory(atPath: folder.path))?.isEmpty == true {
-            try? FileManager.default.removeItem(at: folder)
-            folder = folder.deletingLastPathComponent()
+        storage.withLock {
+            guard (try? FileManager.default.removeItem(at: file(key))) != nil else { return }
+            // The folders a key's file was in go once they're empty, so signing out leaves none behind. (rmdir only
+            // removes an empty folder.)
+            let root = store.directory.standardizedFileURL.path
+            var folder = file(key).deletingLastPathComponent().standardizedFileURL
+            while folder.path.count > root.count, folder.path.hasPrefix(root), rmdir(folder.path) == 0 {
+                folder = folder.deletingLastPathComponent()
+            }
         }
     }
 
