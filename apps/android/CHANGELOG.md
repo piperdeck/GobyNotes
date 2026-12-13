@@ -4,6 +4,8 @@ Stickler for Android shares its version line with the other Stickler apps (see "
 
 ## Unreleased
 
+## 0.6.1 - 2026-12-13
+
 ### Bugs
 
 - Signing in to a server over HTTPS no longer stops with "a sync task panicked".
