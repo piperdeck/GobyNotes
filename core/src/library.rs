@@ -34,15 +34,15 @@ pub struct NoteSummary {
 }
 
 #[derive(uniffi::Object)]
-pub struct Library {
+pub struct NoteLibrary {
     files: Arc<dyn NoteFiles>,
     notes: RwLock<BTreeMap<String, Note>>,
 }
 
 #[uniffi::export]
-impl Library {
+impl NoteLibrary {
     #[uniffi::constructor]
-    pub fn new(files: Arc<dyn NoteFiles>) -> Arc<Self> { Arc::new(Library { files, notes: RwLock::default() }) }
+    pub fn new(files: Arc<dyn NoteFiles>) -> Arc<Self> { Arc::new(NoteLibrary { files, notes: RwLock::default() }) }
 
     /// Reads every note file. Returns the ids of those that aren't notes, which are left alone, never overwritten.
     pub fn load(&self) -> Vec<String> {
@@ -103,7 +103,7 @@ impl Library {
     }
 }
 
-impl Library {
+impl NoteLibrary {
     /// What a note needs from outside itself: the app's stamps, and the other notes, for links to them.
     fn context<'a>(&'a self, notes: &'a BTreeMap<String, Note>) -> Context<'a> {
         Context {

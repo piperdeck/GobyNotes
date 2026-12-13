@@ -15,7 +15,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.core.content.IntentCompat
 import app.stickler.android.format.Note
-import app.stickler.android.format.label
 import app.stickler.android.sync.Sync
 import kotlinx.coroutines.flow.first
 import android.os.Bundle
@@ -207,7 +206,7 @@ fun App(shared: Shared? = null, done: () -> Unit = {}) {
                         })
                 }
                 items(notes, key = { it.id }) { note ->
-                    ListItem(headlineContent = { Text(note.label.ifEmpty { "Empty note" }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    ListItem(headlineContent = { Text(Library.shared.label(note.id).ifEmpty { "Empty note" }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         supportingContent = if (note.id == open) { { Text("Open now") } } else null,
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         modifier = Modifier.clickable { into(note.id) })

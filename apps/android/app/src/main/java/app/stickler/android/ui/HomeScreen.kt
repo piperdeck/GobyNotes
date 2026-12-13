@@ -75,8 +75,6 @@ import app.stickler.android.Prefs
 import app.stickler.android.format.Note
 import app.stickler.android.format.TagParser
 import app.stickler.android.format.json
-import app.stickler.android.format.matches
-import app.stickler.android.format.tags
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -97,7 +95,7 @@ fun HomeScreen(open: (String) -> Unit, openNew: (String) -> Unit, openDrawer: ()
     val query = rememberTextFieldState()
 
     val notes = library.sorted(all.values.filter { it.isActive && it.id != hidden }).filter { note ->
-        tag == null || note.tags().any { TagParser.key(it) == TagParser.key(tag!!) }
+        tag == null || library.tags(note.id).any { TagParser.key(it) == TagParser.key(tag!!) }
     }
     val picked = selected.mapNotNull { all[it] }
     fun plural(n: Int) = if (n == 1) "Note" else "$n notes"
@@ -187,7 +185,7 @@ fun HomeScreen(open: (String) -> Unit, openNew: (String) -> Unit, openDrawer: ()
     // Search covers every note that isn't in the trash, archived ones included.
     ExpandedFullScreenSearchBar(search, inputField) {
         val terms = query.text.split(Regex("\\s+")).filter { it.isNotEmpty() }
-        val found = if (terms.isEmpty()) emptyList() else library.sorted(all.values.filter { !it.isTrashed && it.matches(terms) })
+        val found = if (terms.isEmpty()) emptyList() else library.sorted(library.search(terms, all.values.filter { !it.isTrashed }))
         LazyVerticalStaggeredGrid(
             columns = StaggeredGridCells.Adaptive(168.dp),
             contentPadding = PaddingValues(12.dp),

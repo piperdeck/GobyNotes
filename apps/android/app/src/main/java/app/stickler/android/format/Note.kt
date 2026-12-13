@@ -113,7 +113,10 @@ class Note private constructor(val json: JsonObject) {
 
         /** Reads a note file, of any format version (the core's `readNoteFile`), as it's kept in memory: formatVersion
          * 1's form, with tags as `#name` text. Null where the Mac's decoder fails: no UUID `id`. */
-        fun load(text: String): Note? = readNoteFile(text)?.let { Note(normalize(FormatV2.read(parse(it)))) }
+        fun load(text: String): Note? = readNoteFile(text)?.let(::fromJson)
+
+        /** formatVersion 2's note, as the core gives it, as it's kept in memory. */
+        fun fromJson(json: String): Note = Note(normalize(FormatV2.read(parse(json))))
 
         fun new(color: String = "yellow", font: String = "sans", fontSize: Double = DEFAULT_FONT_SIZE, now: Instant = Instant.now()) =
             Note(normalize(JsonObject(mapOf(

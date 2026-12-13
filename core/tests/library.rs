@@ -3,7 +3,7 @@
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
-use stickler_core::library::{Library, NoteFiles};
+use stickler_core::library::{NoteLibrary, NoteFiles};
 
 #[derive(Default)]
 struct Files {
@@ -28,10 +28,10 @@ fn note(id: &str, extra: serde_json::Value) -> String {
     n.to_string()
 }
 
-fn library() -> (Arc<Files>, Arc<Library>) {
+fn library() -> (Arc<Files>, Arc<NoteLibrary>) {
     let files = Arc::new(Files::default());
     files.files.lock().unwrap().insert("junk".into(), "not a note".into());
-    let library = Library::new(files.clone());
+    let library = NoteLibrary::new(files.clone());
     assert_eq!(library.load(), vec!["junk".to_string()]);
     (files, library)
 }
@@ -103,7 +103,7 @@ fn saving_writes_only_what_changed() {
     assert_eq!(*files.writes.lock().unwrap(), 2);
     assert!(!lib.save("[]".into()));
     // The file is what every app writes, and the library reads it back.
-    let reloaded = Library::new(files.clone());
+    let reloaded = NoteLibrary::new(files.clone());
     assert_eq!(reloaded.load(), vec!["junk".to_string()]);
     assert_eq!(reloaded.note(A.into()), lib.note(A.into()));
     assert_eq!(files.files.lock().unwrap().get("junk").unwrap(), "not a note");
