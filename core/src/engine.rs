@@ -12,7 +12,7 @@
 
 use crate::api::{Api, ApiError, NoteEntry};
 use crate::sync::{self, Note, SyncError};
-use automerge::{Automerge, ChangeHash, ReadDoc, transaction::{CommitOptions, Transactable}};
+use automerge::{Automerge, ChangeHash, ReadDoc};
 use futures::{FutureExt, SinkExt, StreamExt, TryStreamExt, future::BoxFuture};
 use samod::storage::{Storage, StorageKey};
 use samod::{BackoffConfig, DialError, DialerEvent, DocHandle, DocumentId, Repo, Transport, Url};
@@ -384,33 +384,27 @@ impl Engine {
         Ok(())
     }
 
-    /// Writes the app's copy of the note into its documents, as one change each made by this device.
+    /// Writes the app's copy of the note into its documents, as one change each made by this device. It's written as a
+    /// change from what the app's copy was last read from or written into (`seen`), so changes from elsewhere that
+    /// haven't reached the app yet are merged with it, not undone.
     fn write(&self, live: &mut Live, id: &str) -> Result<()> {
         let role = live.state.entries.get(id).map(|e| e.role.clone());
         let Some(note) = self.note(id) else { return Ok(()) };
         if role.as_deref() == Some("viewer") { return Ok(()); }
         let owner = role.as_deref() != Some("editor");
-        let commit = |s: &mut Automerge, p: &mut Automerge| -> Result<()> {
-            let (mut ts, mut tp) = (s.transaction(), p.transaction());
-            sync::apply(&note, &mut ts, &mut tp, owner)?;
-            // A save that changed nothing makes no change.
-            for tx in [ts, tp] {
-                if tx.pending_ops() > 0 {
-                    tx.commit_with(CommitOptions::default().with_message(self.0.message.clone()).with_time(now()));
-                } else { tx.rollback(); }
-            }
-            Ok(())
-        };
+        let (message, time) = (self.0.message.clone(), now());
         if let Some((s, p)) = live.forks.get_mut(id) {
-            commit(s, p)?;
-            let seen = (s.get_heads(), p.get_heads());
+            // Nothing else writes into a paused note's forks.
+            let seen = sync::save_at(&note, s, p, None, owner, &message, time)?;
             live.seen.insert(id.to_string(), seen);
             self.save_forks(live, id);
             return Ok(());
         }
         let Some((shared, personal)) = live.docs.get(id) else { return Ok(()) };
-        shared.with_document(|s| personal.with_document(|p| commit(s, p)))?;
-        live.seen.insert(id.to_string(), heads(shared, personal));
+        let base = live.seen.get(id).cloned();
+        // Changes from elsewhere that the app hasn't read stay unseen, to render next.
+        let seen = shared.with_document(|s| personal.with_document(|p| sync::save_at(&note, s, p, base.as_ref(), owner, &message, time)))?;
+        live.seen.insert(id.to_string(), seen);
         Ok(())
     }
 
@@ -429,10 +423,12 @@ impl Engine {
     fn render(&self, live: &mut Live, id: &str) -> Result<()> {
         if live.state.paused.contains(id) { return Ok(()); }
         let Some((shared, personal)) = live.docs.get(id) else { return Ok(()) };
-        let now = heads(shared, personal);
-        if live.seen.get(id) == Some(&now) { return Ok(()); }
-        // The window's waiting edits go in first, so they merge rather than being overwritten.
+        if live.seen.get(id) == Some(&heads(shared, personal)) { return Ok(()); }
+        // The window's waiting edits are saved and written in first, so they merge rather than being overwritten.
         self.0.host.flush_edits(id.into());
+        if self.note(id).is_some() { self.write(live, id)?; }
+        let Some((shared, personal)) = live.docs.get(id) else { return Ok(()) };
+        let now = heads(shared, personal);
         let device = self.note(id);
         let mut note = shared.with_document(|s| personal.with_document(|p| sync::read(s, Some(p), device.as_ref())))?;
         // A document still arriving may not have its props yet: the note is still this one.

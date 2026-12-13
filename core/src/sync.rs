@@ -92,6 +92,47 @@ pub fn save(note: &Note, shared: &mut AutoCommit, personal: &mut AutoCommit, own
     Ok(())
 }
 
+/// Saves `note` into documents that may have changed elsewhere since the app's copy of the note was read from them or
+/// written into them, at `base` (each document's heads then; none for documents the note has never been in). The note
+/// is written as a change from there, then merged, so changes from elsewhere that haven't reached the app yet are kept
+/// rather than undone. One change per document, each with `message`, and none when nothing changed. Returns where the
+/// app's copy now is in each document (`base` and the save), to read from next.
+pub fn save_at(note: &Note, shared: &mut automerge::Automerge, personal: &mut automerge::Automerge,
+               base: Option<&Heads>, owner: bool, message: &str, time: i64) -> Result<Heads> {
+    use automerge::transaction::CommitOptions;
+    fn commit(tx: automerge::transaction::Transaction<'_>, message: &str, time: i64) -> bool {
+        if tx.pending_ops() == 0 { tx.rollback(); return false; }
+        tx.commit_with(CommitOptions::default().with_message(message.to_string()).with_time(time));
+        true
+    }
+    let current = (shared.get_heads(), personal.get_heads());
+    if base.is_none_or(|b| *b == current) {
+        let (mut ts, mut tp) = (shared.transaction(), personal.transaction());
+        apply(note, &mut ts, &mut tp, owner)?;
+        commit(ts, message, time);
+        commit(tp, message, time);
+        return Ok((shared.get_heads(), personal.get_heads()));
+    }
+    let (sh, ph) = base.unwrap();
+    // A fork keeps its document's own actor, so a save adds no actors to its history, unless that actor has made changes
+    // since `base` (its change numbers would clash).
+    fn fork(doc: &automerge::Automerge, base: &[automerge::ChangeHash]) -> Result<automerge::Automerge> {
+        let mut f = doc.fork_at(base)?;
+        let mine = doc.get_actor();
+        if !doc.get_changes(base).iter().any(|c| c.actor_id() == mine) { f.set_actor(mine.clone()); }
+        Ok(f)
+    }
+    let (mut s, mut p) = (fork(shared, sh)?, fork(personal, ph)?);
+    let (mut ts, mut tp) = (s.transaction(), p.transaction());
+    apply(note, &mut ts, &mut tp, owner)?;
+    if commit(ts, message, time) { shared.merge(&mut s)?; }
+    if commit(tp, message, time) { personal.merge(&mut p)?; }
+    Ok((s.get_heads(), p.get_heads()))
+}
+
+/// Each of a note's two documents' heads: the shared one's, then the personal one's.
+pub type Heads = (Vec<automerge::ChangeHash>, Vec<automerge::ChangeHash>);
+
 // The text: lines and their blocks
 
 /// The note's text as a document holds it: the text, and where each line's block is.

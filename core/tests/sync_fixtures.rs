@@ -113,6 +113,27 @@ fn merges_merge_as_recorded() {
     }
 }
 
+/// A save from a copy of the note read before someone else's change arrived keeps that change: the two merge as the
+/// merge scenarios record.
+#[test]
+fn saves_from_an_older_copy_keep_others_changes() {
+    let dir = fixtures().join("sync/merges");
+    let mut scenarios: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.is_dir()).collect();
+    scenarios.sort();
+    for scenario in scenarios {
+        let name = scenario.file_name().unwrap().to_string_lossy().to_string();
+        let (base, a, b) = (load(&scenario.join("base.json")), load(&scenario.join("a.json")), load(&scenario.join("b.json")));
+        let (mut s, mut p) = documents(&base);
+        let (mut shared, mut personal) = (s.document().clone(), p.document().clone());
+        let read = (shared.get_heads(), personal.get_heads());
+        // b arrives from elsewhere; this device still has base, and saves a.
+        sync::save_at(&b, &mut shared, &mut personal, None, true, MESSAGE, TIME).unwrap();
+        let at = sync::save_at(&a, &mut shared, &mut personal, Some(&read), true, MESSAGE, TIME).unwrap();
+        assert!(at != read && at != (shared.get_heads(), personal.get_heads()), "{name}: a is a change, and b is still to read");
+        let merged = sync::read(&shared, Some(&personal), Some(&base)).unwrap();
+        same(&format!("save over {name}"), &merged, &load(&scenario.join("merged.json")));
+    }
+}
 
 /// JSON as Apple's `JSONEncoder` writes it with `[.prettyPrinted, .sortedKeys]`, as the fixtures are
 /// (Android's `AppleJson.kt`). shortcut: test-only until the core writes note files (rust-core step 4), and

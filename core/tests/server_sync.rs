@@ -21,6 +21,8 @@ struct App {
     settings: Mutex<String>,
     applied: Mutex<Vec<Json>>,
     events: Mutex<Vec<Event>>,
+    /// Typing waiting in an open note's editor, saved when the engine asks (`flush_edits`).
+    typing: Mutex<Option<String>>,
 }
 
 impl Host for App {
@@ -31,7 +33,9 @@ impl Host for App {
         self.notes.lock().unwrap().insert(id, json);
     }
     fn delete_note(&self, id: String) { self.notes.lock().unwrap().remove(&id); }
-    fn flush_edits(&self, _: String) {}
+    fn flush_edits(&self, _: String) {
+        if let Some(json) = self.typing.lock().unwrap().take() { self.save_note(json); }
+    }
     fn shared_note_arrives(&self, json: String) -> String { json }
     fn image_names(&self) -> Vec<String> { self.images.lock().unwrap().keys().cloned().collect() }
     fn read_image(&self, name: String) -> Option<Vec<u8>> { self.images.lock().unwrap().get(&name).cloned() }
@@ -122,6 +126,16 @@ async fn devices_sync_through_the_server() {
     // An edit on the phone comes down on the Mac, by itself.
     edit(&phone, &phone_session, &id, format!("Edited on the phone. {}", phone.text(&id))).await;
     until("the phone's edit on the Mac", async || mac.text(&id).starts_with("Edited on the phone.")).await;
+
+    // Typing waiting in the phone's editor when the Mac's edit arrives: it's saved first, and the two merge.
+    let mut typed: Json = serde_json::from_str(&phone.note(id.clone()).unwrap()).unwrap();
+    typed["text"] = format!("{} Typed on the phone.", phone.text(&id)).into();
+    *phone.typing.lock().unwrap() = Some(typed.to_string());
+    edit(&mac, &mac_session, &id, format!("Mac first. {}", mac.text(&id))).await;
+    let merged = |t: String| t.starts_with("Mac first.") && t.ends_with("Typed on the phone.");
+    until("the phone's typing and the Mac's edit, merged on the phone", async || merged(phone.text(&id))).await;
+    phone_session.engine().note_changed(&id).await.unwrap();
+    until("both on the Mac", async || merged(mac.text(&id))).await;
 
     // Paused on the phone, edits stay where they're made; resumed, they merge.
     phone_session.set_paused(&id, true).await.unwrap();
