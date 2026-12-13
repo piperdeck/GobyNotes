@@ -13,16 +13,16 @@
 | 3 | The server (`apps/server/`), protocol, TypeScript reader | Done 2026-12-03 |
 | 4 | Mac sync: connecting, syncing, live changes, the indicator, sharing, presence | Done 2026-12-03 (0.5) |
 | 4.5 | Mac sync, the rest (below) | In progress |
-| 5 | Android sync | Not started |
+| 5 | Android sync | Done 2026-12-13, on the Rust core |
 | — | Version History | Not designed |
 
 ## Step 4.5: Mac, the rest
 
 - [x] **Pausing a note** from the indicator (2026-12-04, `feature/sync-ui-toolbar`): `SyncEngine.pause`/`resume` with forked documents, `State.paused`.
 - [ ] **Finding servers** with Bonjour (`_stickler._tcp`). The server already advertises.
-- [ ] **Self-signed certificates.** Pin the root of the chain (or its public key), not the server's certificate: Caddy's local authority replaces the leaf about every 12 hours and its intermediate weekly. Catch: `automerge-repo-swift` 0.3.2 opens `/api/ws` on `URLSession.shared` (`WebSocketProvider.swift`), which can't trust a certificate, so it needs an upstream change, our fork, or a `NetworkProvider` of our own. Meanwhile a certificate trusted in the Keychain, or a real one, works.
+- [ ] **Self-signed certificates.** Since 2026-12-13 the core trusts what the device trusts, so one trusted in the Keychain works; pinning one in the app is still not built. Pin the root of the chain (or its public key), not the server's certificate: Caddy's local authority replaces the leaf about every 12 hours and its intermediate weekly. Catch: `automerge-repo-swift` 0.3.2 opens `/api/ws` on `URLSession.shared` (`WebSocketProvider.swift`), which can't trust a certificate, so it needs an upstream change, our fork, or a `NetworkProvider` of our own. Meanwhile a certificate trusted in the Keychain, or a real one, works.
 - [ ] **The "Alex shared “Groceries” with you" notification.**
-- [ ] **Synced settings** (`format/Settings.md`): read on connect and on a `settings` notice; send only changed keys.
+- [x] **Synced settings** (2026-12-13, on the Rust core).
 - [ ] **`:paste`'s `device` and `user` keys** ([paste-widget](../features/paste-widget.md)): a minor note format version, with `format/` updated in the same commit.
 
 ## Step 5: Android
@@ -45,3 +45,4 @@
 - 2026-12-04 — Pausing a note done. Initiative written in the specs reorganisation, from the old server spec.
 - 2026-12-12 — Android's sync goes through the Rust core's mapping instead of a patched `automerge-java`.
 - 2026-12-13 — Android syncs through the Rust core's `samod`, not `org.automerge.repo`.
+- 2026-12-13 — Step 5 done, and the Mac moved, on the Rust core ([long/2026-12-13-sync-on-the-core.md](../long/2026-12-13-sync-on-the-core.md)). The Things to know about automerge-swift, `NoteSync` and `WebSocketProvider` are history now.

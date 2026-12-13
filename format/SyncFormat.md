@@ -1,8 +1,8 @@
 # Stickler sync format
 
-**Mapping version 1.** How a note ([NoteFormat.md](NoteFormat.md)) is kept in Automerge documents for Stickler Server (`specs/features/sync.md`; the server is `specs/apps/server.md`). The server reads notes back with this mapping too (for the admin panel and export) but never writes them. The macOS app's `apps/macos/Sources/SticklerSync/NoteSync.swift` is the reference implementation, Android's is `apps/android/app/src/main/java/app/stickler/android/sync/NoteSync.kt`, and the fixtures in [`fixtures/sync/`](fixtures/sync) are the tests. When this document and the fixtures disagree, the fixtures win.
+**Mapping version 2.** How a note ([NoteFormat.md](NoteFormat.md), formatVersion 2) is kept in Automerge documents for Stickler Server (`specs/features/sync.md`; the server is `specs/apps/server.md`). The server reads notes back with this mapping too (for the admin panel and export) but never writes them. There's one implementation, in the Rust core (`core/`, `specs/initiatives/rust-core.md`), which every app and the server use. The fixtures in [`fixtures/sync/`](fixtures/sync) are its tests. When this document and the fixtures disagree, the fixtures win.
 
-**Notes in formatVersion 1's form.** Mapping version 1 predates formatVersion 2 and keeps a note as formatVersion 1 held it: markers and heading marks in `text`, `collapsed`, `anchors` and checklist items at character offsets, and numbered items as `numlist` widgets. Apps convert between the two (`NoteFormat.md`, "Reading formatVersion 1"), so documents are the same whichever version a device stores. What a line's `styles` entry holds that formatVersion 1 can't (unknown keys, a style an app doesn't know) isn't synced. Mapping version 2 is to keep line styles as Automerge blocks (`specs/initiatives/markdown-characters.md`).
+**Lines are blocks.** Each line of the note starts with an Automerge **block** in the shared `text` that holds its style, the way Automerge's rich text keeps paragraphs. So a line's style is one value: two people changing it at once leave one of their choices, never stray characters, and a line's data goes with the line when text is typed or lines are joined (`specs/long/2026-12-05-automerge-storage-spike.md`).
 
 How devices talk to the server is under "Protocol", below. `apps/server/` is its implementation, and its tests are scripted clients.
 
@@ -18,26 +18,48 @@ Keys that are **each device's own** (`frame`, `pinned`, `collapsedToBar`) are in
 | Note key | Where |
 | --- | --- |
 | `text`, and `bold`, `italic`, `strikethrough`, `highlights` | Shared: `text` and its marks |
-| `links`, `images`, `widgets`, `tables`, `stamps`, `tags`, `checklist`, `anchors` | Shared: `objects`, placed by marks |
+| `styles`, `anchors` | Shared: each line's block in `text` |
+| `links`, `images`, `widgets`, `tables`, `stamps`, `tags`, `checklist` | Shared: `objects`, placed by marks |
 | `color`, `fontSize`, `archivedAt`, `closed`, `starred` | Personal: `props` |
 | `collapsed` | Personal: `collapsed`, as cursors |
 | `trashedAt` | Shared `props` when the owner trashed the note, otherwise personal `props` |
 | `frame`, `pinned`, `collapsedToBar` | Neither |
+| `formatVersion` | Neither: documents are always formatVersion 2's form |
 | Everything else (`id`, `createdAt`, `modifiedAt`, `customTitle`, `font`, `smartChecklists`, and every key the app doesn't know) | Shared: `props` |
+
+**Documents from mapping version 1** (no `version` key) aren't read. A device that has the note writes it into the document in mapping 2 as one change: it replaces `text`, `objects` and `props` with new ones, sets `version`, and empties the personal document's `collapsed`, whose cursors pointed into the old text. A device that doesn't have the note leaves it until one that does has done that.
 
 A device that has a note but not its shared document (it had the note before it connected) loads the server's document and applies its note to it as a change. It never makes a second document for a note the server already has, since two documents' root `text` objects can't merge.
 
 ## The shared document
 
 ```
-text      Text   the note's text, with marks
+version   Int    2, the mapping version (see "Versions")
+text      Text   the note's text, a block starting each line, with marks
 objects   Map    "<list>/<key>" → Map: one object's fields
 props     Map    every other shared key → its JSON value
 ```
 
-All three are made with the document, so no device ever makes them concurrently with another, which would lose one side.
+All four are made with the document, so no device ever makes them concurrently with another, which would lose one side.
 
-**Offsets.** The note format counts UTF-16 code units. A document counts in whatever its text encoding is: unicode scalars for any document loaded from bytes, and for those made by `automerge-repo-swift` and `automerge-java`. Every app converts each offset in one place (`Offsets` in both apps).
+### Lines
+
+The document's text is the note's text with **a block at the start of every line**, the first included, in place of each `\n`. So an empty note is one block, and the character at note offset *n* is at index *n* + 1 in the document.
+
+A block is a map in the text with:
+
+```
+type     string   the line's style: "paragraph" (body text), "heading", "bullet", "checklist", "quote",
+                  "numbered", or any style an app doesn't know, kept as it is
+parents  List     always empty: indentation is the tabs at the start of the line, which stay in the text
+attrs    Map      the line's styles entry's other keys (all but line and style) → their JSON values:
+                  level, checked, id, start, format, and every key an app doesn't know
+anchor   Map      only on a line with an anchor: the anchor's keys but line
+```
+
+Read back, a block of type `paragraph` gives no `styles` entry, and any other gives one, with its `line` and `style` and its attrs' keys. A line inside a code block is a `paragraph`. A block's `type` may be an Automerge text or a string (JavaScript writes text): readers take either.
+
+**Offsets.** The note format counts UTF-16 code units, and so does every reader of these documents: the core uses the `automerge` crate's `utf16-indexing`, and JavaScript counts that way already. A block counts as one, as the `\n` it stands for does.
 
 ### Formatting
 
@@ -49,22 +71,17 @@ Marks with names an app doesn't know are left as they are, and so are marks for 
 
 ### Objects
 
-Each object in `links`, `images`, `widgets`, `tables`, `stamps`, `tags`, `checklist` and `anchors` is an entry in `objects`, keyed by its list, `/` and a random key (16 lowercase hex digits): `links/3f2a9c1b77d04e15`. The entry holds the object's fields as they are in the note, except `location`, nested objects and arrays as Automerge maps and lists.
+Each object in `links`, `images`, `widgets`, `tables`, `stamps`, `tags` and `checklist` is an entry in `objects`, keyed by its list, `/` and a random key (16 lowercase hex digits): `links/3f2a9c1b77d04e15`. The entry holds the object's fields as they are in the note, except `location`, nested objects and arrays as Automerge maps and lists.
 
-Its place is a **one-character mark named for its key**, with the value `true` and no expansion:
-
-- on its U+FFFC, for links, images, widgets, tables, stamps, tags, and checklist `done` and `copy` marks,
-- on its paragraph's first character, for anchors and checklist `item` marks. Read back, these are wherever that paragraph now starts, even when the mark has ended up mid-paragraph (someone typed at its start).
-
-An object at the very end of the text, where there's no character to mark (an anchor on an empty last paragraph), has no mark and keeps `"location": "end"` in its entry. Read back, that's the start of the last paragraph.
+Its place is a **one-character mark named for its key** on its U+FFFC, with the value `true` and no expansion. That's every object in these lists: `links`, `images`, `widgets`, `tables`, `stamps`, `tags` and `checklist` (whose marks are `done` and `copy`). Anchors and smart-checklist items belong to lines, so they're in their line's block (above).
 
 Deleting the character deletes its mark, so the object goes with it: an entry with no mark is skipped when reading, and removed by the next save.
 
 Read back, each list is sorted by location (then by key).
 
-**Tables:** a table's `cells` is a list of rows, each a list of Automerge texts, so typing in different cells, or in the same cell, merges character by character. Adding or removing rows and columns changes the lists. Everything else in a table (`formatting`, the objects in its cells, sizes) is plain values. So a cell's formatting and objects keep their offsets: when two people edit the same cell at once, they can end up slightly off. Mapping version 2 could make them marks too.
+**Tables:** a table's `cells` is a list of rows, each a list of Automerge texts, so typing in different cells, or in the same cell, merges character by character. Adding or removing rows and columns changes the lists. Everything else in a table (`formatting`, the objects in its cells, sizes) is plain values. So a cell's formatting and objects keep their offsets: when two people edit the same cell at once, they can end up slightly off. A later mapping version could make them marks too.
 
-**Tags** (since 2026-12-12): every save also writes `tagsAreObjects: true` into the shared `props`. Read back, that key is dropped, and a document that has it is a note with `tags` (empty if it has none). A document without it was saved when tags were `#tag` text, and is read as a file without `tags` is (`NoteFormat.md`, "Reading files without `tags`"). Android keeps tags as text in memory and doesn't write the key yet. Mapping version 2 won't need it.
+**Tags** are always objects: a mapping 2 document is a note with `tags` (empty if it has none).
 
 ### Other keys
 
@@ -79,7 +96,7 @@ props      Map    this person's own keys → their JSON values
 collapsed  List   one entry per folded paragraph
 ```
 
-Each fold is the bytes of an Automerge **cursor** into the shared document's `text`, at the paragraph's first character, or the string `"end"` for a paragraph at the very end of the text. A cursor survives its character being deleted by moving to a neighbour, and one that lands mid-paragraph means that paragraph. Read back, folds are sorted, without repeats.
+Each fold is the bytes of an Automerge **cursor** into the shared document's `text`, at its line's block. A cursor survives its block being deleted (the line joined onto the one above) by moving to a neighbour, and one that lands mid-line means that line. Read back, folds are lines, sorted, without repeats, and a cursor that doesn't resolve is dropped.
 
 **Trash:** when the owner trashes a note, `trashedAt` goes in the shared `props`, so it's trashed for everyone, and restoring it removes it. When anyone else trashes it, it goes in their personal `props`. Read back, the shared `trashedAt` wins.
 
@@ -89,15 +106,15 @@ A personal document that's still empty (a note just shared with them) reads with
 
 On each save, a device writes its note into the documents as the **difference** from what they hold, so a save that changed one word changes one word:
 
-- `text` as its difference from the document's: Automerge's `updateText` on the Mac (by grapheme), and a longest-common-subsequence diff by code point on Android, whose binding has no `updateText`. They can make different changes for the same edit, which merge the same way.
-- Formatting by comparing each character's marks with the note's ranges, and marking only the runs that differ.
-- Objects by matching the note's to the document's by list and location (after the text change has moved them). A match keeps its key, its fields are updated key by key, and its mark is moved if it isn't where it should be (a paragraph's mark that drifted). Objects with no match are added, and the document's unmatched ones removed.
+- `text` as its difference from the document's, by grapheme, with each line's block standing for its `\n`: a new line is a new block, and a line joined onto the one above deletes its block. A block that stays is updated key by key, so a style change changes only the style.
+- Formatting by comparing each character's marks with the note's ranges, and marking only the runs that differ. A block stands for its `\n`, so a range over the `\n` marks the block. The first block stands for no character: a mark on it is ignored.
+- Objects by matching the note's to the document's by list and location (after the text change has moved them). A match keeps its key, its fields are updated key by key, and its mark is moved if it isn't where it should be (a paragraph's mark that drifted). Objects with no match are added, and the document's unmatched ones removed. A line's anchor is matched to its block.
 - Maps key by key, and texts in table cells with `updateText`. Other lists are replaced whole when they differ.
 - Folds are rewritten when they differ.
 
 All of it is **one change** per document (one commit), so a save syncs as one message. Applying a note that hasn't changed changes nothing.
 
-**One change, even with a repo watching.** A repo library (`automerge-repo-swift`, `org.automerge.repo`) syncs a document as soon as it changes, and generating a sync message commits whatever is pending. So a save written straight into the repo's document could go out as several changes, without its message. A burst of separate changes stalled the stock server in the spike, and Stickler Server survives one, but a save is still one change. So a device writes each save into a **fork** of the repo's document that nothing watches, commits it there once, with its message, and then merges the fork back into the repo's document. The repo then sees one finished change. The same goes for changes that aren't saves, such as a fold or a restore from Version History.
+**One change, even with a repo watching.** A repo syncs a document as soon as it changes, so a save written in several steps could go out as several changes, without its message. The core writes each save inside one transaction on the repo's document (`samod`'s `with_document`) and commits it once, with its message, so the repo only ever sees finished changes. The same goes for changes that aren't saves, such as a fold or a restore from Version History.
 
 ### Who made a change
 
@@ -113,13 +130,11 @@ The server writes `{"server":true}` on the only changes it makes, the empty pers
 
 The server doesn't check messages: a device can pass on changes other devices made, so the sender isn't always the author. Attribution is as trustworthy as the devices, like everything on a server whose people trust each other.
 
-`automerge-java` 0.0.9 can't set a commit message (its `Transaction.commit()` takes none, down to its native layer), so Android can't do this yet: see "Automerge support" in the spec.
-
 Reading the documents back gives a note in the format's canonical form, which is how every app writes its note file.
 
 ## Protocol
 
-**Protocol version 1.** How a device talks to Stickler Server. The protocol version is separate from the app and server versions: a server lists the versions it speaks in `GET /api/info`, a device sends the one it speaks when it signs in, and a device that speaks none of them can't sync until it's updated. There's no promise to keep speaking older versions while Stickler is unreleased.
+**Protocol version 2.** How a device talks to Stickler Server. Version 2 is version 1 with documents in mapping version 2. Servers speak only 2, so apps on protocol 1 stop syncing until they're updated. The protocol version is separate from the app and server versions: a server lists the versions it speaks in `GET /api/info`, a device sends the one it speaks when it signs in, and a device that speaks none of them can't sync until it's updated. There's no promise to keep speaking older versions while Stickler is unreleased.
 
 Every request but `GET /api/info`, signing in and accepting an invite carries the device's token as `Authorization: Bearer <token>`. WebSocket clients that can't set headers put it in the URL instead: `/api/ws?token=<token>`. Everything else is HTTPS only, unless the server sets `STICKLER_ALLOW_HTTP`.
 
@@ -140,7 +155,7 @@ A **profile** is `{username, displayName, color, photo}`: `color` is `#RRGGBB`, 
 
 ### Finding a server and signing in
 
-- `GET /api/info` → `{name, version, protocols: [1], allowsHttp}`. Answers over plain HTTP too, so a device can tell "this server doesn't accept unencrypted connections" apart from "no server here".
+- `GET /api/info` → `{name, version, protocols: [2], allowsHttp}`. Answers over plain HTTP too, so a device can tell "this server doesn't accept unencrypted connections" apart from "no server here".
 - `POST /api/sessions` `{username, password, deviceName, platform, appVersion?, protocol?}` → 201 `{token, device, user}`. `device` is as in `GET /api/devices`, and `user` as in `GET /api/me`. Signing in is rate-limited per username and per address.
 - `POST /api/invites/<code>/accept` `{username, displayName, password, deviceName, platform, appVersion?, protocol?}` → 201, as signing in. A username is 1–40 letters, digits, `.`, `_` and `-`, unique ignoring case. A password is at least 10 characters.
 
@@ -212,13 +227,13 @@ A device that was offline doesn't get the notices it missed: on reconnecting, it
 
 [`fixtures/sync/`](fixtures/sync) holds:
 
-- `<name>.<app>.shared.automerge` and `<name>.<app>.personal.automerge`: each app's documents (`mac`, `android`) for each note in [`fixtures/notes/`](fixtures/notes). Every app, and the server, reads **every app's** back as that note, byte for byte (the device's own keys taken from the note file), so a document one app writes in a way another misreads fails a check.
-- `merges/<scenario>/`: `base.json`, and `a.json` and `b.json` made from it on two devices at once. Every app writes `base` into new documents, saves them, applies `a` and `b` to two forks of them, merges, and reads the result back as `merged.json`, byte for byte, with the device's own keys taken from `base`. Two sides never change the same key, since which side Automerge picks then depends on the documents' random actor IDs, except `modifiedAt`, whose rule decides (`modified-at`).
+- `<name>.shared.automerge` and `<name>.personal.automerge`: the core's documents for each note in [`fixtures/notes/`](fixtures/notes). The core and the server read them back as that note, byte for byte (the device's own keys taken from the note file).
+- `merges/<scenario>/`: `base.json`, and `a.json` and `b.json` made from it on two devices at once. The core writes `base` into new documents, saves them, applies `a` and `b` to two forks of them, merges, and reads the result back as `merged.json`, byte for byte, with the device's own keys taken from `base`. Two sides never change the same key, since which side Automerge picks then depends on the documents' random actor IDs, except `modifiedAt`, whose rule decides (`modified-at`).
 
-Every app also checks that each note fixture goes into new documents and reads back as itself, byte for byte, both in memory and after saving and loading the documents, as one change each, and that applying it again changes nothing.
+The core also checks that each note fixture goes into new documents and reads back as itself, byte for byte, both in memory and after saving and loading the documents, as one change each, and that applying it again changes nothing.
 
-On the Mac, `swift run SticklerChecks Sync` runs these checks, and `swift run SticklerChecks sync-fixtures` rewrites the Mac's documents, the merge inputs (in the Mac's form) and each `merged.json`. On Android, `./gradlew :app:testDebugUnitTest` runs them, and `STICKLER_WRITE_SYNC_FIXTURES=1 ./gradlew :app:testDebugUnitTest --tests '*SyncMappingTest*' --rerun` rewrites Android's documents. The server reads them with `npm test` in `apps/server` (it has no writer, so it reads the merge scenarios' results but doesn't make them). Review the diff: the documents change on every run (new actor IDs and times), so only commit them when the mapping changed, and then from every app.
+`cargo test` in `core/` runs these checks, and `STICKLER_WRITE_SYNC_FIXTURES=1 cargo test` rewrites the documents and each `merged.json`. The server reads the documents with `npm test` in `apps/server`. The documents change on every run (new actor IDs and times), so only commit them when the mapping changed.
 
 ## Versions
 
-The mapping version is recorded here. A document doesn't record it: mapping version 1 is any document without a `version` key at its root. A change that an app on the older mapping would read wrongly, or write in a way that loses something, adds that key and bumps the version.
+The mapping version is recorded here and in each shared document's `version`. Mapping version 1 is any document without a `version` key at its root. A change that an app on the older mapping would read wrongly, or write in a way that loses something, adds that key and bumps the version.

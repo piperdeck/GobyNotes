@@ -42,7 +42,7 @@ So a note's text holds only what's shown. A line's style and a span's formatting
 
 Markdown characters come back when text leaves Stickler: copying to other apps writes each line's style and each span's formatting as Markdown ([copy-and-paste](copy-and-paste.md)), as does [export](export.md). **Plain Copy** doesn't: it copies the text as it shows, without them.
 
-The note format keeps styles beside the text (`format/NoteFormat.md`, "Lines"). The editors don't yet: in both apps the text being edited still holds the characters, so typing them doesn't throw them away yet ([initiatives/markdown-characters.md](../initiatives/markdown-characters.md)).
+The note format keeps styles beside the text (`format/NoteFormat.md`, "Lines"). The editors don't yet: in both apps the text being edited still holds the characters, so typing them doesn't throw them away yet ([old/markdown-characters.md](../old/markdown-characters.md)).
 
 Where the rules on this page talk about "formatting", they mean bold, italic, strikethrough and highlight; inline code follows its own rules above.
 
@@ -68,5 +68,5 @@ Where the rules on this page talk about "formatting", they mean bold, italic, st
 - 2026-12-03 — Formatting applies at every selection with several cursors.
 - 2026-12-04 — A code block is a text style: formatting is unavailable in one. Spec written, from the Mac app, in the specs reorganisation.
 - 2026-12-05 — Formatting and text styles set out as two kinds of markup: formatting on spans within a line, mixing freely; one text style per line, replacing the old one when changed; code the exception on both sides, with its backticks showing.
-- 2026-12-05 — Markdown characters set styles and formatting but aren't kept in the text (except code's backticks); copying writes them back, Plain Copy doesn't. Format change in progress: [initiatives/markdown-characters.md](../initiatives/markdown-characters.md).
+- 2026-12-05 — Markdown characters set styles and formatting but aren't kept in the text (except code's backticks); copying writes them back, Plain Copy doesn't. Format change in progress: [old/markdown-characters.md](../old/markdown-characters.md).
 - 2026-12-05 — The note format keeps line styles beside the text (formatVersion 2); the editors are still to follow.

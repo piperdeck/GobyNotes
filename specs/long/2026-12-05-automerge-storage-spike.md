@@ -1,6 +1,6 @@
 # Automerge as the only stored form of a note: spike
 
-2026-12-05, branch `cross-platform/formatting/spike`. Part of [initiatives/markdown-characters.md](../initiatives/markdown-characters.md).
+2026-12-05, branch `cross-platform/formatting/spike`. Part of [old/markdown-characters.md](../old/markdown-characters.md).
 
 **The question.** Markdown characters are leaving the note's text, which forces a format migration. Piper asked whether, while migrating anyway, notes should be stored differently. A database came up first. The stronger candidate was making the Automerge document the only stored form, since Automerge's rich-text model (marks for formatting, blocks for paragraph styles) matches the formatting/text-style split one for one, and would remove the JSON ↔ Automerge mapping that runs on every save.
 

@@ -61,7 +61,10 @@ object Prefs {
         )
     }
 
-    suspend fun update(context: Context, change: (AppSettings) -> AppSettings) {
+    /** Changes the settings; returns them before and after. */
+    suspend fun update(context: Context, change: (AppSettings) -> AppSettings): Pair<AppSettings, AppSettings> {
+        var before = AppSettings()
+        var after = AppSettings()
         context.dataStore.edit { p ->
             val d = AppSettings()
             val now = AppSettings(
@@ -71,6 +74,8 @@ object Prefs {
                 aliases(p[widgetAliases]),
             )
             val new = change(now)
+            before = now
+            after = new
             p[color] = new.defaultColor
             p[font] = new.defaultFont
             p[size] = new.defaultFontSize
@@ -80,5 +85,6 @@ object Prefs {
             p[stampFormat] = new.stampFormat.name
             p[widgetAliases] = JsonObject(new.widgetAliases.filterValues { it.isNotBlank() }.mapValues { JsonPrimitive(it.value) }).toString()
         }
+        return before to after
     }
 }

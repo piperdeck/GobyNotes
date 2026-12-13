@@ -2,7 +2,7 @@
 
 **Goal:** a note's logic is written once, in Rust, in `core/`, and every app is a front end on top of it. That logic is loading, normalising and converting notes, the parsers, widgets, folding and numbering, the editing rules, and the note ↔ Automerge mapping. Adding a platform then means writing its front end, not porting the model again. Today Android is a line-by-line port of the Mac's model (`Parsers.kt`, `WidgetEngine.kt`, `FormatV2`, `NoteSync.kt`), and the server keeps a third copy of the mapping (`apps/server/src/mapping.ts`).
 
-**State:** started 2026-12-13. Step 1, the spike, is done on `cross-platform/rust-core/spike` ([long/2026-12-13-rust-core-spike.md](../long/2026-12-13-rust-core-spike.md)): `core/` builds for the Mac, Android and WebAssembly, and each app's checks call it. Next is step 2, sync mapping 2, with protocol 2 and sync through `samod` (decided 2026-12-13, below). It started once [markdown-characters](markdown-characters.md)'s Mac work is merged, and takes over that initiative's last steps (see "Taken over from Markdown characters"), in the order of the roadmap in `specs/project.md` ("Roadmap"): steps 1–3 unblock Android's sync, steps 4–6 come before Windows, and step 8 is iOS.
+**State:** started 2026-12-13. Step 1, the spike, is done on `cross-platform/rust-core/spike` ([long/2026-12-13-rust-core-spike.md](../long/2026-12-13-rust-core-spike.md)): `core/` builds for the Mac, Android and WebAssembly, and each app's checks call it. Step 2 is under way ("Step 2: where it's got to", below): mapping 2 is in the core and the server reads it, and the apps' sync on the core is next. It started once [markdown-characters](../old/markdown-characters.md)'s Mac work is merged, and takes over that initiative's last steps (see "Taken over from Markdown characters"), in the order of the roadmap in `specs/project.md` ("Roadmap"): steps 1–3 unblock Android's sync, steps 4–6 come before Windows, and step 8 is iOS.
 
 ## The shape
 
@@ -38,7 +38,7 @@ Extract, don't rewrite. Each step moves one piece into `core/`, replacing Androi
 | # | Step | State |
 | --- | --- | --- |
 | 1 | Spike: `core/` crate, UniFFI into both apps, a WebAssembly build, and how it fits each build (an XCFramework for SwiftPM, `cargo-ndk` for Gradle) | Done 2026-12-13 ([writeup](../long/2026-12-13-rust-core-spike.md)) |
-| 2 | The note ↔ Automerge mapping as **mapping version 2 (blocks)**, on the `automerge` crate directly: **used for Android's sync** ([server-sync](server-sync.md), step 5), by the Mac in place of `SticklerSync`'s mapping, and by the server through the WebAssembly build. Protocol 2 cuts older apps off (approved 2026-12-13). Sync moves into the core on `samod` | Next |
+| 2 | The note ↔ Automerge mapping as **mapping version 2 (blocks)**, on the `automerge` crate directly: **used for Android's sync** ([server-sync](server-sync.md), step 5), by the Mac in place of `SticklerSync`'s mapping, and by the server through the WebAssembly build. Protocol 2 cuts older apps off (approved 2026-12-13). Sync moves into the core on `samod` | Done 2026-12-13 ([writeup](../long/2026-12-13-sync-on-the-core.md)) |
 | 3 | Note storage: the core owns the library, as Automerge documents on disk, behind a storage interface each platform supplies (files on desktops and phones, the server on the web). Done with step 2 if Android's sync needs it | Not started |
 | 4 | Loading, normalising and writing notes: formatVersion conversion, and JSON byte-identical to today's (`AppleJson`) | Not started |
 | 5 | Parsers (line, code, quote, heading, fold, tag), titles, previews and search | Not started |
@@ -48,9 +48,40 @@ Extract, don't rewrite. Each step moves one piece into `core/`, replacing Androi
 | Later | The web client ([web.md](../apps/web.md)); Linux on the Windows front end | Not started |
 | Aspirational | [P2P sync](../features/p2p-sync.md) and [Stickler Monitor](../apps/monitor.md), if there's ever a team | — |
 
+### Step 2: where it's got to
+
+Branch `cross-platform/sync/changes-2`, started 2026-12-13.
+
+**Done:**
+- **`samod` checked against Stickler Server** (`spikes/samod/run.sh`): it syncs both ways with JavaScript's automerge-repo through the server's sign-in and permissions, and keeps each change's commit message. `samod` has no `import`, so a document goes in under its note's ID by being put into the repo's storage first (any key under the document's ID), then found.
+- **Mapping 2 written down** in `format/SyncFormat.md`, with protocol 2.
+- **The mapping in the core** (`core/src/sync.rs`, `apply` and `read` on a note's JSON), with its tests in `core/tests/sync_fixtures.rs`. The core now writes the sync fixtures (`format/fixtures/sync/<name>.shared.automerge`), in place of each app's.
+- **The server reads notes through the core**, built to WebAssembly (`apps/server/src/mapping.ts`), speaks only protocol 2, and its two skipped tests are back on. Its Docker image builds the core in a first stage, from the repository's root.
+- **The sync engine in the core** (`core/src/engine.rs`, a port of the Mac's `SyncEngine`, and `core/src/api.rs`, the HTTP API): a `samod` repo on `/api/ws` through the core's own dialer (`tokio-tungstenite` with rustls and the standard root certificates), catching up on every connection, each save going up as one change with its message, changes from elsewhere read back and handed to the app, deletes (queued while offline), and images. The app supplies one interface, `Host`: its notes (as JSON), its images, and key-value storage, where `samod` keeps the documents under `sync/docs/` and the engine its state. A new note's shared document goes up as one change with the note in it, so no device fetches it half made. `core/tests/server_sync.rs` runs two engines, as two devices of one account, through a real server (in `scripts/check-all.sh`).
+- **The rest of sync in the core** (`core/src/session.rs`, a port of the Mac's `SyncSession` without the Keychain, which stays the app's): status, `/api/live` (`core/src/live.rs`: presence, and notices, which catch up, remove a note, re-read the settings or stop the session), pausing a note (its edits go into forks of its documents, kept in storage across launches, merged back on resuming), the synced settings (format/Settings.md: changes queued until they're sent, a device's own going up only to an empty account), looking up a server, the first sync's plan, and signing out. `core/src/api.rs` has the whole HTTP API. Every connection trusts what the device trusts (`rustls-platform-verifier`). The server test now has three devices, two of one account and one of another, and checks pausing, sharing notices, presence, settings, being taken off a note and being signed out.
+- **The UniFFI API** (`core/src/ffi.rs`): `Server` (the HTTP API), `startSync` and `SyncClient` (the session), `lookUp`, with `Host` as a foreign trait; async calls run on a Tokio runtime the core owns, awaited from Swift concurrency and Kotlin coroutines (each app's `CoreTests` makes one). With sync exported, the core is 4.0 MB on the Mac and 5.4 MB on Android arm64 once stripped as the apps ship it (2.5 MB compressed in the APK), from 3–4 MB unstripped before: still under automerge-java's 6.4 MB, which it replaces.
+- **The apps' own mapping 1 checks** keep only their in-memory round trips, since the shared fixtures are mapping 2's. The Mac and Android can't sync with a protocol 2 server until they're on the core.
+
+- **Android syncs on it**: `LibraryHost` (the core's `SyncHost` over the library), `Sync` (the account, the token in the Keystore, background catch-up), Settings ▸ Sync, Share…, presence and pausing in the editor; automerge-java is gone and the app is 64-bit only. Its unit tests sync two libraries through a real server. Tried on a Pixel 8 Pro (2026-12-13) against a local test server, with a second device and another account on the core: the device tests pass (the core loads, and Android checks certificates), and signing in, the first upload, notes and edits both ways, presence and cursors, pausing and resuming, Share… both ways, a viewer's read-only note with "Shared by", and signing out all work.
+- **The Mac is on it**: `SticklerSync` is `CoreHost` (the core's `SyncHost` over the `NoteStore`), `SyncSession` on the core's `SyncClient`, and `ServerAPI` over its `Server`; `SticklerKit`'s `SyncedSettings` syncs the settings. `NoteSync`, `SyncEngine`, `RepoTransport`, `LiveSocket`, automerge-swift and automerge-repo-swift are gone. `swift run SticklerChecks server-sync` syncs three Macs through a real server.
+
+**Done 2026-12-13**, merged into `main`. Next is step 3 (storage), per the steps above.
+
+**Choices made without asking**, confirmed by Piper 2026-12-13:
+- A line's anchor is a key of its block (`anchor`), beside `type`, `parents` and `attrs`, rather than an object placed by a mark.
+- An empty note's document is one block, and the first block holds no character of the note, so a mark on it is ignored.
+- A shared document from mapping 1 is rewritten in mapping 2 by the first protocol 2 device that has its note; a device without the note leaves it alone until then.
+- `text-and-objects/merged.json` changed: text typed at the start of a run while someone else bolds that run now joins the bold. Automerge orders the two edits by operation counter, and the core's save writes its text before its marks. Writing the marks first would make the result depend on random actor IDs instead.
+- The core's names that would clash with Swift's and Foundation's are `SyncHost`, `SyncEvent`, `SyncStatus` and `TextRange` (were `Host`, `Event`, `Status`, `Range`).
+- The Mac keeps the core's documents in `Notes/sync/` (the old `Notes/Sync/`, the file system ignoring case). The Swift engine's `.automerge` files there are deleted at launch, and its `state.json`, which the core can't read, is started afresh: no server reads mapping 1, so nothing in them could sync again.
+- The Mac sends synced settings when user defaults change, comparing with the last ones sent or taken, so a setting it doesn't understand from another device is never written back.
+- On Android, text typed in an open note while a change from elsewhere is on its way is typed again into it (`retype` in `format/Changes.kt`), rather than waiting for step 8. Keys arriving in bursts of a few milliseconds can still lose one; typing at a person's pace didn't.
+- The apps' hosts remove a storage key's folders once they're empty, so signing out leaves no empty folders behind.
+- The server's image is built from the repository's root: `docker build -f apps/server/Dockerfile -t stickler-server:dev .` (`apps/server/CLAUDE.md`).
+
 ### Taken over from Markdown characters
 
-Decided 2026-12-12: [markdown-characters](markdown-characters.md) ends with the Mac, and its remaining work comes here, so it's written once instead of in Swift, Kotlin and TypeScript first.
+Decided 2026-12-12: [markdown-characters](../old/markdown-characters.md) ends with the Mac, and its remaining work comes here, so it's written once instead of in Swift, Kotlin and TypeScript first.
 
 - **Step 2 is sync mapping 2**, Automerge's block model, as that initiative's storage spike found ([long/2026-12-05-automerge-storage-spike.md](../long/2026-12-05-automerge-storage-spike.md)): each paragraph starts with a block holding its style. With it come protocol 2 (older apps stop syncing; the promise to keep older protocols is already gone), the server reading mapping 2 (the WebAssembly build replacing `mapping.ts`, moved up from "Later"), and turning back on the two server tests skipped since then (`mapping.test.ts`, "every app's documents read as their notes", and `api.test.ts`'s export). The Mac's automerge-swift fork never gets block reading: the Mac moves to the core's mapping instead.
 - **Android's editor keeps styles beside its text** once the core's model gives it formatVersion 2 notes in memory (steps 4–5). Until then Android converts at the file (`FormatV2`), as it does today. `NoteEditText` and `Styler` draw styles from spans instead of hiding marks, with the Mac's rules: typed triggers thrown away, a heading retyped whole keeps its anchor, Backspace joining lines keeps the above line's style.
@@ -91,6 +122,8 @@ The questions it set out with:
 
 1. **Protocol 2 goes ahead** with mapping 2. Nobody relies on sync yet, so older apps simply stop syncing until they're updated.
 2. **Sync moves into the core, on `samod`**, so every client syncs with the same code: Android first (instead of `automerge-repo-java`), then the Mac (instead of `automerge-repo-swift` and `RepoTransport`), and later iOS, Windows and Linux. The core speaks `/api/ws` itself. The server keeps JavaScript's `automerge-repo`, which `samod` is built to be compatible with. Where something can't be the same across platforms, the reason gets written down here. Check `samod` against the real server early in step 2. If it can't do the job, come back to Piper before falling back to the platforms' repos.
+3. **The core trusts what the device trusts** (`rustls-platform-verifier`): the Keychain on Apple platforms, the system and user certificates on Android. A self-hosted server with its own certificate keeps working when an app moves onto the core.
+4. **Android ships 64-bit only** (arm64-v8a, and x86_64 for the emulator). Google Play requires 64-bit, and 32-bit-only phones are rare and old.
 
 ## Changes
 
@@ -101,3 +134,11 @@ The questions it set out with:
 - 2026-12-12 — Takes over Markdown characters' last steps: sync mapping 2 (blocks) and protocol 2 in step 2, with the server's WebAssembly reader moved up; Android's editor without markers with the core's model.
 - 2026-12-13 — Step 1 done: `core/` with UniFFI bindings in the Mac's checks and Android's unit tests, a WebAssembly build for Node, and the build scripts. See [long/2026-12-13-rust-core-spike.md](../long/2026-12-13-rust-core-spike.md).
 - 2026-12-13 — Decided: protocol 2 with mapping 2, and sync in the core on `samod` for every client.
+- 2026-12-13 — Step 2 started: `samod` checked against the server, mapping 2 and protocol 2 written down, the mapping in the core with its fixtures, and the server reading notes through the core's WebAssembly build.
+- 2026-12-13 — Step 2: the sync engine and HTTP API in the core, on `samod`, tested with two devices through a real server.
+- 2026-12-13 — Decided: the core trusts the device's certificates; Android is 64-bit only.
+- 2026-12-13 — Step 2: the rest of sync in the core (the session, `/api/live`, pausing, synced settings, the whole HTTP API), and its UniFFI API.
+- 2026-12-13 — Step 2: the Mac moves onto the core's sync, without automerge-swift; Android was already on it.
+- 2026-12-13 — Step 2: Android tried on a phone; text typed while a change arrives is kept, and signing out leaves no empty folders.
+- 2026-12-13 — Step 2: images in a change from elsewhere are fetched when it arrives (they were only at catch-up), and go up before the change that uses them; checked between two accounts sharing a note, on the core, the Mac and Android.
+- 2026-12-13 — Step 2 done and merged ([long/2026-12-13-sync-on-the-core.md](../long/2026-12-13-sync-on-the-core.md)).

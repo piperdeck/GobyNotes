@@ -61,6 +61,9 @@ public final class Settings: ObservableObject {
         static let tabKey = "tabKey"
     }
 
+    /// Settings changed underneath (another device's, through sync): everything showing them follows.
+    func reload() { changed() }
+
     private func changed() {
         objectWillChange.send()
         DispatchQueue.main.async { NotificationCenter.default.post(name: Settings.didChange, object: self) }

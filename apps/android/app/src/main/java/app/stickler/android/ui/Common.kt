@@ -1,5 +1,7 @@
 package app.stickler.android.ui
 
+import androidx.compose.runtime.collectAsState
+import app.stickler.android.sync.Sync
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.animation.AnimatedVisibilityScope
@@ -114,6 +116,12 @@ fun NoteCard(note: Note, selected: Boolean = false, onClick: () -> Unit, onLongC
             if (preview.isNotEmpty()) {
                 if (note.title.isNotEmpty()) Spacer(Modifier.padding(top = 6.dp))
                 Text(preview, style = MaterialTheme.typography.bodyMedium, maxLines = 8, overflow = TextOverflow.Ellipsis)
+            }
+            // A note someone else shared with this person says whose it is (specs/features/sharing.md).
+            val entries by Sync.notes.collectAsState()
+            entries[note.id.uppercase()]?.takeIf { it.role != "owner" }?.owner?.let { owner ->
+                Spacer(Modifier.padding(top = 6.dp))
+                Text("Shared by ${owner.displayName}", style = MaterialTheme.typography.labelSmall)
             }
             note.trashedAt?.let {
                 val days = Note.TRASH_DAYS - Duration.between(it, Instant.now()).toDays()

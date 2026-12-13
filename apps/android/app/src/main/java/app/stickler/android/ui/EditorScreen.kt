@@ -48,6 +48,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import androidx.compose.material.icons.outlined.PauseCircle
+import androidx.compose.material.icons.outlined.CloudSync
+import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.CloudDone
+import uniffi.stickler_core.SyncStatus
+import app.stickler.android.sync.Sync
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
@@ -129,6 +137,15 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import java.time.Instant
 
+/** Types again what was typed while a change from elsewhere arrived ([retype]); it saves and goes up as typing does. */
+private fun retype(editor: NoteEditText, saved: String, typed: String, incoming: String) {
+    val r = app.stickler.android.format.retype(saved, typed, incoming) ?: return
+    val text = editor.text ?: return
+    if (r.end > text.length) return
+    text.replace(r.start, r.end, r.text)
+    editor.setSelection(r.start + r.text.length)
+}
+
 /** A note, full screen in its color. Archived and trashed notes open read-only, with Restore. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -140,7 +157,17 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
     val settings by Prefs.settings(context).collectAsState(AppSettings())
     var note by remember { mutableStateOf(library.note(id)) }
     val current = note ?: run { LaunchedEffect(Unit) { back() }; return }
-    val readOnly = !current.isActive
+    // Sync (specs/apps/android.md, "Sync"): this person's role in the note, who else is in it, and whether it's paused.
+    val account by Sync.account.collectAsState()
+    val entries by Sync.notes.collectAsState()
+    val allPeers by Sync.peers.collectAsState()
+    val pausedNotes by Sync.paused.collectAsState()
+    val syncStatus by Sync.status.collectAsState()
+    val role = entries[id.uppercase()]?.role
+    val viewer = role == "viewer"
+    val paused = id.uppercase() in pausedNotes
+    val peers = if (paused) emptyList() else allPeers[id.uppercase()].orEmpty()
+    val readOnly = !current.isActive || viewer
     var changes by remember { mutableIntStateOf(0) }
     var selection by remember { mutableIntStateOf(0) }
     var history by remember { mutableIntStateOf(0) }
@@ -186,6 +213,34 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
     }
 
     LaunchedEffect(changes) { if (changes > 0) { delay(500); save() } }
+    // Changes from elsewhere go into the open note in place. Before they're read, what's waiting here is saved, so the
+    // two merge; text typed in the moment between that save and the change arriving is typed again into it.
+    // shortcut: only text is carried over that way, not a style changed in that moment, and keys arriving in bursts of
+    // a few milliseconds (adb's `input text`) can still lose one on a Pixel 8 Pro, though typing at a person's pace
+    // didn't; put changes in as edits of the text (as the Mac's NoteTextView+Changes does) when the editing rules move
+    // into the core (rust-core step 8).
+    DisposableEffect(id) {
+        Sync.flushers[id] = { save() }
+        onDispose { Sync.flushers.remove(id); Sync.leave(id) }
+    }
+    LaunchedEffect(id) {
+        library.notes.map { it[id] }.distinctUntilChanged().collect { stored ->
+            if (stored == note) return@collect
+            val saved = note?.text
+            val typed = if (saved != null && stored != null && !readOnly) editor.content(note!!).text.takeIf { it != saved } else null
+            note = stored
+            if (stored == null) return@collect
+            editor.loadFromElsewhere(stored)
+            if (typed != null) retype(editor, saved!!, typed, stored.text)
+        }
+    }
+    LaunchedEffect(selection, role) { Sync.present(id, listOf(editor.selectionStart until editor.selectionEnd)) }
+    LaunchedEffect(peers) {
+        editor.remoteCursors = peers.flatMap { p ->
+            val color = runCatching { android.graphics.Color.parseColor(p.user.color) }.getOrDefault(android.graphics.Color.GRAY)
+            p.ranges.map { NoteEditText.RemoteCursor(it.location.toInt(), it.length.toInt(), color) }
+        }
+    }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
         // `:paste` widgets write what was copied elsewhere when the note comes back, and copies made while it's open.
@@ -281,6 +336,21 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = !readOnly) { dialog = "title" }.wrapContentHeight(Alignment.CenterVertically))
             },
             actions = {
+                // The sync indicator: who else is here, or a faint icon; choosing it pauses or resumes the note here.
+                if (account != null && (role != null || paused)) {
+                    IconButton({ Sync.setPaused(id, !paused) }) {
+                        if (peers.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy((-8).dp)) { for (p in peers.take(3)) Avatar(p.user, 24) }
+                        else {
+                            val (icon, words) = when {
+                                paused -> Icons.Outlined.PauseCircle to "Paused"
+                                syncStatus is SyncStatus.Connected -> Icons.Outlined.CloudDone to "Connected"
+                                syncStatus is SyncStatus.Connecting -> Icons.Outlined.CloudSync to "Syncing"
+                                else -> Icons.Outlined.CloudOff to "Disconnected"
+                            }
+                            Icon(icon, "$words. Choose to ${if (paused) "resume" else "pause"} syncing this note.", tint = ink.copy(alpha = 0.45f))
+                        }
+                    }
+                }
                 if (!readOnly) {
                     IconButton(editor::undo, enabled = history >= 0 && editor.canUndo) { Icon(Icons.AutoMirrored.Filled.Undo, "Undo") }
                     IconButton(editor::redo, enabled = history >= 0 && editor.canRedo) { Icon(Icons.AutoMirrored.Filled.Redo, "Redo") }
@@ -292,7 +362,10 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
                             DropdownMenuItem(text = { Text(label) }, onClick = { menu = false; action() }, enabled = enabled, trailingIcon = trailing)
                         @Composable fun label(text: String) = Text(text, style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 4.dp))
-                        if (readOnly) {
+                        if (viewer && current.isActive) {
+                            item("Share…") { dialog = "share" }
+                            item("Export…") { dialog = "export" }
+                        } else if (readOnly) {
                             item("Restore") { save { it.restored() }; back() }
                             item("Delete permanently") { dialog = "deleteForever" }
                             HorizontalDivider()
@@ -318,6 +391,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
                                 if (Build.VERSION.SDK_INT < 33) Toast.makeText(context, "Link copied", Toast.LENGTH_SHORT).show()
                             }
                             item("Export…") { save(); dialog = "export" }
+                            if (account != null) item("Share…") { save(); dialog = "share" }
                             // shortcut: Smart checklists aren't built on Android yet; the item is a placeholder until they are.
                             item("Smart checklists", enabled = false, trailing = { Icon(Icons.AutoMirrored.Filled.ArrowRight, null) }) {}
                             HorizontalDivider()
@@ -338,6 +412,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
     }
 
     when (dialog) {
+        "share" -> SharePanel(id) { dialog = null }
         "title" -> TextDialog("Title", current.customTitle, "Leave empty for no title", { dialog = null }) { t ->
             save { it.with("customTitle" to json(t.trim())) }
         }

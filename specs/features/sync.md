@@ -70,3 +70,4 @@ The encryption would live in the Rust core ([initiatives/rust-core.md](../initia
 - 2026-12-04 — The indicator shows only in the front note, as a faint icon; pausing a note. Spec written in the specs reorganisation.
 - 2026-12-12 — Ways to sync: none, P2P, a self-hosted Stickler Server, and hosted Stickler Sync (planned), with Markdown folders through Stickler Monitor alongside any of them.
 - 2026-12-12 — P2P and Markdown folders marked aspirational. End-to-end encryption's design and costs recorded under Later.
+- 2026-12-13 — Protocol 2 (sync mapping 2): every app syncs through the Rust core. The Mac and Android sync the synced settings, and images in a change from elsewhere arrive with it ([long/2026-12-13-sync-on-the-core.md](../long/2026-12-13-sync-on-the-core.md)).

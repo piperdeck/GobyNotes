@@ -1,51 +1,69 @@
+import CryptoKit
 import Foundation
 @testable import SticklerCore
 @testable import SticklerSync
+import SticklerRust
 
-/// `swift run SticklerChecks server-sync <address> <username> <password>`: two Macs' engines, each with
-/// its own notes folder and the real `automerge-repo-swift` transport, sync through a running Stickler
-/// Server (`apps/server/CLAUDE.md` runs one). Not in the default checks, since it needs the server.
+/// `swift run SticklerChecks server-sync`: Macs, each with its own notes folder and the Rust core's sync through
+/// `CoreHost`, syncing through a real Stickler Server that `core/tests/server.mjs` starts (it needs Node and
+/// `apps/server`'s `npm install`). Two Macs of one account, and a third of another for sharing. Not in the default
+/// checks, since it needs the server.
 @MainActor
 enum ServerSyncCheck {
     @MainActor final class Mac {
         let store: NoteStore
-        let engine: SyncEngine
-        let transport = RepoTransport()
-        let api: ServerAPI
-        let session: ServerAPI.Session
-        var live: LiveSocket?
-        var heard: [[String: Any]] = []
+        var host: CoreHost!
+        let server: Server
+        let events = Events()
+        var client: SyncClient!
+        var status: SyncStatus?
+        var peers: [String: [SticklerRust.Peer]] = [:]
+        var applied: String?
+        private var observer: NSObjectProtocol?
 
-        init(_ api: ServerAPI, _ session: ServerAPI.Session) {
-            self.api = api
-            self.session = session
+        init(_ base: String, _ username: String, _ password: String, _ name: String) async throws {
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent("stickler-server-sync-\(UUID().uuidString)")
             store = NoteStore(directory: folder)
             store.load()
-            engine = SyncEngine(store: store, server: api, transport: transport, author: .init(user: session.user.username, device: session.device.id),
-                                directory: SyncEngine.directory(besideNotesIn: folder), imagesDirectory: folder.appendingPathComponent("Images"))
-            engine.start()
+            server = Server(address: base, token: nil)
+            let signed = try await server.signIn(username: username, password: password, deviceName: name, platform: "macOS", appVersion: "checks")
+            let host = CoreHost(store: store, images: folder.appendingPathComponent("Images"), delegate: events) { [weak self] event in
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.received(event) } }
+            }
+            self.host = host
+            client = try await startSync(host: host, server: server, username: signed.user.username, device: signed.device.id)
+            events.mac = self
+            // As SyncSession does: saves here go up, the core's own don't.
+            observer = NotificationCenter.default.addObserver(forName: .noteStoreDidChange, object: store, queue: nil) { [client] n in
+                guard let id = n.userInfo?["id"] as? UUID, !host.applying, let client else { return }
+                Task { try? await client.noteChanged(id: id.uuidString) }
+            }
         }
 
-        /// `/api/live`, keeping every message that arrives.
-        func openLive() -> Bool {
-            let live = LiveSocket(base: api.base, token: session.token)
-            var up = false
-            live.onConnected = { up = $0 }
-            live.onMessage = { [unowned self] in self.heard.append($0) }
-            live.open()
-            self.live = live
-            return until(5) { up }
+        func received(_ event: SyncEvent) {
+            switch event {
+            case let .status(status, _, _): self.status = status
+            case let .peers(note, list): peers[note] = list
+            default: break
+            }
+        }
+
+        func edit(_ id: UUID, _ change: (inout Note) -> Void) {
+            var note = store.note(id)!
+            change(&note)
+            note.modifiedAt = Date()
+            store.save(note)
         }
     }
 
-    static func signIn(_ base: URL, _ username: String, _ password: String, _ name: String) async throws -> Mac {
-        let api = ServerAPI(base: base)
-        let session = try await api.signIn(username: username, password: password, deviceName: name, appVersion: "checks")
-        api.token = session.token
-        let mac = Mac(api, session)
-        try await mac.transport.connect(to: base, token: session.token)
-        return mac
+    /// The delegate the app's `NotesController` is: no windows here, the settings kept as given.
+    @MainActor final class Events: SyncSessionDelegate {
+        weak var mac: Mac?
+        func flushEdits(to id: UUID) {}
+        func noteDidArrive(_ note: Note) {}
+        func sharedNoteArrives(_ note: Note) -> Note { note.moved(to: .active) }
+        func syncedSettings() -> String { #"{"defaultColor": "mint"}"# }
+        func applySyncedSettings(_ json: String) { mac?.applied = json }
     }
 
     /// Waits up to `seconds` for `condition`, letting the main queue run.
@@ -55,99 +73,118 @@ enum ServerSyncCheck {
         return condition()
     }
 
+    /// Runs `work`, letting the main queue run until it's done.
+    static func awaitResult<T>(_ work: @escaping @MainActor () async throws -> T) throws -> T {
+        var result: Result<T, Error>?
+        Task { @MainActor in
+            do { result = .success(try await work()) } catch { result = .failure(error) }
+        }
+        while result == nil { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        return try result!.get()
+    }
+
     static func run(_ args: [String]) throws {
-        guard args.count == 3 || args.count == 5, let base = ServerAPI.address(args[0]) else {
-            print("usage: SticklerChecks server-sync <address> <username> <password> [<other username> <password>]")
-            exit(2)
+        let script = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("../../core/tests/server.mjs").standardized
+        let node = Process()
+        node.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        node.arguments = ["node", script.path]
+        let out = Pipe(), input = Pipe()
+        node.standardOutput = out
+        node.standardInput = input
+        try node.run()
+        defer { try? input.fileHandleForWriting.close(); node.waitUntilExit() }
+        guard let line = String(data: out.fileHandleForReading.availableData, encoding: .utf8),
+              let info = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: String],
+              let base = info["base"], let username = info["username"], let password = info["password"],
+              let other = info["other"], let otherPassword = info["otherPassword"] else {
+            print("✗ the test server didn't start (it needs Node and apps/server's npm install)")
+            exit(1)
         }
-        var a: Mac!, b: Mac!
-        try wait {
-            a = try await signIn(base, args[1], args[2], "Checks A")
-            b = try await signIn(base, args[1], args[2], "Checks B")
-        }
+
+        var failures: [String] = []
         func step(_ what: String, _ ok: Bool) {
             print(ok ? "✓ \(what)" : "✗ \(what)")
             if !ok { failures.append(what) }
         }
 
-        var note = Note(version1: Note(text: "Synced through the server \(UUID().uuidString.prefix(6))\nfirst line"))
-        a.store.save(note)
-        try wait { try await a.engine.catchUp() }
-        try wait { try await b.engine.catchUp() }
-        step("a note made on A downloads to B", until(10) { b.store.note(note.id)?.text == note.text })
+        let a = try awaitResult { try await Mac(base, username, password, "Checks A") }
+        let b = try awaitResult { try await Mac(base, username, password, "Checks B") }
+        step("both Macs connect", until(10) { a.status == .connected && b.status == .connected })
+        step("A's settings go up to the empty account and B takes them", until(10) { b.applied?.contains("mint") == true })
 
-        note.text += "\nadded on A"
-        note.modifiedAt = Date()
+        let note = Note(version1: Note(text: "Synced through the server \(UUID().uuidString.prefix(6))\nfirst line"))
         a.store.save(note)
-        step("an edit on A arrives on B live", until(10) { b.store.note(note.id)?.text == note.text })
+        // The server tells nobody about a new note: B finds it catching up.
+        step("a note made on A downloads to B", until(10) {
+            if b.store.note(note.id) == nil { try? awaitResult { await b.client.syncNow() } }
+            return b.store.note(note.id)?.text == note.text
+        })
+        a.edit(note.id) { $0.text += "\nadded on A" }
+        step("an edit on A arrives on B live", until(10) { b.store.note(note.id)?.text == a.store.note(note.id)?.text })
 
-        var other = b.store.note(note.id)!
-        other.text = "B was here. " + other.text
-        other.modifiedAt = Date()
-        b.store.save(other)
-        note.text += " and more"
-        note.modifiedAt = Date()
-        a.store.save(note)
-        step("edits on both at once merge the same on both",
-             until(10) { a.store.note(note.id)?.text == "B was here. " + note.text && b.store.note(note.id)?.text == a.store.note(note.id)?.text })
+        b.edit(note.id) { $0.text = "B was here. " + $0.text }
+        a.edit(note.id) { $0.text += " and more" }
+        step("edits on both at once merge the same on both", until(10) {
+            let text = a.store.note(note.id)?.text
+            return text?.hasPrefix("B was here. ") == true && text?.hasSuffix(" and more") == true && b.store.note(note.id)?.text == text
+        })
 
         // Presence: both Macs in the note, each told where the other's cursor is.
-        step("both Macs open /api/live", a.openLive() && b.openLive())
         let noteID = note.id.uuidString
-        a.live?.send(["type": "presence", "note": noteID, "ranges": [[3, 0]]])
-        b.live?.send(["type": "presence", "note": noteID, "ranges": [[5, 2]]])
-        func presence(_ mac: Mac, from other: Mac) -> [[Int]]? {
-            mac.heard.last { $0["type"] as? String == "presence" && ($0["device"] as? [String: Any])?["id"] as? String == other.session.device.id }?["ranges"] as? [[Int]]
-        }
-        step("each Mac sees where the other's cursor is", until(5) { presence(a, from: b) == [[5, 2]] && presence(b, from: a) == [[3, 0]] })
-        b.live?.send(["type": "leave", "note": noteID])
-        step("leaving says so", until(5) { a.heard.contains { $0["type"] as? String == "left" && $0["device"] as? String == b.session.device.id } })
-        a.live?.close()
-        b.live?.close()
+        a.client.present(id: noteID, ranges: [TextRange(location: 3, length: 0)])
+        b.client.present(id: noteID, ranges: [TextRange(location: 5, length: 2)])
+        step("each Mac sees where the other's cursor is", until(5) {
+            a.peers[noteID]?.first?.ranges == [TextRange(location: 5, length: 2)] && b.peers[noteID]?.first?.ranges == [TextRange(location: 3, length: 0)]
+        })
+        try awaitResult { await b.client.leave(id: noteID) }
+        step("leaving says so", until(5) { a.peers[noteID]?.isEmpty != false })
 
-        // Sharing, with a second account when one's given.
-        if args.count == 5 {
-            var c: Mac!
-            try wait { c = try await signIn(base, args[3], args[4], "Checks C") }
-            _ = try awaitResult { try await a.api.share(note.id, with: args[3], role: "viewer") }
-            try wait { try await c.engine.catchUp() }
-            step("a note shared to view arrives without a window", until(10) { c.store.note(note.id)?.text == a.store.note(note.id)?.text }
-                 && c.store.note(note.id)?.state == .active && c.engine.role(of: note.id) == "viewer")
-            var theirs = c.store.note(note.id)!
-            theirs.text += " viewer was here"
-            theirs.modifiedAt = Date()
-            c.store.save(theirs)
-            step("a viewer's edit doesn't go up", !until(2) { a.store.note(note.id)?.text.contains("viewer was here") == true })
-            let shares = try awaitResult { try await a.api.share(note.id, with: args[3], role: "editor") }
-            step("the owner lists them", shares.map(\.role) == ["owner", "editor"])
-            try wait { try await c.engine.catchUp() }
-            theirs = c.store.note(note.id)!
-            theirs.text = "C edits. " + (a.store.note(note.id)?.text ?? "")
-            theirs.modifiedAt = Date()
-            c.store.save(theirs)
-            step("an editor's edit arrives on the owner's Mac", until(10) { a.store.note(note.id)?.text.hasPrefix("C edits. ") == true })
-            try wait { try await a.api.unshare(note.id, from: args[3]) }
-            try wait { try await c.engine.catchUp() }
-            step("taking them off removes it from their Mac", c.store.note(note.id) == nil)
+        // Sharing, with the other account.
+        let c = try awaitResult { try await Mac(base, other, otherPassword, "Checks C") }
+        _ = try awaitResult { try await a.server.share(note: noteID, username: other, role: "viewer") }
+        step("a note shared to view arrives without a window", until(10) { c.store.note(note.id)?.text == a.store.note(note.id)?.text }
+             && c.store.note(note.id)?.state == .active)
+        step("as a viewer", (try? awaitResult { await c.client.role(id: noteID) }) == "viewer")
+        c.edit(note.id) { $0.text += " viewer was here" }
+        step("a viewer's edit doesn't go up", !until(2) { a.store.note(note.id)?.text.contains("viewer was here") == true })
+        let shares = try awaitResult { try await a.server.share(note: noteID, username: other, role: "editor") }
+        step("the owner lists them", shares.map(\.role) == ["owner", "editor"])
+        step("an editor now", until(10) { (try? awaitResult { await c.client.role(id: noteID) }) == "editor" })
+        c.edit(note.id) { $0.text = "C edits. " + (a.store.note(note.id)?.text ?? "") }
+        step("an editor's edit arrives on the owner's Mac", until(10) { a.store.note(note.id)?.text.hasPrefix("C edits. ") == true })
+        // Images put in the shared note on either Mac reach the other person's (named, as every app names them, by hash).
+        func addImage(_ mac: Mac, _ bytes: String) -> String {
+            let data = Data(bytes.utf8)
+            let name = String(SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined().prefix(32)) + ".png"
+            try? FileManager.default.createDirectory(at: mac.host.images, withIntermediateDirectories: true)
+            try? data.write(to: mac.host.images.appendingPathComponent(name))
+            mac.edit(note.id) { n in
+                n.text += "\n\u{FFFC}"
+                let image = #"{"location": \#((n.text as NSString).length - 1), "file": "\#(name)", "alignment": "left"}"#
+                n.images.append(try! NoteStore.decoder.decode(NoteImage.self, from: Data(image.utf8)))
+            }
+            return name
         }
+        func has(_ mac: Mac, _ name: String, _ bytes: String) -> Bool {
+            (try? Data(contentsOf: mac.host.images.appendingPathComponent(name))) == Data(bytes.utf8)
+        }
+        let fromA = addImage(a, "An image from A \(UUID())")
+        step("an image put in on the owner's Mac reaches the other person's", until(10) { c.store.note(note.id)?.images.contains { $0.file == fromA } == true }
+             && until(10) { (try? Data(contentsOf: c.host.images.appendingPathComponent(fromA))) != nil })
+        let cBytes = "An image from C \(UUID())"
+        let fromC = addImage(c, cBytes)
+        step("an image put in on theirs reaches the owner's", until(10) { has(a, fromC, cBytes) })
+        try awaitResult { try await a.server.unshare(note: noteID, username: other) }
+        step("taking them off removes it from their Mac", until(10) { c.store.note(note.id) == nil })
 
         // As in the app: to the Trash first (everyone's, since A owns it), then out of it.
-        note = a.store.note(note.id)!
-        note.trashedAt = Date()
-        a.store.save(note)
+        a.edit(note.id) { $0.trashedAt = Date() }
         step("trashing it on A trashes it on B", until(10) { b.store.note(note.id)?.isTrashed == true })
         a.store.delete(note.id)
-        step("deleting it on A deletes it on the server", until(10) { (try? awaitResult { try await a.engine.server.notes() })?.contains { $0.uuid == note.id } == false })
-        try wait { try await b.engine.catchUp() }
-        step("and B's copy goes on catching up", b.store.note(note.id) == nil)
+        step("deleting it on A deletes it on B", until(10) { b.store.note(note.id) == nil })
 
+        for mac in [a, b, c] { try awaitResult { await mac.client.stop() } }
         print(failures.isEmpty ? "✓ server sync" : "✗ \(failures.count) failed")
         exit(failures.isEmpty ? 0 : 1)
-    }
-
-    static func awaitResult<T>(_ work: @escaping @MainActor () async throws -> T) throws -> T {
-        var result: T?
-        try wait { result = try await work() }
-        return try require(result)
     }
 }

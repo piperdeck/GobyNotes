@@ -1,9 +1,11 @@
+import AppKit
 import Foundation
 import Security
 import SticklerCore
+import SticklerRust
 
-/// This Mac's account on a Stickler Server, and its connection: signing in and out, the engine, and the
-/// state Settings ▸ Sync shows (spec, "On a device").
+/// This Mac's account on a Stickler Server, and its connection, through the Rust core's sync (`core/src/session.rs`):
+/// signing in and out, and the state Settings ▸ Sync shows (spec, "On a device").
 @MainActor public final class SyncSession: ObservableObject {
     public static let shared = SyncSession()
 
@@ -47,15 +49,15 @@ import SticklerCore
     /// Profile photos fetched so far, by their path.
     @Published public private(set) var photos: [String: Data] = [:]
     private var fetchingPhotos: Set<String> = []
-    private var token: String?
 
-    public private(set) var engine: SyncEngine?
     private var store: NoteStore?
     private var imagesDirectory: URL?
-    private weak var delegate: SyncEngineDelegate?
-    private var transport: RepoTransport?
-    private var live: LiveSocket?
-    private var catchingUp = false
+    private weak var delegate: SyncSessionDelegate?
+    private var server: Server?
+    private var host: CoreHost?
+    /// The core's sync, once started.
+    private var client: Task<SyncClient?, Never>?
+    private var observer: NSObjectProtocol?
 
     private static let accountKey = "syncAccount"
     private static let keychainService = "Stickler Server"
@@ -64,10 +66,15 @@ import SticklerCore
     public static var appVersion: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev" }
 
     /// At launch: picks up where the last run left off, if this Mac is signed in.
-    public func configure(store: NoteStore, imagesDirectory: URL, delegate: SyncEngineDelegate) {
+    public func configure(store: NoteStore, imagesDirectory: URL, delegate: SyncSessionDelegate) {
         self.store = store
         self.imagesDirectory = imagesDirectory
         self.delegate = delegate
+        // The Swift engine's documents (sync mapping 1), which no server reads any more.
+        let old = store.directory.appendingPathComponent("Sync", isDirectory: true)
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: old.path)) ?? [] where name.hasSuffix(".automerge") {
+            try? FileManager.default.removeItem(at: old.appendingPathComponent(name))
+        }
         guard let data = UserDefaults.standard.data(forKey: Self.accountKey),
               let saved = try? JSONDecoder().decode(Account.self, from: data) else { return }
         guard let token = Self.token(for: saved.server) else {
@@ -82,45 +89,37 @@ import SticklerCore
 
     /// Looks for a server at a typed address (spec, "Connecting", step 3).
     public func lookUp(_ address: String) async throws -> (URL, ServerAPI.Info) {
-        guard let url = ServerAPI.address(address) else {
-            throw ServerAPI.Failure(status: 0, code: "bad_address", message: "That isn't an address.")
-        }
-        let insecure = url.scheme?.lowercased() == "http"
-        if insecure, !ServerAPI.isPrivate(url) {
-            throw ServerAPI.Failure(status: 0, code: "https_required",
-                                    message: "Stickler only connects without encryption to a server on your own network.")
-        }
-        let info = try await ServerAPI(base: url).info()
-        if insecure, !info.allowsHttp {
-            throw ServerAPI.Failure(status: 403, code: "https_required", message: "This server doesn't accept unencrypted connections.")
-        }
-        return (url, info)
+        let found = try await ServerAPI.failing { try await SticklerRust.lookUp(typed: address) }
+        guard let url = URL(string: found.address) else { throw ServerAPI.Failure(status: 0, code: "bad_address", message: "That isn't an address.") }
+        return (url, found.info)
     }
 
     /// Signs in (or joins with an invite) and works out what the first sync will do. Nothing changes on
     /// this Mac until `begin(_:replace:)`.
-    public func signIn(server: URL, info: ServerAPI.Info, username: String, password: String,
+    public func signIn(server url: URL, info: ServerAPI.Info, username: String, password: String,
                        invite: (code: String, displayName: String)? = nil) async throws -> Pending {
-        let api = ServerAPI(base: server)
-        let session = if let invite {
-            try await api.acceptInvite(code: invite.code, username: username, displayName: invite.displayName, password: password,
-                                       deviceName: Self.deviceName, appVersion: Self.appVersion)
-        } else {
-            try await api.signIn(username: username, password: password, deviceName: Self.deviceName, appVersion: Self.appVersion)
+        let server = Server(address: url.absoluteString, token: nil)
+        let signed = try await ServerAPI.failing {
+            if let invite {
+                try await server.acceptInvite(code: invite.code, username: username, displayName: invite.displayName, password: password,
+                                              deviceName: Self.deviceName, platform: "macOS", appVersion: Self.appVersion)
+            } else {
+                try await server.signIn(username: username, password: password, deviceName: Self.deviceName,
+                                        platform: "macOS", appVersion: Self.appVersion)
+            }
         }
-        api.token = session.token
-        let remote = Set(try await api.notes().compactMap(\.uuid))
-        let local = Set(store?.notes.keys.map { $0 } ?? [])
-        let account = Account(server: server, serverName: info.name, username: session.user.username,
-                              deviceID: session.device.id, deviceName: session.device.name)
-        return Pending(account: account, token: session.token, upload: local.subtracting(remote).count,
-                       download: remote.subtracting(local).count, serverIsEmpty: remote.isEmpty)
+        let local = store?.notes.keys.map(\.uuidString) ?? []
+        let plan = try await ServerAPI.failing { try await server.plan(local: local) }
+        let account = Account(server: url, serverName: info.name, username: signed.user.username,
+                              deviceID: signed.device.id, deviceName: signed.device.name)
+        return Pending(account: account, token: signed.token, upload: Int(plan.upload), download: Int(plan.download),
+                       serverIsEmpty: plan.serverIsEmpty)
     }
 
     /// The person said no to the first sync: the new device token goes.
     public func cancel(_ pending: Pending) {
-        let api = ServerAPI(base: pending.account.server, token: pending.token)
-        Task { try? await api.signOut() }
+        let server = Server(address: pending.account.server.absoluteString, token: pending.token)
+        Task { try? await server.signOut(device: "current") }
     }
 
     /// The first sync (spec, "Connecting", steps 6 and 7): backs up the notes, then uploads and downloads.
@@ -149,108 +148,62 @@ import SticklerCore
     private func start(_ account: Account, token: String) {
         guard let store, let imagesDirectory else { return }
         self.account = account
-        self.token = token
-        let api = ServerAPI(base: account.server, token: token)
-        let transport = RepoTransport()
-        let engine = SyncEngine(store: store, server: api, transport: transport,
-                                author: .init(user: account.username, device: account.deviceID),
-                                directory: SyncEngine.directory(besideNotesIn: store.directory), imagesDirectory: imagesDirectory)
-        engine.delegate = delegate
-        engine.start()
-        notes = engine.entries
-        pausedNotes = engine.pausedNotes
-        self.transport = transport
-        self.engine = engine
-        status = .connecting
-        Task {
-            do { try await transport.connect(to: account.server, token: token) } catch { lastError = error.localizedDescription }
+        let server = Server(address: account.server.absoluteString, token: token)
+        let host = CoreHost(store: store, images: imagesDirectory, delegate: delegate) { [weak self] event in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.received(event) } }
         }
-        let live = LiveSocket(base: account.server, token: token)
-        live.onConnected = { [weak self] up in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                if up {
-                    self.syncNow()
-                    Task { await self.refreshAccount() }
-                    for (note, ranges) in self.here { self.sendPresence(note, ranges) }
-                } else {
-                    self.peers = [:]
-                    self.engine?.disconnected()
-                    if case .failed = self.status {} else { self.status = .offline }
-                }
+        self.server = server
+        self.host = host
+        status = .connecting
+        client = Task {
+            do {
+                let client = try await startSync(host: host, server: server, username: account.username, device: account.deviceID)
+                let paused = await client.paused()
+                pausedNotes = Set(paused.compactMap(UUID.init(uuidString:)))
+                Task { await refreshAccount() }
+                return client
+            } catch {
+                status = .failed(error.localizedDescription)
+                return nil
             }
         }
-        live.onMessage = { [weak self] message in MainActor.assumeIsolated { self?.received(message) } }
-        live.open()
-        self.live = live
+        // Saves made here go up; the core's own saves into the store don't.
+        observer = NotificationCenter.default.addObserver(forName: .noteStoreDidChange, object: store, queue: nil) { [weak self, weak host] n in
+            guard let id = n.userInfo?["id"] as? UUID, host?.applying == false else { return }
+            MainActor.assumeIsolated { self?.withClient { try? await $0.noteChanged(id: id.uuidString) } }
+        }
     }
 
-    private func received(_ message: [String: Any]) {
-        switch message["type"] as? String {
-        case "hello":
-            profile = Self.decode(message["user"])
-            myDevice = (message["device"] as? [String: Any])?["id"] as? String
-            return
-        case "presence":
-            guard let note = (message["note"] as? String).flatMap(UUID.init(uuidString:)), here[note] != nil, !pausedNotes.contains(note),
-                  let user: ServerAPI.Profile = Self.decode(message["user"]),
-                  let device = message["device"] as? [String: Any], let id = device["id"] as? String else { return }
-            let ranges = (message["ranges"] as? [[Int]] ?? []).compactMap { $0.count == 2 ? NSRange(location: $0[0], length: $0[1]) : nil }
-            let peer = Peer(device: id, deviceName: device["name"] as? String ?? "", user: user,
-                            isMine: user.username == account?.username, ranges: ranges)
-            var list = peers[note] ?? []
-            if let i = list.firstIndex(where: { $0.device == id }) { list[i] = peer } else { list.append(peer) }
-            peers[note] = list
-            return
-        case "left":
-            guard let note = (message["note"] as? String).flatMap(UUID.init(uuidString:)), let device = message["device"] as? String else { return }
-            peers[note]?.removeAll { $0.device == device }
-            if peers[note]?.isEmpty == true { peers[note] = nil }
-            return
-        case "notice": break
-        default: return
-        }
-        switch message["kind"] as? String {
-        case "signedOut":
-            stopConnection()
-            status = .failed("Signed out. Sign in again to keep syncing.")
-        case "locked":
-            stopConnection()
-            status = .failed("Your account is locked.")
-        case "deleted", "removed":
-            if let id = (message["note"] as? String).flatMap(UUID.init(uuidString:)) { Task { await engine?.remove(id) } }
-        default:
-            syncNow()
+    /// Runs `work` with the core's sync once it has started (straight away, usually).
+    private func withClient(_ work: @escaping (SyncClient) async -> Void) {
+        guard let client else { return }
+        Task { if let c = await client.value { await work(c) } }
+    }
+
+    private func received(_ event: SyncEvent) {
+        switch event {
+        case let .status(status, lastSynced, lastError):
+            switch status {
+            case .connected: self.status = .connected
+            case .connecting: self.status = .connecting
+            case .offline: self.status = .offline
+            case let .failed(message): self.status = .failed(message)
+            }
+            self.lastSynced = lastSynced.map { Date(timeIntervalSince1970: TimeInterval($0)) }
+            self.lastError = lastError
+        case let .peers(note, list):
+            guard let id = UUID(uuidString: note) else { return }
+            peers[id] = list.isEmpty ? nil : list.map(Peer.init)
+        case let .profile(profile):
+            self.profile = profile
+            Task { await refreshAccount() }
+        case let .notes(entries):
+            notes = Dictionary(entries.compactMap { e in e.uuid.map { ($0, e) } }, uniquingKeysWith: { a, _ in a })
         }
     }
 
     /// Catches up with the server now (Sync Now, waking, reconnecting).
-    public func syncNow() {
-        guard let engine, !catchingUp else { return }
-        catchingUp = true
-        if status != .connected { status = .connecting }
-        Task {
-            defer { catchingUp = false }
-            do {
-                try await engine.catchUp()
-                notes = engine.entries
-                status = .connected
-                lastSynced = Date()
-                lastError = nil
-            } catch let failure as ServerAPI.Failure where failure.code == "signed_out" {
-                stopConnection()
-                status = .failed("Signed out. Sign in again to keep syncing.")
-            } catch {
-                lastError = error.localizedDescription
-                status = .offline
-            }
-        }
-    }
-
-    private static func decode<T: Decodable>(_ json: Any?) -> T? {
-        guard let json, let data = try? JSONSerialization.data(withJSONObject: json) else { return nil }
-        return try? JSONDecoder().decode(T.self, from: data)
-    }
+    public func syncNow() { withClient { await $0.syncNow() } }
 
     // MARK: Presence
 
@@ -262,77 +215,55 @@ import SticklerCore
         public let isMine: Bool
         /// Its cursors and selections, as UTF-16 ranges of the note's saved text.
         public let ranges: [NSRange]
+
+        init(_ peer: SticklerRust.Peer) {
+            device = peer.device
+            deviceName = peer.deviceName
+            user = peer.user
+            isMine = peer.isMine
+            ranges = peer.ranges.map { NSRange(location: Int($0.location), length: Int($0.length)) }
+        }
     }
 
-    /// The notes open here, with where this device's cursors are in each.
-    private var here: [UUID: [NSRange]] = [:]
-    private var myDevice: String?
-    private var presenceToSend: Set<UUID> = []
-
     /// This device is in `note`, with its cursors and selections at `ranges` (UTF-16, in the saved text).
-    /// Sent at most every 50 ms.
+    /// The core sends it at most every 50 ms.
     public func present(in note: UUID, ranges: [NSRange]) {
-        here[note] = ranges
-        guard presenceToSend.insert(note).inserted else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, self.presenceToSend.remove(note) != nil, let ranges = self.here[note] else { return }
-                self.sendPresence(note, ranges)
-            }
-        }
+        let ranges = ranges.map { TextRange(location: UInt32(clamping: $0.location), length: UInt32(clamping: $0.length)) }
+        withClient { $0.present(id: note.uuidString, ranges: ranges) }
     }
 
     /// This device closed `note`.
     public func leave(_ note: UUID) {
-        guard here.removeValue(forKey: note) != nil else { return }
         peers[note] = nil
-        if engine?.role(of: note) != nil { live?.send(["type": "leave", "note": note.uuidString]) }
+        withClient { await $0.leave(id: note.uuidString) }
     }
 
     /// Pauses or resumes syncing `note` on this Mac. While paused, others just see this device leave it.
     public func setPaused(_ paused: Bool, note: UUID) {
-        guard let engine, paused != pausedNotes.contains(note) else { return }
-        if paused {
-            engine.pause(note)
-            pausedNotes.insert(note)
-            peers[note] = nil
-            if engine.role(of: note) != nil { live?.send(["type": "leave", "note": note.uuidString]) }
-        } else {
-            pausedNotes.remove(note)
-            Task {
-                await engine.resume(note)
-                notes = engine.entries
-                if let ranges = here[note] { sendPresence(note, ranges) }
-            }
+        guard paused != pausedNotes.contains(note) else { return }
+        if paused { pausedNotes.insert(note); peers[note] = nil } else { pausedNotes.remove(note) }
+        withClient { client in
+            do { try await client.setPaused(id: note.uuidString, paused: paused) } catch { NSLog("Stickler: couldn't pause or resume \(note): \(error)") }
         }
     }
 
-    private func sendPresence(_ note: UUID, _ ranges: [NSRange]) {
-        // A note the server doesn't have yet has nobody else in it; a paused one is left.
-        guard engine?.role(of: note) != nil, !pausedNotes.contains(note) else { return }
-        live?.send(["type": "presence", "note": note.uuidString, "ranges": ranges.prefix(100).map { [$0.location, $0.length] }])
-    }
+    // MARK: Settings
 
-    private func stopConnection() {
-        peers = [:]
-        live?.close()
-        live = nil
-        engine?.stop()
-        if let transport { Task { await transport.disconnect() } }
+    /// The person changed synced settings here: `changes` is a JSON object of the keys that changed, `null` for one
+    /// back to its default (`format/Settings.md`, "Write only what changed").
+    public func settingsChanged(_ changes: String) {
+        withClient { try? await $0.settingsChanged(changes: changes) }
     }
 
     // MARK: The account
 
     /// The API, signed in as this device.
-    public var api: ServerAPI? {
-        guard let account, let token else { return nil }
-        return ServerAPI(base: account.server, token: token)
-    }
+    public var api: ServerAPI? { server.map(ServerAPI.init) }
 
     public func refreshAccount() async {
         guard let api, let me = try? await api.me() else { return }
         self.me = me
-        profile = ServerAPI.Profile(username: me.username, displayName: me.displayName, color: me.color, photo: me.photo)
+        profile = me.profile
     }
 
     /// Changes the profile (spec, "Connected"): only what's given; `photo` `.some(nil)` removes it.
@@ -367,26 +298,28 @@ import SticklerCore
     // MARK: Signing out
 
     /// Notes shared with this person, which signing out removes from this Mac.
-    public var sharedNoteCount: Int { engine?.notesSharedWithMe.count ?? 0 }
+    public var sharedNoteCount: Int { notes.values.filter { $0.role != "owner" }.count }
 
     /// Keeps every note this person owns as a local note, removes the ones shared with them, and
     /// revokes this device's token (spec, "Signing out").
     public func signOut() {
         guard let account else { return }
-        let shared = engine?.notesSharedWithMe ?? []
-        stopConnection()
-        for id in shared { store?.delete(id) }
-        engine?.forget()
-        if let token = Self.token(for: account.server) {
-            let api = ServerAPI(base: account.server, token: token)
-            Task { try? await api.signOut() }
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+        if let client {
+            Task { await client.value?.signOut() }
+        } else if let token = Self.token(for: account.server) {
+            // Signed out elsewhere already, or never started: just the token, in case it still works.
+            let server = Server(address: account.server.absoluteString, token: token)
+            Task { try? await server.signOut(device: "current") }
         }
         Self.setToken(nil, for: account.server)
         UserDefaults.standard.removeObject(forKey: Self.accountKey)
-        engine = nil
-        transport = nil
-        token = nil
+        client = nil
+        server = nil
+        host = nil
         notes = [:]
+        peers = [:]
         pausedNotes = []
         me = nil
         profile = nil

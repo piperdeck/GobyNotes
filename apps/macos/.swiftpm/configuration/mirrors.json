@@ -1,9 +1,0 @@
-{
-  "object" : [
-    {
-      "mirror" : "https://github.com/piperdeck/automerge-swift",
-      "original" : "https://github.com/automerge/automerge-swift"
-    }
-  ],
-  "version" : 1
-}

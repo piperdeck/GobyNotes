@@ -11,6 +11,10 @@ public final class NotesController {
     private var purgeTimer: Timer?
     private var peersWatch: AnyCancellable?
     private var notesWatch: AnyCancellable?
+    private var settingsWatch: NSObjectProtocol?
+    /// The synced settings as last sent or taken, to send only what changes (`format/Settings.md`).
+    private var lastSettings: [String: Any] = [:]
+    private var applyingSettings = false
 
     public init(store: NoteStore) {
         self.store = store
@@ -30,6 +34,10 @@ public final class NotesController {
             ImageStore.shared.removeUnused(keeping: Set(store.notes.values.flatMap(\.imageFiles)))
         }
         // Signed in to Stickler Server: picks up the connection (and any changes made offline).
+        lastSettings = SyncedSettings.json()
+        settingsWatch = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.settingsDidChange()
+        }
         MainActor.assumeIsolated {
             SyncSession.shared.configure(store: store, imagesDirectory: ImageStore.shared.directory, delegate: self)
             peersWatch = SyncSession.shared.$peers.receive(on: DispatchQueue.main).sink { [weak self] peers in
@@ -445,7 +453,7 @@ extension NotesController: NoteLinkProvider {
 
 // MARK: - Sync
 
-extension NotesController: @preconcurrency SyncEngineDelegate {
+extension NotesController: @preconcurrency SyncSessionDelegate {
     public func flushEdits(to id: UUID) { controllers[id]?.saveNow() }
 
     /// A note changed on another device: its window shows the change, or opens or closes to follow it.
@@ -462,6 +470,27 @@ extension NotesController: @preconcurrency SyncEngineDelegate {
         } else if note.state == .windowed {
             show(note, makeKey: false)
         }
+    }
+
+    public func syncedSettings() -> String { SyncedSettings.string(SyncedSettings.json()) }
+
+    public func applySyncedSettings(_ json: String) {
+        applyingSettings = true
+        SyncedSettings.apply(SyncedSettings.parse(json))
+        applyingSettings = false
+        lastSettings = SyncedSettings.json()
+        Settings.shared.reload()
+        TagColors.reload()
+    }
+
+    /// Settings changed here: the synced ones that did go to the account.
+    private func settingsDidChange() {
+        guard !applyingSettings else { return }
+        let now = SyncedSettings.json()
+        let changes = SyncedSettings.changes(from: lastSettings, to: now)
+        guard !changes.isEmpty else { return }
+        lastSettings = now
+        MainActor.assumeIsolated { SyncSession.shared.settingsChanged(SyncedSettings.string(changes)) }
     }
 
     public func sharedNoteArrives(_ note: Note) -> Note {

@@ -1,0 +1,9 @@
+# The build's context is the repository's root (see Dockerfile): send only what the image needs.
+*
+!core/Cargo.toml
+!core/Cargo.lock
+!core/bindgen
+!core/src
+!apps/server/package.json
+!apps/server/package-lock.json
+!apps/server/src

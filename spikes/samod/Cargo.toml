@@ -1,0 +1,14 @@
+# Does samod (Rust automerge-repo) sync with Stickler Server? specs/initiatives/rust-core.md, step 2. Run: ./run.sh
+[package]
+name = "samod-check"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+automerge = "0.12"
+samod = { version = "0.16", features = ["tokio", "tungstenite"] }
+tokio = { version = "1", features = ["full"] }
+futures = "0.3"
+
+[workspace]

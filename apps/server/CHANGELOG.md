@@ -4,6 +4,11 @@ Stickler Server shares its version line with the Stickler apps (`specs/project.m
 
 ## Unreleased
 
+### Tweaks
+
+- Speaks sync protocol 2 only: update every app at the same time. Older apps are told to update; the first updated device with each note rewrites it in the new form.
+- Reads notes through Stickler's shared core (built to WebAssembly). The Docker image is built from the repository's root: `docker build -f apps/server/Dockerfile .`
+
 ## 0.6 - 2026-12-13
 
 ### Tweaks

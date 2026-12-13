@@ -8,15 +8,15 @@ Code in `apps/macos/`. User docs (the "Using it" table) in `apps/macos/README.md
 
 - Swift 6 toolchain in Swift 5 language mode, a Swift package (`Package.swift`), macOS 14 or later. Builds with the Command Line Tools; Xcode isn't needed (it's installed and active on Piper's Mac).
 - **AppKit and TextKit 1**: `NSTextView` with a custom `NSLayoutManager`. No SwiftUI except a few settings views.
-- Dependencies: `automerge-swift` (our fork, pinned through a SwiftPM mirror; see `apps/macos/CLAUDE.md`) and `automerge-repo-swift` 0.3.2, for sync only. highlight.js 11.9.0 (in `Resources/highlight`), run in JavaScriptCore, for code coloring.
+- Dependencies: none from Swift packages (sync is the Rust core's, below). highlight.js 11.9.0 (in `Resources/highlight`), run in JavaScriptCore, for code coloring.
 
 ## Targets
 
 | Target | What's in it |
 | --- | --- |
 | `SticklerCore` | Foundation only, to share with a future iOS app: the model (`Note`, `NoteImage`, `NoteLink`, `NoteWidget`, `NoteStamp`, `NoteTable`, `NoteAnchor`, `ChecklistMark`, `NumberedList`, `TableObjects`, `UnknownKeys`), parsers (`LineParser`, `CodeParser`, `Tags`), `WidgetEngine`, `MathOperation`, and `NoteStore` (files on disk) |
-| `SticklerSync` | Stickler Server sync: `NoteSync` (the note ↔ Automerge mapping), `ServerAPI`, `SyncEngine`, `RepoTransport`, `LiveSocket`, `SyncSession` |
-| `SticklerCoreFFI`, `SticklerRust` | The Rust core (`core/`): its XCFramework, and the Swift bindings `core/scripts/build.sh mac` generates (ignored by Git). Only `SticklerChecks` uses them so far |
+| `SticklerSync` | Stickler Server sync, on the Rust core: `CoreHost` (the core's `SyncHost` over the `NoteStore`), `SyncSession` (the account, the Keychain token, the core's `SyncClient`), `ServerAPI` (the core's `Server`) |
+| `SticklerCoreFFI`, `SticklerRust` | The Rust core (`core/`): its XCFramework, and the Swift bindings `core/scripts/build.sh mac` generates (ignored by Git). `SticklerSync` syncs through them |
 | `SticklerKit` | Everything that draws or handles events: windows, the editor, tables, All Notes, settings, export |
 | `Stickler` | `main.swift`, which starts `SticklerApp` |
 | `SticklerChecks` | The checks: `swift run SticklerChecks [name]`, plus `snapshot`, `fixtures`, `sync-fixtures`, `typing-perf` and `server-sync` modes |
@@ -45,14 +45,14 @@ Public access in `SticklerCore` was added by a compiler-error-driven script, so 
 
 ## Storage
 
-`~/Library/Application Support/Stickler/Notes/<UUID>.json`, images in `Notes/Images/`, sync documents in `Notes/Sync/`. Files are formatVersion 2; in memory a `Note` is still formatVersion 1's form (markers in its text), converted by `FormatV2` (`SticklerCore`) in `Note`'s `Codable`. An encoder with `Note.formatVersionKey` set to 1 writes version 1, which `NoteSync` uses for mapping version 1. What a line's `styles` entry holds beyond that form is `Note.lineData`, kept while the note is open as `.stLineData` over its paragraph (`NoteDocument`; in `NoteStyler.preservedKeys`, cleared from typing attributes). Shortcut: an empty last line can't carry it. `STICKLER_NOTES_DIR` points the app elsewhere (for testing; never at Piper's library). Unknown keys are kept everywhere (`UnknownKeys`, `extras`). `NoteStore` writes atomically with Apple's `JSONEncoder` (`.prettyPrinted, .sortedKeys`), which defines the format's byte layout.
+`~/Library/Application Support/Stickler/Notes/<UUID>.json`, images in `Notes/Images/`, the core's sync documents and state in `Notes/sync/`. Files are formatVersion 2; in memory a `Note` is still formatVersion 1's form (markers in its text), converted by `FormatV2` (`SticklerCore`) in `Note`'s `Codable`. An encoder with `Note.formatVersionKey` set to 1 writes version 1, which `NoteSync` uses for mapping version 1. What a line's `styles` entry holds beyond that form is `Note.lineData`, kept while the note is open as `.stLineData` over its paragraph (`NoteDocument`; in `NoteStyler.preservedKeys`, cleared from typing attributes). Shortcut: an empty last line can't carry it. `STICKLER_NOTES_DIR` points the app elsewhere (for testing; never at Piper's library). Unknown keys are kept everywhere (`UnknownKeys`, `extras`). `NoteStore` writes atomically with Apple's `JSONEncoder` (`.prettyPrinted, .sortedKeys`), which defines the format's byte layout.
 
 ## Building, checks and distribution
 
 - `scripts/build.sh` builds the Rust core first (`core/scripts/build.sh mac`), since SwiftPM won't load the package without its XCFramework; that needs the Rust toolchain (`core/README.md`). A bare `swift build` or `swift run SticklerChecks` on a fresh checkout needs that step run once by hand.
 - `scripts/build.sh install` builds, quits Stickler (waiting up to 10 s), installs to `/Applications` and is followed by `open /Applications/Stickler.app`. The version is the newest `macos/v*` (or old `v*`) branch HEAD contains, the build number the commit count. The app icon is `Resources/Stickler.icon`, rendered to `AppIcon.icns` by Icon Composer's `ictool` when it changes.
 - Signing: with the "Stickler Dev" certificate when the login keychain has it (a self-signed code-signing certificate made with Keychain Access's Certificate Assistant, or `openssl` and `security import`), so the app keeps the same identity across builds and the Keychain's "Always Allow" for the sync token lasts. Without it the build is signed ad hoc, and macOS asks for the keychain password after each install.
-- `swift run SticklerChecks` runs about 650 checks (editor behaviour through real `NoteTextView`s and windows, storage, export, the format fixtures, sync mapping, the sync engine against a fake server). `swift run SticklerChecks snapshot out/` renders windows to PNGs.
+- `swift run SticklerChecks` runs about 650 checks (editor behaviour through real `NoteTextView`s and windows, storage, export, the format fixtures, the Rust core, synced settings, the core's storage). `swift run SticklerChecks snapshot out/` renders windows to PNGs.
 - **`Update Stickler.command`** at the repo root, for beta testers: double-clicked, it installs the Command Line Tools if missing, clones or pulls the repo (`--ff-only --autostash`), runs `build.sh install` and reopens Stickler. `SMALL_SIZE=yes` deletes build files afterwards; `REPO_LOCATION` sets where it clones. Testers only get what's pushed to GitHub's `main`.
 
 ## Performance
@@ -103,7 +103,7 @@ Choices made without asking: the line length is in points, not characters; a sma
 
 **Design.** Stickler ▸ Settings… (⌘,), a resizable window with sections that scroll when taller than it: **General** (auto-hide title bars, auto-pairing per pair, spell checking, smart checklists, code line numbers, sticky headings), all under Behavior, **Indenting** (Tab indents, or Tab types a tab with ⌥⌘→/⌥⌘← to indent), **Appearance** (Theme: light/dark/system, font families for sans, serif, mono and code, new notes' font, text size, color and size, with Size by Dragging…, and Reader Layout), **Widgets** (aliases, numbered list looks, date stamp formats), **Export** (the stylesheet path, Choose…, Show in Finder), **Sync**.
 
-**Implementation.** `Settings` (user defaults; keys in `Settings.Keys`, and `format/Settings.md` names the synced ones), `SettingsWindow`, `NoteSizeWindow`, `SyncSettingsView`. Synced settings aren't sent to the server yet ([initiatives/server-sync.md](../initiatives/server-sync.md)).
+**Implementation.** `Settings` (user defaults; keys in `Settings.Keys`, and `format/Settings.md` names the synced ones), `SettingsWindow`, `NoteSizeWindow`, `SyncSettingsView`. `SyncedSettings` maps `format/Settings.md`'s keys to and from user defaults (`disableSpellcheck` the opposite way round, `numlistLevels` as JSON data, tag colors under `TagColors`); a change here sends only the keys that changed, and taking the account's re-reads `Settings` and tag colors.
 
 ### Editing ([features/editing.md](../features/editing.md))
 
@@ -297,13 +297,13 @@ Hovering a chip shows its address as a tooltip, in tables' cells too.
 
 **Design.** Settings ▸ Sync: address, sign in or invite code, plain HTTP only to private addresses with a warning, the first-sync question (backup first, or Replace), profile (photo, name, color from eight that read on every note color), this Mac's name, state, storage, Devices…, Change Password…, Sync Now, Sign Out. The indicator: a faint icon at the bottom right of the front note (arrows in a circle, cloud with ✓, cloud with ✕, cloud with pause), a hand pointer over it; click pauses or resumes.
 
-**Implementation.** `SticklerSync`: `ServerAPI`, `SyncEngine` (documents in `Notes/Sync/`, one change per save via `NoteSync.save(…, by:)`, offline changes kept, catching up each connection, deletes queued offline, images up and down, `pause`/`resume` with forked documents), `RepoTransport` (`automerge-repo-swift` on `/api/ws`, `WebSocketProvider(.default)`), `LiveSocket` (`/api/live`), `SyncSession` (account, Keychain token, presence). Kit: `NoteTextView+Changes` (others' changes found by diffing the text and put in place; undo kept when the change is after everything your own edits reached, else cleared; both marked `shortcut:`), `NoteWindowController+Sync`, `SyncSettingsView`. An owner's note the server no longer lists is uploaded again unless trashed. Not built: Bonjour, self-signed certificates (`automerge-repo-swift` uses `URLSession.shared`, which can't trust one), synced settings, the shared-with-you notification, `:paste` device keys ([initiatives/server-sync.md](../initiatives/server-sync.md)).
+**Implementation.** Sync is the Rust core's (`core/`: the mapping, the engine on `samod` over `/api/ws`, `/api/live`, presence, pausing, synced settings, images), as on Android. `SticklerSync` is the Mac's side: `CoreHost` (notes as their files' JSON, on the main thread; images; the core's documents and state as files in `Notes/sync/`, whose folders go once empty; the Swift engine's old `.automerge` files deleted at launch), `SyncSession` (the account, the Keychain token, the core's `SyncClient`, the published state the views show) and `ServerAPI` (the core's `Server`, failures in words). Kit: `NoteTextView+Changes` (others' changes found by diffing the text and put in place; undo kept when the change is after everything your own edits reached, else cleared; both marked `shortcut:`), `NoteWindowController+Sync`, `SyncSettingsView`, `SyncedSettings`. The core trusts what the Mac trusts (the Keychain), so a server whose certificate is trusted there works. `swift run SticklerChecks server-sync` starts a test server and syncs three Macs through it. Not built: Bonjour, the shared-with-you notification, `:paste` device keys ([initiatives/server-sync.md](../initiatives/server-sync.md)).
 
 ### Sharing ([features/sharing.md](../features/sharing.md))
 
 **Design.** Share… in the ⋯ menu and All Notes' right-click menu opens `SharePanel`. Viewers' notes are read-only in the editor and title.
 
-**Implementation.** `SharePanel`, `ServerAPI` shares; the engine never writes a viewer's note. A shared note takes your default color and size only while its personal document is empty.
+**Implementation.** `SharePanel`, `ServerAPI` shares; the core never writes a viewer's note. A shared note takes your default color and size only while its personal document is empty.
 
 ### Live editing ([features/live-editing.md](../features/live-editing.md))
 
@@ -331,3 +331,4 @@ Hovering a chip shows its address as a tooltip, in tables' cells too.
 - 2026-12-05 — Notes saved as formatVersion 2 (`FormatV2`), converted on reading and writing; checks `lineStylesSurviveEditing` and the `v1-*` and `styles` fixtures (`cross-platform/formatting/changes-2`).
 - 2026-12-12 — Tags are objects (`NoteTag`, `tags` in a file), made only from the list, which opens only with whitespace after the caret and offers `Create`. Automatic tag-making from typed and pasted text is gone, and so is the saved/shown offset conversion ([long/2026-12-12-tags-as-objects.md](../long/2026-12-12-tags-as-objects.md)).
 - 2026-12-13 — Links the Rust core into `SticklerChecks` (`CoreTests`), through an XCFramework built by `core/scripts/build.sh mac`; the app's build runs it first ([long/2026-12-13-rust-core-spike.md](../long/2026-12-13-rust-core-spike.md)).
+- 2026-12-13 — Syncs on the Rust core (`CoreHost`, `SyncSession` on its `SyncClient`), speaking protocol 2; synced settings sync; `NoteSync`, `SyncEngine`, `RepoTransport`, `LiveSocket`, automerge-swift and automerge-repo-swift gone ([long/2026-12-13-sync-on-the-core.md](../long/2026-12-13-sync-on-the-core.md)).
