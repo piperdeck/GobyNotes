@@ -66,7 +66,7 @@ Every spec file ends with a `## Changes` section: a list, newest last, of what c
 
 Decided 2026-12-12. The goal is **four people using Stickler every day**, who between them need sync (on a self-hosted server), Android, Windows and iOS. Their use will show which way to go next, so nothing beyond this is planned.
 
-1. **Finish [Markdown characters](initiatives/markdown-characters.md) on the Mac**, and merge it. Android's editor and sync mapping 2 wait for the Rust core (decided 2026-12-12: Android isn't usable yet, and the core's mapping replaces the Swift and Kotlin ones).
+1. ~~**Finish [Markdown characters](old/markdown-characters.md) on the Mac**, and merge it.~~ Done 2026-12-13. Android's editor and sync mapping 2 wait for the Rust core (decided 2026-12-12: Android isn't usable yet, and the core's mapping replaces the Swift and Kotlin ones).
 2. **Android with sync**, for Piper and their best friend: the [Rust core](initiatives/rust-core.md)'s spike, mapping version 2 and storage (steps 1–3), then Android's sync on them ([server-sync](initiatives/server-sync.md), step 5).
 3. **Windows**: the core's model (steps 4–6), tried on Android first, then a Qt front end (step 7).
 4. **iOS**: on the core (step 8), with the editing rules and undo moving into it.
@@ -161,3 +161,4 @@ Merge only when Piper asks. Always `git merge --no-ff` (even when asked to fast-
 - 2026-12-12 — Roadmap: Markdown characters ends with the Mac; Android's editor without markers and sync mapping 2 move into the Rust core.
 - 2026-12-12 — Worktrees go in the checkout's untracked `.worktrees/` folder, not in sibling folders.
 - 2026-12-13 — The Rust core started: `core/` in the repository, built by the Mac's and Android's builds and by `scripts/check-all.sh`.
+- 2026-12-13 — Roadmap step 1 done: Markdown characters finished, its initiative moved to `old/`.
