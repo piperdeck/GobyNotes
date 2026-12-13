@@ -92,3 +92,4 @@ A web app served by the server (keep the API free of native-client assumptions),
 - 2026-12-13 — Protocol 2 only (mapping 2): reads notes through the Rust core's WebAssembly build; the image is built from the repository's root ([long/2026-12-13-sync-on-the-core.md](../long/2026-12-13-sync-on-the-core.md)).
 - 2026-12-13 — 0.6.1: documents are no longer dropped from memory when idle; doing so emptied small ones in storage ([long/2026-12-13-sync-fixes-after-deploying.md](../long/2026-12-13-sync-fixes-after-deploying.md)).
 - 2026-12-13 — Known bugs listed: export can fail on an upgraded note's folds.
+- 2026-12-13 — Exported notes are written by the Rust core's WebAssembly build; `appleJson.ts` is gone.

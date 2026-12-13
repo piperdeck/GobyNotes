@@ -40,13 +40,27 @@ Extract, don't rewrite. Each step moves one piece into `core/`, replacing Androi
 | 1 | Spike: `core/` crate, UniFFI into both apps, a WebAssembly build, and how it fits each build (an XCFramework for SwiftPM, `cargo-ndk` for Gradle) | Done 2026-12-13 ([writeup](../long/2026-12-13-rust-core-spike.md)) |
 | 2 | The note ↔ Automerge mapping as **mapping version 2 (blocks)**, on the `automerge` crate directly: **used for Android's sync** ([server-sync](server-sync.md), step 5), by the Mac in place of `SticklerSync`'s mapping, and by the server through the WebAssembly build. Protocol 2 cuts older apps off (approved 2026-12-13). Sync moves into the core on `samod` | Done 2026-12-13 ([writeup](../long/2026-12-13-sync-on-the-core.md)) |
 | 3 | Note storage: the core owns the library, as Automerge documents on disk, behind a storage interface each platform supplies (files on desktops and phones, the server on the web). Done with step 2 if Android's sync needs it | Waits until after step 6 (decided 2026-12-13): sync didn't need it. To decide then: whether a note's Automerge documents or its JSON file is the library on disk |
-| 4 | Loading, normalising and writing notes: formatVersion conversion, and JSON byte-identical to today's (`AppleJson`) | Started 2026-12-13 |
+| 4 | Loading, normalising and writing notes: formatVersion conversion, and JSON byte-identical to today's (`AppleJson`) | Started 2026-12-13: note files on every platform ("Step 4: where it's got to") |
 | 5 | Parsers (line, code, quote, heading, fold, tag), titles, previews and search | Not started |
 | 6 | Widgets: evaluation, dependencies, the display model, actions | Not started |
 | 7 | **Windows**: the Qt front end ([windows.md](../apps/windows.md)) | Not started |
 | 8 | **iOS** ([ios.md](../apps/ios.md)), with the editing rules and undo moving into the core as an edit API, since iOS is the second native editor that needs them | Not started |
 | Later | The web client ([web.md](../apps/web.md)); Linux on the Windows front end | Not started |
 | Aspirational | [P2P sync](../features/p2p-sync.md) and [Stickler Monitor](../apps/monitor.md), if there's ever a team | — |
+
+### Step 4: where it's got to
+
+Branch `cross-platform/rust-core/changes`, started 2026-12-13.
+
+**Done:** note files are read and written by the core on every platform (`core/src/note.rs`, with `core/src/parse.rs` for the line, heading, code and tag parsers it needs). `load` reads any format version as formatVersion 2's note: formatVersion 1 converted, tags written as text made objects, keys normalised as the Mac's decoder does them, and whole lines' data tidied as the Mac writes it back. `save` writes it byte for byte as `JSONEncoder` does. `core/tests/note_fixtures.rs` checks every shared fixture. Against 212 real notes, 106 a phone's and 106 a Mac's, formatVersion 1 files among them, its output matched the Mac's byte for byte.
+- **Android:** `AppleJson` and `Note.normalize`'s rules are gone; `Note.load`, `encode` and `normalize` call the core.
+- **The server** writes exported notes with the core's WebAssembly build; `appleJson.ts` is gone.
+- **The Mac:** `NoteStore` reads and writes files through the core.
+
+**Left:**
+- The Mac's `Note(version1:)` (the welcome note and many checks build notes from text with markers) is still Swift's own formatVersion 1 conversion, and `Note`'s `Codable` still reads formatVersion 1 for paste fragments. They go when the model moves into the core (steps 5–6).
+- Android keeps notes in memory in formatVersion 1's form (`FormatV2`'s `shortcut:`), until its editor keeps styles beside the text.
+- Tables, links, stamps, tags and checklist marks aren't normalised as the Mac's decoder does them (`shortcut:` in `note.rs`); files Stickler writes are already so.
 
 ### Step 2: where it's got to
 
@@ -144,3 +158,4 @@ The questions it set out with:
 - 2026-12-13 — Step 2 done and merged ([long/2026-12-13-sync-on-the-core.md](../long/2026-12-13-sync-on-the-core.md)).
 - 2026-12-13 — A fold whose saved cursor points into another text object (an upgraded note's) is dropped instead of aborting the app: Automerge 0.12 panics on one, which the core now catches (it unwinds rather than aborts, at about 1.2 MB more on the Mac). `shortcut:` until Automerge returns an error; the server's WebAssembly build can't catch it, so `stickler-server export` can still fail on such a note.
 - 2026-12-13 — Released in 0.6, with sync fixes in 0.6.1 ([long/2026-12-13-sync-fixes-after-deploying.md](../long/2026-12-13-sync-fixes-after-deploying.md)). Step 3 (storage) waits until after step 6; step 4 started.
+- 2026-12-13 — Step 4: note files are read and written by the core on the Mac, Android and the server; it matched the Mac byte for byte on 212 real notes.
