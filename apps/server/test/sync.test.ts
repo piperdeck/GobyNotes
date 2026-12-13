@@ -4,8 +4,7 @@ import { after, before, test } from "node:test"
 import assert from "node:assert/strict"
 import { WebSocket } from "ws"
 import { noteDocId } from "../src/store.ts"
-import { note } from "../src/mapping.ts"
-import { write } from "../src/appleJson.ts"
+import { note, noteFile } from "../src/mapping.ts"
 import { call, client, live, startServer, until, user, sleep, type T, type DocumentId } from "./helpers.ts"
 
 /** Scripted devices against a real server: uploading, sharing, permissions, live notices and DELETE. */
@@ -46,7 +45,7 @@ test("a note goes up from one device and down to another of the same account, an
     assert.deepEqual(got.styles, device.styles)
     assert.deepEqual(personal.doc(), { props: {}, collapsed: [] })
     // The server reads the same note (it never writes it).
-    assert.equal(write(note(t.server.document(docId)!, null, device)).length > 0, true)
+    assert.equal(noteFile(note(t.server.document(docId)!, null, device)).length > 0, true)
   } finally {
     // Open clients would keep the server from stopping, so a failure would hang the run.
     c.close()

@@ -44,9 +44,6 @@ import app.stickler.android.Library
 import app.stickler.android.Prefs
 import app.stickler.android.format.Markdown
 import app.stickler.android.format.TagParser
-import app.stickler.android.format.matches
-import app.stickler.android.format.tags
-import app.stickler.android.format.label
 import app.stickler.android.format.title
 
 /** Archived notes, newest first, and the trash. Tap to read; long-press to select several. */
@@ -66,16 +63,17 @@ fun ArchiveScreen(trash: Boolean, open: (String) -> Unit, openDrawer: () -> Unit
     var confirm by remember { mutableStateOf(false) }
 
     val terms = query.split(Regex("\\s+")).filter { it.isNotEmpty() }
-    val notes = all.values.filter { if (trash) it.isTrashed else it.isArchived }
+    val shown = all.values.filter { if (trash) it.isTrashed else it.isArchived }
         .sortedByDescending { if (trash) it.trashedAt else it.archivedAt }
-        .filter { (terms.isEmpty() || it.matches(terms)) && (tag == null || it.tags().any { t -> TagParser.key(t) == TagParser.key(tag!!) }) }
+        .filter { tag == null || Library.shared.tags(it.id).any { t -> TagParser.key(t) == TagParser.key(tag!!) } }
+    val notes = if (terms.isEmpty()) shown else Library.shared.search(terms, shown)
 
     val exportTo = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         val folder = uri?.let { DocumentFile.fromTreeUri(context, it) } ?: return@rememberLauncherForActivityResult
         val markdown = Markdown(settings.stampFormat)
         for (id in selected) {
             val note = all[id] ?: continue
-            val file = folder.createFile("text/markdown", note.label.ifEmpty { "Note" }.take(60).replace('/', '-') + ".md") ?: continue
+            val file = folder.createFile("text/markdown", Library.shared.label(note.id).ifEmpty { "Note" }.take(60).replace('/', '-') + ".md") ?: continue
             context.contentResolver.openOutputStream(file.uri)?.use { it.write(markdown.export(note).toByteArray()) }
         }
         selected = emptySet()

@@ -35,12 +35,12 @@ enum FormatConformanceTests {
         expect(fixtures.count >= 5)
         for url in fixtures {
             let name = url.lastPathComponent
-            guard let note = try? NoteStore.decoder.decode(Note.self, from: Data(contentsOf: url)) else {
+            guard let note = (try? Data(contentsOf: url)).flatMap(NoteStore.note(fromFile:)) else {
                 failures.append("\(currentCheck) — \(name) doesn't load")
                 continue
             }
             let saved = FileManager.default.fileExists(atPath: sibling(url, "saved.json").path) ? sibling(url, "saved.json") : url
-            if try NoteStore.encoder.encode(note) != Data(contentsOf: saved) {
+            if try NoteStore.file(for: note) != Data(contentsOf: saved) {
                 failures.append("\(currentCheck) — \(name) doesn't save back as \(saved.lastPathComponent) (`swift run SticklerChecks fixtures` shows how)")
             }
             let md = sibling(url, "expected.md")
@@ -131,7 +131,7 @@ enum FormatConformanceTests {
         var edited = note
         edited.takeContent(from: e.view)
         expect(edited.text.hasSuffix("after!"))
-        let saved = String(decoding: try NoteStore.encoder.encode(edited), as: UTF8.self)
+        let saved = String(decoding: try NoteStore.file(for: edited), as: UTF8.self)
         let original = try String(contentsOf: url, encoding: .utf8)
         expect(saved == original.replacingOccurrences(of: "after\",", with: "after!\","))
         // Deleted like any other chip.
@@ -148,9 +148,9 @@ enum FormatConformanceTests {
     /// Review the diff: a change to a `.json` means the Mac didn't keep something.
     static func regenerate() throws {
         for url in fixtures {
-            let note = try NoteStore.decoder.decode(Note.self, from: Data(contentsOf: url))
+            let note = try require(NoteStore.note(fromFile: Data(contentsOf: url)))
             let saved = FileManager.default.fileExists(atPath: sibling(url, "saved.json").path) ? sibling(url, "saved.json") : url
-            try NoteStore.encoder.encode(note).write(to: saved)
+            try NoteStore.file(for: note).write(to: saved)
             try markdown(note).write(to: sibling(url, "expected.md"), atomically: true, encoding: .utf8)
             print("▸ \(url.lastPathComponent)")
         }

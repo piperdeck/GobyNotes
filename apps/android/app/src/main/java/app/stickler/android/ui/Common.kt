@@ -43,6 +43,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
@@ -56,7 +57,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.stickler.android.Library
 import app.stickler.android.format.Note
-import app.stickler.android.format.preview
 import app.stickler.android.format.str
 import app.stickler.android.format.title
 import kotlinx.coroutines.Dispatchers
@@ -112,7 +112,7 @@ fun NoteCard(note: Note, selected: Boolean = false, onClick: () -> Unit, onLongC
                 else Spacer(Modifier.weight(1f))
                 if (note.starred) Icon(Icons.Filled.Star, "Starred", Modifier.size(18.dp).padding(start = 4.dp))
             }
-            val preview = note.preview
+            val preview = remember(note) { Library.shared.summary(note.id)?.lines.orEmpty().joinToString("\n") }
             if (preview.isNotEmpty()) {
                 if (note.title.isNotEmpty()) Spacer(Modifier.padding(top = 6.dp))
                 Text(preview, style = MaterialTheme.typography.bodyMedium, maxLines = 8, overflow = TextOverflow.Ellipsis)

@@ -2,19 +2,28 @@ package app.stickler.android
 
 import android.content.Context
 import android.util.Log
+import app.stickler.android.format.FormatV2
 import app.stickler.android.format.Note
 import app.stickler.android.format.TagParser
-import app.stickler.android.format.tags
+import app.stickler.android.format.parseDate
+import app.stickler.android.format.stampDisplay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
 import java.security.MessageDigest
 import java.time.Instant
 import java.time.temporal.ChronoUnit
+import uniffi.stickler_core.NoteLibrary as CoreLibrary
+import uniffi.stickler_core.NoteFiles
+import uniffi.stickler_core.NoteSummary
 
 /**
  * The note library: `<filesDir>/library/Notes/<UUID>.json`, one note per file, and images in
  * `Notes/Images/`, as on the Mac. Every write is atomic (a temporary file, then a rename).
+ *
+ * The Rust core's library holds the notes, reads and writes their files, and says what lists show of them ([summary],
+ * [search]). The notes here are the same notes in memory as Android keeps them (formatVersion 1's form, see FormatV2),
+ * for the screens and the editor.
  */
 class Library(root: File) {
     val notesDir = File(root, "Notes")
@@ -22,17 +31,35 @@ class Library(root: File) {
     private val _notes = MutableStateFlow<Map<String, Note>>(emptyMap())
     val notes: StateFlow<Map<String, Note>> = _notes
 
+    private val core = CoreLibrary(object : NoteFiles {
+        override fun ids() = notesDir.listFiles { f -> f.name.endsWith(".json") && !f.name.startsWith(".") }?.map { it.name.removeSuffix(".json") }.orEmpty()
+        override fun read(id: String) = runCatching { file(id).readText() }.getOrNull()
+        override fun write(id: String, file: String) = writeAtomically(file(id), file.toByteArray())
+        override fun remove(id: String) { file(id).delete() }
+        override fun stampText(date: String, kind: String) = stampDisplay(parseDate(date) ?: Instant.EPOCH, kind)
+    })
+
     /** Notes whose files couldn't be read are left alone, never overwritten. */
     fun load() {
         notesDir.mkdirs()
-        val found = HashMap<String, Note>()
-        notesDir.listFiles { f -> f.name.endsWith(".json") }?.forEach { file ->
-            val note = runCatching { Note.load(file.readText()) }.getOrNull()
-            if (note == null) Log.w("Stickler", "Skipping unreadable note ${file.name}") else found[note.id] = note
-        }
-        _notes.value = found
+        for (id in core.load()) Log.w("Stickler", "Skipping unreadable note $id.json")
+        _notes.value = core.ids().mapNotNull { id -> core.note(id)?.let(Note::fromJson) }.associateBy { it.id }
         purgeTrash()
     }
+
+    /** What lists show of a note: its title, lines, preview and tags (the core's). */
+    fun summary(id: String): NoteSummary? = core.summary(id)
+
+    /** A note's title where it needs some name (a note link, an exported file): its title, else its first line. */
+    fun label(id: String): String = summary(id)?.title.orEmpty()
+
+    /** The notes, of `among`, holding every one of `terms`; `#name` matches a tag starting with `name`. */
+    fun search(terms: List<String>, among: Collection<Note>): List<Note> {
+        val found = core.search(terms, among.map { it.id }).toSet()
+        return among.filter { it.id in found }
+    }
+
+    fun tags(id: String): List<String> = summary(id)?.tags.orEmpty()
 
     fun note(id: String) = _notes.value[id]
 
@@ -42,7 +69,7 @@ class Library(root: File) {
     fun save(note: Note, fromSync: Boolean = false) {
         synchronized(this) {
             if (_notes.value[note.id] == note && file(note.id).exists()) return
-            writeAtomically(file(note.id), note.encode().toByteArray())
+            core.save(FormatV2.write(note.json).toString())
             _notes.value = _notes.value + (note.id to note)
         }
         if (!fromSync) changed?.invoke(note.id)
@@ -50,7 +77,7 @@ class Library(root: File) {
 
     fun delete(id: String, fromSync: Boolean = false) {
         synchronized(this) {
-            file(id).delete()
+            core.delete(id)
             _notes.value = _notes.value - id
         }
         if (!fromSync) changed?.invoke(id)
@@ -100,8 +127,9 @@ class Library(root: File) {
     fun tagCounts(): List<Pair<String, Int>> {
         val counts = LinkedHashMap<String, Pair<String, Int>>()
         for (note in _notes.value.values.filter { !it.isTrashed }.sortedByDescending { it.modifiedAt }) {
-            for (key in note.tags().map(TagParser::key).toSet()) {
-                val spelled = note.tags().first { TagParser.key(it) == key }
+            val tags = tags(note.id)
+            for (key in tags.map(TagParser::key).toSet()) {
+                val spelled = tags.first { TagParser.key(it) == key }
                 counts[key] = (counts[key]?.first ?: spelled) to ((counts[key]?.second ?: 0) + 1)
             }
         }

@@ -69,11 +69,15 @@ HTTP for everything but note editing; the full protocol is in `format/SyncFormat
 ## Implementation
 
 - **Node 24 and TypeScript**, run straight from `src/` with Node's type stripping: no build step, so no syntax Node can't strip (no parameter properties, enums or namespaces); `npm run typecheck` catches it. `node:sqlite`, Argon2id from `node:crypto`, `automerge-repo` 2.5.6.
-- `src/main.ts` (the server and the `backup`/`export` commands), `server.ts` (the whole server: database, repo, live socket, API and admin), `http.ts` (a tiny router), `api.ts`, `admin.ts`, `auth.ts` (Argon2id, tokens), `config.ts` (environment), `db.ts` (schema and migrations, with a backup first), `store.ts` (queries), `storage.ts` (`SqliteStorage`, `automerge-repo`'s storage in a `chunks` table), `sync.ts` (the `/api/ws` adapter and share policy), `live.ts` (`/api/live`), `mapping.ts` (documents → note, and empty personal documents), `appleJson.ts` (Apple's JSON layout).
+- `src/main.ts` (the server and the `backup`/`export` commands), `server.ts` (the whole server: database, repo, live socket, API and admin), `http.ts` (a tiny router), `api.ts`, `admin.ts`, `auth.ts` (Argon2id, tokens), `config.ts` (environment), `db.ts` (schema and migrations, with a backup first), `store.ts` (queries), `storage.ts` (`SqliteStorage`, `automerge-repo`'s storage in a `chunks` table), `sync.ts` (the `/api/ws` adapter and share policy), `live.ts` (`/api/live`), `mapping.ts` (documents → note, a note → its file, both through the Rust core's WebAssembly build, and empty personal documents).
 - `automerge-repo` emits no `document` event, so the server notices changes through its storage's saves (`SqliteStorage.onSave`), which is also how it notices an owner trashing a note and sends the notice.
 - **Each connection is a new peer both ways**, with no storage ID passed on: both repo libraries count changes sent into a dead connection as delivered, so a reconnection must start a fresh sync. A document a device starts sending and never finishes is given up on after a timeout and asked for again; it never stalls other documents or crashes the server (the stock server crashes there).
 - Images no note uses are kept, and still count against their uploader.
 - **Tests:** `npm test` reads the core's documents in `format/fixtures/sync/`, and scripted clients against real servers on temporary data folders (`test/helpers.ts`). `spikes/automerge/simulate.sh` runs the container with up to five Swift and JVM clients editing one note through typing, formatting, offline spells, dropped connections, a restart and slow links, and checks every copy; run it after changing `sync.ts` (it predates mapping 2, so its clients need moving onto the core first). `core/tests/server_sync.rs` (`scripts/check-all.sh` runs it) syncs three devices on the core through a real server.
+
+## Known bugs
+
+- **`stickler-server export` can fail on a note with folds whose saved places point into replaced text** (an upgraded note's: they pointed into its mapping 1 text). Automerge 0.12 panics on such a cursor rather than returning an error. The apps catch the panic (the core unwinds), but the server's WebAssembly build can't, so reading that note fails. Normal serving is unaffected, since `noteTitle` reads without the personal document. Fix when Automerge returns an error, or check the cursor's object before asking for its position. Found 2026-12-13.
 
 ## Later
 
@@ -87,3 +91,5 @@ A web app served by the server (keep the API free of native-client assumptions),
 - 2026-12-11 — Planned for the web app: a summaries endpoint and cookie sign-in ([web.md](web.md)).
 - 2026-12-13 — Protocol 2 only (mapping 2): reads notes through the Rust core's WebAssembly build; the image is built from the repository's root ([long/2026-12-13-sync-on-the-core.md](../long/2026-12-13-sync-on-the-core.md)).
 - 2026-12-13 — 0.6.1: documents are no longer dropped from memory when idle; doing so emptied small ones in storage ([long/2026-12-13-sync-fixes-after-deploying.md](../long/2026-12-13-sync-fixes-after-deploying.md)).
+- 2026-12-13 — Known bugs listed: export can fail on an upgraded note's folds.
+- 2026-12-13 — Exported notes are written by the Rust core's WebAssembly build; `appleJson.ts` is gone.

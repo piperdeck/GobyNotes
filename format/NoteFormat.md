@@ -1,6 +1,6 @@
 # Stickler note format
 
-**formatVersion 2.** This is the platform-neutral description of a Stickler note file, which every Stickler app reads and writes. The macOS app's model (`apps/macos/Sources/SticklerKit`: `Note.swift`, `NoteImage.swift`, `LinkChip.swift`, `NoteWidget.swift`, `NumberedList.swift`, `DateStamp.swift`, `NoteTable.swift`, `TableLinks.swift`, `HeadingLinks.swift`, `SmartChecklists.swift`) is the reference implementation, and the fixtures in [`fixtures/notes/`](fixtures/notes) are the tests. When this document and the fixtures disagree, the fixtures win, and this document gets fixed.
+**formatVersion 2.** This is the platform-neutral description of a Stickler note file, which every Stickler app reads and writes. The macOS app's model (`apps/macos/Sources/SticklerKit`: `Note.swift`, `NoteImage.swift`, `LinkChip.swift`, `NoteWidget.swift`, `NumberedList.swift`, `DateStamp.swift`, `NoteTable.swift`, `TableLinks.swift`, `HeadingLinks.swift`, `SmartChecklists.swift`) is the reference implementation, and the fixtures in [`fixtures/notes/`](fixtures/notes) are the tests. Every app reads and writes note files through the Rust core (`core/src/note.rs`), which does what the Mac's model does to a file. When this document and the fixtures disagree, the fixtures win, and this document gets fixed.
 
 Changing the format means changing this document, the fixtures, [`schema/note.schema.json`](schema/note.schema.json) and [`CHANGELOG.md`](CHANGELOG.md) **in the same commit** as the code.
 

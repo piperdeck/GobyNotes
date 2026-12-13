@@ -5,7 +5,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.stickler.android.editor.NoteContent
 import app.stickler.android.editor.NoteEditText
-import app.stickler.android.format.AppleJson
 import app.stickler.android.format.Note
 import app.stickler.android.format.int
 import app.stickler.android.format.str
@@ -58,7 +57,7 @@ class EditorTest {
             type(e, "!")
             edited = e.content(note)
         }
-        fun styles(n: Note) = AppleJson.parse(n.encode()).let { (it as kotlinx.serialization.json.JsonObject)["styles"] }
+        fun styles(n: Note) = kotlinx.serialization.json.Json.parseToJsonElement(n.encode()).let { (it as kotlinx.serialization.json.JsonObject)["styles"] }
         assertTrue(edited.text.endsWith("!"))
         assertEquals(styles(note), styles(edited))
     }

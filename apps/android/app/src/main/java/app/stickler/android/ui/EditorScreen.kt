@@ -129,11 +129,9 @@ import app.stickler.android.format.Note
 import app.stickler.android.format.NoteLinkTarget
 import app.stickler.android.format.Obj
 import app.stickler.android.format.TagParser
-import app.stickler.android.format.isBlank
 import app.stickler.android.format.isoDate
 import app.stickler.android.format.json
 import app.stickler.android.format.str
-import app.stickler.android.format.label
 import app.stickler.android.format.title
 import app.stickler.android.format.with
 import kotlinx.coroutines.delay
@@ -185,7 +183,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
     var tableEditing by remember { mutableStateOf<ObjectSpan?>(null) }
     val paper = Palette.note(current.color, dark)
     val ink = Palette.onNote(dark)
-    val markdown = Markdown(settings.stampFormat, noteTitle = { t -> library.note(t.note)?.label })
+    val markdown = Markdown(settings.stampFormat, noteTitle = { t -> library.note(t.note)?.let { library.label(it.id) } })
 
     val editor = remember {
         NoteEditText(context).apply {
@@ -213,7 +211,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
     fun leave() {
         save()
         // A new note left empty goes away again.
-        note?.let { if (it.isBlank && it.customTitle.isBlank() && it.createdAt == it.modifiedAt) library.delete(it.id) }
+        note?.let { if (library.summary(it.id)?.isBlank != false && it.customTitle.isBlank() && it.createdAt == it.modifiedAt) library.delete(it.id) }
         back()
     }
 
@@ -312,7 +310,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
         // The styler puts colors into the spans it makes, and the note was styled when the editor was made, before
         // these were known (or before dark mode changed): styled again with them.
         if (renderer.colors != colors) { renderer.colors = colors; restyle() }
-        renderer.noteTitle = { library.note(it)?.label }
+        renderer.noteTitle = { library.note(it)?.let { n -> library.label(n.id) } }
         onLinkTap = { url ->
             val target = NoteLinkTarget.parse(url)
             if (target != null) { save(); if (library.note(target.note) != null) open(target.note) }
@@ -493,7 +491,7 @@ private fun objectName(o: Obj) = when (o) {
  */
 private fun share(context: Context, note: Note, markdown: Markdown, ext: String) {
     val dir = File(context.cacheDir, "exports").apply { deleteRecursively(); mkdirs() }
-    val file = File(dir, note.label.ifEmpty { "Note" }.take(60).replace(Regex("[/\\\\:]"), "-") + ".$ext")
+    val file = File(dir, Library.shared.label(note.id).ifEmpty { "Note" }.take(60).replace(Regex("[/\\\\:]"), "-") + ".$ext")
     file.writeText(markdown.export(note))
     val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
     val send = Intent(Intent.ACTION_SEND).setType(if (ext == "md") "text/markdown" else "text/plain")
