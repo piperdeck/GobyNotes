@@ -17,7 +17,10 @@ public enum NoteSync {
     /// Range lists, and the mark each one is in the text.
     static let rangeMarks = [("bold", "bold"), ("italic", "italic"), ("strikethrough", "strikethrough"), ("highlights", "highlight")]
     /// Lists of objects with a `location` in the text.
-    static let placedLists = ["links", "images", "widgets", "tables", "stamps", "checklist", "anchors"]
+    static let placedLists = ["links", "images", "widgets", "tables", "stamps", "checklist", "anchors", "tags"]
+    /// A shared prop every save writes: the document's tags are objects. Without it, a document saved before tags were
+    /// objects has its `#tag` text read as tags. (Mapping version 2 won't need it.)
+    static let tagsAreObjects = "tagsAreObjects"
     /// Each person's own, in the personal document. `trashedAt` is also shared, when the owner trashes the note.
     static let personalKeys: Set<String> = ["color", "fontSize", "archivedAt", "trashedAt", "closed", "starred", "collapsed"]
     /// Each device's own, in no document.
@@ -119,6 +122,7 @@ public enum NoteSync {
         var sharedKeys = json.filter { k, _ in
             k != "text" && !rangeMarks.contains { $0.0 == k } && !placedLists.contains(k) && !personalKeys.contains(k) && !deviceKeys.contains(k)
         }
+        sharedKeys[tagsAreObjects] = .bool(true)
         var mine = json.filter { personalKeys.contains($0.key) && $0.key != "collapsed" && $0.key != "trashedAt" }
         if owner {
             sharedKeys["trashedAt"] = json["trashedAt"]
@@ -218,6 +222,7 @@ public enum NoteSync {
             lists[o.list, default: []].append((at, o.key, .object(fields)))
         }
         for (list, items) in lists { json[list] = .array(items.sorted { ($0.0, $0.1) < ($1.0, $1.1) }.map(\.2)) }
+        if json.removeValue(forKey: tagsAreObjects) != nil, json["tags"] == nil { json["tags"] = .array([]) }
 
         return try NoteStore.decoder.decode(Note.self, from: NoteStore.encoder.encode(JSONValue.object(json)))
     }

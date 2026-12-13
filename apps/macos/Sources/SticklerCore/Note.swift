@@ -155,6 +155,8 @@ public struct Note: Codable, Identifiable, Equatable {
     /// Each styled line's style (format/NoteFormat.md, "Lines"), by its line, in order. A smart checklist item's id is
     /// in `checklist`, not here.
     public var styles: [LineStyle] = []
+    /// Tags, each at a U+FFFC character in `text` (`tags` in a file).
+    public var tagObjects: [NoteTag] = []
 
     public init(id: UUID = UUID(), text: String = "", bold: [Span] = [], italic: [Span] = [], strikethrough: [Span] = [], highlights: [Highlight] = [], links: [NoteLink] = [],
                 images: [NoteImage] = [], widgets: [NoteWidget] = [], tables: [NoteTable] = [], stamps: [NoteStamp] = [], collapsed: [Int] = [], anchors: [NoteAnchor] = [], checklist: [ChecklistMark] = [], fontSize: Double = Note.defaultFontSize, frame: CGRect? = nil, pinned: Bool = false, collapsedToBar: Bool = false,
@@ -227,10 +229,14 @@ public struct Note: Codable, Identifiable, Equatable {
         self.starred = archivedAt == nil && trashedAt == nil && starred
         smartChecklists = try? c.decodeIfPresent(Bool.self, forKey: .smartChecklists)
         extras = try UnknownKeys(from: decoder, known: CodingKeys.self)
+        tagObjects = (try? c.decodeIfPresent([NoteTag].self, forKey: .tagObjects)) ?? []
+        // Written before tags were objects, its `#tag` text is its tags.
+        let tagsAsText = !c.contains(.tagObjects)
         // formatVersion 1 files (and sync mapping 1) have no version, and are converted; 2 has styles beside the text
         // and line data in lines.
         guard (try? c.decodeIfPresent(Int.self, forKey: .formatVersion)) ?? 1 >= 2 else {
             self = Note(version1: self)
+            if tagsAsText { makeTagsFromText() }
             return
         }
         FormatV2(text: text, bold: bold, italic: italic, strikethrough: strikethrough, highlights: highlights,
@@ -238,7 +244,8 @@ public struct Note: Codable, Identifiable, Equatable {
                  styles: (try? c.decodeIfPresent([LineStyle].self, forKey: .styles)) ?? [],
                  collapsed: collapsed,
                  anchors: (try? c.decodeIfPresent([LineAnchor].self, forKey: .anchors)) ?? [],
-                 checklist: checklist).apply(to: &self)
+                 checklist: checklist, tags: tagObjects).apply(to: &self)
+        if tagsAsText { makeTagsFromText() }
     }
 
     /// The format version this app writes.
@@ -249,6 +256,7 @@ public struct Note: Codable, Identifiable, Equatable {
     enum CodingKeys: String, CodingKey, CaseIterable {
         case id, text, bold, italic, strikethrough, highlights, links, images, widgets, tables, stamps, collapsed, anchors, checklist, fontSize, frame, pinned, floating, collapsedToBar, color, font, customTitle
         case createdAt, modifiedAt, archivedAt, trashedAt, closed, starred, smartChecklists, formatVersion, styles
+        case tagObjects = "tags"
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -268,6 +276,8 @@ public struct Note: Codable, Identifiable, Equatable {
         if !v2.tables.isEmpty { try c.encode(v2.tables, forKey: .tables) }
         if !v2.stamps.isEmpty { try c.encode(v2.stamps, forKey: .stamps) }
         if !v2.styles.isEmpty { try c.encode(v2.styles, forKey: .styles) }
+        // Always, even empty: a note without it was saved when tags were text.
+        try c.encode(v2.tags, forKey: .tagObjects)
         if version1 {
             let v1 = self.version1
             if !v1.collapsed.isEmpty { try c.encode(v1.collapsed, forKey: .collapsed) }

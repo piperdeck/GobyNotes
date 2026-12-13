@@ -421,7 +421,7 @@ enum Snapshots {
             let tagMenu = CompletionMenu(content: TagCompletion(
                 range: NSRange(location: 1, length: 1), query: "g",
                 matches: [TagCount(name: "garden", count: 4), TagCount(name: "groceries", count: 2), TagCount(name: "gifts", count: 1)],
-                selected: 0).menuContent, textView: NoteTextView(frame: .zero))
+                offersCreate: true, selected: 1).menuContent, textView: NoteTextView(frame: .zero))
             let tagMenuWindow = NSWindow(contentViewController: tagMenu)
             tagMenuWindow.appearance = NSAppearance(named: appearance)
             try capture(tagMenuWindow, to: out.appendingPathComponent("tag-menu-\(name).png"))

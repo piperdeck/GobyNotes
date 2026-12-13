@@ -4,16 +4,16 @@ import SticklerCore
 /// What a note shows as its title, preview and search text. These use link titles and stamp
 /// formats that come from the app, so they live here rather than in SticklerCore.
 extension Note {
-    /// The text with each link chip replaced by its title and each date stamp by its date,
+    /// The text with each link chip replaced by its title, each date stamp by its date and each tag by `#name`,
     /// and images, widgets and tables left out, for titles, previews and search.
     public var displayText: String {
         let checklistObjects = checklist.filter { $0.kind != .item }
         guard !links.isEmpty || !images.isEmpty || !widgets.isEmpty || !tables.isEmpty || !stamps.isEmpty
-            || !checklistObjects.isEmpty else { return text }
+            || !checklistObjects.isEmpty || !tagObjects.isEmpty else { return text }
         let ns = text as NSString
         let replacements = (links.map { ($0.location, $0.displayTitle) } + images.map { ($0.location, "") }
                             + widgets.map { ($0.location, "") } + tables.map { ($0.location, "") }
-                            + stamps.map { ($0.location, $0.displayText) }
+                            + stamps.map { ($0.location, $0.displayText) } + tagObjects.map { ($0.location, "#" + $0.name) }
                             + checklistObjects.map { ($0.location, $0.kind == .done ? "Done" : $0.text ?? "") })
             .sorted { $0.0 < $1.0 }
         var out = ""

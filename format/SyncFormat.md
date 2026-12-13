@@ -18,7 +18,7 @@ Keys that are **each device's own** (`frame`, `pinned`, `collapsedToBar`) are in
 | Note key | Where |
 | --- | --- |
 | `text`, and `bold`, `italic`, `strikethrough`, `highlights` | Shared: `text` and its marks |
-| `links`, `images`, `widgets`, `tables`, `stamps`, `checklist`, `anchors` | Shared: `objects`, placed by marks |
+| `links`, `images`, `widgets`, `tables`, `stamps`, `tags`, `checklist`, `anchors` | Shared: `objects`, placed by marks |
 | `color`, `fontSize`, `archivedAt`, `closed`, `starred` | Personal: `props` |
 | `collapsed` | Personal: `collapsed`, as cursors |
 | `trashedAt` | Shared `props` when the owner trashed the note, otherwise personal `props` |
@@ -49,11 +49,11 @@ Marks with names an app doesn't know are left as they are, and so are marks for 
 
 ### Objects
 
-Each object in `links`, `images`, `widgets`, `tables`, `stamps`, `checklist` and `anchors` is an entry in `objects`, keyed by its list, `/` and a random key (16 lowercase hex digits): `links/3f2a9c1b77d04e15`. The entry holds the object's fields as they are in the note, except `location`, nested objects and arrays as Automerge maps and lists.
+Each object in `links`, `images`, `widgets`, `tables`, `stamps`, `tags`, `checklist` and `anchors` is an entry in `objects`, keyed by its list, `/` and a random key (16 lowercase hex digits): `links/3f2a9c1b77d04e15`. The entry holds the object's fields as they are in the note, except `location`, nested objects and arrays as Automerge maps and lists.
 
 Its place is a **one-character mark named for its key**, with the value `true` and no expansion:
 
-- on its U+FFFC, for links, images, widgets, tables, stamps, and checklist `done` and `copy` marks,
+- on its U+FFFC, for links, images, widgets, tables, stamps, tags, and checklist `done` and `copy` marks,
 - on its paragraph's first character, for anchors and checklist `item` marks. Read back, these are wherever that paragraph now starts, even when the mark has ended up mid-paragraph (someone typed at its start).
 
 An object at the very end of the text, where there's no character to mark (an anchor on an empty last paragraph), has no mark and keeps `"location": "end"` in its entry. Read back, that's the start of the last paragraph.
@@ -63,6 +63,8 @@ Deleting the character deletes its mark, so the object goes with it: an entry wi
 Read back, each list is sorted by location (then by key).
 
 **Tables:** a table's `cells` is a list of rows, each a list of Automerge texts, so typing in different cells, or in the same cell, merges character by character. Adding or removing rows and columns changes the lists. Everything else in a table (`formatting`, the objects in its cells, sizes) is plain values. So a cell's formatting and objects keep their offsets: when two people edit the same cell at once, they can end up slightly off. Mapping version 2 could make them marks too.
+
+**Tags** (since 2026-12-12): every save also writes `tagsAreObjects: true` into the shared `props`. Read back, that key is dropped, and a document that has it is a note with `tags` (empty if it has none). A document without it was saved when tags were `#tag` text, and is read as a file without `tags` is (`NoteFormat.md`, "Reading files without `tags`"). Android keeps tags as text in memory and doesn't write the key yet. Mapping version 2 won't need it.
 
 ### Other keys
 

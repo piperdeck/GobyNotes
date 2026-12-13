@@ -13,7 +13,10 @@ import kotlinx.serialization.json.intOrNull
  *
  * shortcut: in memory a note is still formatVersion 1 (markers and heading marks in its text, line data at character
  * offsets), converted here when it's read and written, so the editor and sync work unchanged. Upgrade when the editor
- * keeps styles beside its text (specs/initiatives/markdown-characters.md, step 3).
+ * keeps styles beside its text (specs/initiatives/rust-core.md, "Taken over from Markdown characters").
+ *
+ * shortcut: in memory tags are `#name` text too, made objects again when written, so a `#word` the Mac keeps as text
+ * becomes a tag once Android saves the note. Upgrade with the same step.
  */
 object FormatV2 {
     const val VERSION = 2
@@ -84,6 +87,9 @@ object FormatV2 {
             else if (data.str("style") != null) styles[k] = (data - "location" + ("line" to json(k))).toMutableMap()
         }
 
+        // Tags: a tag's `#` becomes its U+FFFC, and its name goes from the text.
+        val tagSpans = TagParser.allSpans(text)
+        for (t in tagSpans) deletions += Span(t.location + 1, t.length - 1)
         fun new(o: Int) = o - deletions.sumOf { maxOf(0, minOf(o, it.end) - it.location) }
         fun ranges(key: String) = note.array(key)?.mapNotNull { e ->
             val a = e as? JsonArray ?: return@mapNotNull null
@@ -95,7 +101,11 @@ object FormatV2 {
         val out = note.toMutableMap()
         out.remove(LINE_DATA)
         val kept = StringBuilder(text)
+        for (t in tagSpans) kept.setCharAt(t.location, '\uFFFC')
         for (d in deletions.sortedByDescending { it.location }) kept.delete(d.location, d.end)
+        out["tags"] = JsonArray((note.objects("tags").map { it.with("location" to json(new(loc(it)))) } +
+            tagSpans.map { JsonObject(mapOf("location" to json(new(it.location)), "name" to json(text.substring(it.location + 1, it.end)))) })
+            .sortedBy { loc(it) })
         out["formatVersion"] = json(VERSION)
         out["text"] = json(kept.toString())
         for (key in listOf("bold", "italic", "strikethrough", "highlights")) ranges(key)?.let { out[key] = JsonArray(it) }
@@ -122,6 +132,15 @@ object FormatV2 {
         val text = file.str("text") ?: ""
         val starts = lineStarts(text)
         val insertions = ArrayList<Pair<Int, String>>()
+        // Each tag's U+FFFC becomes its `#`, and its name goes in after it.
+        val base = StringBuilder(text)
+        for (tag in file.objects("tags")) {
+            val at = loc(tag)
+            val name = tag.str("name") ?: continue
+            if (at < 0 || at >= text.length || text[at] != '\uFFFC') continue
+            base.setCharAt(at, '#')
+            insertions += at + 1 to name
+        }
         val numlists = ArrayList<Pair<Int, JsonObject?>>()
         val items = ArrayList<Pair<Int, JsonObject>>()
         val data = ArrayList<Pair<Int, JsonObject>>()
@@ -170,8 +189,8 @@ object FormatV2 {
         }
 
         val out = file.toMutableMap()
-        out.remove("formatVersion"); out.remove("styles")
-        val full = StringBuilder(text)
+        out.remove("formatVersion"); out.remove("styles"); out.remove("tags")
+        val full = StringBuilder(base)
         for ((at, s) in insertions.reversed()) full.insert(at, s)
         out["text"] = json(full.toString())
         for (key in listOf("bold", "italic", "strikethrough", "highlights")) ranges(key)?.let { out[key] = JsonArray(it) }

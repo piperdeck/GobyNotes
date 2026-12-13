@@ -101,6 +101,7 @@ struct FormatV2 {
     var anchors: [LineAnchor]
     /// Done headers and copies; items are in `styles`.
     var checklist: [ChecklistMark]
+    var tags: [NoteTag]
 
     /// Where each line starts, in UTF-16.
     static func lineStarts(_ ns: NSString) -> [Int] {
@@ -126,7 +127,7 @@ extension FormatV2 {
     init(rawVersion1 note: Note) {
         self.init(text: note.text, bold: note.bold, italic: note.italic, strikethrough: note.strikethrough,
                   highlights: note.highlights, links: note.links, images: note.images, widgets: note.widgets,
-                  tables: note.tables, stamps: note.stamps, styles: [], collapsed: [], anchors: [], checklist: [])
+                  tables: note.tables, stamps: note.stamps, styles: [], collapsed: [], anchors: [], checklist: [], tags: note.tagObjects)
     }
 
     // MARK: In memory ↔ in a file
@@ -149,7 +150,7 @@ extension FormatV2 {
                   collapsed: Array(Set(note.collapsed.map { Self.line(of: $0, in: starts) })).sorted(),
                   anchors: note.anchors.map { LineAnchor(line: Self.line(of: $0.location, in: starts), id: $0.id, extras: $0.extras) }
                     .sorted { $0.line < $1.line },
-                  checklist: note.checklist.filter { $0.kind != .item })
+                  checklist: note.checklist.filter { $0.kind != .item }, tags: note.tagObjects)
     }
 
     /// Fills `note` (decoded with formatVersion 2's keys) as it's kept in memory.
@@ -167,6 +168,7 @@ extension FormatV2 {
         note.widgets = widgets
         note.tables = tables
         note.stamps = stamps
+        note.tagObjects = tags
         note.styles = styles.filter { $0.line >= 0 && $0.line < starts.count }.sorted { $0.line < $1.line }.map { style in
             guard style.style == "checklist", let id = style.id else { return style }
             // An item's id, and the keys this version doesn't know, go with its mark.
@@ -249,6 +251,7 @@ extension FormatV2 {
         widgets = note.widgets.filter { $0.kind != .numlist }.map { var o = $0; o.location = new(o.location); return o }
         tables = note.tables.map { var o = $0; o.location = new(o.location); return o }
         stamps = note.stamps.map { var o = $0; o.location = new(o.location); return o }
+        tags = note.tagObjects.map { var o = $0; o.location = new(o.location); return o }
         checklist = note.checklist.filter { $0.kind != .item }.map { var o = $0; o.location = new(o.location); return o }
         styles = styleAt.values.sorted { $0.line < $1.line }
         collapsed = Array(Set(note.collapsed.map { Self.line(of: $0, in: starts) })).sorted()
@@ -313,6 +316,7 @@ extension FormatV2 {
         note.images = images.map { var o = $0; o.location = start(o.location); return o }
         note.tables = tables.map { var o = $0; o.location = start(o.location); return o }
         note.stamps = stamps.map { var o = $0; o.location = start(o.location); return o }
+        note.tagObjects = tags.map { var o = $0; o.location = start(o.location); return o }
         note.widgets = (widgets.map { var o = $0; o.location = start(o.location); return o }
             + numlists.map { NoteWidget(location: end($0.at), kind: .numlist, numlist: $0.options) })
             .sorted { $0.location < $1.location }

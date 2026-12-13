@@ -11,7 +11,9 @@ import type { Json } from "./appleJson.ts"
 export const MAPPING_VERSION = 1
 
 const rangeMarks: [string, string][] = [["bold", "bold"], ["italic", "italic"], ["strikethrough", "strikethrough"], ["highlights", "highlight"]]
-const placedLists = ["links", "images", "widgets", "tables", "stamps", "checklist", "anchors"]
+const placedLists = ["links", "images", "widgets", "tables", "stamps", "checklist", "anchors", "tags"]
+/** A shared prop every save writes: the document's tags are objects. Without it, its `#tag` text is its tags. */
+const tagsAreObjects = "tagsAreObjects"
 const deviceKeys = ["frame", "pinned", "collapsedToBar"]
 
 type Doc = A.Doc<any>
@@ -99,6 +101,10 @@ export function note(shared: Doc, personal: Doc | null, device: JsonObject | nul
   }
   for (const [list, items] of Object.entries(lists)) {
     json[list] = items.sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0)).map((i) => i[2])
+  }
+  if (tagsAreObjects in json) {
+    delete json[tagsAreObjects]
+    json.tags ??= []
   }
   return withDefaults(json)
 }

@@ -4,10 +4,12 @@ import SticklerCore
 // MARK: - Attachment and drawing
 
 /// A `#tag` in the editor: one character, so it's typed, selected and deleted whole and can't
-/// be edited inside. Saved and copied, it's the text `#name` again.
+/// be edited inside. Saved, it's a tag object; copied to other apps and exported, the text `#name`.
 final class TagAttachment: NSTextAttachment {
     /// The tag's name, without its `#`.
     let name: String
+    /// The tag object's keys this version doesn't know.
+    var extras = UnknownKeys()
 
     init(name: String) {
         self.name = name
@@ -21,11 +23,13 @@ final class TagAttachment: NSTextAttachment {
     var text: String { "#" + name }
 
     /// One tag character carrying `attributes`, less bold and italic: tags can't be formatted.
-    static func string(name: String, attributes: [NSAttributedString.Key: Any] = [:]) -> NSAttributedString {
+    static func string(name: String, extras: UnknownKeys = UnknownKeys(), attributes: [NSAttributedString.Key: Any] = [:]) -> NSAttributedString {
         var attrs = NoteTextView.withoutDerivedKeys(attributes)
         attrs[.stBold] = nil
         attrs[.stItalic] = nil
-        attrs[.attachment] = TagAttachment(name: name)
+        let tag = TagAttachment(name: name)
+        tag.extras = extras
+        attrs[.attachment] = tag
         return NSAttributedString(string: "\u{FFFC}", attributes: attrs)
     }
 }
@@ -133,25 +137,12 @@ final class TagCell: NSTextAttachmentCell {
 // MARK: - Text <-> tags
 
 extension NoteDocument {
-    /// Turns every `#tag` in `s` (outside code) into a tag object, except one ending at
-    /// `keeping`, which is still being typed. Returns how many it made.
-    @discardableResult
-    static func makeTags(in s: NSMutableAttributedString, keeping: Int? = nil) -> Int {
-        let ns = s.string as NSString
-        let spans = TagParser.allSpans(s).filter { NSMaxRange($0) != keeping }
-        for span in spans.reversed() {
-            let name = ns.substring(with: NSRange(location: span.location + 1, length: span.length - 1))
-            s.replaceCharacters(in: span, with: TagAttachment.string(name: name, attributes: s.attributes(at: span.location, effectiveRange: nil)))
-        }
-        return spans.count
-    }
-
     /// The tags in `s`, with their locations.
     static func tagAttachments(in s: NSAttributedString) -> [(location: Int, attachment: TagAttachment)] {
         s.attachments(TagAttachment.self)
     }
 
-    /// `s` with each tag object written out as its text, `#name`, as it's saved and copied.
+    /// `s` with each tag written out as its text, `#name`, as other apps and exports get it.
     static func expandingTags(_ s: NSAttributedString) -> NSAttributedString {
         let tags = tagAttachments(in: s)
         guard !tags.isEmpty else { return s }
@@ -166,24 +157,5 @@ extension NoteDocument {
             out.replaceCharacters(in: NSRange(location: location, length: 1), with: NSAttributedString(string: tag.text, attributes: attrs))
         }
         return out
-    }
-
-    /// Where `location` in the saved text (tags written out) falls in `s`; inside a tag, at the tag.
-    static func shownLocation(_ location: Int, in s: NSAttributedString) -> Int {
-        var shift = 0
-        for (at, tag) in tagAttachments(in: s) {
-            let start = at + shift, length = (tag.text as NSString).length
-            if location <= start { break }
-            if location < start + length { return at }
-            shift += length - 1
-        }
-        return location - shift
-    }
-
-    /// Where `location` in `s` falls once its tags are written out.
-    static func expandedLocation(_ location: Int, in s: NSAttributedString) -> Int {
-        tagAttachments(in: s).reduce(location) { result, tag in
-            tag.0 < location ? result + (tag.1.text as NSString).length - 1 : result
-        }
     }
 }

@@ -663,8 +663,8 @@ extension NoteTextView {
             insertOperation(completion.matches[index], completion: completion)
         } else if let completion = variableCompletion, completion.matches.indices.contains(index) {
             insertVariable(completion.matches[index], replacing: completion.range)
-        } else if let completion = tagCompletion, completion.matches.indices.contains(index) {
-            insertTag(completion.matches[index], replacing: completion.range)
+        } else if let completion = tagCompletion, let name = completion.name(at: index) {
+            insertTag(name, replacing: completion.range)
         }
     }
 
@@ -685,7 +685,6 @@ extension NoteTextView {
             dismissedWidgetCompletion = widgetCompletion
             dismissedVariableCompletion = variableCompletion
             dismissedOperationCompletion = operationCompletion
-            dismissedTagCompletion = tagCompletion
             hideCompletionMenu()
             return true
         default:

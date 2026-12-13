@@ -68,5 +68,8 @@
       "style" : "bullet"
     }
   ],
+  "tags" : [
+
+  ],
   "text" : "Styles\na callout\n\tnested bullet 🎉\nbuy milk\n```\n• not a bullet\n```\nfirst\n\nbold and highlighted\n"
 }

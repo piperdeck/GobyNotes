@@ -37,6 +37,9 @@
       ]
     }
   ],
+  "tags" : [
+
+  ],
   "text" : "1\n2\n￼\n￼\n￼\nafter",
   "widgets" : [
     {

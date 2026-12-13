@@ -28,7 +28,7 @@ A note file is UTF-8 JSON in exactly the form Apple's `JSONEncoder` writes with 
 - Numbers: whole numbers without a decimal point (`14`, not `14.0`); others in their shortest round-trip form (`80.5`, `0.25`).
 - Dates: ISO 8601 in UTC with no fractional seconds, `2026-11-22T16:49:16Z`.
 - No newline at the end of the file.
-- Lists in text order: `bold`, `italic`, `strikethrough` and `highlights` sorted by `location`, with no two ranges overlapping or touching (two touching highlights only when their colors differ), every list of objects (`links` … `checklist`) sorted by `location`, and `styles`, `anchors` and `collapsed` sorted by line. That's how a note comes back from sync, which doesn't keep order (see `format/SyncFormat.md`). Apps read lists in any order.
+- Lists in text order: `bold`, `italic`, `strikethrough` and `highlights` sorted by `location`, with no two ranges overlapping or touching (two touching highlights only when their colors differ), every list of objects (`links` … `checklist`, `tags`) sorted by `location`, and `styles`, `anchors` and `collapsed` sorted by line. That's how a note comes back from sync, which doesn't keep order (see `format/SyncFormat.md`). Apps read lists in any order.
 
 ## Note keys
 
@@ -45,6 +45,7 @@ A note file is UTF-8 JSON in exactly the form Apple's `JSONEncoder` writes with 
 | `widgets` | `[Widget]` | when not empty | |
 | `tables` | `[Table]` | when not empty | |
 | `stamps` | `[Stamp]` | when not empty | Date stamps |
+| `tags` | `[Tag]` | always, even when empty | Tags. A file without it was written before tags were objects (see "Reading files without `tags`") |
 | `styles` | `[LineStyle]` | when not empty | Each styled line's text style (see "Lines") |
 | `collapsed` | `[line, …]` | when not empty | Folded lines |
 | `anchors` | `[{line, id}]` | when not empty | Lines (headings) that links point to: `id` is used in `stickler://note/<UUID>#<id>` |
@@ -69,11 +70,13 @@ A note is in one of four states: in a window (no `archivedAt`, `trashedAt` or `c
 
 ### Objects in the text
 
-Links, images, widgets, tables and stamps, and smart checklists' Done headers and copies, each sit on a single U+FFFC character in `text`, at their `location`: its UTF-16 offset. Offsets are UTF-16 code units throughout the format (an emoji outside the Basic Multilingual Plane counts as 2). An object whose `location` doesn't land on a U+FFFC is ignored when the note is displayed.
+Links, images, widgets, tables, stamps and tags, and smart checklists' Done headers and copies, each sit on a single U+FFFC character in `text`, at their `location`: its UTF-16 offset. Offsets are UTF-16 code units throughout the format (an emoji outside the Basic Multilingual Plane counts as 2). An object whose `location` doesn't land on a U+FFFC is ignored when the note is displayed.
 
 **Link**: `{location, url, title, icon?}`. `icon` is base64 PNG data. A link to a note is `stickler://note/<UUID>`, and to a heading in it `stickler://note/<UUID>#<anchor id>`.
 
 **Image**: `{location, file, maxWidth?, alignment, background?, crop?}`. `file` is a name in `Images/`. `maxWidth` is points (missing: the width of the note). `alignment` is `left center right` (missing: `left`). `background` is `white light gray dark black`. `crop` is `{x, y, width, height}` as fractions of the image, with the origin at the **top left**; it's clipped to the unit square, and an empty one is dropped. An image sits on a line of its own.
+
+**Tag**: `{location, name}`. `name` is the tag without its `#`: letters, digits, `_` and `-`, with at least one letter. Tags are compared ignoring case. A tag is only ever this object: `#word` in `text` is text (`specs/features/tags.md`).
 
 **Stamp**: `{location, kind, date}`. `kind` is `now` (a date and time) or `today` (a date; `date` still holds the time it was made).
 
@@ -104,7 +107,7 @@ Links, images, widgets, tables and stamps, and smart checklists' Done headers an
 - A line can start with any number of tabs: its indent level.
 - A line that is ```` ``` ```` (after any indent), optionally followed by a language name, opens a fenced code block, and the next such line closes it. A fence with no closing partner is plain text. Lines in a block, fences included, have no style.
 - Inline code is a run of backticks closed by the next run of exactly the same length. A run with no partner is literal.
-- A tag is `#` then letters, digits, `_` and `-`, with at least one letter, at the start of a line or after whitespace or one of `( [ { " ' “ ‘ «`, or straight after another tag (`#one#two`). Nothing in code is a tag.
+- Tags are objects (see "Objects in the text"), so `#word` text is text. In a file without `tags`, `#tag` text is read as tags (see "Reading files without `tags`").
 - Consecutive quote lines make one quote. A quote line indented deeper than the shallowest line of its quote is quoted inside it.
 - Folded lines (`collapsed`) hide what's nested under them: deeper-indented lines, or for a heading, everything up to the next heading of the same or a higher level.
 
@@ -135,13 +138,19 @@ A file without `formatVersion` is version 1, read and saved as version 2:
 
 The fixtures `v1-*.json` with their `.saved.json` test this.
 
+## Reading files without `tags`
+
+Before tags were objects, `#tag` text was a tag: `#` then letters, digits, `_` and `-`, with at least one letter, at the start of a line's text (after its tabs) or after whitespace or one of `( [ { " ' “ ‘ «`, or straight after another tag (`#one#two`). Nothing in code was a tag. A file without `tags` (any formatVersion 1 file, and version 2 files written before 2026-12-12) is read that way, once: each such tag's `#` becomes a U+FFFC with a `Tag` object, and its name leaves the text, with every offset after it moving back to match (a line-counted key doesn't move: no line breaks are removed). Saved, the note has `tags`, and its `#word` text is text from then on.
+
+`text.json`'s tags and the `v1-*.json` fixtures test this.
+
 ## Markdown export
 
-Each fixture's `.expected.md` is its Markdown export, generated by the Mac. The conformance tests write stamps in UTC, in the default ISO format (`[2026-11-22]`, `[2026-11-23 09:05]`). Images are left out; widgets are written as their names (`:sum`, with an arrow when not the default direction, and `---` for a rule); tables as Markdown tables; links as `[title](url)`, with links to a heading in the same note as `[title](#heading-slug)`.
+Each fixture's `.expected.md` is its Markdown export, generated by the Mac. The conformance tests write stamps in UTC, in the default ISO format (`[2026-11-22]`, `[2026-11-23 09:05]`). Images are left out; tags are written as `#name`; widgets are written as their names (`:sum`, with an arrow when not the default direction, and `---` for a rule); tables as Markdown tables; links as `[title](url)`, with links to a heading in the same note as `[title](#heading-slug)`.
 
 ## Unknown data
 
-An app keeps every key it doesn't know, with its value exactly as it was, and writes it back when it saves the object, even after the note is edited. This applies to every object in a note file: the note itself, links, images and their crops, widgets and their option objects (`count`, `sum`, `math`, `paste`, `numlist` and a numbered list's `format`), tables, table images, links, widgets and stamps in cells (where a cell object's `row` and `column` are its cell, not unknown keys), date stamps, line styles, anchors and checklist marks. Unknown keys are how a minor format version adds things.
+An app keeps every key it doesn't know, with its value exactly as it was, and writes it back when it saves the object, even after the note is edited. This applies to every object in a note file: the note itself, links, images and their crops, widgets and their option objects (`count`, `sum`, `math`, `paste`, `numlist` and a numbered list's `format`), tables, table images, links, widgets and stamps in cells (where a cell object's `row` and `column` are its cell, not unknown keys), date stamps, tags, line styles, anchors and checklist marks. Unknown keys are how a minor format version adds things.
 
 A widget whose `kind` an app doesn't know is kept too: everything but its `location` is written back exactly as it was read, it shows as a plain chip reading "Unknown Widget: <kind>", other widgets see past it, and it can be deleted like any other. In Markdown it's written as `:<kind>`. Its kind can't be typed.
 

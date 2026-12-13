@@ -242,8 +242,9 @@ extension NoteTextView {
     /// other apps. A drag of nothing but images (and the line breaks between them) carries each
     /// image as an item of its own, the first one alongside the note's own format.
     static func dragItems(for shown: NSAttributedString, fontSize: CGFloat) -> [NSPasteboardItem] {
+        guard let data = NoteDocument.fragmentData(for: shown) else { return [] }
+        // Tags go to other apps as their text.
         let fragment = NoteDocument.expandingTags(shown)
-        guard let data = NoteDocument.fragmentData(for: fragment) else { return [] }
         let item = NSPasteboardItem()
         item.setData(data, forType: NoteDocument.noteFragmentType)
         let text = NoteDocument.forOtherApps(fragment)

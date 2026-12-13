@@ -6,7 +6,8 @@ import AppKit
 /// `savedContent`.)
 extension NoteTextView {
     var v1Content: Note { savedContent.version1 }
-    var plainText: String { v1Content.text }
+    /// The saved text, with each tag spelled out as `#name`.
+    var plainText: String { v1Content.textWithTags }
     var boldSpans: [Span] { v1Content.bold }
     var italicSpans: [Span] { v1Content.italic }
     var strikethroughSpans: [Span] { v1Content.strikethrough }
@@ -18,6 +19,24 @@ extension NoteTextView {
     var stamps: [NoteStamp] { v1Content.stamps }
     var anchors: [NoteAnchor] { v1Content.anchors }
     var checklistMarks: [ChecklistMark] { v1Content.checklist }
+}
+
+extension Note {
+    /// `text` with each tag written out as `#name` (other offsets aren't moved).
+    var textWithTags: String {
+        let out = NSMutableString(string: text)
+        for tag in tagObjects.sorted(by: { $0.location > $1.location })
+        where tag.location < out.length && out.character(at: tag.location) == 0xFFFC {
+            out.replaceCharacters(in: NSRange(location: tag.location, length: 1), with: "#" + tag.name)
+        }
+        return out as String
+    }
+
+    /// `note`, in formatVersion 1's form with its tags as `#name` text, as a file saved before tags were objects is read.
+    init(taggedVersion1 note: Note) {
+        self.init(version1: note)
+        makeTagsFromText()
+    }
 }
 
 /// For checks written against formatVersion 1's text, with marks and markers in it.

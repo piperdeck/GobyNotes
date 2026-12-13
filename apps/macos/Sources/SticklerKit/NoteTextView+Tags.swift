@@ -1,36 +1,46 @@
 import AppKit
 import SticklerCore
 
-/// The tags offered while a `#tag` is typed: the ones already used, in this note or any other.
+/// The tags offered while a `#tag` is typed: making a new one named what's typed, then the ones already used, in this
+/// note or any other. Only choosing one makes a tag; otherwise what's typed stays text.
 struct TagCompletion: Equatable {
     /// The part of the tag typed so far, after the `#`: what a chosen tag replaces.
     var range: NSRange
     var query: String
     var matches: [TagCount]
+    /// Whether the first row makes a new tag named `query`.
+    var offersCreate: Bool
     var selected: Int
 
     /// The most offered at once.
     static let maxRows = 8
 
-    var selectedTag: TagCount { matches[selected] }
+    /// The name of the tag the row at `index` makes.
+    func name(at index: Int) -> String? {
+        let i = offersCreate ? index - 1 : index
+        if i == -1 { return query }
+        return matches.indices.contains(i) ? matches[i].name : nil
+    }
 
     var menuContent: CompletionMenu.Content {
-        CompletionMenu.Content(
-            rows: matches.map { CompletionMenu.Row(title: "#" + $0.name, detail: $0.count == 1 ? "1 note" : "\($0.count) notes") },
+        let create = offersCreate ? [CompletionMenu.Row(title: "Create \u{201C}\(query)\u{201D}", detail: "")] : []
+        return CompletionMenu.Content(
+            rows: create + matches.map { CompletionMenu.Row(title: "#" + $0.name, detail: $0.count == 1 ? "1 note" : "\($0.count) notes") },
             selected: selected, anchor: range.location - 1)
     }
 }
 
 extension NoteTextView {
-    /// The tags that start with what's typed after a `#` just before the caret (outside code),
-    /// most used first: every tag, once just the `#` is typed. Nil if there are none, or the
-    /// tag is typed out in full already.
+    /// The tags on offer for what's typed after a `#` just before the caret (outside code), most used first: every
+    /// tag, once just the `#` is typed. Only when what follows the caret is whitespace or the end of the line, so a
+    /// `#` typed in front of a word (as heading marks are) is just text. Nil if there's nothing to offer.
     func tagCompletionCandidate() -> TagCompletion? {
         let sel = selectedRange()
         guard isEditable, !hasMarkedText(), selectedRanges.count == 1, sel.length == 0 else { return nil }
         let prefix = LineParser.parse(ownedStorage, paragraphContaining: sel.location)
         guard sel.location > prefix.contentStart, sel.location <= prefix.contentEnd, !isInCodeBlock(prefix) else { return nil }
-        if sel.location < prefix.contentEnd, TagParser.isNameCharacter(ns.character(at: sel.location)) { return nil }
+        if sel.location < prefix.contentEnd, let after = UnicodeScalar(ns.character(at: sel.location)),
+           !CharacterSet.whitespaces.contains(after) { return nil }
         var hash = sel.location
         while hash > prefix.contentStart, TagParser.isNameCharacter(ns.character(at: hash - 1)) { hash -= 1 }
         hash -= 1
@@ -42,33 +52,29 @@ extension NoteTextView {
         let range = NSRange(location: hash + 1, length: sel.location - hash - 1)
         let query = ns.substring(with: range)
         let key = TagParser.key(query)
-        // This note's tags (bar the one being typed) come first, so their spelling wins.
-        let others = NSMutableAttributedString(attributedString: ownedStorage)
-        others.replaceCharacters(in: NSRange(location: hash, length: range.length + 1), with: " ")
-        let own = TagParser.tags(in: NoteDocument.expandingTags(others))
-        let matches = TagCount.counting([own] + otherNotesTags()).filter {
-            let candidate = TagParser.key($0.name)
-            return candidate.hasPrefix(key) && candidate != key
-        }
-        guard !matches.isEmpty else { return nil }
-        return TagCompletion(range: range, query: query, matches: Array(matches.prefix(TagCompletion.maxRows)), selected: 0)
+        // This note's tags come first, so their spelling wins.
+        let own = NoteDocument.tagAttachments(in: ownedStorage).map(\.attachment.name)
+        let matches = TagCount.counting([own] + otherNotesTags()).filter { TagParser.key($0.name).hasPrefix(key) }
+        // A tag needs a letter in its name (`#42` isn't one).
+        let offersCreate = query.contains(where: \.isLetter) && !matches.contains { TagParser.key($0.name) == key }
+        guard !matches.isEmpty || offersCreate else { return nil }
+        // The first tag there is has the focus; making a new one, only when there's none.
+        return TagCompletion(range: range, query: query, matches: Array(matches.prefix(TagCompletion.maxRows)),
+                             offersCreate: offersCreate, selected: offersCreate && !matches.isEmpty ? 1 : 0)
     }
 
-    /// What the list of tags should become. Only typing opens it; moving the caret just keeps
-    /// it up to date, and one put away with Escape stays away for that tag.
+    /// What the list of tags should become. Only typing opens it (again, after Escape or a click put it away);
+    /// moving the caret just keeps it up to date.
     func nextTagCompletion(typing: Bool) -> TagCompletion? {
-        guard typing || tagCompletion != nil, var candidate = tagCompletionCandidate() else {
-            if typing { dismissedTagCompletion = nil }
-            return nil
-        }
-        if let dismissed = dismissedTagCompletion {
-            if candidate.range.location == dismissed.range.location { return nil }
-            dismissedTagCompletion = nil
-        }
-        // Keep the highlighted row while it still matches.
-        if let current = tagCompletion,
-           let kept = candidate.matches.firstIndex(where: { TagParser.key($0.name) == TagParser.key(current.selectedTag.name) }) {
-            candidate.selected = kept
+        guard typing || tagCompletion != nil, var candidate = tagCompletionCandidate() else { return nil }
+        // The row chosen with the arrow keys keeps the focus while it's still there.
+        if let current = tagCompletion, current.range.location == candidate.range.location {
+            if current.offersCreate, current.selected == 0 {
+                if candidate.offersCreate { candidate.selected = 0 }
+            } else if let name = current.name(at: current.selected),
+                      let kept = candidate.matches.firstIndex(where: { TagParser.key($0.name) == TagParser.key(name) }) {
+                candidate.selected = kept + (candidate.offersCreate ? 1 : 0)
+            }
         }
         return candidate
     }
@@ -84,38 +90,16 @@ extension NoteTextView {
         return ownedStorage.attribute(.attachment, at: hash - 1, effectiveRange: nil) is TagAttachment
     }
 
-    /// Replaces the typed tag, `#` and all, with the chosen tag. Tags sit right next to each
-    /// other, so one typed straight after another stays there.
-    func insertTag(_ tag: TagCount, replacing range: NSRange) {
+    /// Replaces the typed tag, `#` and all, with the tag `name`. Tags sit right next to each
+    /// other, so one typed straight after another stays there. Undo puts back what was typed.
+    func insertTag(_ name: String, replacing range: NSRange) {
         hideCompletionMenu()
         let typed = NSRange(location: range.location - 1, length: range.length + 1)
         asSeparateUndoStep {
-            replaceWithTags([(typed, tag.name)], actionName: "Complete Tag")
+            replaceWithTags([(typed, name)], actionName: "Make Tag")
         }
         // Completing never reopens the list for the same tag.
         hideCompletionMenu()
-    }
-
-    // MARK: Making tags from typing
-
-    /// Turns `#tag` text in the paragraphs `range` touches into tags, except one the caret is
-    /// at the end of, unless `finishing`: that one's still being typed. Each round of tags made
-    /// is an undo step of its own, like autocorrect.
-    func makeTypedTags(around range: NSRange, finishing: Bool = false) {
-        guard isEditable, !isMakingTags, !tagMakingPaused, !hasMarkedText(), ownedStorage.length > 0 else { return }
-        let sel = selectedRange()
-        let typing = selectedRanges.count == 1 && sel.length == 0 && !finishing ? sel.location : nil
-        let spans = TagParser.spans(ownedStorage, inParagraphsOf: range, isTag: { self.isTag(at: $0) }) { para in
-            self.ownedStorage.attribute(.stCodeBlock, at: para.location, effectiveRange: nil) != nil
-        }.filter { NSMaxRange($0) != typing }
-        guard !spans.isEmpty else { return }
-        let edits = spans.map { ($0, ns.substring(with: NSRange(location: $0.location + 1, length: $0.length - 1))) }
-        // Made after the caret moved, outside any event, the change needs a group of its own.
-        let undo = undoManager
-        let opened = undo.map { $0.groupingLevel == 0 } ?? false
-        if opened { undo?.beginUndoGrouping() }
-        asSeparateUndoStep { replaceWithTags(edits, actionName: "Make Tag") }
-        if opened { undo?.endUndoGrouping() }
     }
 
     /// Replaces each range with a tag of that name, as one undoable change, keeping the
@@ -124,8 +108,6 @@ extension NoteTextView {
         let sorted = edits.sorted { $0.0.location < $1.0.location }
         guard shouldChangeText(inRanges: sorted.map { NSValue(range: $0.0) },
                                replacementStrings: sorted.map { _ in "\u{FFFC}" }) else { return }
-        isMakingTags = true
-        defer { isMakingTags = false }
         let old = selectedRange()
         ownedStorage.beginEditing()
         for (range, name) in sorted.reversed() {
@@ -138,25 +120,6 @@ extension NoteTextView {
         let start = Self.map(old.location, through: placed)
         let end = Self.map(NSMaxRange(old), through: placed)
         setSelectedRange(NSRange(location: start, length: max(0, end - start)))
-    }
-
-    /// After the caret moves (a click, an arrow key), any tag it left behind is finished. Done
-    /// once the move has settled, outside whatever edit or event moved it.
-    func scheduleTagMaking(from old: Int) {
-        let now = selectedRange().location
-        // Every place the caret has been since the last round, so none is missed.
-        let low = min(old, now, tagMakingSpan?.lowerBound ?? .max)
-        let high = max(old, now, tagMakingSpan?.upperBound ?? 0)
-        tagMakingSpan = low...high
-        guard !tagMakingScheduled else { return }
-        tagMakingScheduled = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self, let span = self.tagMakingSpan else { return }
-            self.tagMakingScheduled = false
-            self.tagMakingSpan = nil
-            let low = min(span.lowerBound, self.ns.length), high = min(span.upperBound, self.ns.length)
-            self.makeTypedTags(around: NSRange(location: low, length: high - low))
-        }
     }
 }
 
@@ -240,10 +203,10 @@ extension NoteTextView {
         guard !found.isEmpty else { return false }
         if TagParser.key(new) != key, hasTag(new) { return removeTag(old) }
         asTagEdit("Rename Tag") {
-            for (location, _) in found {
+            for (location, tag) in found {
                 var attrs = ownedStorage.attributes(at: location, effectiveRange: nil)
                 attrs[.attachment] = nil
-                replaceForTags(NSRange(location: location, length: 1), with: TagAttachment.string(name: new, attributes: attrs))
+                replaceForTags(NSRange(location: location, length: 1), with: TagAttachment.string(name: new, extras: tag.extras, attributes: attrs))
             }
         }
         return true

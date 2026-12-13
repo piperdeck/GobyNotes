@@ -26,6 +26,14 @@
     "widgets": { "type": "array", "items": { "$ref": "#/$defs/widget" } },
     "tables": { "type": "array", "items": { "$ref": "#/$defs/table" } },
     "stamps": { "type": "array", "items": { "$ref": "#/$defs/stamp" } },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["location", "name"],
+        "properties": { "location": { "$ref": "#/$defs/offset" }, "name": { "type": "string", "minLength": 1 } }
+      }
+    },
     "styles": {
       "description": "formatVersion 2: each styled line's style, sorted by line, at most one per line",
       "type": "array",

@@ -9,7 +9,7 @@ enum NoteDocument {
         let s = attributedString(text: note.text, bold: note.bold, italic: note.italic, strikethrough: note.strikethrough,
                                  highlights: note.highlights,
                                  links: note.links, images: note.images, widgets: note.widgets, tables: note.tables,
-                                 stamps: note.stamps)
+                                 stamps: note.stamps, tags: note.tagObjects)
         HeadingLinks.apply(note.anchors, to: s)
         SmartChecklists.apply(note.checklist, to: s)
         apply(note.styles, to: s)
@@ -18,13 +18,12 @@ enum NoteDocument {
             let para = ns.paragraphRange(for: NSRange(location: start, length: 0))
             if para.location == start { s.addAttribute(.stCollapsed, value: true, range: para) }
         }
-        makeTags(in: s)
         return s
     }
 
     static func attributedString(text: String, bold: [Span], italic: [Span], strikethrough: [Span] = [], highlights: [Highlight] = [], links: [NoteLink] = [],
                                  images: [NoteImage] = [], widgets: [NoteWidget] = [], tables: [NoteTable] = [],
-                                 stamps: [NoteStamp] = []) -> NSMutableAttributedString {
+                                 stamps: [NoteStamp] = [], tags: [NoteTag] = []) -> NSMutableAttributedString {
         let s = NSMutableAttributedString(string: text)
         apply(.stBold, spans: bold, to: s)
         apply(.stItalic, spans: italic, to: s)
@@ -44,6 +43,14 @@ enum NoteDocument {
         }
         for table in tables { attach(table.location, TableAttachment(TableBlock(table))) }
         for stamp in stamps { attach(stamp.location, StampAttachment(StampBlock(stamp))) }
+        for tag in tags where tag.location >= 0 && tag.location < ns.length && ns.character(at: tag.location) == 0xFFFC {
+            let attachment = TagAttachment(name: tag.name)
+            attachment.extras = tag.extras
+            attach(tag.location, attachment)
+            // Tags can't be formatted.
+            s.removeAttribute(.stBold, range: NSRange(location: tag.location, length: 1))
+            s.removeAttribute(.stItalic, range: NSRange(location: tag.location, length: 1))
+        }
         return s
     }
 
@@ -261,11 +268,21 @@ enum NoteDocument {
     /// A note holding what `s` holds: its text, formatting, and every object in it, each at
     /// its place in `s`. (Everything but what's collapsed, which the editor keeps track of.)
     static func content(of s: NSAttributedString) -> Note {
+        let tags = tagAttachments(in: s)
+        var s = s
+        if !tags.isEmpty {
+            // Tags can't be bold or italic, even inside a selection made so.
+            let plain = NSMutableAttributedString(attributedString: s)
+            for tag in tags { plain.removeAttribute(.stBold, range: NSRange(location: tag.location, length: 1)); plain.removeAttribute(.stItalic, range: NSRange(location: tag.location, length: 1)) }
+            plain.trailingLineStyle = s.trailingLineStyle
+            s = plain
+        }
         var note = Note(text: s.string, bold: spans(of: .stBold, in: s), italic: spans(of: .stItalic, in: s),
              strikethrough: spans(of: .stStrikethrough, in: s), highlights: highlights(in: s),
              links: links(in: s), images: images(in: s), widgets: widgets(in: s), tables: tables(in: s), stamps: stamps(in: s),
              anchors: HeadingLinks.anchors(in: s), checklist: SmartChecklists.marks(in: s))
         note.styles = styles(in: s)
+        note.tagObjects = tags.map { var tag = NoteTag(location: $0.location, name: $0.attachment.name); tag.extras = $0.attachment.extras; return tag }
         return note
     }
 
@@ -416,11 +433,11 @@ enum NoteDocument {
         let s = attributedString(text: note.text, bold: note.bold, italic: note.italic, strikethrough: note.strikethrough,
                                  highlights: note.highlights,
                                  links: note.links, images: note.images, widgets: note.widgets, tables: note.tables,
-                                 stamps: note.stamps)
+                                 stamps: note.stamps, tags: note.tagObjects)
         apply(note.styles, to: s)
         SmartChecklists.apply(note.checklist, to: s)
         // Links to headings in this note go to them by their Markdown names.
-        let local = HeadingLinks.localizingLinks(s, noteID: note.id, headings: HeadingLinks.headings(of: note))
+        let local = HeadingLinks.localizingLinks(expandingTags(s), noteID: note.id, headings: HeadingLinks.headings(of: note))
         var text = markdownExport(flatteningChips(forOtherApps(emphasizing(local))), trailing: s.trailingLineStyle).string
         if !text.isEmpty, !text.hasSuffix("\n") { text += "\n" }
         return text

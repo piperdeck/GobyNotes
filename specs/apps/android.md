@@ -157,7 +157,7 @@ Bold, Italic and Highlight are disabled in a code block.
 
 ### Tags ([features/tags.md](../features/tags.md))
 
-**Design.** Material chips; suggestions in a popup above the keyboard from the first `#`. *Not built: tag colors.*
+**Design.** Material chips; suggestions in a popup above the keyboard from the first `#`. *Not built: tag colors; tags as objects (in memory a tag is still `#name` text, made from typed and pasted text, and `FormatV2` turns the file's tag objects into that text and back, so a `#word` the Mac keeps as text becomes a tag once Android saves the note); the list's `Create` row and opening only with whitespace after the caret. These wait for the Rust core ([initiatives/rust-core.md](../initiatives/rust-core.md)).*
 
 ### Links ([features/links.md](../features/links.md))
 
@@ -251,3 +251,4 @@ A home screen widget (Glance) showing one chosen note, read-only, tapping to ope
 - 2026-12-05 — All Notes redesigned and note open/close animations, on `android/all-notes/changes`: search in the app bar, tag filter beside it, a larger + in the corner, the starred area, Cancel and tap-to-stop for selecting, a selection border in the note's color. Chosen without asking: the tag filter is hidden while selecting; the Medium FAB size (80 dp; Large is 96); the selection border uses the note color's opposite tone.
 - 2026-12-05 — Formatting kept out of code (never saved there, commands disabled in code blocks, inline code taken off by turning formatting on), and text style commands leave code blocks alone (`cross-platform/formatting/audit`).
 - 2026-12-05 — Notes saved as formatVersion 2 (`FormatV2`, a port of the Mac's), converted on load and save; device check `EditorTest.lineStylesSurviveEditing` (`cross-platform/formatting/changes-2`).
+- 2026-12-12 — Reads and writes tags as objects in files (`FormatV2`) and reads them from the Mac's sync documents; in memory and in the editor they're still `#name` text.

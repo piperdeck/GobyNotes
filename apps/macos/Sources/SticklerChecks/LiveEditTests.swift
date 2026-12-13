@@ -51,20 +51,6 @@ enum LiveEditTests {
         expect(e.view.plainText == "bold plain text")
     }
 
-    /// Presence offsets are in the saved text, where a tag is `#name`; on screen it's one character.
-    static func presenceOffsetsGoThroughTags() {
-        let e = Editor()
-        e.view.setContent(content("see #groceries now"))
-        let shown = e.view.textStorage!
-        expect(e.text.count < "see #groceries now".count)  // the tag became a chip
-        let after = NoteDocument.expandedLocation(5, in: shown)
-        expect(after == 14)
-        expect(NoteDocument.shownLocation(14, in: shown) == 5)
-        expect(NoteDocument.shownLocation(8, in: shown) == 4)  // inside the tag: at the tag
-        expect(NoteDocument.shownLocation(2, in: shown) == 2)
-        for at in 0...shown.length { expect(NoteDocument.shownLocation(NoteDocument.expandedLocation(at, in: shown), in: shown) == at) }
-    }
-
     static func othersCursorsDraw() {
         let e = Editor()
         e.view.setContent(content("one\ntwo"))
@@ -86,6 +72,5 @@ let liveEditChecks: [(String, () throws -> Void)] = [
     ("LiveEditTests.aChangeAboveMovesTheCaretAndClearsUndo", { LiveEditTests.aChangeAboveMovesTheCaretAndClearsUndo() }),
     ("LiveEditTests.aChangeInsideTheSelectionKeepsItsEnds", { LiveEditTests.aChangeInsideTheSelectionKeepsItsEnds() }),
     ("LiveEditTests.formattingStaysOnTheTextAround", { LiveEditTests.formattingStaysOnTheTextAround() }),
-    ("LiveEditTests.presenceOffsetsGoThroughTags", { LiveEditTests.presenceOffsetsGoThroughTags() }),
     ("LiveEditTests.othersCursorsDraw", { LiveEditTests.othersCursorsDraw() }),
 ]

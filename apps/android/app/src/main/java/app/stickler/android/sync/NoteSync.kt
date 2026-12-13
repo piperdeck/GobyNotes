@@ -39,7 +39,9 @@ object NoteSync {
     /** Range lists, and the mark each one is in the text. */
     private val rangeMarks = listOf("bold" to "bold", "italic" to "italic", "strikethrough" to "strikethrough", "highlights" to "highlight")
     /** Lists of objects with a `location` in the text. */
-    private val placedLists = listOf("links", "images", "widgets", "tables", "stamps", "checklist", "anchors")
+    private val placedLists = listOf("links", "images", "widgets", "tables", "stamps", "checklist", "anchors", "tags")
+    /** A shared prop the Mac writes: its document's tags are objects (format/SyncFormat.md, "Tags"). */
+    private const val TAGS_ARE_OBJECTS = "tagsAreObjects"
     /** Each person's own, in the personal document. `trashedAt` is also shared, when the owner trashes the note. */
     private val personalKeys = setOf("color", "fontSize", "archivedAt", "trashedAt", "closed", "starred", "collapsed")
     /** Each device's own, in no document. */
@@ -190,6 +192,7 @@ object NoteSync {
             lists.getOrPut(o.list) { mutableListOf() }.add(Triple(at, o.key, JsonObject(o.fields + ("location" to JsonPrimitive(at)))))
         }
         for ((list, items) in lists) json[list] = JsonArray(items.sortedWith(compareBy({ it.first }, { it.second })).map { it.third })
+        if (json.remove(TAGS_ARE_OBJECTS) != null) json.putIfAbsent("tags", JsonArray(emptyList()))
 
         return Note.load(AppleJson.write(JsonObject(json))) ?: throw NotANoteDocument("note")
     }

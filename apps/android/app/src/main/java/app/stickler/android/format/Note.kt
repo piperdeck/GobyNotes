@@ -109,7 +109,12 @@ class Note private constructor(val json: JsonObject) {
             val obj = AppleJson.parse(text) as JsonObject
             obj.str("id")?.let { UUID.fromString(it) } ?: return null
             // A file without formatVersion is version 1, which is how notes are kept in memory.
-            Note(normalize(if ((obj.int("formatVersion") ?: 1) >= FormatV2.VERSION) FormatV2.read(obj) else obj))
+            // One from sync with tags as objects (`tags`) gets them as `#name` text.
+            Note(normalize(when {
+                (obj.int("formatVersion") ?: 1) >= FormatV2.VERSION -> FormatV2.read(obj)
+                obj.containsKey("tags") -> FormatV2.read(FormatV2.write(obj))
+                else -> obj
+            }))
         }.getOrNull()
 
         fun new(color: String = "yellow", font: String = "sans", fontSize: Double = DEFAULT_FONT_SIZE, now: Instant = Instant.now()) =

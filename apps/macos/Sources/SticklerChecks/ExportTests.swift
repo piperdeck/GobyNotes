@@ -91,7 +91,7 @@ struct ExportTests {
         let ns = text as NSString
         let hr = ns.range(of: "\u{FFFC}").location
         let chip = ns.range(of: "\u{FFFC}", options: .backwards).location
-        let note = Note(version1: Note(text: text, bold: [Span(ns.range(of: "eggs"))], strikethrough: [Span(ns.range(of: "milk"))],
+        let note = Note(taggedVersion1: Note(text: text, bold: [Span(ns.range(of: "eggs"))], strikethrough: [Span(ns.range(of: "milk"))],
                         highlights: [Highlight(ns.range(of: "said").location, 4, .green)],
                         links: [NoteLink(location: chip, url: "https://apple.com", title: "Apple")],
                         widgets: [NoteWidget(location: hr, kind: .hr)]))

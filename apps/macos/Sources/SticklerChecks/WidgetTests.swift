@@ -487,7 +487,10 @@ struct WidgetEditorTests {
         // A quote line holding ``` isn't a fence, so the tag below it isn't in code.
         var note = Note(text: "```\n#tag\n```")
         note.styles = [LineStyle(line: 0, style: "quote")]
-        expect(note.tags == ["tag"] && Note(text: "```\n#tag\n```").tags == [])
+        note.makeTagsFromText()
+        var fenced = Note(text: "```\n#tag\n```")
+        fenced.makeTagsFromText()
+        expect(note.tags == ["tag"] && fenced.tags == [])
         // Old saved options get the new ones' defaults.
         let old = try? JSONDecoder().decode(NoteWidget.MathOptions.self, from: Data(#"{"fractions":true}"#.utf8))
         expect(old == .init(fractions: true))
