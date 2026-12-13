@@ -417,6 +417,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         guard let pending = pendingRestyle else { return }
         pendingRestyle = nil
         // Each line's style settled first, outside the edit (inside it, NSTextView would move the caret).
+        let trailingBefore = ownedStorage.trailingLineStyle
         isRestyling = true
         ownedStorage.beginEditing()
         ownedStorage.settleLineStyles(editedRange: pending, charactersEdited: pendingCharacterEdit, newlineAtEnd: pendingNewlineAtEnd,
@@ -426,6 +427,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         ownedStorage.endEditing()
         isRestyling = false
         pendingCharacterEdit = false
+        // An empty last line's look comes from the typing attributes, so they follow a style it was just given.
+        if ownedStorage.trailingLineStyle != trailingBefore { typingAttributes = typingAttributes }
         // A text edit restyles its own line, and leaves what follows from the start of each line
         // (code blocks, folds, numbering, Done sections) alone.
         let textEdit = settledTextEdit(pendingTextEdit)
@@ -594,8 +597,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             let isBold = attrs[.stBold] != nil, isItalic = attrs[.stItalic] != nil
             // An empty last line has no character to take its look from, so a heading there is sized from its style,
             // and a list item's text starts past its marker.
-            let trailing = selectedRange().location == ownedStorage.length && ownedStorage.lastParagraphStart == ownedStorage.length
-                ? ownedStorage.trailingLineStyle?.stored : nil
+            let onEmptyLastLine = selectedRange().location == ownedStorage.length && ownedStorage.lastParagraphStart == ownedStorage.length
+            let trailing = onEmptyLastLine ? ownedStorage.trailingLineStyle?.stored : nil
             let trailingHeading = trailing?.heading ?? 0
             if let marker = trailing?.marker {
                 attrs[.paragraphStyle] = style.paragraphStyle(indent: 0, hasMarker: true, markerRoom: true)
@@ -612,7 +615,17 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             }
             attrs[.strikethroughStyle] = attrs[.stStrikethrough] != nil ? NSUnderlineStyle.single.rawValue : nil
             let oldShape = caretShape
+            let old = super.typingAttributes
             super.typingAttributes = attrs
+            // The empty last line is laid out from these, and TextKit doesn't lay it out again when they change: a
+            // marker or heading given to it after the edit (`-[`, Return in a list) would show only once typed into.
+            if onEmptyLastLine, ownedStorage.length > 0,
+               old[.paragraphStyle] as? NSParagraphStyle != attrs[.paragraphStyle] as? NSParagraphStyle
+                || old[.font] as? NSFont != attrs[.font] as? NSFont {
+                layoutManager?.invalidateLayout(forCharacterRange: NSRange(location: ownedStorage.length - 1, length: 1),
+                                                actualCharacterRange: nil)
+                needsDisplay = true
+            }
             onTypingAttributesChange?()
             // Turning bold, italic or highlighting on or off reshapes the caret straight away.
             if window != nil, caretShape != oldShape { updateInsertionPointStateAndRestartTimer(true) }

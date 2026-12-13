@@ -214,6 +214,21 @@ struct ListShortcutTests {
         expect(e.text == "[ ] eggs")
     }
 
+    /// An empty last line given a checkbox (by `-[`, or Return after an item) is laid out with its text past the box
+    /// straight away, not once something's typed there.
+    func emptyLastItemIsLaidOutAtOnce() {
+        for typed in ["note\n-[", "-[task\n"] {
+            let e = Editor()
+            e.type(typed)
+            let lm = e.view.layoutManager!, container = e.view.textContainer!
+            lm.ensureLayout(for: container)
+            let shown = lm.extraLineFragmentUsedRect.minX
+            lm.invalidateLayout(forCharacterRange: NSRange(location: 0, length: e.view.string.utf16.count), actualCharacterRange: nil)
+            lm.ensureLayout(for: container)
+            expect(shown == lm.extraLineFragmentUsedRect.minX && shown > 0)
+        }
+    }
+
     func markdownHabitsAreForgiven() {
         let e = Editor()
         e.type("-[ ] task")
@@ -1035,6 +1050,7 @@ let allChecks: [(String, () throws -> Void)] = [
     ("ListShortcutTests.asteriskSpaceStartsBullet", { ListShortcutTests().asteriskSpaceStartsBullet() }),
     ("ListShortcutTests.dashBracketStartsChecklist", { ListShortcutTests().dashBracketStartsChecklist() }),
     ("ListShortcutTests.dashSpaceBracketStartsChecklist", { ListShortcutTests().dashSpaceBracketStartsChecklist() }),
+    ("ListShortcutTests.emptyLastItemIsLaidOutAtOnce", { ListShortcutTests().emptyLastItemIsLaidOutAtOnce() }),
     ("ListShortcutTests.markdownHabitsAreForgiven", { ListShortcutTests().markdownHabitsAreForgiven() }),
     ("ListShortcutTests.shortcutsOnlyApplyAtLineStart", { ListShortcutTests().shortcutsOnlyApplyAtLineStart() }),
     ("ListShortcutTests.undoRestoresTypedShortcut", { ListShortcutTests().undoRestoresTypedShortcut() }),
