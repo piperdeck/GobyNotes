@@ -4,6 +4,13 @@ Stickler for Android shares its version line with the other Stickler apps (see "
 
 ## Unreleased
 
+### Bugs
+
+- Fold arrows no longer show over the bar at the top of a note or over stuck headings.
+- A stuck heading no longer carries a sliver of the chip or widget below it.
+- Another device's cursor in the same note shows in the right place, and stays put while you type.
+- Typing while another device is in the note no longer loses what you typed or adds stray characters.
+
 ## 0.6.1 - 2026-12-13
 
 ### Bugs
