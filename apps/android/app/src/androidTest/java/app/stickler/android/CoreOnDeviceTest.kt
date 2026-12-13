@@ -20,10 +20,13 @@ class CoreOnDeviceTest {
         assertEquals(4uL, summary.utf16Length)
     }
 
-    /** Needs the network: example.com's certificate is trusted, and it isn't a Stickler Server. */
+    /** Needs the network: example.com's and letsencrypt.org's certificates are trusted (letsencrypt.org's names no OCSP
+     * responder, as Let's Encrypt's don't), wrong.host.badssl.com's isn't, and none of them is a Stickler Server. */
     @Test fun certificatesAreCheckedByAndroid() {
         Tls.start(InstrumentationRegistry.getInstrumentation().targetContext)
-        val code = runBlocking { try { lookUp("example.com"); null } catch (e: SyncFailure.Server) { e.code } }
-        assertEquals("no_server", code)
+        fun code(host: String) = runBlocking { try { lookUp(host); null } catch (e: SyncFailure.Server) { e.code } }
+        assertEquals("no_server", code("example.com"))
+        assertEquals("no_server", code("letsencrypt.org"))
+        assertEquals("untrusted", code("wrong.host.badssl.com"))
     }
 }

@@ -39,16 +39,27 @@ impl From<reqwest::Error> for ApiError {
 pub(crate) fn tls() -> Arc<rustls::ClientConfig> {
     static TLS: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
     TLS.get_or_init(|| {
+        #[cfg(not(target_os = "android"))]
         use rustls_platform_verifier::BuilderVerifierExt;
         // ring, as reqwest's rustls uses: aws-lc-rs (post-quantum key exchange) needs CMake and more to cross-compile.
         #[allow(deprecated)]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let config = rustls::ClientConfig::builder_with_provider(provider).with_safe_default_protocol_versions()
-            .and_then(|b| b.with_platform_verifier())
-            .expect("the platform's certificate verifier")
-            .with_no_client_auth();
+        let builder = rustls::ClientConfig::builder_with_provider(provider.clone()).with_safe_default_protocol_versions();
+        #[cfg(target_os = "android")]
+        let builder = builder.and_then(|b| Ok(b.dangerous().with_custom_certificate_verifier(Arc::new(
+            crate::android::Verifier(rustls_platform_verifier::Verifier::new(provider)?)))));
+        #[cfg(not(target_os = "android"))]
+        let builder = builder.and_then(|b| b.with_platform_verifier());
+        let config = builder.expect("the platform's certificate verifier").with_no_client_auth();
         Arc::new(config)
     }).clone()
+}
+
+/// Whether a certificate names an OCSP responder: its DER holds the id-ad-ocsp OID (1.3.6.1.5.5.7.48.1). Seeing it
+/// where it isn't one only keeps Android's stricter answer.
+#[allow(dead_code)]
+pub(crate) fn names_ocsp_responder(der: &[u8]) -> bool {
+    der.windows(10).any(|w| w == [0x06, 0x08, 0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x30, 0x01])
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, uniffi::Record)]
@@ -363,5 +374,14 @@ mod tests {
         let api = Api::new("https://host/stickler/", None);
         assert_eq!(api.url(&["api", "notes", "x", "shares", "a b/c"]).as_str(), "https://host/stickler/api/notes/x/shares/a%20b%2Fc");
         assert_eq!(api.websocket_url("api/live"), "wss://host/stickler/api/live?token=");
+    }
+
+    #[test]
+    fn an_ocsp_responder_is_found() {
+        // Authority Information Access entries: an OCSP responder's, then only a CA issuer's (as Let's Encrypt's now).
+        let ocsp = [0x30, 0x0e, 0x06, 0x08, 0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x30, 0x01, 0x86, 0x02, b'h', b't'];
+        let issuer = [0x30, 0x0e, 0x06, 0x08, 0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x30, 0x02, 0x86, 0x02, b'h', b't'];
+        assert!(names_ocsp_responder(&ocsp));
+        assert!(!names_ocsp_responder(&issuer));
     }
 }
