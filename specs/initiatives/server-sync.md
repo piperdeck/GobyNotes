@@ -28,7 +28,7 @@
 ## Step 5: Android
 
 1. First, `automerge-java` 0.0.9 can't give a change a commit message (`Transaction.commit()` takes none, down to its native layer), which `format/SyncFormat.md` ("Who made a change") requires. **Decided 2026-12-12:** rather than patching it, Android syncs through the Rust core's mapping ([rust-core](rust-core.md), steps 1–3), which uses the `automerge` crate directly.
-2. Then the engine, the API client, `org.automerge.repo` on `/api/ws`, `/api/live` (presence has its own socket because `org.automerge.repo` has no ephemeral messages), settings, the indicator, sharing, presence; WorkManager catch-up at most every 15 minutes in the background.
+2. Then the engine, the API client, the core's `samod` on `/api/ws` instead of `org.automerge.repo` (decided 2026-12-13, [rust-core](rust-core.md)), `/api/live`, settings, the indicator, sharing, presence; WorkManager catch-up at most every 15 minutes in the background.
 3. Test the engine against an in-memory fake server that delays, drops and reorders messages and goes offline, as the Mac's `SyncEngineTests` do.
 
 ## Things to know
@@ -44,3 +44,4 @@
 - 2026-12-03 — Steps 1–4 done; see [old/stickler-server.md](../old/stickler-server.md).
 - 2026-12-04 — Pausing a note done. Initiative written in the specs reorganisation, from the old server spec.
 - 2026-12-12 — Android's sync goes through the Rust core's mapping instead of a patched `automerge-java`.
+- 2026-12-13 — Android syncs through the Rust core's `samod`, not `org.automerge.repo`.

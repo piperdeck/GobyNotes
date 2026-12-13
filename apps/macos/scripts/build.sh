@@ -6,6 +6,9 @@ cd "$(dirname "$0")/.."
 
 APP="build/Stickler.app"
 
+echo "▸ Building the Rust core"
+../../core/scripts/build.sh mac
+
 echo "▸ Compiling"
 swift build -c release --product Stickler
 BIN_DIR="$(swift build -c release --show-bin-path)"

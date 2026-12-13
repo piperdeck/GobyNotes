@@ -2,7 +2,7 @@
 
 **Goal:** a note's logic is written once, in Rust, in `core/`, and every app is a front end on top of it. That logic is loading, normalising and converting notes, the parsers, widgets, folding and numbering, the editing rules, and the note ↔ Automerge mapping. Adding a platform then means writing its front end, not porting the model again. Today Android is a line-by-line port of the Mac's model (`Parsers.kt`, `WidgetEngine.kt`, `FormatV2`, `NoteSync.kt`), and the server keeps a third copy of the mapping (`apps/server/src/mapping.ts`).
 
-**State:** decided, not started. It starts once [markdown-characters](markdown-characters.md)'s Mac work is merged, and takes over that initiative's last steps (see "Taken over from Markdown characters"), in the order of the roadmap in `specs/project.md` ("Roadmap"): steps 1–3 unblock Android's sync, steps 4–6 come before Windows, and step 8 is iOS.
+**State:** started 2026-12-13. Step 1, the spike, is done on `cross-platform/rust-core/spike` ([long/2026-12-13-rust-core-spike.md](../long/2026-12-13-rust-core-spike.md)): `core/` builds for the Mac, Android and WebAssembly, and each app's checks call it. Next is step 2, sync mapping 2, with protocol 2 and sync through `samod` (decided 2026-12-13, below). It started once [markdown-characters](markdown-characters.md)'s Mac work is merged, and takes over that initiative's last steps (see "Taken over from Markdown characters"), in the order of the roadmap in `specs/project.md` ("Roadmap"): steps 1–3 unblock Android's sync, steps 4–6 come before Windows, and step 8 is iOS.
 
 ## The shape
 
@@ -37,8 +37,8 @@ Extract, don't rewrite. Each step moves one piece into `core/`, replacing Androi
 
 | # | Step | State |
 | --- | --- | --- |
-| 1 | Spike: `core/` crate, UniFFI into both apps, a WebAssembly build, and how it fits each build (an XCFramework for SwiftPM, `cargo-ndk` for Gradle) | Next, after [markdown-characters](markdown-characters.md) |
-| 2 | The note ↔ Automerge mapping as **mapping version 2 (blocks)**, on the `automerge` crate directly: **used for Android's sync** ([server-sync](server-sync.md), step 5), by the Mac in place of `SticklerSync`'s mapping, and by the server through the WebAssembly build. Protocol 2 cuts older apps off (ask Piper first) | Not started |
+| 1 | Spike: `core/` crate, UniFFI into both apps, a WebAssembly build, and how it fits each build (an XCFramework for SwiftPM, `cargo-ndk` for Gradle) | Done 2026-12-13 ([writeup](../long/2026-12-13-rust-core-spike.md)) |
+| 2 | The note ↔ Automerge mapping as **mapping version 2 (blocks)**, on the `automerge` crate directly: **used for Android's sync** ([server-sync](server-sync.md), step 5), by the Mac in place of `SticklerSync`'s mapping, and by the server through the WebAssembly build. Protocol 2 cuts older apps off (approved 2026-12-13). Sync moves into the core on `samod` | Next |
 | 3 | Note storage: the core owns the library, as Automerge documents on disk, behind a storage interface each platform supplies (files on desktops and phones, the server on the web). Done with step 2 if Android's sync needs it | Not started |
 | 4 | Loading, normalising and writing notes: formatVersion conversion, and JSON byte-identical to today's (`AppleJson`) | Not started |
 | 5 | Parsers (line, code, quote, heading, fold, tag), titles, previews and search | Not started |
@@ -66,7 +66,11 @@ Decided 2026-12-12: [markdown-characters](markdown-characters.md) ends with the 
 - Android's sync is blocked on `automerge-java` 0.0.9, which can't give a change a commit message ([server-sync](server-sync.md), step 5), and it would like `utf16-indexing`. A core that uses the `automerge` crate directly avoids both, so step 2 replaces that initiative's Android work instead of patching `automerge-java` (decided 2026-12-12).
 - The mapping is self-contained, already has fixtures, and exists three times today.
 
-### Step 1: what the spike answers
+### Step 1: what the spike answered
+
+Done 2026-12-13; the details are in [long/2026-12-13-rust-core-spike.md](../long/2026-12-13-rust-core-spike.md). In short: the core is 3–4 MB on each platform (nearly all Automerge), smaller on Android than automerge-java's 6.4 MB. It builds in about a minute from cold and seconds after. It runs beside each app's own Automerge library. Its text positions are UTF-16 through Automerge's `utf16-indexing`. `samod` is the Rust automerge-repo, and sync moves onto it (decided below). Qt is still open, for step 7. Still to do before an app calls the core: Android's device tests against it, and 32-bit Android (build it, or ship 64-bit only).
+
+The questions it set out with:
 
 - What binary size the core adds on each platform, and how long builds take.
 - Whether to keep `automerge-repo` (and its Swift and Java versions) for networking, with the core handing over documents as bytes, or to move sync into the core using a Rust `automerge-repo` implementation. Check what exists and how mature it is.
@@ -83,6 +87,11 @@ Decided 2026-12-12: [markdown-characters](markdown-characters.md) ends with the 
 
 4. **When (2026-12-12):** after Markdown characters, with the mapping first so it carries Android's sync, then the model before Windows, then iOS. P2P and Monitor are aspirational.
 
+## Decided (2026-12-13)
+
+1. **Protocol 2 goes ahead** with mapping 2. Nobody relies on sync yet, so older apps simply stop syncing until they're updated.
+2. **Sync moves into the core, on `samod`**, so every client syncs with the same code: Android first (instead of `automerge-repo-java`), then the Mac (instead of `automerge-repo-swift` and `RepoTransport`), and later iOS, Windows and Linux. The core speaks `/api/ws` itself. The server keeps JavaScript's `automerge-repo`, which `samod` is built to be compatible with. Where something can't be the same across platforms, the reason gets written down here. Check `samod` against the real server early in step 2. If it can't do the job, come back to Piper before falling back to the platforms' repos.
+
 ## Changes
 
 - 2026-12-11 — Proposed: a Rust core with native front ends, the engine/front-end boundary, and the steps.
@@ -90,3 +99,5 @@ Decided 2026-12-12: [markdown-characters](markdown-characters.md) ends with the 
 - 2026-12-12 — Note storage moves into the core (step 2.5), with no file watching in the apps; P2P sync (step 10) and Stickler Monitor (step 11) added.
 - 2026-12-12 — Decided when: steps reordered around the roadmap (Android sync on the core's mapping, then the model, Windows, iOS); the editing rules move in with iOS; P2P and Monitor aspirational.
 - 2026-12-12 — Takes over Markdown characters' last steps: sync mapping 2 (blocks) and protocol 2 in step 2, with the server's WebAssembly reader moved up; Android's editor without markers with the core's model.
+- 2026-12-13 — Step 1 done: `core/` with UniFFI bindings in the Mac's checks and Android's unit tests, a WebAssembly build for Node, and the build scripts. See [long/2026-12-13-rust-core-spike.md](../long/2026-12-13-rust-core-spike.md).
+- 2026-12-13 — Decided: protocol 2 with mapping 2, and sync in the core on `samod` for every client.

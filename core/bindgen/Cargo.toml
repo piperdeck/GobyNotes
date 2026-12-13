@@ -1,0 +1,9 @@
+# The uniffi-bindgen tool, pinned to the core's uniffi version: generates the Swift and Kotlin bindings.
+[package]
+name = "uniffi-bindgen"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+uniffi = { version = "0.33", features = ["cli"] }

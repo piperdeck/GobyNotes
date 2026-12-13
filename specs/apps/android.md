@@ -17,6 +17,7 @@ Code in `apps/android/`. Build steps and folders in `apps/android/README.md`; us
 - **The editor is a custom `EditText`** (`NoteEditText`), hosted with `AndroidView`: inline objects are spans on U+FFFC, which Compose's text field can't do with IME-correct editing. No WebView editor.
 - kotlinx.serialization (`JsonObject` at the edges, so unknown keys survive); coroutines and Flow; DataStore for settings; no Room (notes are files).
 - `automerge-java` 0.0.9 (with `androidnative`) for the sync mapping.
+- **The Rust core** (`core/`): Gradle's `buildRustCore` runs `core/scripts/build.sh android` before every build (needs the Rust toolchain and `cargo-ndk`, `core/README.md`), putting arm64-v8a and x86_64 `.so` files and the UniFFI Kotlin bindings in `app/build/rust`. The bindings use JNA (`jna` aar; the jar in unit tests, which load the host library through `jna.library.path`). Not built for 32-bit ABIs yet, and not used by the app yet.
 - `applicationId` and namespace `app.stickler.android`.
 
 ## Structure
@@ -38,6 +39,7 @@ Code in `apps/android/`. Build steps and folders in `apps/android/README.md`; us
 
 - `scripts/build.sh` builds, installs on the connected device or emulator, and relaunches. Piper's device is a Pixel 8 Pro.
 - `./gradlew :app:testDebugUnitTest`: every fixture loads, saves back byte for byte and exports the Mac's Markdown; the widget engine (ported from the Mac's checks); paste; completions; the sync mapping against `format/fixtures/sync` (`STICKLER_WRITE_SYNC_FIXTURES=1` rewrites Android's documents there).
+- `CoreTest` calls the Rust core beside automerge-java.
 - Device tests (`EditorTest`, `SyncOnDeviceTest`): `connectedDebugAndroidTest` **uninstalls the app and its notes**. To keep the notes, run `installDebug`, `installDebugAndroidTest`, then `adb shell am instrument -w -r app.stickler.android.test/androidx.test.runner.AndroidJUnitRunner`. Drive the phone only when it's idle (`dumpsys power`). Test notes can be put in the library with `adb run-as`, then removed.
 - Version: `versionName` from the newest `android/v*` branch HEAD contains, `versionCode` the commit count.
 
@@ -252,3 +254,4 @@ A home screen widget (Glance) showing one chosen note, read-only, tapping to ope
 - 2026-12-05 — Formatting kept out of code (never saved there, commands disabled in code blocks, inline code taken off by turning formatting on), and text style commands leave code blocks alone (`cross-platform/formatting/audit`).
 - 2026-12-05 — Notes saved as formatVersion 2 (`FormatV2`, a port of the Mac's), converted on load and save; device check `EditorTest.lineStylesSurviveEditing` (`cross-platform/formatting/changes-2`).
 - 2026-12-12 — Reads and writes tags as objects in files (`FormatV2`) and reads them from the Mac's sync documents; in memory and in the editor they're still `#name` text.
+- 2026-12-13 — Builds the Rust core and its Kotlin bindings before every build; unit test `CoreTest` ([long/2026-12-13-rust-core-spike.md](../long/2026-12-13-rust-core-spike.md)).

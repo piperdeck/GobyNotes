@@ -118,6 +118,7 @@ apps/
   android/            the Android app (Kotlin, Compose, a custom EditText)
   server/             Stickler Server (TypeScript on Node, in Docker)
   ios/, windows/, linux/, web/, monitor/   later
+core/                 the Rust core every app is moving onto (initiatives/rust-core.md)
 spikes/automerge/     the Automerge spike and the multi-client sync simulation
 scripts/
   check-all.sh        every app's tests and the format checks
@@ -133,7 +134,7 @@ Changing the note format, the sync mapping, the protocol or the synced settings 
 
 ### Shared code
 
-Today each app is written in its platform's own language, and the apps share the format, the fixtures and the sync scenarios, not code. The plan ([initiatives/rust-core.md](initiatives/rust-core.md)) is one Rust core in `core/` for every app, holding a note's logic, the sync mapping, the editing rules and undo. Front ends are native on the Mac, iOS and Android, Qt on Windows and Linux, and the browser on the web. When it starts is still to decide.
+The plan ([initiatives/rust-core.md](initiatives/rust-core.md)) is one Rust core in `core/` for every app, holding a note's logic, the sync mapping and sync itself, the editing rules and undo. Front ends are native on the Mac, iOS and Android, Qt on Windows and Linux, and the browser on the web. It started on 2026-12-13: `core/` builds for the Mac, Android and WebAssembly (`core/README.md`), but no app uses it for anything yet, so for now each app is still written in its platform's own language, sharing the format, the fixtures and the sync scenarios. Building the Mac and Android apps needs the Rust toolchain.
 
 ## Versions
 
@@ -159,3 +160,4 @@ Merge only when Piper asks. Always `git merge --no-ff` (even when asked to fast-
 - 2026-12-12 — A roadmap: Markdown characters, Android with sync, Windows, iOS, for four daily users; P2P and Stickler Monitor aspirational; a checklist for getting builds to testers.
 - 2026-12-12 — Roadmap: Markdown characters ends with the Mac; Android's editor without markers and sync mapping 2 move into the Rust core.
 - 2026-12-12 — Worktrees go in the checkout's untracked `.worktrees/` folder, not in sibling folders.
+- 2026-12-13 — The Rust core started: `core/` in the repository, built by the Mac's and Android's builds and by `scripts/check-all.sh`.
