@@ -4,24 +4,20 @@ Stickler for Android shares its version line with the other Stickler apps (see "
 
 ## Unreleased
 
-### Features
-
-- Sync with Stickler Server: Settings ▸ Sync to sign in, notes and images syncing both ways, catching up when Stickler opens and every 15 minutes in the background, and synced settings.
-- Sharing: Share… in a note's menu, "Shared by" on notes shared with you, and notes you can only view open read-only.
-- Live editing: others' edits appear in the open note, with their cursors and badges; tap the toolbar's indicator to pause syncing a note.
+## 0.6 - 2026-12-13
 
 ### Tweaks
 
 - Stickler for Android is 64-bit only.
-
-## 0.6 - 2026-12-13
-
-### Tweaks
 - A line has one text style, and code has no formatting: bold, italic and the rest are taken off code, can't be applied in a code block, and step out of inline code; list and heading commands leave code blocks alone; turning lines into a code block takes their list markers off.
 - The home grid no longer has "Starred" and "Others" headings: a gap sets starred notes apart instead.
 - Reads and writes note format 2 and tags saved as objects, so notes saved by the Mac open and save correctly.
 
 ### Features
+
+- Sync with Stickler Server: Settings ▸ Sync to sign in, notes and images syncing both ways, catching up when Stickler opens and every 15 minutes in the background, and synced settings.
+- Sharing: Share… in a note's menu, "Shared by" on notes shared with you, and notes you can only view open read-only.
+- Live editing: others' edits appear in the open note, with their cursors and badges; tap the toolbar's indicator to pause syncing a note.
 - Headings go down to H6: type `#### ` to `###### `, or keep tapping Heading, which now cycles H1 to H6 and back to body.
 - Sticky headings: as you scroll, the headings you're reading under stay at the top of the note, one under another, with their fold chevron. Turn them off in Settings ▸ Editing.
 - All Notes redesigned: search sits in the app bar beside the menu, with the tag filter after it, and a larger + button in the bottom right corner.

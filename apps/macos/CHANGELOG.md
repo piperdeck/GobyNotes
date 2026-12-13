@@ -9,24 +9,12 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 ## Unreleased
 
-### Bugs
-
-- Stickler no longer quits as soon as it signs in to an updated server when a note has folded sections: their saved places pointed into the note's text from before the update.
-- An image put in a shared note now reaches the other person straight away. It only arrived when their Mac next caught up with the server.
-
-### Tweaks
-
-- Sync now runs on Stickler's shared core, the same code as Android, and speaks sync protocol 2: update Stickler Server at the same time. The first sync after updating merges every note with the server again.
-- A self-hosted server whose certificate this Mac trusts (in the Keychain) now works.
-
-### Features
-
-- Settings that follow you (new notes' color, font and size, auto-pairing, spell checking, widget aliases, date stamps, numbered lists, tag colors, the highlighter color and the rest) sync between your devices.
-
 ## 0.6 - 2026-12-13
 
 ### Bugs
 
+- Stickler no longer quits as soon as it signs in to an updated server when a note has folded sections: their saved places pointed into the note's text from before the update.
+- An image put in a shared note now reaches the other person straight away. It only arrived when their Mac next caught up with the server.
 - Typing in a long note no longer lags, and the lag no longer grows the further down the note you type. Each keystroke used to make the whole note be laid out again.
 - Typing stays quick in long notes with widgets, collapsed sections and Done sections: typing in a line's text no longer works out the whole note's structure again, sums' highlights and math answers no longer change the text's layout on every keystroke, and moving the caret no longer lays out the note to find every collapsed line's ellipsis.
 - Stickler no longer slowly takes up hundreds of megabytes after browsing All Notes or opening notes with big images: images and note previews it isn't showing are let go past 64 MB each.
@@ -39,8 +27,10 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 - A checkbox started on an empty line shows straight away, with the caret after it, and doesn't jump up once you type.
 
 ### Tweaks
-- A line has one text style: making a heading into a list item takes its `#` marks off, and turning lines into a code block takes their list markers off. List commands leave code blocks alone.
 
+- Sync now runs on Stickler's shared core, the same code as Android, and speaks sync protocol 2: update Stickler Server at the same time. The first sync after updating merges every note with the server again.
+- A self-hosted server whose certificate this Mac trusts (in the Keychain) now works.
+- A line has one text style: making a heading into a list item takes its `#` marks off, and turning lines into a code block takes their list markers off. List commands leave code blocks alone.
 - All Notes: a tag in the sidebar is a view of its own, like Active Notes, Archive and Trash: its active notes, then its archived ones, each under a heading. Tags no longer jump to the top of the list when clicked, and the list holds the tags of active and archived notes whichever section is showing.
 - All Notes: in the grid, a small gap sets starred notes apart from the rest.
 - Archived notes open without leaving the archive. While one is open its archive box is lit; click it to unarchive the note, and again to archive and close it. Closing it keeps it archived. Links to an archived note open it the same way.
@@ -61,6 +51,7 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 ### Features
 
+- Settings that follow you (new notes' color, font and size, auto-pairing, spell checking, widget aliases, date stamps, numbered lists, tag colors, the highlighter color and the rest) sync between your devices.
 - Break Out to New Note (right-click a selection, or File ▸ Break Out to New Note): the selected text, or each cursor's selection a line apiece, moves into a new note, and a link chip to it takes the place of the main selection.
 - Hovering over a link chip shows its address in a tooltip.
 - Settings ▸ Indenting: Tab can type a tab character instead, with ⌥⌘→ and ⌥⌘← to indent and outdent.
