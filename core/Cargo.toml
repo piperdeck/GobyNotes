@@ -13,6 +13,10 @@ crate-type = ["lib", "staticlib", "cdylib"]
 automerge = { version = "0.12", features = ["utf16-indexing"] }
 uniffi = "0.33"
 thiserror = "2"
+serde_json = "1"
+# Myers diff for a note's text against its document, by grapheme with blocks for lines (automerge's own isn't public).
+similar = "2"
+unicode-segmentation = "1"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"

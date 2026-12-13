@@ -1,0 +1,660 @@
+//! The note ↔ Automerge document mapping, version 2 (`format/SyncFormat.md`): a note is a shared document
+//! (its text with a block starting each line, formatting, objects and shared keys) and, for each person, a
+//! personal document (their color, text size, folds and so on). Keys each device keeps for itself are in neither.
+//!
+//! `apply` writes a note into its documents as the difference from what they hold, and `read` reads one back.
+//! Both work on the note's JSON, so keys this version doesn't know go through unchanged. Every offset counts
+//! UTF-16 code units: the `automerge` crate is built with `utf16-indexing`.
+
+use automerge::marks::{ExpandMark, Mark};
+use automerge::transaction::Transactable;
+use automerge::{ActorId, AutoCommit, AutomergeError, Cursor, ObjId, ObjType, ROOT, ReadDoc, ScalarValue, Value};
+use automerge::iter::Span;
+use serde_json::{Map, Number, Value as Json};
+use similar::{Algorithm, DiffOp, capture_diff_slices};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use unicode_segmentation::UnicodeSegmentation;
+
+/// A note, as its JSON object.
+pub type Note = Map<String, Json>;
+
+pub const MAPPING_VERSION: i64 = 2;
+
+/// Range lists, and the mark each one is in the text.
+const RANGE_MARKS: [(&str, &str); 4] = [("bold", "bold"), ("italic", "italic"), ("strikethrough", "strikethrough"), ("highlights", "highlight")];
+/// Lists of objects on a U+FFFC, each placed by a mark named for its key.
+const PLACED: [&str; 7] = ["links", "images", "widgets", "tables", "stamps", "tags", "checklist"];
+/// Each person's own, in the personal document. `trashedAt` is also shared, when the owner trashes the note.
+const PERSONAL: [&str; 7] = ["color", "fontSize", "archivedAt", "trashedAt", "closed", "starred", "collapsed"];
+/// Each device's own, in no document.
+const DEVICE: [&str; 3] = ["frame", "pinned", "collapsedToBar"];
+/// Kept in each line's block, or implied by the documents.
+const IN_BLOCKS: [&str; 3] = ["styles", "anchors", "formatVersion"];
+/// The keys of a block this mapping writes. Any others are left as they are.
+const BLOCK_KEYS: [&str; 4] = ["type", "parents", "attrs", "anchor"];
+
+#[derive(Debug, thiserror::Error)]
+pub enum SyncError {
+    #[error("not a note document: {0}")]
+    NotANoteDocument(String),
+    #[error("unexpected value: {0}")]
+    UnexpectedValue(String),
+    #[error(transparent)]
+    Automerge(#[from] AutomergeError),
+}
+
+type Result<T> = std::result::Result<T, SyncError>;
+
+// Documents
+
+/// A new note's shared document: its ID on the server is the note's UUID. Its text is one empty line.
+pub fn new_shared_document() -> AutoCommit {
+    let mut doc = AutoCommit::new();
+    make_shared(&mut doc).expect("a new document takes its root keys");
+    doc
+}
+
+fn make_shared<D: Transactable>(doc: &mut D) -> Result<()> {
+    doc.put(ROOT, "version", MAPPING_VERSION)?;
+    let text = doc.put_object(ROOT, "text", ObjType::Text)?;
+    new_block(doc, &text, 0)?;
+    doc.put_object(ROOT, "objects", ObjType::Map)?;
+    doc.put_object(ROOT, "props", ObjType::Map)?;
+    Ok(())
+}
+
+/// A new personal document, for one person and one note. (The server makes these; the core makes them for tests.)
+pub fn new_personal_document() -> AutoCommit {
+    let mut doc = AutoCommit::new();
+    doc.put_object(ROOT, "props", ObjType::Map).unwrap();
+    doc.put_object(ROOT, "collapsed", ObjType::List).unwrap();
+    doc
+}
+
+fn root<D: ReadDoc>(doc: &D, key: &str, ty: ObjType) -> Result<ObjId> {
+    match doc.get(ROOT, key)? {
+        Some((Value::Object(t), id)) if t == ty => Ok(id),
+        _ => Err(SyncError::NotANoteDocument(key.into())),
+    }
+}
+
+fn is_mapping_2<D: ReadDoc>(doc: &D) -> Result<bool> {
+    Ok(matches!(doc.get(ROOT, "version")?, Some((Value::Scalar(v), _)) if v.as_i64() == Some(MAPPING_VERSION)))
+}
+
+/// Saves `note` into a pair of documents as one change each, whose message says who made it
+/// (`format/SyncFormat.md`, "Who made a change"). `time` is seconds since 1970.
+pub fn save(note: &Note, shared: &mut AutoCommit, personal: &mut AutoCommit, owner: bool, message: &str, time: i64) -> Result<()> {
+    apply(note, shared, personal, owner)?;
+    for doc in [shared, personal] {
+        doc.commit_with(automerge::transaction::CommitOptions::default().with_message(message.to_string()).with_time(time));
+    }
+    Ok(())
+}
+
+// The text: lines and their blocks
+
+/// The note's text as a document holds it: the text, and where each line's block is.
+struct Lines {
+    text: String,
+    /// Each line's block, in the document's count.
+    blocks: Vec<usize>,
+}
+
+fn lines<D: ReadDoc>(doc: &D, text: &ObjId) -> Result<Lines> {
+    let mut out = Lines { text: String::new(), blocks: vec![] };
+    let mut at = 0;
+    for span in doc.spans(text)? {
+        match span {
+            Span::Block(_) => {
+                if !out.blocks.is_empty() { out.text.push('\n'); }
+                out.blocks.push(at);
+                at += 1;
+            }
+            Span::Text { text: t, .. } => {
+                if out.blocks.is_empty() { return Err(SyncError::NotANoteDocument("text before the first block".into())); }
+                at += t.encode_utf16().count();
+                out.text.push_str(&t);
+            }
+        }
+    }
+    if out.blocks.is_empty() { return Err(SyncError::NotANoteDocument("no blocks".into())); }
+    Ok(out)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum Token<'a> {
+    Block,
+    Grapheme(&'a str),
+}
+
+impl Token<'_> {
+    fn width(&self) -> usize {
+        match self { Token::Block => 1, Token::Grapheme(g) => g.encode_utf16().count() }
+    }
+}
+
+/// A note's text as the document's sequence: a block starting each line, then its graphemes.
+fn tokens(text: &str) -> Vec<Token<'_>> {
+    let mut out = vec![];
+    for line in text.split('\n') {
+        out.push(Token::Block);
+        out.extend(line.graphemes(true).map(Token::Grapheme));
+    }
+    out
+}
+
+fn new_block<D: Transactable>(doc: &mut D, text: &ObjId, at: usize) -> Result<ObjId> {
+    let block = doc.split_block(text, at)?;
+    doc.put(&block, "type", "paragraph")?;
+    doc.put_object(&block, "parents", ObjType::List)?;
+    doc.put_object(&block, "attrs", ObjType::Map)?;
+    Ok(block)
+}
+
+/// Makes the document's text the note's, as the difference: new lines are new blocks, and a joined line's block goes.
+fn update_text<D: Transactable>(doc: &mut D, text: &ObjId, old: &str, new: &str) -> Result<()> {
+    if old == new { return Ok(()); }
+    let (a, b) = (tokens(old), tokens(new));
+    let mut at = 0;
+    for op in capture_diff_slices(Algorithm::Myers, &a, &b) {
+        let (delete, insert) = match op {
+            DiffOp::Equal { new_index, len, .. } => {
+                at += b[new_index..new_index + len].iter().map(Token::width).sum::<usize>();
+                continue;
+            }
+            DiffOp::Delete { old_index, old_len, .. } => (&a[old_index..old_index + old_len], &b[0..0]),
+            DiffOp::Insert { new_index, new_len, .. } => (&a[0..0], &b[new_index..new_index + new_len]),
+            DiffOp::Replace { old_index, old_len, new_index, new_len } => (&a[old_index..old_index + old_len], &b[new_index..new_index + new_len]),
+        };
+        for t in delete {
+            match t {
+                Token::Block => doc.join_block(text, at)?,
+                Token::Grapheme(g) => doc.splice_text(text, at, g.encode_utf16().count() as isize, "")?,
+            }
+        }
+        let mut run = String::new();
+        for t in insert {
+            match t {
+                Token::Grapheme(g) => run.push_str(g),
+                Token::Block => {
+                    if !run.is_empty() {
+                        doc.splice_text(text, at, 0, &run)?;
+                        at += run.encode_utf16().count();
+                        run.clear();
+                    }
+                    new_block(doc, text, at)?;
+                    at += 1;
+                }
+            }
+        }
+        if !run.is_empty() {
+            doc.splice_text(text, at, 0, &run)?;
+            at += run.encode_utf16().count();
+        }
+    }
+    Ok(())
+}
+
+/// What each line's block should hold, from the note's `styles` and `anchors`.
+fn blocks_wanted(note: &Note, count: usize) -> Vec<Note> {
+    let mut out: Vec<Note> = (0..count).map(|_| {
+        let mut m = Note::new();
+        m.insert("type".into(), "paragraph".into());
+        m.insert("parents".into(), Json::Array(vec![]));
+        m.insert("attrs".into(), Json::Object(Note::new()));
+        m
+    }).collect();
+    for style in list(note, "styles") {
+        let Some(line) = line_of(style, count) else { continue };
+        let mut attrs = style.clone();
+        attrs.remove("line");
+        let ty = attrs.remove("style").unwrap_or_else(|| "paragraph".into());
+        out[line].insert("type".into(), ty);
+        out[line].insert("attrs".into(), Json::Object(attrs));
+    }
+    for anchor in list(note, "anchors") {
+        let Some(line) = line_of(anchor, count) else { continue };
+        let mut a = anchor.clone();
+        a.remove("line");
+        out[line].insert("anchor".into(), Json::Object(a));
+    }
+    out
+}
+
+fn line_of(entry: &Note, count: usize) -> Option<usize> {
+    entry.get("line")?.as_u64().map(|l| l as usize).filter(|&l| l < count)
+}
+
+fn list<'a>(note: &'a Note, key: &str) -> impl Iterator<Item = &'a Note> {
+    note.get(key).and_then(Json::as_array).into_iter().flatten().filter_map(Json::as_object)
+}
+
+// Note → documents
+
+/// Writes `note` into its documents, changing only what differs. Nothing is committed: commit each document once
+/// afterwards (or use `save`), so a save is one change. `owner` says whether this person owns the note, which
+/// decides where `trashedAt` goes. A shared document from mapping version 1 is rewritten in mapping 2.
+pub fn apply<S: Transactable, P: Transactable>(note: &Note, shared: &mut S, personal: &mut P, owner: bool) -> Result<()> {
+    if !is_mapping_2(shared)? { make_shared(shared)?; }
+    let text_id = root(shared, "text", ObjType::Text)?;
+    let new_text = note.get("text").and_then(Json::as_str).unwrap_or("");
+    let old = lines(shared, &text_id)?;
+    update_text(shared, &text_id, &old.text, new_text)?;
+    let blocks = lines(shared, &text_id)?.blocks;
+
+    // Each line's block, key by key, so a style change changes only the style.
+    for (want, &at) in blocks_wanted(note, blocks.len()).iter().zip(&blocks) {
+        let Some((Value::Object(ObjType::Map), block)) = shared.get(&text_id, at)? else {
+            return Err(SyncError::UnexpectedValue("block".into()));
+        };
+        let keep: HashSet<String> = shared.keys(&block).filter(|k| !BLOCK_KEYS.contains(&k.as_str())).collect();
+        write_map(shared, want, &block, &keep, false)?;
+    }
+
+    ranges(shared, note, &text_id)?;
+    objects(shared, note, &text_id, &root(shared, "objects", ObjType::Map)?)?;
+
+    let props = root(shared, "props", ObjType::Map)?;
+    let shared_trash = shared.get(&props, "trashedAt")?.is_some();
+    let mut shared_keys: Note = note.iter()
+        .filter(|(k, _)| {
+            let k = k.as_str();
+            k != "text" && !RANGE_MARKS.iter().any(|r| r.0 == k) && !PLACED.contains(&k) && !PERSONAL.contains(&k)
+                && !DEVICE.contains(&k) && !IN_BLOCKS.contains(&k)
+        })
+        .map(|(k, v)| (k.clone(), v.clone())).collect();
+    let mut mine: Note = note.iter().filter(|(k, _)| PERSONAL.contains(&k.as_str()) && *k != "collapsed" && *k != "trashedAt")
+        .map(|(k, v)| (k.clone(), v.clone())).collect();
+    let trashed = note.get("trashedAt").cloned();
+    if owner {
+        if let Some(t) = trashed { shared_keys.insert("trashedAt".into(), t); }
+        write_map(shared, &shared_keys, &props, &HashSet::new(), false)?;
+    } else {
+        // Only the owner's trash is everyone's. Someone else's is their own, unless the owner's is showing.
+        if !shared_trash { if let Some(t) = trashed { mine.insert("trashedAt".into(), t); } }
+        write_map(shared, &shared_keys, &props, &HashSet::from(["trashedAt".to_string()]), false)?;
+    }
+    let personal_props = root(personal, "props", ObjType::Map)?;
+    let keep = if !owner && shared_trash { HashSet::from(["trashedAt".to_string()]) } else { HashSet::new() };
+    write_map(personal, &mine, &personal_props, &keep, false)?;
+
+    // Folds, as cursors to their lines' blocks: rewritten whenever they change.
+    let want: Vec<usize> = note.get("collapsed").and_then(Json::as_array).into_iter().flatten()
+        .filter_map(Json::as_u64).map(|l| l as usize).filter(|&l| l < blocks.len()).collect();
+    if folds(personal, shared, &text_id, &blocks)? != want {
+        let list = root(personal, "collapsed", ObjType::List)?;
+        for i in (0..personal.length(&list)).rev() { personal.delete(&list, i)?; }
+        for (i, line) in want.iter().enumerate() {
+            let cursor = shared.get_cursor(&text_id, blocks[*line], None)?;
+            personal.insert(&list, i, ScalarValue::Bytes(cursor.to_bytes()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Marks the text so its range marks match the note's range lists. The first block stands for no character.
+fn ranges<D: Transactable>(doc: &mut D, note: &Note, text: &ObjId) -> Result<()> {
+    let n = doc.length(text);
+    let marks = doc.marks(text)?;
+    for (key, name) in RANGE_MARKS {
+        let mut want: Vec<Option<ScalarValue>> = vec![None; n];
+        let mut have = want.clone();
+        for r in note.get(key).and_then(Json::as_array).into_iter().flatten().filter_map(Json::as_array) {
+            let (Some(at), Some(len)) = (r.first().and_then(Json::as_u64), r.get(1).and_then(Json::as_u64)) else { continue };
+            let value = if key == "highlights" {
+                ScalarValue::Str(r.get(2).and_then(Json::as_str).unwrap_or("yellow").into())
+            } else {
+                ScalarValue::Boolean(true)
+            };
+            for i in (at as usize + 1)..(at as usize + 1 + len as usize).min(n) { want[i] = Some(value.clone()); }
+        }
+        for m in marks.iter().filter(|m| m.name() == name) {
+            for i in m.start..m.end.min(n) { have[i] = Some(m.value().clone()); }
+        }
+        let mut i = 1;
+        while i < n {
+            if want[i] == have[i] { i += 1; continue; }
+            let mut j = i + 1;
+            while j < n && want[j] == want[i] && want[j] != have[j] { j += 1; }
+            match &want[i] {
+                // Typing at the end of a run continues it, as on the Mac. Removing never spreads.
+                Some(v) => doc.mark(text, Mark::new(name.into(), v.clone(), i, j), ExpandMark::After)?,
+                None => doc.unmark(text, name, i, j, ExpandMark::None)?,
+            }
+            i = j;
+        }
+    }
+    Ok(())
+}
+
+/// An object in one of the placed lists, as the document holds it.
+struct Placed {
+    key: String,
+    list: String,
+    obj: ObjId,
+    fields: Note,
+    /// Where its mark is, in the document's count; None when its character was deleted.
+    mark: Option<usize>,
+}
+
+impl Placed {
+    /// Its location in the note.
+    fn location(&self) -> Option<usize> { self.mark.map(|m| m.saturating_sub(1)) }
+}
+
+fn placed<D: ReadDoc>(doc: &D, text: &ObjId) -> Result<Vec<Placed>> {
+    let marks: HashMap<String, usize> = doc.marks(text)?.into_iter()
+        .filter(|m| m.name().contains('/') && matches!(m.value(), ScalarValue::Boolean(true)))
+        .map(|m| (m.name().to_string(), m.start)).collect();
+    let objects = root(doc, "objects", ObjType::Map)?;
+    let mut out = vec![];
+    for key in doc.keys(&objects).collect::<Vec<_>>() {
+        let list = key.split('/').next().unwrap_or("").to_string();
+        if !PLACED.contains(&list.as_str()) { continue; }
+        let Some((Value::Object(ObjType::Map), obj)) = doc.get(&objects, key.as_str())? else { continue };
+        let Json::Object(mut fields) = read_value(doc, Value::Object(ObjType::Map), &obj)? else { unreachable!() };
+        fields.remove("location");
+        out.push(Placed { mark: marks.get(&key).copied(), key, list, obj, fields });
+    }
+    Ok(out)
+}
+
+/// Matches the note's objects to the document's by list and location, then adds, updates and removes them.
+/// An object that stayed put (or moved with its text) keeps its key.
+fn objects<D: Transactable>(doc: &mut D, note: &Note, text: &ObjId, objects: &ObjId) -> Result<()> {
+    let mut pool: HashMap<(String, usize), Vec<Placed>> = HashMap::new();
+    let mut gone = vec![];
+    for o in placed(doc, text)? {
+        match o.location() {
+            Some(at) => pool.entry((o.list.clone(), at)).or_default().push(o),
+            None => gone.push(o),
+        }
+    }
+    for list in PLACED {
+        for entry in self::list(note, list) {
+            let Some(at) = entry.get("location").and_then(Json::as_u64).map(|a| a as usize) else { continue };
+            let mut fields = entry.clone();
+            fields.remove("location");
+            let mark_at = at + 1;
+            let (key, obj, old_mark) = match pool.get_mut(&(list.to_string(), at)).and_then(Vec::pop) {
+                Some(m) => (m.key, m.obj, m.mark),
+                None => {
+                    let key = format!("{list}/{}", new_key());
+                    let obj = doc.put_object(objects, key.as_str(), ObjType::Map)?;
+                    (key, obj, None)
+                }
+            };
+            write_map(doc, &fields, &obj, &HashSet::new(), list == "tables")?;
+            if old_mark != Some(mark_at) {
+                if let Some(m) = old_mark { doc.unmark(text, &key, m, m + 1, ExpandMark::None)?; }
+                doc.mark(text, Mark::new(key.clone(), true, mark_at, mark_at + 1), ExpandMark::None)?;
+            }
+        }
+    }
+    for o in gone.into_iter().chain(pool.into_values().flatten()) {
+        doc.delete(objects, o.key.as_str())?;
+        if let Some(m) = o.mark { doc.unmark(text, &o.key, m, m + 1, ExpandMark::None)?; }
+    }
+    Ok(())
+}
+
+/// 16 random lowercase hex digits.
+fn new_key() -> String {
+    ActorId::random().to_string()[..16].to_string()
+}
+
+/// Makes the map at `obj` hold `values`, key by key, so concurrent changes to other keys merge. Keys in `keep` are
+/// left alone when `values` doesn't have them. With `cells`, a `cells` grid is kept as lists of texts.
+fn write_map<D: Transactable>(doc: &mut D, values: &Note, obj: &ObjId, keep: &HashSet<String>, cells: bool) -> Result<()> {
+    for k in doc.keys(obj).collect::<Vec<_>>() {
+        if !values.contains_key(&k) && !keep.contains(&k) { doc.delete(obj, k.as_str())?; }
+    }
+    for (k, v) in values {
+        let current = doc.get(obj, k.as_str())?;
+        match (v, current) {
+            (Json::Array(rows), current) if cells && k == "cells" => {
+                let list = match current {
+                    Some((Value::Object(ObjType::List), id)) => id,
+                    _ => doc.put_object(obj, k.as_str(), ObjType::List)?,
+                };
+                let rows: Vec<Vec<String>> = rows.iter().map(|r| r.as_array().map(|r| {
+                    r.iter().map(|c| c.as_str().unwrap_or("").to_string()).collect()
+                }).unwrap_or_default()).collect();
+                write_cells(doc, &rows, &list)?;
+            }
+            (Json::Object(m), Some((Value::Object(ObjType::Map), id))) => write_map(doc, m, &id, &HashSet::new(), false)?,
+            (v, current) => {
+                let same = match current { Some((value, id)) => read_value(doc, value, &id)? == *v, None => false };
+                if !same { put(doc, obj, Key::Map(k), v)?; }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A table's cells, each its own text: rows and columns are added and removed as list changes, and each cell's
+/// text as a text change, so typing in different cells merges.
+fn write_cells<D: Transactable>(doc: &mut D, rows: &[Vec<String>], list: &ObjId) -> Result<()> {
+    fn row<D: ReadDoc>(doc: &D, list: &ObjId, i: usize) -> Result<ObjId> {
+        match doc.get(list, i)? {
+            Some((Value::Object(ObjType::List), r)) => Ok(r),
+            _ => Err(SyncError::UnexpectedValue("row".into())),
+        }
+    }
+    fn strings<D: ReadDoc>(doc: &D, row: &ObjId) -> Result<Vec<String>> {
+        doc.values(row).map(|(v, id)| match v {
+            Value::Object(ObjType::Text) => Ok(doc.text(&id)?),
+            _ => Err(SyncError::UnexpectedValue("cell".into())),
+        }).collect()
+    }
+    fn new_cell<D: Transactable>(doc: &mut D, row: &ObjId, j: usize, s: &str) -> Result<()> {
+        let t = doc.insert_object(row, j, ObjType::Text)?;
+        doc.splice_text(&t, 0, 0, s)?;
+        Ok(())
+    }
+    let n = doc.length(list);
+    if n != rows.len() {
+        let old: Vec<Vec<String>> = (0..n).map(|i| strings(doc, &row(doc, list, i)?)).collect::<Result<_>>()?;
+        diff_list(doc, list, &old, rows, |doc, i, cells| {
+            let r = doc.insert_object(list, i, ObjType::List)?;
+            for (j, s) in cells.iter().enumerate() { new_cell(doc, &r, j, s)?; }
+            Ok(())
+        })?;
+    }
+    for (i, cells) in rows.iter().enumerate() {
+        let r = row(doc, list, i)?;
+        let old = strings(doc, &r)?;
+        if old.len() != cells.len() {
+            diff_list(doc, &r, &old, cells, |doc, j, s| new_cell(doc, &r, j, s))?;
+        }
+        for (j, s) in cells.iter().enumerate() {
+            let Some((Value::Object(ObjType::Text), t)) = doc.get(&r, j)? else { return Err(SyncError::UnexpectedValue("cell".into())) };
+            if doc.text(&t)? != *s { doc.update_text(&t, s)?; }
+        }
+    }
+    Ok(())
+}
+
+/// Makes a list's elements `new` from `old` with deletions and insertions only.
+fn diff_list<D: Transactable, T: Ord + std::hash::Hash>(
+    doc: &mut D, list: &ObjId, old: &[T], new: &[T], mut insert: impl FnMut(&mut D, usize, &T) -> Result<()>,
+) -> Result<()> {
+    let mut at = 0;
+    for op in capture_diff_slices(Algorithm::Myers, old, new) {
+        let (old_len, new_range) = match op {
+            DiffOp::Equal { len, .. } => { at += len; continue; }
+            DiffOp::Delete { old_len, .. } => (old_len, 0..0),
+            DiffOp::Insert { new_index, new_len, .. } => (0, new_index..new_index + new_len),
+            DiffOp::Replace { old_len, new_index, new_len, .. } => (old_len, new_index..new_index + new_len),
+        };
+        for _ in 0..old_len { doc.delete(list, at)?; }
+        for i in new_range { insert(doc, at, &new[i])?; at += 1; }
+    }
+    Ok(())
+}
+
+enum Key<'a> {
+    Map(&'a str),
+    List(usize),
+}
+
+fn put<D: Transactable>(doc: &mut D, obj: &ObjId, key: Key, v: &Json) -> Result<()> {
+    let ty = match v {
+        Json::Array(_) => ObjType::List,
+        Json::Object(_) => ObjType::Map,
+        _ => {
+            let s = scalar(v);
+            match key { Key::Map(k) => doc.put(obj, k, s)?, Key::List(i) => doc.insert(obj, i, s)? }
+            return Ok(());
+        }
+    };
+    let child = match key { Key::Map(k) => doc.put_object(obj, k, ty)?, Key::List(i) => doc.insert_object(obj, i, ty)? };
+    match v {
+        Json::Array(a) => for (i, e) in a.iter().enumerate() { put(doc, &child, Key::List(i), e)?; },
+        Json::Object(m) => for (k, e) in m { put(doc, &child, Key::Map(k), e)?; },
+        _ => {}
+    }
+    Ok(())
+}
+
+fn scalar(v: &Json) -> ScalarValue {
+    match v {
+        Json::Null => ScalarValue::Null,
+        Json::Bool(b) => ScalarValue::Boolean(*b),
+        Json::Number(n) => n.as_i64().map(ScalarValue::Int).unwrap_or_else(|| ScalarValue::F64(n.as_f64().unwrap_or(0.0))),
+        Json::String(s) => ScalarValue::Str(s.as_str().into()),
+        _ => unreachable!("objects and arrays aren't scalars"),
+    }
+}
+
+// Documents → note
+
+fn read_value<D: ReadDoc>(doc: &D, value: Value, id: &ObjId) -> Result<Json> {
+    Ok(match value {
+        Value::Scalar(s) => match s.as_ref() {
+            ScalarValue::Str(x) => Json::String(x.to_string()),
+            ScalarValue::Int(x) => Json::from(*x),
+            ScalarValue::Uint(x) => Json::from(*x),
+            ScalarValue::F64(x) => Number::from_f64(*x).map(Json::Number).unwrap_or(Json::Null),
+            ScalarValue::Boolean(x) => Json::Bool(*x),
+            ScalarValue::Null => Json::Null,
+            other => return Err(SyncError::UnexpectedValue(format!("{other:?}"))),
+        },
+        Value::Object(ObjType::Map | ObjType::Table) => {
+            let mut m = Note::new();
+            for k in doc.keys(id).collect::<Vec<_>>() {
+                if let Some((v, child)) = doc.get(id, k.as_str())? { m.insert(k, read_value(doc, v, &child)?); }
+            }
+            Json::Object(m)
+        }
+        Value::Object(ObjType::List) => Json::Array(doc.values(id).map(|(v, child)| read_value(doc, v, &child)).collect::<Result<_>>()?),
+        Value::Object(ObjType::Text) => Json::String(doc.text(id)?),
+    })
+}
+
+/// The lines of the folds: each cursor's line, sorted, without repeats. A cursor that doesn't resolve is dropped.
+fn folds<P: ReadDoc, S: ReadDoc>(personal: &P, shared: &S, text: &ObjId, blocks: &[usize]) -> Result<Vec<usize>> {
+    let list = root(personal, "collapsed", ObjType::List)?;
+    let mut out = std::collections::BTreeSet::new();
+    for (v, _) in personal.values(&list) {
+        let Value::Scalar(s) = v else { continue };
+        let ScalarValue::Bytes(bytes) = s.as_ref() else { continue };
+        let Ok(cursor) = Cursor::try_from(bytes.as_slice()) else { continue };
+        let Ok(at) = shared.get_cursor_position(text, &cursor, None) else { continue };
+        out.insert(blocks.partition_point(|&b| b <= at).saturating_sub(1));
+    }
+    Ok(out.into_iter().collect())
+}
+
+/// The note the documents hold, in the format's canonical form. `personal` is None before this person has one (a
+/// note just shared with them), and `device` is this device's copy of the note, for the keys each device keeps.
+pub fn read<S: ReadDoc, P: ReadDoc>(shared: &S, personal: Option<&P>, device: Option<&Note>) -> Result<Note> {
+    if !is_mapping_2(shared)? { return Err(SyncError::NotANoteDocument("not mapping version 2".into())); }
+    let text_id = root(shared, "text", ObjType::Text)?;
+    let lines = lines(shared, &text_id)?;
+    let mut note = Note::new();
+
+    if let Some(personal) = personal {
+        let props = root(personal, "props", ObjType::Map)?;
+        if let Json::Object(m) = read_value(personal, Value::Object(ObjType::Map), &props)? { note.extend(m); }
+        let folds = folds(personal, shared, &text_id, &lines.blocks)?;
+        if !folds.is_empty() { note.insert("collapsed".into(), folds.into()); }
+    }
+    let props = root(shared, "props", ObjType::Map)?;
+    if let Json::Object(m) = read_value(shared, Value::Object(ObjType::Map), &props)? { note.extend(m); }
+    // Two devices that saved at once both set modifiedAt: the later time wins, whichever value Automerge picked.
+    let latest = shared.get_all(&props, "modifiedAt")?.into_iter()
+        .filter_map(|(v, _)| v.into_scalar().ok().and_then(|s| s.into_string().ok())).max();
+    if let Some(t) = latest { note.insert("modifiedAt".into(), t.into()); }
+    if let Some(device) = device {
+        for k in DEVICE { if let Some(v) = device.get(k) { note.insert(k.into(), v.clone()); } }
+    }
+
+    // Lines: styles and anchors from their blocks.
+    let (mut styles, mut anchors) = (vec![], vec![]);
+    for (line, &at) in lines.blocks.iter().enumerate() {
+        let Some((Value::Object(ObjType::Map), block)) = shared.get(&text_id, at)? else { continue };
+        let Json::Object(b) = read_value(shared, Value::Object(ObjType::Map), &block)? else { continue };
+        let ty = b.get("type").and_then(Json::as_str).unwrap_or("paragraph");
+        if ty != "paragraph" {
+            let mut entry = b.get("attrs").and_then(Json::as_object).cloned().unwrap_or_default();
+            entry.insert("line".into(), line.into());
+            entry.insert("style".into(), ty.into());
+            styles.push(Json::Object(entry));
+        }
+        if let Some(Json::Object(a)) = b.get("anchor") {
+            let mut entry = a.clone();
+            entry.insert("line".into(), line.into());
+            anchors.push(Json::Object(entry));
+        }
+    }
+    if !styles.is_empty() { note.insert("styles".into(), styles.into()); }
+    if !anchors.is_empty() { note.insert("anchors".into(), anchors.into()); }
+
+    // Formatting: each name's marks in text order, touching runs of the same value joined.
+    let mut ranges: BTreeMap<&str, Vec<Vec<Json>>> = BTreeMap::new();
+    for m in shared.marks(&text_id)? {
+        let Some((key, _)) = RANGE_MARKS.iter().find(|r| r.1 == m.name()) else { continue };
+        let (start, end) = (m.start.max(1) - 1, m.end.max(1) - 1);
+        if end <= start { continue; }
+        let mut range: Vec<Json> = vec![start.into(), (end - start).into()];
+        match (m.value(), *key) {
+            (ScalarValue::Str(color), "highlights") => range.push(color.to_string().into()),
+            (ScalarValue::Boolean(true), k) if k != "highlights" => {}
+            _ => continue,
+        }
+        let list = ranges.entry(key).or_default();
+        if let Some(last) = list.last_mut() {
+            let (at, len) = (last[0].as_u64().unwrap() as usize, last[1].as_u64().unwrap() as usize);
+            if at + len == start && last[2..] == range[2..] {
+                last[1] = (len + end - start).into();
+                continue;
+            }
+        }
+        list.push(range);
+    }
+    for (key, list) in ranges { note.insert(key.into(), list.into_iter().map(Json::from).collect::<Vec<_>>().into()); }
+
+    // Objects, each list sorted by location, then key.
+    let mut lists: BTreeMap<String, Vec<(usize, String, Note)>> = BTreeMap::new();
+    for o in placed(shared, &text_id)? {
+        let Some(at) = o.location() else { continue };
+        let mut fields = o.fields;
+        fields.insert("location".into(), at.into());
+        lists.entry(o.list).or_default().push((at, o.key, fields));
+    }
+    for (list, mut items) in lists {
+        items.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+        note.insert(list, items.into_iter().map(|i| Json::Object(i.2)).collect::<Vec<_>>().into());
+    }
+
+    note.insert("text".into(), lines.text.into());
+    note.insert("formatVersion".into(), 2.into());
+    // The keys every note file has, with the format's defaults.
+    for (k, v) in [("bold", Json::Array(vec![])), ("italic", Json::Array(vec![])), ("tags", Json::Array(vec![])),
+                   ("color", "yellow".into()), ("fontSize", 14.into()), ("pinned", false.into())] {
+        note.entry(k).or_insert(v);
+    }
+    Ok(note)
+}

@@ -107,7 +107,7 @@ A personal document that's still empty (a note just shared with them) reads with
 On each save, a device writes its note into the documents as the **difference** from what they hold, so a save that changed one word changes one word:
 
 - `text` as its difference from the document's, by grapheme, with each line's block standing for its `\n`: a new line is a new block, and a line joined onto the one above deletes its block. A block that stays is updated key by key, so a style change changes only the style.
-- Formatting by comparing each character's marks with the note's ranges, and marking only the runs that differ. Marks on blocks are ignored when reading, so a block that took a run's mark (marks expand after) changes nothing.
+- Formatting by comparing each character's marks with the note's ranges, and marking only the runs that differ. A block stands for its `\n`, so a range over the `\n` marks the block. The first block stands for no character: a mark on it is ignored.
 - Objects by matching the note's to the document's by list and location (after the text change has moved them). A match keeps its key, its fields are updated key by key, and its mark is moved if it isn't where it should be (a paragraph's mark that drifted). Objects with no match are added, and the document's unmatched ones removed. A line's anchor is matched to its block.
 - Maps key by key, and texts in table cells with `updateText`. Other lists are replaced whole when they differ.
 - Folds are rewritten when they differ.
