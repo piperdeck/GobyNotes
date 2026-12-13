@@ -1,0 +1,29 @@
+[package]
+name = "stickler-core"
+version = "0.0.1"
+edition = "2024"
+publish = false
+
+[lib]
+name = "stickler_core"
+# staticlib for Apple (an XCFramework), cdylib for Android (.so) and WebAssembly.
+crate-type = ["lib", "staticlib", "cdylib"]
+
+[dependencies]
+automerge = { version = "0.12", features = ["utf16-indexing"] }
+uniffi = "0.33"
+thiserror = "2"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+automerge = { version = "0.12", features = ["utf16-indexing", "wasm"] }
+
+[workspace]
+members = [".", "bindgen"]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = "debuginfo"
+panic = "abort"

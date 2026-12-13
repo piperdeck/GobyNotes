@@ -30,7 +30,18 @@ android {
     testOptions { unitTests.isReturnDefaultValues = true }
     // The shared format fixtures, for the instrumented editor tests.
     sourceSets["androidTest"].assets.directories += "../../../format/fixtures/notes"
+    // The Rust core (core/, specs/initiatives/rust-core.md), built by buildRustCore below: its .so files and Kotlin bindings.
+    sourceSets["main"].jniLibs.directories += "build/rust/jniLibs"
+    sourceSets["main"].kotlin.directories += "build/rust/kotlin"
 }
+
+// Needs rustup's Android targets and cargo-ndk (core/README.md). Cargo builds only what changed.
+val buildRustCore by tasks.registering(Exec::class) {
+    commandLine(rootDir.resolve("../../core/scripts/build.sh").path, "android")
+}
+tasks.named("preBuild") { dependsOn(buildRustCore) }
+// The unit tests run on this computer, so they load the core built for it.
+tasks.withType<Test>().configureEach { systemProperty("jna.library.path", file("build/rust/host").path) }
 
 dependencies {
     implementation(libs.androidx.core.ktx)
@@ -45,6 +56,8 @@ dependencies {
     implementation(libs.documentfile)
     implementation(libs.automerge)
     implementation(libs.automerge.androidnative)
+    implementation(libs.jna) { artifact { type = "aar" } }
+    testImplementation(libs.jna)
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
