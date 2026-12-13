@@ -214,9 +214,9 @@ struct ListShortcutTests {
         expect(e.text == "[ ] eggs")
     }
 
-    /// An empty last line given a checkbox (by `-[`, or Return after an item) is laid out with its text past the box
-    /// straight away, not once something's typed there.
-    func emptyLastItemIsLaidOutAtOnce() {
+    /// An empty line given a checkbox (by `-[`, or Return after an item) is laid out with its text past the box straight
+    /// away, and its box doesn't move once something's typed there.
+    func emptyItemIsLaidOutAtOnce() {
         for typed in ["note\n-[", "-[task\n"] {
             let e = Editor()
             e.type(typed)
@@ -226,6 +226,44 @@ struct ListShortcutTests {
             lm.invalidateLayout(forCharacterRange: NSRange(location: 0, length: e.view.string.utf16.count), actualCharacterRange: nil)
             lm.ensureLayout(for: container)
             expect(shown == lm.extraLineFragmentUsedRect.minX && shown > 0)
+            // And its box stays put once something's typed.
+            let empty = e.view.noteLayoutManager.trailingMarkerRect()
+            e.type("x")
+            lm.ensureLayout(for: container)
+            let typed = e.view.noteLayoutManager.markerRect(for: e.view.linePrefix(containing: e.view.string.utf16.count))
+            expect(empty != nil && empty == typed)
+        }
+        // On an empty line with lines after it, too: its box doesn't move up once typed into.
+        for (typed, next) in [("note", "more"), ("-[task", "more"), ("# Title", "more"), ("note", "## Heading")] {
+            let e = Editor()
+            e.type(typed + "\n" + next)
+            let nextText = next.replacingOccurrences(of: "## ", with: "")
+            e.view.setSelectedRange(NSRange(location: (e.view.string as NSString).range(of: nextText).location, length: 0))
+            e.returnKey()
+            e.view.setSelectedRange(NSRange(location: e.view.selectedRange().location - 1, length: 0))
+            e.type("-[")
+            let lm = e.view.noteLayoutManager
+            let line = { e.view.linePrefix(containing: e.view.selectedRange().location) }
+            lm.ensureLayout(for: e.view.textContainer!)
+            let empty = lm.markerRect(for: line())
+            e.type("x")
+            lm.ensureLayout(for: e.view.textContainer!)
+            expect(empty != nil && empty == lm.markerRect(for: line()))
+        }
+        // Made by Return at the end of the line above a heading.
+        for heading in ["# Big", "## Heading"] {
+            let e = Editor()
+            e.type("note\n" + heading)
+            e.view.setSelectedRange(NSRange(location: 4, length: 0))
+            e.returnKey()
+            e.type("-[")
+            let lm = e.view.noteLayoutManager
+            let line = { e.view.linePrefix(containing: e.view.selectedRange().location) }
+            lm.ensureLayout(for: e.view.textContainer!)
+            let empty = lm.markerRect(for: line())
+            e.type("x")
+            lm.ensureLayout(for: e.view.textContainer!)
+            expect(empty != nil && empty == lm.markerRect(for: line()))
         }
     }
 
@@ -1050,7 +1088,7 @@ let allChecks: [(String, () throws -> Void)] = [
     ("ListShortcutTests.asteriskSpaceStartsBullet", { ListShortcutTests().asteriskSpaceStartsBullet() }),
     ("ListShortcutTests.dashBracketStartsChecklist", { ListShortcutTests().dashBracketStartsChecklist() }),
     ("ListShortcutTests.dashSpaceBracketStartsChecklist", { ListShortcutTests().dashSpaceBracketStartsChecklist() }),
-    ("ListShortcutTests.emptyLastItemIsLaidOutAtOnce", { ListShortcutTests().emptyLastItemIsLaidOutAtOnce() }),
+    ("ListShortcutTests.emptyItemIsLaidOutAtOnce", { ListShortcutTests().emptyItemIsLaidOutAtOnce() }),
     ("ListShortcutTests.markdownHabitsAreForgiven", { ListShortcutTests().markdownHabitsAreForgiven() }),
     ("ListShortcutTests.shortcutsOnlyApplyAtLineStart", { ListShortcutTests().shortcutsOnlyApplyAtLineStart() }),
     ("ListShortcutTests.undoRestoresTypedShortcut", { ListShortcutTests().undoRestoresTypedShortcut() }),

@@ -648,7 +648,9 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         guard !line.isEmpty else { return nil }
         let glyph = location(forGlyphAt: glyphIndex)
         let d = style.checkboxDiameter
-        let centerY = line.minY + glyph.y - style.regular.capHeight / 2
+        // An empty line's newline isn't put on the baseline (it sits lower), so its baseline is where text would put it.
+        let isEmptyLine = textStorage.map { LineParser.isNewline(($0.string as NSString).character(at: charIndex)) } ?? false
+        let centerY = line.minY + (isEmptyLine ? style.regular.ascender : glyph.y) - style.regular.capHeight / 2
         return NSRect(x: line.minX + glyph.x, y: (centerY - d / 2).rounded(), width: d, height: d)
     }
 
