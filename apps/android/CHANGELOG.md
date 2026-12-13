@@ -4,6 +4,12 @@ Stickler for Android shares its version line with the other Stickler apps (see "
 
 ## Unreleased
 
+### Bugs
+
+- Signing in to a server over HTTPS no longer stops with "a sync task panicked".
+- A server with a Let's Encrypt certificate is no longer called untrusted.
+- Syncing no longer stops at a note still in the old sync form: the rest come down, and a device that has it rewrites it. A note the server lost is sent up again from this device's copy.
+
 ## 0.6 - 2026-12-13
 
 ### Tweaks

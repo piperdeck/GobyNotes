@@ -4,6 +4,10 @@ Stickler Server shares its version line with the Stickler apps (`specs/project.m
 
 ## Unreleased
 
+### Bugs
+
+- Small notes' documents were emptied in storage when they'd gone unused for ten minutes (dropping them from memory saved an empty copy over them). Documents now stay in memory. An app with the note sends it up again; one no device has can only come back from a backup.
+
 ## 0.6 - 2026-12-13
 
 ### Tweaks

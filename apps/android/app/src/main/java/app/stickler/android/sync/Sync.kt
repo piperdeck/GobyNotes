@@ -97,6 +97,8 @@ object Sync {
     fun init(context: Context) {
         if (::context.isInitialized) return
         this.context = context.applicationContext
+        // Before anything reaches a server: looking one up and signing in check its certificate too.
+        Tls.start(context)
         val saved = prefs.getString("account", null)?.let(::decode) ?: return
         val token = tokens.token
         if (token == null) {

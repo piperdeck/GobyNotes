@@ -35,7 +35,6 @@ export class Server {
   setupToken: string | null = null
   private wssSync = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 * 1024 })
   private wssLive = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 })
-  private stopSync!: () => void
   private bonjour: Bonjour | null = null
   private api = apiRoutes(this)
   private admin = adminRoutes(this)
@@ -46,11 +45,11 @@ export class Server {
     this.db = open(config.dataDir)
     this.store = new Store(this.db)
     this.storage = new SqliteStorage(this.db)
-    const { repo, adapter, stop } = createRepo(this.wssSync, this.storage, {
+    const { repo, adapter } = createRepo(this.wssSync, this.storage, {
       permission: (device, docId) => this.permission(device.user_id, docId),
     })
     this.storage.onSave = (docId) => setImmediate(() => this.noteChanged(docId))
-    Object.assign(this, { repo, adapter, stopSync: stop })
+    Object.assign(this, { repo, adapter })
     this.live = new Live((userId, noteId) => !!this.store.member(noteId, userId), (d) => this.who(d))
     this.http = createServer((req, res) => void this.handle(req, res))
     this.http.on("upgrade", (req, socket, head) => this.upgrade(req, socket, head))
@@ -78,7 +77,6 @@ export class Server {
   }
 
   async close() {
-    this.stopSync()
     this.bonjour?.unpublishAll()
     this.bonjour?.destroy()
     for (const ws of [...this.wssSync.clients, ...this.wssLive.clients]) ws.terminate()

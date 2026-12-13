@@ -78,7 +78,7 @@ fn root<D: ReadDoc>(doc: &D, key: &str, ty: ObjType) -> Result<ObjId> {
     }
 }
 
-fn is_mapping_2<D: ReadDoc>(doc: &D) -> Result<bool> {
+pub(crate) fn is_mapping_2<D: ReadDoc>(doc: &D) -> Result<bool> {
     Ok(matches!(doc.get(ROOT, "version")?, Some((Value::Scalar(v), _)) if v.as_i64() == Some(MAPPING_VERSION)))
 }
 

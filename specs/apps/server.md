@@ -25,7 +25,7 @@ It **reads notes, but never writes them**: it checks only who may send and recei
 - Settings are environment variables: `STICKLER_SERVER_NAME`, `STICKLER_PUBLIC_URL`, `STICKLER_TRUSTED_PROXIES`, `STICKLER_ALLOW_HTTP` (default `false`; without it, requests that didn't arrive over HTTPS are refused), `STICKLER_MAX_IMAGE_MB` (25), `STICKLER_USER_QUOTA_GB` (none), `STICKLER_ADVERTISE` (`true`: Bonjour `_stickler._tcp`, which needs host networking), `PORT`.
 - Images for `linux/amd64` and `linux/arm64`, tagged with the full version, the release and `latest`.
 - Updating is pulling a new image and restarting; the database is migrated on start, after a copy goes to `/data/backups/`.
-- Size: a family or small team, about 50 accounts and 10,000 notes each, on a Raspberry Pi 4. A document is in memory only while a device has it open or is syncing it.
+- Size: a family or small team, about 50 accounts and 10,000 notes each, on a Raspberry Pi 4. A document stays in memory once a device has synced it, until the server restarts (dropping one with automerge-repo emptied it in storage).
 
 ## Accounts and devices
 
@@ -86,3 +86,4 @@ A web app served by the server (keep the API free of native-client assumptions),
 - 2026-12-06 — No promise to keep speaking older protocol versions while Stickler is unreleased (was: at least a year).
 - 2026-12-11 — Planned for the web app: a summaries endpoint and cookie sign-in ([web.md](web.md)).
 - 2026-12-13 — Protocol 2 only (mapping 2): reads notes through the Rust core's WebAssembly build; the image is built from the repository's root ([long/2026-12-13-sync-on-the-core.md](../long/2026-12-13-sync-on-the-core.md)).
+- 2026-12-13 — 0.6.1: documents are no longer dropped from memory when idle; doing so emptied small ones in storage ([long/2026-12-13-sync-fixes-after-deploying.md](../long/2026-12-13-sync-fixes-after-deploying.md)).
