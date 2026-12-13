@@ -119,6 +119,13 @@ class SyncTest {
             assertEquals(note.encode(), tablet.library.note(note.id)!!.encode())
             tablet.library.save(tablet.library.note(note.id)!!.with("text" to json("From the phone, edited on the tablet")))
             until("the edit on the phone") { phone.library.note(note.id)?.text == "From the phone, edited on the tablet" }
+            // An image put in on the tablet goes up with it, and comes down on the phone with the change that uses it.
+            val bytes = "An image from the tablet".toByteArray()
+            val image = tablet.library.addImage(bytes, "png")
+            val text = tablet.library.note(note.id)!!.text + "\n\uFFFC"
+            tablet.library.save(tablet.library.note(note.id)!!.with("text" to json(text),
+                "images" to Json.parseToJsonElement("""[{"location": ${text.length - 1}, "file": "$image", "alignment": "left"}]""")))
+            until("the image on the phone") { phone.library.imageFile(image).takeIf { it.isFile }?.readBytes()?.contentEquals(bytes) == true }
 
             for (d in listOf(phone, tablet)) d.client.stop()
             tmp.deleteRecursively()

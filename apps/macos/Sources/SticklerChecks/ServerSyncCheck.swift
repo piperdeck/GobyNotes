@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 @testable import SticklerCore
 @testable import SticklerSync
@@ -151,6 +152,28 @@ enum ServerSyncCheck {
         step("an editor now", until(10) { (try? awaitResult { await c.client.role(id: noteID) }) == "editor" })
         c.edit(note.id) { $0.text = "C edits. " + (a.store.note(note.id)?.text ?? "") }
         step("an editor's edit arrives on the owner's Mac", until(10) { a.store.note(note.id)?.text.hasPrefix("C edits. ") == true })
+        // Images put in the shared note on either Mac reach the other person's (named, as every app names them, by hash).
+        func addImage(_ mac: Mac, _ bytes: String) -> String {
+            let data = Data(bytes.utf8)
+            let name = String(SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined().prefix(32)) + ".png"
+            try? FileManager.default.createDirectory(at: mac.host.images, withIntermediateDirectories: true)
+            try? data.write(to: mac.host.images.appendingPathComponent(name))
+            mac.edit(note.id) { n in
+                n.text += "\n\u{FFFC}"
+                let image = #"{"location": \#((n.text as NSString).length - 1), "file": "\#(name)", "alignment": "left"}"#
+                n.images.append(try! NoteStore.decoder.decode(NoteImage.self, from: Data(image.utf8)))
+            }
+            return name
+        }
+        func has(_ mac: Mac, _ name: String, _ bytes: String) -> Bool {
+            (try? Data(contentsOf: mac.host.images.appendingPathComponent(name))) == Data(bytes.utf8)
+        }
+        let fromA = addImage(a, "An image from A \(UUID())")
+        step("an image put in on the owner's Mac reaches the other person's", until(10) { c.store.note(note.id)?.images.contains { $0.file == fromA } == true }
+             && until(10) { (try? Data(contentsOf: c.host.images.appendingPathComponent(fromA))) != nil })
+        let cBytes = "An image from C \(UUID())"
+        let fromC = addImage(c, cBytes)
+        step("an image put in on theirs reaches the owner's", until(10) { has(a, fromC, cBytes) })
         try awaitResult { try await a.server.unshare(note: noteID, username: other) }
         step("taking them off removes it from their Mac", until(10) { c.store.note(note.id) == nil })
 

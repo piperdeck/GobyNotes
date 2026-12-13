@@ -376,8 +376,9 @@ impl Engine {
             return Ok(());
         }
         if live.docs.contains_key(&id) {
-            self.write(&mut live, &id)?;
+            // Images go up first, so the server has them by the time others get the change that uses them.
             if live.connected { self.sync_images(&mut live).await; }
+            self.write(&mut live, &id)?;
         } else if live.connected && !live.state.entries.contains_key(&id) && !live.state.paused.contains(&id) {
             self.upload(&mut live, &id).await?;
         }
@@ -486,6 +487,8 @@ async fn watch(weak: Weak<Inner>, id: String, mut changes: impl futures::Stream 
         let engine = Engine(inner);
         let mut live = engine.0.live.lock().await;
         if let Err(e) = engine.render(&mut live, &id) { eprintln!("Stickler: couldn't read note {id} from its documents: {e}"); }
+        // The images a change from elsewhere brought in.
+        if live.connected { engine.sync_images(&mut live).await; }
     }
 }
 

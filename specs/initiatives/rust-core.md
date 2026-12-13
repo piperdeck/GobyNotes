@@ -140,3 +140,4 @@ The questions it set out with:
 - 2026-12-13 — Step 2: the rest of sync in the core (the session, `/api/live`, pausing, synced settings, the whole HTTP API), and its UniFFI API.
 - 2026-12-13 — Step 2: the Mac moves onto the core's sync, without automerge-swift; Android was already on it.
 - 2026-12-13 — Step 2: Android tried on a phone; text typed while a change arrives is kept, and signing out leaves no empty folders.
+- 2026-12-13 — Step 2: images in a change from elsewhere are fetched when it arrives (they were only at catch-up), and go up before the change that uses them; checked between two accounts sharing a note, on the core, the Mac and Android.

@@ -37,7 +37,19 @@ impl SyncHost for App {
         if let Some(json) = self.typing.lock().unwrap().take() { self.save_note(json); }
     }
     fn shared_note_arrives(&self, json: String) -> String { json }
-    fn image_names(&self) -> Vec<String> { self.images.lock().unwrap().keys().cloned().collect() }
+    /// As the apps do: the images the notes use, theirs and their tables' cells'.
+    fn image_names(&self) -> Vec<String> {
+        let notes = self.notes.lock().unwrap();
+        let mut names: Vec<String> = notes.values().flat_map(|j| {
+            let n: Json = serde_json::from_str(j).unwrap();
+            let cells = n["tables"].as_array().cloned().unwrap_or_default().into_iter().flat_map(|t| t["images"].as_array().cloned().unwrap_or_default());
+            n["images"].as_array().cloned().unwrap_or_default().into_iter().chain(cells)
+                .filter_map(|i| i["file"].as_str().map(String::from)).collect::<Vec<_>>()
+        }).collect();
+        names.sort();
+        names.dedup();
+        names
+    }
     fn read_image(&self, name: String) -> Option<Vec<u8>> { self.images.lock().unwrap().get(&name).cloned() }
     fn write_image(&self, name: String, data: Vec<u8>) { self.images.lock().unwrap().insert(name, data); }
     fn load(&self, key: String) -> Option<Vec<u8>> { self.storage.lock().unwrap().get(&key).cloned() }
@@ -137,6 +149,18 @@ async fn devices_sync_through_the_server() {
     phone_session.engine().note_changed(&id).await.unwrap();
     until("both on the Mac", async || merged(mac.text(&id))).await;
 
+    // An image put in the note on the Mac goes up, and comes down on the phone with the change that uses it.
+    let (image, bytes) = ("61f864d010f4c90c18036fde4a168d6b.png".to_string(), b"Stickler test image bytes".to_vec());
+    mac.images.lock().unwrap().insert(image.clone(), bytes.clone());
+    let mut with_image = parse(mac.note(id.clone()).unwrap());
+    let location = with_image["text"].as_str().unwrap().encode_utf16().count() + 1;
+    with_image["text"] = format!("{}\n\u{FFFC}", with_image["text"].as_str().unwrap()).into();
+    with_image["images"] = json!([{ "location": location, "file": image, "alignment": "left" }]);
+    mac.save_note(with_image.to_string());
+    mac_engine.note_changed(&id).await.unwrap();
+    until("the image's note on the phone", async || phone.note(id.clone()).map(parse).is_some_and(|n| n["images"][0]["file"] == image.as_str())).await;
+    until("the image on the phone", async || phone.read_image(image.clone()) == Some(bytes.clone())).await;
+
     // Paused on the phone, edits stay where they're made; resumed, they merge.
     phone_session.set_paused(&id, true).await.unwrap();
     edit(&mac, &mac_session, &id, format!("Mac while paused. {}", mac.text(&id))).await;
@@ -155,6 +179,25 @@ async fn devices_sync_through_the_server() {
     mac_session.api().share(&id, "sam", "editor").await.unwrap();
     until("the shared note at Sam's", async || both(sam.text(&id))).await;
     assert_eq!(sam_session.engine().role(&id).await.as_deref(), Some("editor"));
+    // Another account gets the images of a note shared with it, and images either person puts in it while they're both
+    // in it (the server lets someone have an image a note they can see uses).
+    until("the note's image at Sam's", async || sam.read_image(image.clone()) == Some(bytes.clone())).await;
+    let add_image = |app: &App, name: &str, data: &[u8]| {
+        app.images.lock().unwrap().insert(name.to_string(), data.to_vec());
+        let mut n = parse(app.note(id.clone()).unwrap());
+        let location = n["text"].as_str().unwrap().encode_utf16().count() + 1;
+        n["text"] = format!("{}\n\u{FFFC}", n["text"].as_str().unwrap()).into();
+        n["images"].as_array_mut().unwrap().push(json!({ "location": location, "file": name, "alignment": "left" }));
+        app.save_note(n.to_string());
+    };
+    let (sams, sams_bytes) = ("44f1d288ea6c06c98da4e606fcd99cee.png", b"Second test image bytes");
+    add_image(&sam, sams, sams_bytes);
+    sam_session.engine().note_changed(&id).await.unwrap();
+    until("Sam's image on the Mac", async || mac.read_image(sams.into()).as_deref() == Some(&sams_bytes[..])).await;
+    let (macs, macs_bytes) = ("edc395ced0736c9028bfa1910ccbaf98.png", b"Third test image bytes");
+    add_image(&mac, macs, macs_bytes);
+    mac_engine.note_changed(&id).await.unwrap();
+    until("the Mac's new image at Sam's", async || sam.read_image(macs.into()).as_deref() == Some(&macs_bytes[..])).await;
     until("Sam in the note, on the Mac", async || {
         sam_session.present(&id, vec![TextRange { location: 5, length: 0 }]);
         mac_session.present(&id, vec![TextRange { location: 0, length: 3 }]);
