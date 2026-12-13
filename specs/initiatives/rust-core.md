@@ -58,9 +58,12 @@ On `cross-platform/rust-core/changes`, started 2026-12-13.
 - `core/src/display.rs`, a port of the Mac's `Note+Display.swift`: display text, title, explicit title, preview lines, blankness, tags, and search (ignoring case and accents, `#name` for tags). Links to a note or a heading with no title of their own show what they link to, from the library. `core/tests/library.rs` tests it.
 - **Android:** `Library` is on `NoteLibrary`: it loads, saves and deletes through it, and lists, search, tag counts and labels ask it. `NoteDisplay.kt`'s ports are gone.
 
+- **The open note in the core** (`core/src/open_note.rs`, `OpenNote`): the editor's text and each paragraph's line style, mirrored from every edit, and what the editor asks about the note's structure, worked out once per edit. **The Mac goes first** (decided 2026-12-13: its model is already formatVersion 2, and its checks and `TypingPerf` test it without a phone): `NoteTextView+Core` mirrors each text-storage edit (the characters, and the styles of the paragraphs it touched), and fenced code blocks come from the core. In a debug build every answer is checked against the Swift parser, and the checks fail on any difference (`NoteTextView.coreMismatches`). Typing in `TypingPerf`'s 42,000-character note took 5.3–5.9 ms a keystroke, from 5.1–5.8 before.
+
 **Left:**
+- **More of the structure from the open note:** quote runs, headings, folds (what each hides) and numbering, then the Mac's Swift parsers go.
 - **The Mac's display** (`Note+Display.swift`) stays for now. The Mac reads titles from notes in memory, the open one included while it's typed in, so asking the library by id would lag behind; it moves when the open note does (below).
-- **The editors' parsers** (lines, code, quotes, headings, folds), with the open note in the core and the editors sending it their edits. Android's editor first, keeping styles beside its text (formatVersion 2 in memory), then the Mac's, measured with `TypingPerf`.
+- **The editors' parsers** (lines, code, quotes, headings, folds), with the open note in the core and the editors sending it their edits. Android's editor after the Mac's, keeping styles beside its text (formatVersion 2 in memory).
 
 ### Step 4: where it's got to
 
@@ -174,3 +177,4 @@ The questions it set out with:
 - 2026-12-13 — Released in 0.6, with sync fixes in 0.6.1 ([long/2026-12-13-sync-fixes-after-deploying.md](../long/2026-12-13-sync-fixes-after-deploying.md)). Step 3 (storage) waits until after step 6; step 4 started.
 - 2026-12-13 — Step 4: note files are read and written by the core on the Mac, Android and the server; it matched the Mac byte for byte on 212 real notes.
 - 2026-12-13 — Step 5: the core holds the open notes (`NoteLibrary`) and gives titles, previews, tags and search; Android is on it.
+- 2026-12-13 — Step 5: the open note in the core (`OpenNote`), mirrored from the Mac's editor; fenced code blocks come from it. The Mac goes before Android for the editors' parsers.

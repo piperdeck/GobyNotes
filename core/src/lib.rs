@@ -10,6 +10,8 @@ pub mod display;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod library;
 pub mod note;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod open_note;
 pub mod parse;
 pub mod sync;
 #[cfg(not(target_arch = "wasm32"))]
