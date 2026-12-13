@@ -584,8 +584,9 @@ pub fn read<S: ReadDoc, P: ReadDoc>(shared: &S, personal: Option<&P>, device: Op
     let props = root(shared, "props", ObjType::Map)?;
     if let Json::Object(m) = read_value(shared, Value::Object(ObjType::Map), &props)? { note.extend(m); }
     // Two devices that saved at once both set modifiedAt: the later time wins, whichever value Automerge picked.
+    // (A string may be an Automerge text: JavaScript writes them so.)
     let latest = shared.get_all(&props, "modifiedAt")?.into_iter()
-        .filter_map(|(v, _)| v.into_scalar().ok().and_then(|s| s.into_string().ok())).max();
+        .filter_map(|(v, id)| read_value(shared, v, &id).ok()?.as_str().map(String::from)).max();
     if let Some(t) = latest { note.insert("modifiedAt".into(), t.into()); }
     if let Some(device) = device {
         for k in DEVICE { if let Some(v) = device.get(k) { note.insert(k.into(), v.clone()); } }

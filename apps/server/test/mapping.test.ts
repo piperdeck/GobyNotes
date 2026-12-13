@@ -14,18 +14,16 @@ function expected(name: string): string {
   return readFileSync(existsSync(saved) ? saved : `${format}notes/${name}.json`, "utf8")
 }
 
-test("every app's documents read as their notes, byte for byte", { skip: "until the server reads sync mapping 2: mapping 1 reads back in formatVersion 1's form, the fixtures are formatVersion 2 (specs/initiatives/markdown-characters.md)" }, () => {
+test("the core's documents read as their notes, byte for byte", () => {
   assert.ok(notes.length >= 10)
   for (const file of notes) {
     const name = file.replace(/\.json$/, "")
     const device = JSON.parse(readFileSync(`${format}notes/${file}`, "utf8"))
     device.pinned ??= device.floating // a device's copy has already read the old name
 
-    for (const app of ["mac", "android"]) {
-      const shared = A.load(readFileSync(`${format}sync/${name}.${app}.shared.automerge`))
-      const personal = A.load(readFileSync(`${format}sync/${name}.${app}.personal.automerge`))
-      assert.equal(write(note(shared, personal, device)), expected(name), `${name}.${app}`)
-    }
+    const shared = A.load(readFileSync(`${format}sync/${name}.shared.automerge`))
+    const personal = A.load(readFileSync(`${format}sync/${name}.personal.automerge`))
+    assert.equal(write(note(shared, personal, device)), expected(name), name)
   }
 })
 
@@ -39,7 +37,7 @@ test("the merge scenarios' documents read as merged.json", () => {
 })
 
 test("modifiedAt reads as the latest of concurrent values", () => {
-  const base = A.load<any>(readFileSync(`${format}sync/text.mac.shared.automerge`))
+  const base = A.load<any>(readFileSync(`${format}sync/text.shared.automerge`))
   const a = A.change(A.clone(base), (d: any) => { d.props.modifiedAt = "2026-12-03T10:00:00Z" })
   const b = A.change(A.clone(base), (d: any) => { d.props.modifiedAt = "2026-12-03T09:00:00Z" })
   for (const merged of [A.merge(A.clone(a), b), A.merge(A.clone(b), a)]) {
@@ -48,7 +46,7 @@ test("modifiedAt reads as the latest of concurrent values", () => {
 })
 
 test("a note without its personal document has the format's defaults and no device keys", () => {
-  const shared = A.load(readFileSync(`${format}sync/window.mac.shared.automerge`))
+  const shared = A.load(readFileSync(`${format}sync/window.shared.automerge`))
   const n = note(shared, null)
   assert.equal(n.color, "yellow")
   assert.equal(n.fontSize, 14)

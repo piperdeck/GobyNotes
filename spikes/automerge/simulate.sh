@@ -18,7 +18,7 @@ NET=stickler-sim
 
 (cd swift && swift build -q)
 ../../apps/android/gradlew -q -p jvm installDist
-docker build -q -t stickler-server:dev ../../apps/server >/dev/null
+docker build -q -f ../../apps/server/Dockerfile -t stickler-server:dev ../.. >/dev/null
 (cd ../../apps/server && npm install --silent --no-audit --no-fund)
 
 json() { python3 -c "import sys,json;print(json.load(sys.stdin)$1)"; }

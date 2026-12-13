@@ -2,7 +2,7 @@
 
 **Goal:** a note's logic is written once, in Rust, in `core/`, and every app is a front end on top of it. That logic is loading, normalising and converting notes, the parsers, widgets, folding and numbering, the editing rules, and the note ↔ Automerge mapping. Adding a platform then means writing its front end, not porting the model again. Today Android is a line-by-line port of the Mac's model (`Parsers.kt`, `WidgetEngine.kt`, `FormatV2`, `NoteSync.kt`), and the server keeps a third copy of the mapping (`apps/server/src/mapping.ts`).
 
-**State:** started 2026-12-13. Step 1, the spike, is done on `cross-platform/rust-core/spike` ([long/2026-12-13-rust-core-spike.md](../long/2026-12-13-rust-core-spike.md)): `core/` builds for the Mac, Android and WebAssembly, and each app's checks call it. Next is step 2, sync mapping 2, with protocol 2 and sync through `samod` (decided 2026-12-13, below). It started once [markdown-characters](../old/markdown-characters.md)'s Mac work is merged, and takes over that initiative's last steps (see "Taken over from Markdown characters"), in the order of the roadmap in `specs/project.md` ("Roadmap"): steps 1–3 unblock Android's sync, steps 4–6 come before Windows, and step 8 is iOS.
+**State:** started 2026-12-13. Step 1, the spike, is done on `cross-platform/rust-core/spike` ([long/2026-12-13-rust-core-spike.md](../long/2026-12-13-rust-core-spike.md)): `core/` builds for the Mac, Android and WebAssembly, and each app's checks call it. Step 2 is under way ("Step 2: where it's got to", below): mapping 2 is in the core and the server reads it, and the apps' sync on the core is next. It started once [markdown-characters](../old/markdown-characters.md)'s Mac work is merged, and takes over that initiative's last steps (see "Taken over from Markdown characters"), in the order of the roadmap in `specs/project.md` ("Roadmap"): steps 1–3 unblock Android's sync, steps 4–6 come before Windows, and step 8 is iOS.
 
 ## The shape
 
@@ -38,7 +38,7 @@ Extract, don't rewrite. Each step moves one piece into `core/`, replacing Androi
 | # | Step | State |
 | --- | --- | --- |
 | 1 | Spike: `core/` crate, UniFFI into both apps, a WebAssembly build, and how it fits each build (an XCFramework for SwiftPM, `cargo-ndk` for Gradle) | Done 2026-12-13 ([writeup](../long/2026-12-13-rust-core-spike.md)) |
-| 2 | The note ↔ Automerge mapping as **mapping version 2 (blocks)**, on the `automerge` crate directly: **used for Android's sync** ([server-sync](server-sync.md), step 5), by the Mac in place of `SticklerSync`'s mapping, and by the server through the WebAssembly build. Protocol 2 cuts older apps off (approved 2026-12-13). Sync moves into the core on `samod` | Next |
+| 2 | The note ↔ Automerge mapping as **mapping version 2 (blocks)**, on the `automerge` crate directly: **used for Android's sync** ([server-sync](server-sync.md), step 5), by the Mac in place of `SticklerSync`'s mapping, and by the server through the WebAssembly build. Protocol 2 cuts older apps off (approved 2026-12-13). Sync moves into the core on `samod` | Started 2026-12-13: the mapping and the server done, the apps next |
 | 3 | Note storage: the core owns the library, as Automerge documents on disk, behind a storage interface each platform supplies (files on desktops and phones, the server on the web). Done with step 2 if Android's sync needs it | Not started |
 | 4 | Loading, normalising and writing notes: formatVersion conversion, and JSON byte-identical to today's (`AppleJson`) | Not started |
 | 5 | Parsers (line, code, quote, heading, fold, tag), titles, previews and search | Not started |
@@ -47,6 +47,30 @@ Extract, don't rewrite. Each step moves one piece into `core/`, replacing Androi
 | 8 | **iOS** ([ios.md](../apps/ios.md)), with the editing rules and undo moving into the core as an edit API, since iOS is the second native editor that needs them | Not started |
 | Later | The web client ([web.md](../apps/web.md)); Linux on the Windows front end | Not started |
 | Aspirational | [P2P sync](../features/p2p-sync.md) and [Stickler Monitor](../apps/monitor.md), if there's ever a team | — |
+
+### Step 2: where it's got to
+
+Branch `cross-platform/sync/changes-2`, started 2026-12-13.
+
+**Done:**
+- **`samod` checked against Stickler Server** (`spikes/samod/run.sh`): it syncs both ways with JavaScript's automerge-repo through the server's sign-in and permissions, and keeps each change's commit message. `samod` has no `import`, so a document goes in under its note's ID by being put into the repo's storage first (any key under the document's ID), then found.
+- **Mapping 2 written down** in `format/SyncFormat.md`, with protocol 2.
+- **The mapping in the core** (`core/src/sync.rs`, `apply` and `read` on a note's JSON), with its tests in `core/tests/sync_fixtures.rs`. The core now writes the sync fixtures (`format/fixtures/sync/<name>.shared.automerge`), in place of each app's.
+- **The server reads notes through the core**, built to WebAssembly (`apps/server/src/mapping.ts`), speaks only protocol 2, and its two skipped tests are back on. Its Docker image builds the core in a first stage, from the repository's root.
+- **The apps' own mapping 1 checks** keep only their in-memory round trips, since the shared fixtures are mapping 2's. The Mac and Android can't sync with a protocol 2 server until they're on the core.
+
+**Next, in order:**
+1. **Sync in the core:** a `samod` repo, the storage interface each platform supplies (step 3), a `Dialer` over `rustls` (`samod`'s own uses `native-tls`, which means OpenSSL on Android), the token in `/api/ws`'s URL, and saving through `with_document` as one change with its message. Also decide whether the HTTP API (`ServerAPI`) moves into the core too, which the "same on every platform" decision suggests.
+2. **The UniFFI API** the apps call: the account, the connection, notes in and out as JSON, changes from elsewhere, presence.
+3. **Android syncs on it** ([server-sync](server-sync.md), step 5). Run the device tests against the core, and settle 32-bit (build armeabi-v7a and x86, or ship 64-bit only).
+4. **The Mac moves onto it**, replacing `SticklerSync`'s `NoteSync`, `RepoTransport` and `automerge-repo-swift`.
+
+**Choices made without asking** (to confirm):
+- A line's anchor is a key of its block (`anchor`), beside `type`, `parents` and `attrs`, rather than an object placed by a mark.
+- An empty note's document is one block, and the first block holds no character of the note, so a mark on it is ignored.
+- A shared document from mapping 1 is rewritten in mapping 2 by the first protocol 2 device that has its note; a device without the note leaves it alone until then.
+- `text-and-objects/merged.json` changed: text typed at the start of a run while someone else bolds that run now joins the bold. Automerge orders the two edits by operation counter, and the core's save writes its text before its marks. Writing the marks first would make the result depend on random actor IDs instead.
+- The server's image is built from the repository's root: `docker build -f apps/server/Dockerfile -t stickler-server:dev .` (`apps/server/CLAUDE.md`).
 
 ### Taken over from Markdown characters
 
@@ -101,3 +125,4 @@ The questions it set out with:
 - 2026-12-12 — Takes over Markdown characters' last steps: sync mapping 2 (blocks) and protocol 2 in step 2, with the server's WebAssembly reader moved up; Android's editor without markers with the core's model.
 - 2026-12-13 — Step 1 done: `core/` with UniFFI bindings in the Mac's checks and Android's unit tests, a WebAssembly build for Node, and the build scripts. See [long/2026-12-13-rust-core-spike.md](../long/2026-12-13-rust-core-spike.md).
 - 2026-12-13 — Decided: protocol 2 with mapping 2, and sync in the core on `samod` for every client.
+- 2026-12-13 — Step 2 started: `samod` checked against the server, mapping 2 and protocol 2 written down, the mapping in the core with its fixtures, and the server reading notes through the core's WebAssembly build.

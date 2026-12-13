@@ -6,7 +6,9 @@
   "engines": { "node": ">=24.7" },
   "bin": { "stickler-server": "src/main.ts" },
   "scripts": {
+    "prestart": "../../core/scripts/build.sh wasm",
     "start": "node src/main.ts serve",
+    "pretest": "../../core/scripts/build.sh wasm",
     "test": "node --test --test-concurrency=1 test/*.test.ts",
     "typecheck": "tsc --noEmit"
   },

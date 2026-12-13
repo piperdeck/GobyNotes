@@ -18,7 +18,7 @@ export type Config = {
 /** package.json's version, shown as the apps show theirs: 0.5.0 as 0.5 (specs/project.md, "Versions"). */
 export const VERSION: string = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version.replace(/\.0$/, "")
 /** The protocol versions this server speaks, oldest first (format/SyncFormat.md, "Protocol"). */
-export const PROTOCOLS = [1]
+export const PROTOCOLS = [2]
 
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
   const flag = (v: string | undefined, fallback: boolean) => (v === undefined || v === "" ? fallback : /^(1|true|yes)$/i.test(v))

@@ -20,7 +20,7 @@ test("GET /api/info needs no sign-in", async () => {
   assert.equal(r.status, 200)
   assert.deepEqual(Object.keys(r.json).sort(), ["allowsHttp", "name", "protocols", "version"])
   assert.equal(r.json.name, "Test server")
-  assert.deepEqual(r.json.protocols, [1])
+  assert.deepEqual(r.json.protocols, [2])
 })
 
 test("signing in: wrong passwords, rate limits per username, too-old apps, and every other call needs a token", async () => {
@@ -108,7 +108,7 @@ test("images: the name must be the hash, the size is limited, and only people wh
   await call(t, "POST", "/api/notes", owner.token, { id })
   await call(t, "PUT", `/api/notes/${id}/shares`, owner.token, { username: "img-s", role: "viewer" })
   const c = await client(t, owner.token)
-  const h = c.repo.import(readFileSync(`${fixtures}sync/objects.mac.shared.automerge`), { docId: noteDocId(id) as DocumentId })
+  const h = c.repo.import(readFileSync(`${fixtures}sync/objects.shared.automerge`), { docId: noteDocId(id) as DocumentId })
   h.doneLoading()
   h.change((d: any) => { d.objects["images/0123456789abcdef"] = { file: name, alignment: "left" } })
   await until(async () => (await call(t, "GET", `/api/images/${name}`, sharee.token)).status === 200, 3000, "the sharee to see the image")
@@ -248,7 +248,7 @@ test("the admin panel: first-run setup, signing in, invites, users", async () =>
   }
 })
 
-test("export writes a user's notes as note files with their images, and backup a tar", { skip: "until the server reads sync mapping 2: mapping 1 reads back in formatVersion 1's form, the fixtures are formatVersion 2 (specs/initiatives/markdown-characters.md)" }, async () => {
+test("export writes a user's notes as note files with their images, and backup a tar", async () => {
   const s = await startServer()
   const out = mkdtempSync(join(tmpdir(), "stickler-export-"))
   try {
@@ -256,9 +256,9 @@ test("export writes a user's notes as note files with their images, and backup a
     const id = "00000000-0000-4000-8000-000000000003" // text.json
     const r = await call(s, "POST", "/api/notes", a.token, { id })
     const c = await client(s, a.token)
-    c.repo.import(readFileSync(`${fixtures}sync/text.mac.shared.automerge`), { docId: noteDocId(id) as DocumentId }).doneLoading()
+    c.repo.import(readFileSync(`${fixtures}sync/text.shared.automerge`), { docId: noteDocId(id) as DocumentId }).doneLoading()
     const personal = await c.repo.find<any>(r.json.personalDocument)
-    const theirs = (await import("@automerge/automerge")).load<any>(readFileSync(`${fixtures}sync/text.mac.personal.automerge`))
+    const theirs = (await import("@automerge/automerge")).load<any>(readFileSync(`${fixtures}sync/text.personal.automerge`))
     personal.change((d: any) => Object.assign(d.props, JSON.parse(JSON.stringify(theirs.props))))
     await until(() => s.server.document(r.json.personalDocument)?.props?.fontSize === 14, 3000, "the personal document")
     await c.repo.flush()

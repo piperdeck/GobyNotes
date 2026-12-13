@@ -12,22 +12,15 @@ import org.junit.Test
 import java.io.File
 
 /**
- * The note ↔ Automerge document mapping (format/SyncFormat.md), checked against the shared fixtures
- * as the Mac's SyncMappingTests checks them: every note fixture round-trips through its documents,
- * every app's documents in format/fixtures/sync read back as their notes, and each merge scenario
- * merges as recorded.
- *
- * `STICKLER_WRITE_SYNC_FIXTURES=1 ./gradlew :app:testDebugUnitTest --tests '*SyncMappingTest*' --rerun`
- * writes this app's documents (`<name>.android.*.automerge`) instead of checking them.
+ * Android's own note ↔ Automerge document mapping (sync mapping version 1), kept until the app syncs through the
+ * Rust core's (specs/initiatives/rust-core.md, step 2): every note fixture round-trips through its documents.
+ * The shared sync fixtures in format/fixtures/sync are mapping 2's, checked by the core.
  */
 class SyncMappingTest {
     private val notesDir = generateSequence(File("").absoluteFile) { it.parentFile }
         .map { File(it, "format/fixtures/notes") }.first { it.isDirectory }
     private val dir = File(notesDir.parentFile, "sync")
     private val fixtures = notesDir.listFiles()!!.filter { it.name.endsWith(".json") && !it.name.endsWith(".saved.json") }.sortedBy { it.name }
-    private val merges = File(dir, "merges").listFiles()!!.filter { it.isDirectory }.sortedBy { it.name }
-    /** The apps that commit documents: each reads every app's. */
-    private val apps = listOf("mac", "android")
 
     private fun load(file: File) = Note.load(file.readText())!!
     /**
@@ -56,47 +49,6 @@ class SyncMappingTest {
             val heads = s.heads.toList() to p.heads.toList()
             NoteSync.apply(note, s, p)
             assertEquals("${file.name} applied again", heads, s.heads.toList() to p.heads.toList())
-        }
-    }
-
-    @Test fun committedDocumentsReadAsTheirNotes() {
-        if (System.getenv("STICKLER_WRITE_SYNC_FIXTURES") == "1") {
-            for (file in fixtures) {
-                val (shared, personal) = documents(load(file))
-                val name = file.name.removeSuffix(".json")
-                File(dir, "$name.android.shared.automerge").writeBytes(shared.save())
-                File(dir, "$name.android.personal.automerge").writeBytes(personal.save())
-            }
-            return
-        }
-        for (file in fixtures) for (app in apps) {
-            val name = file.name.removeSuffix(".json")
-            val shared = File(dir, "$name.$app.shared.automerge")
-            val personal = File(dir, "$name.$app.personal.automerge")
-            assertTrue("no $app documents for ${file.name}", shared.exists() && personal.exists())
-            val note = NoteSync.note(Document.load(shared.readBytes()), Document.load(personal.readBytes()), load(file))
-            assertEquals("${shared.name} doesn't read as ${file.name}", expected(file), note.encode())
-        }
-    }
-
-    /** `base` → documents, `a` and `b` applied to two forks of them, merged. */
-    private fun merged(scenario: File): Note {
-        val base = load(File(scenario, "base.json"))
-        val (shared, personal) = documents(base)
-        val forks = listOf("a", "b").map { side ->
-            val fork = shared.fork() to personal.fork()
-            NoteSync.apply(load(File(scenario, "$side.json")), fork.first, fork.second)
-            fork
-        }
-        forks[0].first.merge(forks[1].first)
-        forks[0].second.merge(forks[1].second)
-        return NoteSync.note(forks[0].first, forks[0].second, base)
-    }
-
-    @Test fun mergesMergeAsRecorded() {
-        assertTrue(merges.size >= 4)
-        for (scenario in merges) {
-            assertEquals(scenario.name, File(scenario, "merged.json").readText(), merged(scenario).encode())
         }
     }
 

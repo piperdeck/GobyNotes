@@ -3,18 +3,13 @@ import Foundation
 @testable import SticklerCore
 @testable import SticklerSync
 
-/// The note ↔ Automerge document mapping (`format/SyncFormat.md`), checked against the shared
-/// fixtures: every note fixture round-trips through its documents, the committed documents in
-/// `format/fixtures/sync/` read back as their notes, and each merge scenario merges as recorded.
+/// The Mac's own note ↔ Automerge document mapping (sync mapping version 1), used by its sync engine until the Mac
+/// moves onto the Rust core's (specs/initiatives/rust-core.md, step 2): every note fixture round-trips through its
+/// documents. The shared sync fixtures in `format/fixtures/sync/` are mapping 2's, checked by the core.
 @MainActor
 enum SyncMappingTests {
     /// `format/fixtures/sync/`.
     static let directory = FormatConformanceTests.directory.deletingLastPathComponent().appendingPathComponent("sync")
-    static var merges: [URL] {
-        let dir = directory.appendingPathComponent("merges")
-        return ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
-            .filter(\.hasDirectoryPath).sorted { $0.lastPathComponent < $1.lastPathComponent }
-    }
 
     static func load(_ url: URL) throws -> Note { try NoteStore.decoder.decode(Note.self, from: Data(contentsOf: url)) }
     static func bytes(_ note: Note) throws -> Data { try NoteStore.encoder.encode(note) }
@@ -52,48 +47,6 @@ enum SyncMappingTests {
             try NoteSync.apply(note, to: s, personal: p)
             _ = s.save(); _ = p.save()
             if s.getHistory().count != 1 || p.getHistory().count != 1 { failures.append("\(label): not one change, or applying it again changed something") }
-        }
-    }
-
-    /// The apps that commit documents to `format/fixtures/sync/`: each reads every app's.
-    static let apps = ["mac", "android"]
-
-    static func committedDocumentsReadAsTheirNotes() throws {
-        for url in FormatConformanceTests.fixtures {
-            for app in apps {
-                let shared = directory.appendingPathComponent("\(name(url)).\(app).shared.automerge")
-                let personal = directory.appendingPathComponent("\(name(url)).\(app).personal.automerge")
-                guard let s = try? Document(Data(contentsOf: shared)), let p = try? Document(Data(contentsOf: personal)) else {
-                    failures.append("\(currentCheck) — no \(app) documents for \(url.lastPathComponent)")
-                    continue
-                }
-                if try bytes(NoteSync.note(shared: s, personal: p, device: load(url))) != expected(url) {
-                    failures.append("\(currentCheck) — \(shared.lastPathComponent) doesn't read as \(url.lastPathComponent)")
-                }
-            }
-        }
-    }
-
-    /// `base` → documents, `a` and `b` applied to two forks of them, merged.
-    static func merged(_ dir: URL) throws -> Note {
-        let base = try load(dir.appendingPathComponent("base.json"))
-        let (shared, personal) = try documents(base)
-        _ = shared.save(); _ = personal.save()
-        var forks: [(Document, Document)] = []
-        for side in ["a", "b"] {
-            let fork = (shared.fork(), personal.fork())
-            try NoteSync.apply(load(dir.appendingPathComponent("\(side).json")), to: fork.0, personal: fork.1)
-            forks.append(fork)
-        }
-        try forks[0].0.merge(other: forks[1].0)
-        try forks[0].1.merge(other: forks[1].1)
-        return try NoteSync.note(shared: forks[0].0, personal: forks[0].1, device: base)
-    }
-
-    static func mergesMergeAsRecorded() throws {
-        expect(merges.count >= 4)
-        for dir in merges where try bytes(merged(dir)) != Data(contentsOf: dir.appendingPathComponent("merged.json")) {
-            failures.append("\(currentCheck) — \(dir.lastPathComponent) doesn't merge as merged.json")
         }
     }
 
@@ -177,31 +130,11 @@ enum SyncMappingTests {
         expect(shared.getHistory().count == before + 1)
     }
 
-    /// `swift run SticklerChecks sync-fixtures`: writes each note fixture's documents, and each merge
-    /// scenario's inputs (in the Mac's form) and `merged.json`. Review the diff.
-    static func regenerate() throws {
-        for url in FormatConformanceTests.fixtures {
-            let (shared, personal) = try documents(load(url))
-            try shared.save().write(to: directory.appendingPathComponent("\(name(url)).mac.shared.automerge"))
-            try personal.save().write(to: directory.appendingPathComponent("\(name(url)).mac.personal.automerge"))
-            print("▸ \(name(url))")
-        }
-        for dir in merges {
-            for side in ["base", "a", "b"] {
-                let url = dir.appendingPathComponent("\(side).json")
-                try bytes(load(url)).write(to: url)
-            }
-            try bytes(merged(dir)).write(to: dir.appendingPathComponent("merged.json"))
-            print("▸ merges/\(dir.lastPathComponent)")
-        }
-    }
 }
 
 @MainActor
 let syncMappingChecks: [(String, () throws -> Void)] = [
     ("SyncMappingTests.everyFixtureRoundTrips", { try SyncMappingTests.everyFixtureRoundTrips() }),
-    ("SyncMappingTests.committedDocumentsReadAsTheirNotes", { try SyncMappingTests.committedDocumentsReadAsTheirNotes() }),
-    ("SyncMappingTests.mergesMergeAsRecorded", { try SyncMappingTests.mergesMergeAsRecorded() }),
     ("SyncMappingTests.objectsKeepTheirKeysThroughEdits", { try SyncMappingTests.objectsKeepTheirKeysThroughEdits() }),
     ("SyncMappingTests.deviceKeysStayOnTheDevice", { try SyncMappingTests.deviceKeysStayOnTheDevice() }),
     ("SyncMappingTests.onlyTheOwnersTrashIsShared", { try SyncMappingTests.onlyTheOwnersTrashIsShared() }),

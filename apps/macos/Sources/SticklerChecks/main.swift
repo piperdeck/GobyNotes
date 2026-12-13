@@ -54,15 +54,6 @@ MainActor.assumeIsolated {
             exit(1)
         }
     }
-    if CommandLine.arguments.dropFirst().first == "sync-fixtures" {
-        do {
-            try SyncMappingTests.regenerate()
-            exit(0)
-        } catch {
-            print("Regenerating sync fixtures failed: \(error)")
-            exit(1)
-        }
-    }
     if CommandLine.arguments.dropFirst().first == "server-sync" {
         do { try ServerSyncCheck.run(Array(CommandLine.arguments.dropFirst(2))) } catch {
             print("Server sync failed: \(error)")

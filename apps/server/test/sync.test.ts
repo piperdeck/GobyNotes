@@ -21,7 +21,7 @@ async function upload(token: string, id: string, fixture = "objects") {
   assert.equal(r.status, 201, r.text)
   const c = await client(t, token)
   const docId = noteDocId(id) as DocumentId
-  c.repo.import(readFileSync(`${fixtures}sync/${fixture}.mac.shared.automerge`), { docId }).doneLoading()
+  c.repo.import(readFileSync(`${fixtures}sync/${fixture}.shared.automerge`), { docId }).doneLoading()
   await until(() => t.server.document(docId)?.text?.length > 0, 5000, "the upload")
   return { c, docId, entry: r.json }
 }
@@ -38,12 +38,12 @@ test("a note goes up from one device and down to another of the same account, an
   try {
     const handle = await other.repo.find(docId)
     const personal = await other.repo.find(entry.personalDocument as DocumentId)
-    // Sync mapping 1 carries formatVersion 1's form (structure in the text), so that's what the note reads back as.
-    const device = JSON.parse(readFileSync(`${fixtures}notes/v1-objects.json`, "utf8"))
+    const device = JSON.parse(readFileSync(`${fixtures}notes/objects.json`, "utf8"))
     // The server's empty personal document reads with the format's defaults; the device keys are its own.
     const got = note(handle.doc(), personal.doc(), device)
     assert.equal(got.text, device.text)
     assert.deepEqual(got.links, device.links)
+    assert.deepEqual(got.styles, device.styles)
     assert.deepEqual(personal.doc(), { props: {}, collapsed: [] })
     // The server reads the same note (it never writes it).
     assert.equal(write(note(t.server.document(docId)!, null, device)).length > 0, true)
@@ -229,7 +229,7 @@ test("a burst of separate changes doesn't stall the server or other documents", 
   const h = c.repo.import(A.save(A.from<any>({ text: "", objects: {}, props: {} })), { docId: noteDocId(id) as DocumentId })
   h.doneLoading()
   for (let i = 0; i < 137; i++) h.change((d: any) => A.splice(d, ["text"], i, 0, "x"))
-  const h2 = c.repo.import(readFileSync(`${fixtures}sync/text.mac.shared.automerge`), { docId: noteDocId(other) as DocumentId })
+  const h2 = c.repo.import(readFileSync(`${fixtures}sync/text.shared.automerge`), { docId: noteDocId(other) as DocumentId })
   h2.doneLoading()
   await until(() => t.server.document(noteDocId(other))?.text?.length > 0, 10000, "the other document")
   await until(() => t.server.document(noteDocId(id))?.text?.length === 137, 15000, "all 137 changes")
