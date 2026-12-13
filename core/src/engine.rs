@@ -24,32 +24,40 @@ use std::time::Duration;
 use tokio::sync::Mutex;
 use tokio_tungstenite::tungstenite::Message;
 
+/// A value in the app's storage, with its key.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Stored {
+    pub key: String,
+    pub data: Vec<u8>,
+}
+
 /// What the app supplies: its notes, its images, and storage for the documents and the engine's state.
-/// Called from the engine's threads.
-pub trait Host: Send + Sync + 'static {
+/// Called from the engine's threads; each call should return quickly.
+#[uniffi::export(with_foreign)]
+pub trait Host: Send + Sync {
     /// The IDs of every note the app has.
     fn note_ids(&self) -> Vec<String>;
     /// A note's JSON, as its file holds it.
-    fn note(&self, id: &str) -> Option<String>;
+    fn note(&self, id: String) -> Option<String>;
     /// A note changed elsewhere: save it, and show it if it's open.
     fn save_note(&self, json: String);
     /// The note was deleted for everyone, or this person was taken off it.
-    fn delete_note(&self, id: &str);
+    fn delete_note(&self, id: String);
     /// Write any edits waiting in the note's window to the app's copy now, before the note changes.
-    fn flush_edits(&self, id: &str);
+    fn flush_edits(&self, id: String);
     /// A note shared with this person, arriving for the first time with no personal values yet: give it this
     /// person's own, as for a new note (specs/features/sharing.md).
     fn shared_note_arrives(&self, json: String) -> String;
     /// The names of the images the app's notes use.
     fn image_names(&self) -> Vec<String>;
-    fn read_image(&self, name: &str) -> Option<Vec<u8>>;
-    fn write_image(&self, name: &str, data: Vec<u8>);
+    fn read_image(&self, name: String) -> Option<Vec<u8>>;
+    fn write_image(&self, name: String, data: Vec<u8>);
     /// Storage, by key. Keys are paths of `/`-separated parts.
-    fn load(&self, key: &str) -> Option<Vec<u8>>;
+    fn load(&self, key: String) -> Option<Vec<u8>>;
     /// Every key starting with `prefix`, with its value.
-    fn load_prefix(&self, prefix: &str) -> Vec<(String, Vec<u8>)>;
-    fn put(&self, key: &str, data: Vec<u8>);
-    fn remove(&self, key: &str);
+    fn load_prefix(&self, prefix: String) -> Vec<Stored>;
+    fn put(&self, key: String, data: Vec<u8>);
+    fn remove(&self, key: String);
     /// Something the app shows changed: the connection, who's in a note, the account (`Session`).
     fn event(&self, event: crate::session::Event);
     /// The device's own values of the synced settings (format/Settings.md), as one JSON object, for an account that
@@ -121,7 +129,7 @@ impl Engine {
     /// Loads the documents from storage. Works offline: saves queue in the documents until `connect`.
     pub async fn start(host: Arc<dyn Host>, api: Api, user: &str, device: &str) -> Result<Engine> {
         let repo = Repo::build_tokio().with_storage(HostStorage(host.clone())).load().await;
-        let state: State = host.load(STATE_KEY).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let state: State = host.load(STATE_KEY.into()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let message = serde_json::json!({ "device": device, "user": user }).to_string();
         let engine = Engine(Arc::new(Inner {
             host, api, repo, message,
@@ -136,7 +144,7 @@ impl Engine {
             }
         }
         for id in live.state.paused.clone() {
-            let load = |part| engine.0.host.load(&format!("{PAUSED}/{id}/{part}")).and_then(|b| Automerge::load(&b).ok());
+            let load = |part| engine.0.host.load(format!("{PAUSED}/{id}/{part}").into()).and_then(|b| Automerge::load(&b).ok());
             if let (Some(s), Some(p)) = (load("shared"), load("personal")) { live.forks.insert(id, (s, p)); }
         }
         drop(live);
@@ -176,7 +184,7 @@ impl Engine {
     pub async fn forget(&self) {
         self.stop().await;
         let mut live = self.0.live.lock().await;
-        for (k, _) in self.0.host.load_prefix("sync/") { self.0.host.remove(&k); }
+        for s in self.0.host.load_prefix("sync/".into()) { self.0.host.remove(s.key); }
         live.docs.clear();
         live.seen.clear();
         live.state = State::default();
@@ -218,7 +226,7 @@ impl Engine {
         let mut live = self.0.live.lock().await;
         if !live.state.paused.remove(&id) { return Ok(()); }
         self.save_state(&live);
-        for (k, _) in self.0.host.load_prefix(&format!("{PAUSED}/{id}/")) { self.0.host.remove(&k); }
+        for s in self.0.host.load_prefix(format!("{PAUSED}/{id}/").into()) { self.0.host.remove(s.key); }
         if let (Some((mut fs, mut fp)), Some((s, p))) = (live.forks.remove(&id), live.docs.get(&id)) {
             s.with_document(|d| d.merge(&mut fs))?;
             p.with_document(|d| d.merge(&mut fp))?;
@@ -231,8 +239,8 @@ impl Engine {
 
     fn save_forks(&self, live: &mut Live, id: &str) {
         if let Some((s, p)) = live.forks.get_mut(id) {
-            self.0.host.put(&format!("{PAUSED}/{id}/shared"), s.save());
-            self.0.host.put(&format!("{PAUSED}/{id}/personal"), p.save());
+            self.0.host.put(format!("{PAUSED}/{id}/shared").into(), s.save());
+            self.0.host.put(format!("{PAUSED}/{id}/personal").into(), p.save());
         }
     }
 
@@ -310,7 +318,7 @@ impl Engine {
         if let Some(note) = self.note(id) {
             sync::save(&note, &mut shared, &mut sync::new_personal_document(), true, &self.0.message, now())?;
         }
-        self.0.host.put(&parts.join("/"), shared.save());
+        self.0.host.put(parts.join("/").into(), shared.save());
         let shared = self.local(&entry.document).await.ok_or_else(|| EngineError::Other("new document not found".into()))?;
         // The server made the personal document, so no two devices make one at once.
         let personal = self.fetch(&entry.personal_document).await?;
@@ -330,14 +338,14 @@ impl Engine {
     async fn local(&self, id: &str) -> Option<DocHandle> {
         let id = doc_id(id).ok()?;
         let prefix = format!("{DOCS}/{id}/");
-        if self.0.host.load_prefix(&prefix).is_empty() { return None; }
+        if self.0.host.load_prefix(prefix.into()).is_empty() { return None; }
         self.0.repo.find(id).await.ok().flatten()
     }
 
     /// Takes a note off this device: it was deleted for everyone, or this person was taken off it.
     fn remove(&self, live: &mut Live, id: &str) {
         if let Some(entry) = live.state.entries.remove(id) { self.drop_docs(live, id, &entry); }
-        self.0.host.delete_note(id);
+        self.0.host.delete_note(id.into());
         self.save_state(live);
     }
 
@@ -346,10 +354,10 @@ impl Engine {
         live.seen.remove(id);
         live.forks.remove(id);
         live.state.paused.remove(id);
-        for (k, _) in self.0.host.load_prefix(&format!("{PAUSED}/{id}/")) { self.0.host.remove(&k); }
+        for s in self.0.host.load_prefix(format!("{PAUSED}/{id}/").into()) { self.0.host.remove(s.key); }
         for doc in [&entry.document, &entry.personal_document] {
             let Ok(d) = doc_id(doc) else { continue };
-            for (k, _) in self.0.host.load_prefix(&format!("{DOCS}/{d}/")) { self.0.host.remove(&k); }
+            for s in self.0.host.load_prefix(format!("{DOCS}/{d}/").into()) { self.0.host.remove(s.key); }
         }
     }
 
@@ -424,7 +432,7 @@ impl Engine {
         let now = heads(shared, personal);
         if live.seen.get(id) == Some(&now) { return Ok(()); }
         // The window's waiting edits go in first, so they merge rather than being overwritten.
-        self.0.host.flush_edits(id);
+        self.0.host.flush_edits(id.into());
         let device = self.note(id);
         let mut note = shared.with_document(|s| personal.with_document(|p| sync::read(s, Some(p), device.as_ref())))?;
         // A document still arriving may not have its props yet: the note is still this one.
@@ -449,13 +457,13 @@ impl Engine {
     async fn sync_images(&self, live: &mut Live) {
         for name in self.0.host.image_names() {
             if live.state.uploaded.contains(&name) { continue; }
-            if let Some(data) = self.0.host.read_image(&name) {
+            if let Some(data) = self.0.host.read_image(name.clone()) {
                 match self.0.api.upload_image(&name, data).await {
                     Ok(()) => { live.state.uploaded.insert(name); }
                     Err(e) => eprintln!("Stickler: image {name} not uploaded: {e}"),
                 }
             } else if let Ok(data) = self.0.api.image(&name).await {
-                self.0.host.write_image(&name, data);
+                self.0.host.write_image(name.clone(), data);
                 live.state.uploaded.insert(name);
             }
         }
@@ -465,11 +473,11 @@ impl Engine {
     // Helpers
 
     fn note(&self, id: &str) -> Option<Note> {
-        self.0.host.note(id).and_then(|j| serde_json::from_str(&j).ok())
+        self.0.host.note(id.into()).and_then(|j| serde_json::from_str(&j).ok())
     }
 
     fn save_state(&self, live: &Live) {
-        self.0.host.put(STATE_KEY, serde_json::to_vec(&live.state).unwrap_or_default());
+        self.0.host.put(STATE_KEY.into(), serde_json::to_vec(&live.state).unwrap_or_default());
     }
 }
 
@@ -516,22 +524,22 @@ impl HostStorage {
 
 impl Storage for HostStorage {
     fn load(&self, key: StorageKey) -> impl Future<Output = Option<Vec<u8>>> + Send {
-        let v = self.0.load(&Self::path(&key));
+        let v = self.0.load(Self::path(&key));
         async move { v }
     }
     fn load_range(&self, prefix: StorageKey) -> impl Future<Output = HashMap<StorageKey, Vec<u8>>> + Send {
-        let found = self.0.load_prefix(&Self::path(&prefix)).into_iter()
-            .filter_map(|(k, v)| Some((Self::key(&k)?, v)))
+        let found = self.0.load_prefix(Self::path(&prefix)).into_iter()
+            .filter_map(|s| Some((Self::key(&s.key)?, s.data)))
             .filter(|(k, _)| prefix.is_prefix_of(k))
             .collect();
         async move { found }
     }
     fn put(&self, key: StorageKey, data: Vec<u8>) -> impl Future<Output = ()> + Send {
-        self.0.put(&Self::path(&key), data);
+        self.0.put(Self::path(&key), data);
         async {}
     }
     fn delete(&self, key: StorageKey) -> impl Future<Output = ()> + Send {
-        self.0.remove(&Self::path(&key));
+        self.0.remove(Self::path(&key));
         async {}
     }
 }

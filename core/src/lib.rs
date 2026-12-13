@@ -1,5 +1,5 @@
 //! Stickler's core: a note's logic, written once for every app (specs/initiatives/rust-core.md).
-//! For now, the step-1 spike: enough of an API, Automerge included, to try the bindings on each platform.
+//! The apps call it through UniFFI (sync: `ffi`); the server through WebAssembly (`wasm`).
 
 use automerge::transaction::{CommitOptions, Transactable};
 use automerge::{AutoCommit, ObjType, ReadDoc, ROOT};
@@ -15,6 +15,8 @@ pub mod engine;
 pub mod live;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod session;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod ffi;
 
 #[cfg(target_arch = "wasm32")]
 mod wasm;

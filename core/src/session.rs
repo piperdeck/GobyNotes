@@ -13,25 +13,25 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 /// The connection, as Settings ▸ Sync shows it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
 pub enum Status {
     Connected,
     Connecting,
     /// Changes are saved on the device, and go up when it's back.
     Offline,
     /// Stopped until the person does something, in words to show (signed out, locked).
-    Failed(String),
+    Failed { message: String },
 }
 
 /// A UTF-16 range of a note's saved text: a cursor (length 0) or a selection.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
 pub struct Range {
     pub location: u32,
     pub length: u32,
 }
 
 /// Another device in a note: someone else's, or another of this person's own.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct Peer {
     pub device: String,
     pub device_name: String,
@@ -41,15 +41,15 @@ pub struct Peer {
 }
 
 /// Something the app shows changed.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
 pub enum Event {
     Status { status: Status, last_synced: Option<i64>, last_error: Option<String> },
     /// Who else is in a note (none, when they've all left).
     Peers { note: String, peers: Vec<Peer> },
     /// This person's profile, as the server last said.
-    Profile(Profile),
+    Profile { profile: Profile },
     /// The notes on the server, with this person's role in each and its owner, after a catch-up.
-    Notes(Vec<NoteEntry>),
+    Notes { notes: Vec<NoteEntry> },
 }
 
 const SETTINGS_KEY: &str = "sync/settings.json";
@@ -85,7 +85,7 @@ struct Inner {
 pub struct Session(Arc<Inner>);
 
 /// What the first sync after signing in would do (spec, "Connecting"), for the person to say yes to.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct Plan {
     pub upload: u32,
     pub download: u32,
@@ -129,7 +129,7 @@ impl Session {
         tokio::spawn(async move {
             while let Some(up) = connections.next().await {
                 let Some(session) = upgrade(&weak) else { return };
-                if up { session.sync_now().await; } else if !matches!(session.status(), Status::Failed(_)) { session.set_status(Status::Offline); }
+                if up { session.sync_now().await; } else if !matches!(session.status(), Status::Failed { .. }) { session.set_status(Status::Offline); }
             }
         });
 
@@ -183,7 +183,7 @@ impl Session {
                     s.last_synced = Some(crate::engine::now());
                     s.last_error = None;
                 }
-                self.0.host.event(Event::Notes(self.0.engine.entries().await));
+                self.0.host.event(Event::Notes { notes: self.0.engine.entries().await });
                 self.set_status(Status::Connected);
             }
             Err(EngineError::Api(e)) if e.code == "signed_out" => self.failed("Signed out. Sign in again to keep syncing.").await,
@@ -200,7 +200,7 @@ impl Session {
         let note = m["note"].as_str().map(str::to_uppercase);
         match m["type"].as_str() {
             Some("hello") => {
-                if let Ok(p) = serde_json::from_value(m["user"].clone()) { self.0.host.event(Event::Profile(p)); }
+                if let Ok(profile) = serde_json::from_value(m["user"].clone()) { self.0.host.event(Event::Profile { profile }); }
             }
             Some("presence") => {
                 let Some(note) = note else { return };
@@ -311,7 +311,7 @@ impl Session {
             }
         } else {
             self.0.engine.resume(&note).await?;
-            self.0.host.event(Event::Notes(self.0.engine.entries().await));
+            self.0.host.event(Event::Notes { notes: self.0.engine.entries().await });
             let ranges = self.0.state.lock().unwrap().here.get(&note).cloned();
             if let Some(ranges) = ranges { self.send_presence(&note, &ranges).await; }
         }
@@ -321,11 +321,11 @@ impl Session {
     // Synced settings (format/Settings.md, "Reading and writing")
 
     fn settings_state(&self) -> SettingsState {
-        self.0.host.load(SETTINGS_KEY).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        self.0.host.load(SETTINGS_KEY.into()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
     }
 
     fn save_settings_state(&self, s: &SettingsState) {
-        self.0.host.put(SETTINGS_KEY, serde_json::to_vec(s).unwrap_or_default());
+        self.0.host.put(SETTINGS_KEY.into(), serde_json::to_vec(s).unwrap_or_default());
     }
 
     /// The person changed these synced settings here (`null` for one back to its default). They go up now, or when
@@ -368,7 +368,7 @@ impl Session {
 
     async fn failed(&self, message: &str) {
         self.stop().await;
-        self.set_status(Status::Failed(message.into()));
+        self.set_status(Status::Failed { message: message.into() });
     }
 
     /// Stops syncing: the connections close. Saves still go into the documents, and go up after the next `start`.
@@ -387,7 +387,7 @@ impl Session {
     pub async fn sign_out(&self) {
         let shared: Vec<String> = self.0.engine.entries().await.into_iter().filter(|e| e.role != "owner").map(|e| e.id).collect();
         self.stop().await;
-        for id in shared { self.0.host.delete_note(&id.to_uppercase()); }
+        for id in shared { self.0.host.delete_note(id.to_uppercase()); }
         self.0.engine.forget().await;
         let _ = self.api().sign_out("current").await;
     }

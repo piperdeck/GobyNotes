@@ -51,7 +51,7 @@ pub(crate) fn tls() -> Arc<rustls::ClientConfig> {
     }).clone()
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, uniffi::Record)]
 #[serde(rename_all = "camelCase")]
 pub struct Info {
     pub name: String,
@@ -60,7 +60,7 @@ pub struct Info {
     pub allows_http: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, uniffi::Record)]
 #[serde(rename_all = "camelCase")]
 pub struct Profile {
     pub username: String,
@@ -72,7 +72,7 @@ pub struct Profile {
 }
 
 /// The account as `GET /api/me` says.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, uniffi::Record)]
 #[serde(rename_all = "camelCase")]
 pub struct Me {
     #[serde(flatten)]
@@ -84,7 +84,7 @@ pub struct Me {
     pub used: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, uniffi::Record)]
 #[serde(rename_all = "camelCase")]
 pub struct Device {
     pub id: String,
@@ -95,7 +95,7 @@ pub struct Device {
     pub current: Option<bool>,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, uniffi::Record)]
 pub struct Share {
     pub user: Profile,
     /// `owner`, `editor` or `viewer`.
@@ -103,7 +103,7 @@ pub struct Share {
 }
 
 /// A note the server has for this account (`GET /api/notes`).
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, uniffi::Record)]
 #[serde(rename_all = "camelCase")]
 pub struct NoteEntry {
     /// The note's UUID.
@@ -120,8 +120,8 @@ pub struct NoteEntry {
 }
 
 /// A signed-in device.
-#[derive(Debug, Clone)]
-pub struct Session {
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct SignedIn {
     pub token: String,
     pub device: Device,
     pub user: Me,
@@ -223,13 +223,13 @@ impl Api {
         Ok(info)
     }
 
-    fn signed_in(&mut self, r: SessionJson) -> Session {
+    fn signed_in(&mut self, r: SessionJson) -> SignedIn {
         self.token = Some(r.token.clone());
-        Session { token: r.token, device: r.device, user: r.user }
+        SignedIn { token: r.token, device: r.device, user: r.user }
     }
 
     /// Signs a device in (`POST /api/sessions`), speaking this core's protocol.
-    pub async fn sign_in(&mut self, username: &str, password: &str, device_name: &str, platform: &str, app_version: &str) -> Result<Session, ApiError> {
+    pub async fn sign_in(&mut self, username: &str, password: &str, device_name: &str, platform: &str, app_version: &str) -> Result<SignedIn, ApiError> {
         let body = json!({ "username": username, "password": password, "deviceName": device_name, "platform": platform,
                            "appVersion": app_version, "protocol": PROTOCOL });
         let r = self.get(Method::POST, &["api", "sessions"], Some(body)).await?;
@@ -239,7 +239,7 @@ impl Api {
     /// Makes an account with an invite, and signs this device into it.
     #[allow(clippy::too_many_arguments)]
     pub async fn accept_invite(&mut self, code: &str, username: &str, display_name: &str, password: &str, device_name: &str,
-                               platform: &str, app_version: &str) -> Result<Session, ApiError> {
+                               platform: &str, app_version: &str) -> Result<SignedIn, ApiError> {
         let body = json!({ "username": username, "displayName": display_name, "password": password, "deviceName": device_name,
                            "platform": platform, "appVersion": app_version, "protocol": PROTOCOL });
         let r = self.get(Method::POST, &["api", "invites", code, "accept"], Some(body)).await?;

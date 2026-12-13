@@ -19,4 +19,16 @@ let coreChecks: [(String, () throws -> Void)] = [
         let author = try noteDocumentSummary(bytes: made).lastMessage
         expect(author == "piper")
     }),
+    ("CoreTests.syncCallsRunOnTheCoresRuntime", {
+        // An async call into the core, awaited from Swift: a server that isn't there is "offline".
+        expect(serverAddress(typed: "host:8443") == "https://host:8443")
+        let done = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var code: String?
+        Task.detached {
+            do { _ = try await Server(address: "http://127.0.0.1:9", token: nil).info() } catch let SyncFailure.Server(_, c, _) { code = c } catch {}
+            done.signal()
+        }
+        done.wait()
+        expect(code == "offline")
+    }),
 ]

@@ -3,8 +3,9 @@
 A note's logic, written once in Rust, for every app: see [specs/initiatives/rust-core.md](../specs/initiatives/rust-core.md). So far:
 
 - `src/sync.rs`: the note ↔ Automerge mapping (`format/SyncFormat.md`, mapping version 2), which the server reads through the WebAssembly build.
-- `src/engine.rs` and `src/api.rs`: syncing with Stickler Server on `samod` (not in the WebAssembly build). An app supplies `Host`: its notes, images and storage.
-- `src/lib.rs`: step 1's small API through the bindings; the apps don't call the mapping or the engine yet.
+- Syncing with Stickler Server (not in the WebAssembly build): `src/api.rs` (the HTTP API), `src/engine.rs` (each note's documents on `samod`), `src/live.rs` (`/api/live`) and `src/session.rs` (a signed-in device: status, presence, notices, pausing, synced settings, signing out). An app supplies `Host`: its notes, images and storage, and it's told what changed.
+- `src/ffi.rs`: sync as the apps call it through UniFFI (`Server`, `startSync`, `SyncClient`, with `Host` as a foreign trait), on a Tokio runtime the core owns. `src/lib.rs` keeps step 1's small API too.
+- TLS everywhere trusts what the device trusts (`rustls-platform-verifier`). On Android, the app must hand it a JNI context first (rust-core step 2).
 
 ## Setup (once)
 
@@ -30,7 +31,7 @@ Android also needs an NDK (Android Studio ▸ SDK Manager ▸ SDK Tools ▸ NDK)
 ## Tests
 
 - `cargo test -p stickler-core`: the core itself, including the mapping against `format/fixtures/sync` (`STICKLER_WRITE_SYNC_FIXTURES=1` rewrites them).
-- `cargo test --test server_sync -- --ignored`: two engines syncing through a real Stickler Server (needs Node and `apps/server`'s `npm install`).
+- `cargo test --test server_sync -- --ignored`: three devices syncing through a real Stickler Server, two of one account and one of another (needs Node and `apps/server`'s `npm install`).
 - `node scripts/check-wasm.mjs`: the WebAssembly build from Node.
 - The Mac's `swift run SticklerChecks CoreTests` and Android's `CoreTest` call it through their bindings, beside each app's own Automerge library.
 

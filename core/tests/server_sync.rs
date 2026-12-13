@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use stickler_core::api::Api;
-use stickler_core::engine::Host;
+use stickler_core::engine::{Host, Stored};
 use stickler_core::session::{Event, Range, Session, Status};
 
 /// An app in memory: its notes, images, storage, synced settings, and what the session told it.
@@ -25,23 +25,24 @@ struct App {
 
 impl Host for App {
     fn note_ids(&self) -> Vec<String> { self.notes.lock().unwrap().keys().cloned().collect() }
-    fn note(&self, id: &str) -> Option<String> { self.notes.lock().unwrap().get(id).cloned() }
+    fn note(&self, id: String) -> Option<String> { self.notes.lock().unwrap().get(&id).cloned() }
     fn save_note(&self, json: String) {
         let id = serde_json::from_str::<Json>(&json).unwrap()["id"].as_str().unwrap().to_string();
         self.notes.lock().unwrap().insert(id, json);
     }
-    fn delete_note(&self, id: &str) { self.notes.lock().unwrap().remove(id); }
-    fn flush_edits(&self, _: &str) {}
+    fn delete_note(&self, id: String) { self.notes.lock().unwrap().remove(&id); }
+    fn flush_edits(&self, _: String) {}
     fn shared_note_arrives(&self, json: String) -> String { json }
     fn image_names(&self) -> Vec<String> { self.images.lock().unwrap().keys().cloned().collect() }
-    fn read_image(&self, name: &str) -> Option<Vec<u8>> { self.images.lock().unwrap().get(name).cloned() }
-    fn write_image(&self, name: &str, data: Vec<u8>) { self.images.lock().unwrap().insert(name.into(), data); }
-    fn load(&self, key: &str) -> Option<Vec<u8>> { self.storage.lock().unwrap().get(key).cloned() }
-    fn load_prefix(&self, prefix: &str) -> Vec<(String, Vec<u8>)> {
-        self.storage.lock().unwrap().range(prefix.to_string()..).take_while(|(k, _)| k.starts_with(prefix)).map(|(k, v)| (k.clone(), v.clone())).collect()
+    fn read_image(&self, name: String) -> Option<Vec<u8>> { self.images.lock().unwrap().get(&name).cloned() }
+    fn write_image(&self, name: String, data: Vec<u8>) { self.images.lock().unwrap().insert(name, data); }
+    fn load(&self, key: String) -> Option<Vec<u8>> { self.storage.lock().unwrap().get(&key).cloned() }
+    fn load_prefix(&self, prefix: String) -> Vec<Stored> {
+        self.storage.lock().unwrap().range(prefix.clone()..).take_while(|(k, _)| k.starts_with(&prefix))
+            .map(|(k, v)| Stored { key: k.clone(), data: v.clone() }).collect()
     }
-    fn put(&self, key: &str, data: Vec<u8>) { self.storage.lock().unwrap().insert(key.into(), data); }
-    fn remove(&self, key: &str) { self.storage.lock().unwrap().remove(key); }
+    fn put(&self, key: String, data: Vec<u8>) { self.storage.lock().unwrap().insert(key, data); }
+    fn remove(&self, key: String) { self.storage.lock().unwrap().remove(&key); }
     fn event(&self, event: Event) { self.events.lock().unwrap().push(event); }
     fn settings(&self) -> String { self.settings.lock().unwrap().clone() }
     fn apply_settings(&self, json: String) { self.applied.lock().unwrap().push(serde_json::from_str(&json).unwrap()); }
@@ -49,7 +50,7 @@ impl Host for App {
 
 impl App {
     fn text(&self, id: &str) -> String {
-        self.note(id).map(|j| serde_json::from_str::<Json>(&j).unwrap()["text"].as_str().unwrap().to_string()).unwrap_or_default()
+        self.note(id.into()).map(|j| serde_json::from_str::<Json>(&j).unwrap()["text"].as_str().unwrap().to_string()).unwrap_or_default()
     }
     fn saw(&self, check: impl Fn(&Event) -> bool) -> bool { self.events.lock().unwrap().iter().any(check) }
     fn last_settings(&self) -> Option<Json> { self.applied.lock().unwrap().last().cloned() }
@@ -74,7 +75,7 @@ async fn device(base: &str, username: &str, password: &str, name: &str, settings
 
 /// Saves a note's new text on a device, as its app does.
 async fn edit(app: &App, session: &Session, id: &str, text: String) {
-    let mut note: Json = serde_json::from_str(&app.note(id).unwrap()).unwrap();
+    let mut note: Json = serde_json::from_str(&app.note(id.into()).unwrap()).unwrap();
     note["text"] = text.into();
     app.save_note(note.to_string());
     session.engine().note_changed(id).await.unwrap();
@@ -94,7 +95,7 @@ async fn devices_sync_through_the_server() {
     // The Mac connects first, to an account with no settings: its own go up.
     let (mac, mac_session) = device(&base, &user, &password, "Mac", json!({ "defaultColor": "blue" })).await;
     until("the Mac to connect", async || mac_session.status() == Status::Connected).await;
-    assert!(mac.saw(|e| matches!(e, Event::Profile(p) if p.username == "piper")), "hello gives the profile");
+    assert!(mac.saw(|e| matches!(e, Event::Profile { profile: p } if p.username == "piper")), "hello gives the profile");
     assert_eq!(mac.last_settings(), None);
     let (phone, phone_session) = device(&base, &user, &password, "Pixel", json!({ "defaultColor": "green" })).await;
     until("the phone to take the account's settings", async || phone.last_settings() == Some(json!({ "defaultColor": "blue" }))).await;
@@ -115,7 +116,7 @@ async fn devices_sync_through_the_server() {
     let parse = |j: String| serde_json::from_str::<Json>(&j).unwrap();
     until("the note on the phone, as it went up", async || {
         phone_session.sync_now().await;
-        phone.note(&id).map(parse) == Some(want.clone())
+        phone.note(id.clone()).map(parse) == Some(want.clone())
     }).await;
 
     // An edit on the phone comes down on the Mac, by itself.
@@ -157,27 +158,27 @@ async fn devices_sync_through_the_server() {
 
     // Taken off the note, Sam no longer has it.
     mac_session.api().unshare(&id, "sam").await.unwrap();
-    until("the note to go from Sam's", async || sam.note(&id).is_none()).await;
+    until("the note to go from Sam's", async || sam.note(id.clone()).is_none()).await;
 
     // Trashed on the Mac (its owner), it's trashed on the phone; deleted for good there, it's gone from the phone at
     // the next catch-up. (A note deleted without going through the trash is put back by an owner's device that still
     // has it live: a server that forgets a note never loses it.)
-    let mut trashed: Json = serde_json::from_str(&mac.note(&id).unwrap()).unwrap();
+    let mut trashed: Json = serde_json::from_str(&mac.note(id.clone()).unwrap()).unwrap();
     trashed["trashedAt"] = "2026-12-13T12:00:00Z".into();
     mac.save_note(trashed.to_string());
     mac_engine.note_changed(&id).await.unwrap();
-    until("the trash on the phone", async || phone.note(&id).unwrap().contains("trashedAt")).await;
-    mac.delete_note(&id);
+    until("the trash on the phone", async || phone.note(id.clone()).unwrap().contains("trashedAt")).await;
+    mac.delete_note(id.clone());
     mac_engine.note_changed(&id).await.unwrap();
     until("the note to go from the phone", async || {
         phone_session.sync_now().await;
-        phone.note(&id).is_none()
+        phone.note(id.clone()).is_none()
     }).await;
 
     // Signed out from elsewhere, the phone stops.
     let phone_device = mac_session.api().devices().await.unwrap().into_iter().find(|d| d.name == "Pixel").unwrap().id;
     mac_session.api().sign_out(&phone_device).await.unwrap();
-    until("the phone to stop", async || matches!(phone_session.status(), Status::Failed(_))).await;
+    until("the phone to stop", async || matches!(phone_session.status(), Status::Failed { .. })).await;
 
     for session in [mac_session, phone_session, sam_session] { session.stop().await; }
     drop(server.stdin.take().map(|mut s| s.flush()));
