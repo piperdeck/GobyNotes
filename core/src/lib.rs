@@ -11,6 +11,10 @@ pub mod sync;
 pub mod api;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod engine;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod live;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod session;
 
 #[cfg(target_arch = "wasm32")]
 mod wasm;

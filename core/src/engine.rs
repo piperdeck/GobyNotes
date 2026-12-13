@@ -50,6 +50,14 @@ pub trait Host: Send + Sync + 'static {
     fn load_prefix(&self, prefix: &str) -> Vec<(String, Vec<u8>)>;
     fn put(&self, key: &str, data: Vec<u8>);
     fn remove(&self, key: &str);
+    /// Something the app shows changed: the connection, who's in a note, the account (`Session`).
+    fn event(&self, event: crate::session::Event);
+    /// The device's own values of the synced settings (format/Settings.md), as one JSON object, for an account that
+    /// has none yet.
+    fn settings(&self) -> String;
+    /// The account's synced settings, read on connecting and whenever another device changes them: a key that's missing
+    /// is back to its default.
+    fn apply_settings(&self, json: String);
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -58,6 +66,8 @@ pub enum EngineError {
     Api(#[from] ApiError),
     #[error(transparent)]
     Sync(#[from] SyncError),
+    #[error(transparent)]
+    Automerge(#[from] automerge::AutomergeError),
     #[error("{0}")]
     Other(String),
 }
@@ -66,6 +76,7 @@ type Result<T> = std::result::Result<T, EngineError>;
 
 const STATE_KEY: &str = "sync/state.json";
 const DOCS: &str = "sync/docs";
+const PAUSED: &str = "sync/paused";
 
 /// What the engine remembers between launches.
 #[derive(Default, Serialize, Deserialize)]
@@ -77,6 +88,9 @@ struct State {
     pending_deletes: BTreeSet<String>,
     /// Images the server has.
     uploaded: BTreeSet<String>,
+    /// Notes whose syncing is paused on this device (specs/features/sync.md, "The sync indicator in a note").
+    #[serde(default)]
+    paused: BTreeSet<String>,
 }
 
 struct Live {
@@ -84,6 +98,8 @@ struct Live {
     docs: HashMap<String, (DocHandle, DocHandle)>,
     /// Each note's documents' heads when the engine last wrote or read them, to tell others' changes from its own.
     seen: HashMap<String, (Vec<ChangeHash>, Vec<ChangeHash>)>,
+    /// A paused note's edits go into forks of its documents, which nothing syncs, until it's resumed.
+    forks: HashMap<String, (Automerge, Automerge)>,
     connected: bool,
 }
 
@@ -95,6 +111,7 @@ struct Inner {
     message: String,
     /// Everything the engine does happens under this lock, one thing at a time.
     live: Mutex<Live>,
+    stopped: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Clone)]
@@ -108,7 +125,8 @@ impl Engine {
         let message = serde_json::json!({ "device": device, "user": user }).to_string();
         let engine = Engine(Arc::new(Inner {
             host, api, repo, message,
-            live: Mutex::new(Live { state, docs: HashMap::new(), seen: HashMap::new(), connected: false }),
+            live: Mutex::new(Live { state, docs: HashMap::new(), seen: HashMap::new(), forks: HashMap::new(), connected: false }),
+            stopped: Default::default(),
         }));
         let mut live = engine.0.live.lock().await;
         for (id, entry) in live.state.entries.clone() {
@@ -117,33 +135,40 @@ impl Engine {
                 engine.hold(&mut live, &id, s, p);
             }
         }
+        for id in live.state.paused.clone() {
+            let load = |part| engine.0.host.load(&format!("{PAUSED}/{id}/{part}")).and_then(|b| Automerge::load(&b).ok());
+            if let (Some(s), Some(p)) = (load("shared"), load("personal")) { live.forks.insert(id, (s, p)); }
+        }
         drop(live);
         Ok(engine)
     }
 
-    /// Connects to `/api/ws`, reconnecting when the connection drops, and catches up on every connection.
-    pub fn connect(&self) -> Result<()> {
-        let url = Url::parse(&self.0.api.websocket_url()).map_err(|e| EngineError::Other(e.to_string()))?;
+    /// Connects to `/api/ws`, reconnecting when the connection drops. The stream says each time it connects (true),
+    /// when the caller should `catch_up`, and each time it drops (false).
+    pub fn connect(&self) -> Result<futures::stream::BoxStream<'static, bool>> {
+        let url = Url::parse(&self.0.api.websocket_url("api/ws")).map_err(|e| EngineError::Other(e.to_string()))?;
         let dialer = self.0.repo.dial(BackoffConfig::default(), Arc::new(WsDialer(url))).map_err(|_| EngineError::Other("stopped".into()))?;
         let weak = Arc::downgrade(&self.0);
+        let (tx, rx) = futures::channel::mpsc::unbounded();
         tokio::spawn(async move {
             let mut events = dialer.events();
             while let Some(event) = events.next().await {
+                let up = match event {
+                    DialerEvent::Connected { .. } => true,
+                    DialerEvent::Disconnected { .. } => false,
+                    _ => continue,
+                };
                 let Some(inner) = weak.upgrade() else { return };
-                let engine = Engine(inner);
-                match event {
-                    DialerEvent::Connected { .. } => {
-                        if let Err(e) = engine.catch_up().await { eprintln!("Stickler: catching up failed: {e}"); }
-                    }
-                    DialerEvent::Disconnected { .. } => engine.0.live.lock().await.connected = false,
-                    _ => {}
-                }
+                if !up { inner.live.lock().await.connected = false; }
+                if tx.unbounded_send(up).is_err() { return; }
             }
         });
-        Ok(())
+        Ok(rx.boxed())
     }
 
     pub async fn stop(&self) {
+        // samod's stop never returns a second time.
+        if self.0.stopped.swap(true, std::sync::atomic::Ordering::SeqCst) { return; }
         self.0.repo.stop().await;
     }
 
@@ -160,6 +185,61 @@ impl Engine {
     /// The note's role for this person, once the server has it: `owner`, `editor` or `viewer`.
     pub async fn role(&self, id: &str) -> Option<String> {
         self.0.live.lock().await.state.entries.get(&key(id)).map(|e| e.role.clone())
+    }
+
+    /// Every note the server has listed for this account, as it last listed it.
+    pub async fn entries(&self) -> Vec<NoteEntry> {
+        self.0.live.lock().await.state.entries.values().cloned().collect()
+    }
+
+    pub fn api(&self) -> &Api { &self.0.api }
+
+    // Pausing
+
+    pub async fn paused(&self) -> BTreeSet<String> { self.0.live.lock().await.state.paused.clone() }
+
+    /// Stops the note's changes going up or coming down on this device: its edits go into forks of its documents,
+    /// which nothing syncs. It stays paused across launches.
+    pub async fn pause(&self, id: &str) {
+        let id = key(id);
+        let mut live = self.0.live.lock().await;
+        if !live.state.paused.insert(id.clone()) { return; }
+        if let Some((s, p)) = live.docs.get(&id) {
+            let forks = (s.with_document(|d| d.fork()), p.with_document(|d| d.fork()));
+            live.forks.insert(id.clone(), forks);
+            self.save_forks(&mut live, &id);
+        }
+        self.save_state(&live);
+    }
+
+    /// Merges both ways, as after being offline: the edits made while paused go up, others' come down.
+    pub async fn resume(&self, id: &str) -> Result<()> {
+        let id = key(id);
+        let mut live = self.0.live.lock().await;
+        if !live.state.paused.remove(&id) { return Ok(()); }
+        self.save_state(&live);
+        for (k, _) in self.0.host.load_prefix(&format!("{PAUSED}/{id}/")) { self.0.host.remove(&k); }
+        if let (Some((mut fs, mut fp)), Some((s, p))) = (live.forks.remove(&id), live.docs.get(&id)) {
+            s.with_document(|d| d.merge(&mut fs))?;
+            p.with_document(|d| d.merge(&mut fp))?;
+            // `seen` stays at the forks' heads, so what others changed while paused is rendered.
+        } else if live.connected && !live.state.entries.contains_key(&id) {
+            self.upload(&mut live, &id).await?;
+        }
+        self.render(&mut live, &id)
+    }
+
+    fn save_forks(&self, live: &mut Live, id: &str) {
+        if let Some((s, p)) = live.forks.get_mut(id) {
+            self.0.host.put(&format!("{PAUSED}/{id}/shared"), s.save());
+            self.0.host.put(&format!("{PAUSED}/{id}/personal"), p.save());
+        }
+    }
+
+    /// The note was deleted for everyone, or this person was taken off it (a notice said so).
+    pub async fn removed(&self, id: &str) {
+        let mut live = self.0.live.lock().await;
+        self.remove(&mut live, &key(id));
     }
 
     // Catching up
@@ -201,7 +281,10 @@ impl Engine {
             self.render(&mut live, id)?;
         }
         let ids: Vec<String> = self.0.host.note_ids().iter().map(|i| key(i)).collect();
-        for id in ids.into_iter().filter(|i| !remote.contains_key(i)) { self.upload(&mut live, &id).await?; }
+        for id in ids {
+            if remote.contains_key(&id) || live.state.paused.contains(&id) { continue; }
+            self.upload(&mut live, &id).await?;
+        }
         self.save_state(&live);
         self.sync_images(&mut live).await;
         Ok(())
@@ -261,6 +344,9 @@ impl Engine {
     fn drop_docs(&self, live: &mut Live, id: &str, entry: &NoteEntry) {
         live.docs.remove(id);
         live.seen.remove(id);
+        live.forks.remove(id);
+        live.state.paused.remove(id);
+        for (k, _) in self.0.host.load_prefix(&format!("{PAUSED}/{id}/")) { self.0.host.remove(&k); }
         for doc in [&entry.document, &entry.personal_document] {
             let Ok(d) = doc_id(doc) else { continue };
             for (k, _) in self.0.host.load_prefix(&format!("{DOCS}/{d}/")) { self.0.host.remove(&k); }
@@ -284,7 +370,7 @@ impl Engine {
         if live.docs.contains_key(&id) {
             self.write(&mut live, &id)?;
             if live.connected { self.sync_images(&mut live).await; }
-        } else if live.connected && !live.state.entries.contains_key(&id) {
+        } else if live.connected && !live.state.entries.contains_key(&id) && !live.state.paused.contains(&id) {
             self.upload(&mut live, &id).await?;
         }
         Ok(())
@@ -293,19 +379,29 @@ impl Engine {
     /// Writes the app's copy of the note into its documents, as one change each made by this device.
     fn write(&self, live: &mut Live, id: &str) -> Result<()> {
         let role = live.state.entries.get(id).map(|e| e.role.clone());
-        let (Some(note), Some((shared, personal))) = (self.note(id), live.docs.get(id)) else { return Ok(()) };
+        let Some(note) = self.note(id) else { return Ok(()) };
         if role.as_deref() == Some("viewer") { return Ok(()); }
         let owner = role.as_deref() != Some("editor");
-        let options = || CommitOptions::default().with_message(self.0.message.clone()).with_time(now());
-        shared.with_document(|s| personal.with_document(|p| -> Result<()> {
+        let commit = |s: &mut Automerge, p: &mut Automerge| -> Result<()> {
             let (mut ts, mut tp) = (s.transaction(), p.transaction());
             sync::apply(&note, &mut ts, &mut tp, owner)?;
             // A save that changed nothing makes no change.
             for tx in [ts, tp] {
-                if tx.pending_ops() > 0 { tx.commit_with(options()); } else { tx.rollback(); }
+                if tx.pending_ops() > 0 {
+                    tx.commit_with(CommitOptions::default().with_message(self.0.message.clone()).with_time(now()));
+                } else { tx.rollback(); }
             }
             Ok(())
-        }))?;
+        };
+        if let Some((s, p)) = live.forks.get_mut(id) {
+            commit(s, p)?;
+            let seen = (s.get_heads(), p.get_heads());
+            live.seen.insert(id.to_string(), seen);
+            self.save_forks(live, id);
+            return Ok(());
+        }
+        let Some((shared, personal)) = live.docs.get(id) else { return Ok(()) };
+        shared.with_document(|s| personal.with_document(|p| commit(s, p)))?;
         live.seen.insert(id.to_string(), heads(shared, personal));
         Ok(())
     }
@@ -323,6 +419,7 @@ impl Engine {
 
     /// Reads the note back from its documents into the app, if someone else changed them.
     fn render(&self, live: &mut Live, id: &str) -> Result<()> {
+        if live.state.paused.contains(id) { return Ok(()); }
         let Some((shared, personal)) = live.docs.get(id) else { return Ok(()) };
         let now = heads(shared, personal);
         if live.seen.get(id) == Some(&now) { return Ok(()); }
@@ -389,7 +486,7 @@ async fn watch(weak: Weak<Inner>, id: String, mut changes: impl futures::Stream 
 }
 
 /// Seconds since 1970, for each change's time.
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
@@ -439,9 +536,8 @@ impl Storage for HostStorage {
     }
 }
 
-/// `/api/ws` over `tokio-tungstenite` with rustls. (samod's own dialer uses native-tls, which is OpenSSL on Android.)
-/// shortcut: trusts the standard root certificates only, so a server needs a real certificate (specs/project.md,
-/// "Getting it to testers"); a certificate trusted only in the Mac's Keychain isn't.
+/// `/api/ws` over `tokio-tungstenite` with rustls and the device's own trust (`api::tls`). (samod's own dialer uses
+/// native-tls, which is OpenSSL on Android.)
 struct WsDialer(Url);
 
 impl samod::Dialer for WsDialer {
@@ -452,7 +548,7 @@ impl samod::Dialer for WsDialer {
     fn connect(&self) -> BoxFuture<'static, std::result::Result<Transport, DialError<Self::Error>>> {
         let url = self.0.clone();
         async move {
-            let (ws, _) = tokio_tungstenite::connect_async(url.as_str()).await.map_err(DialError::transient)?;
+            let (ws, _) = crate::live::connect(url.as_str()).await.map_err(DialError::transient)?;
             let (sink, stream) = ws.split();
             let stream = stream.try_filter_map(|m| async move { Ok(match m { Message::Binary(b) => Some(b.to_vec()), _ => None }) });
             let sink = sink.with(|b: Vec<u8>| async move { Ok::<_, Self::Error>(Message::Binary(b.into())) });

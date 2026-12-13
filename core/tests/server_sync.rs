@@ -1,28 +1,33 @@
-//! Two devices of one account syncing a note through a real Stickler Server (tests/server.mjs starts it), each on its
-//! own engine. Needs Node and the server's `npm install`: `cargo test --test server_sync -- --ignored`
-//! (scripts/check-all.sh runs it).
+//! Devices syncing through a real Stickler Server (tests/server.mjs starts it), each with its own session: two of one
+//! account, and one of another it shares with. Needs Node and the server's `npm install`:
+//! `cargo test --test server_sync -- --ignored` (scripts/check-all.sh runs it).
 
+use serde_json::{Value as Json, json};
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use stickler_core::api::Api;
-use stickler_core::engine::{Engine, Host};
+use stickler_core::engine::Host;
+use stickler_core::session::{Event, Range, Session, Status};
 
-/// An app in memory: its notes, images and storage.
+/// An app in memory: its notes, images, storage, synced settings, and what the session told it.
 #[derive(Default)]
 struct App {
     notes: Mutex<BTreeMap<String, String>>,
     images: Mutex<HashMap<String, Vec<u8>>>,
     storage: Mutex<BTreeMap<String, Vec<u8>>>,
+    settings: Mutex<String>,
+    applied: Mutex<Vec<Json>>,
+    events: Mutex<Vec<Event>>,
 }
 
 impl Host for App {
     fn note_ids(&self) -> Vec<String> { self.notes.lock().unwrap().keys().cloned().collect() }
     fn note(&self, id: &str) -> Option<String> { self.notes.lock().unwrap().get(id).cloned() }
     fn save_note(&self, json: String) {
-        let id = serde_json::from_str::<serde_json::Value>(&json).unwrap()["id"].as_str().unwrap().to_string();
+        let id = serde_json::from_str::<Json>(&json).unwrap()["id"].as_str().unwrap().to_string();
         self.notes.lock().unwrap().insert(id, json);
     }
     fn delete_note(&self, id: &str) { self.notes.lock().unwrap().remove(id); }
@@ -37,6 +42,17 @@ impl Host for App {
     }
     fn put(&self, key: &str, data: Vec<u8>) { self.storage.lock().unwrap().insert(key.into(), data); }
     fn remove(&self, key: &str) { self.storage.lock().unwrap().remove(key); }
+    fn event(&self, event: Event) { self.events.lock().unwrap().push(event); }
+    fn settings(&self) -> String { self.settings.lock().unwrap().clone() }
+    fn apply_settings(&self, json: String) { self.applied.lock().unwrap().push(serde_json::from_str(&json).unwrap()); }
+}
+
+impl App {
+    fn text(&self, id: &str) -> String {
+        self.note(id).map(|j| serde_json::from_str::<Json>(&j).unwrap()["text"].as_str().unwrap().to_string()).unwrap_or_default()
+    }
+    fn saw(&self, check: impl Fn(&Event) -> bool) -> bool { self.events.lock().unwrap().iter().any(check) }
+    fn last_settings(&self) -> Option<Json> { self.applied.lock().unwrap().last().cloned() }
 }
 
 async fn until(what: &str, mut check: impl AsyncFnMut() -> bool) {
@@ -47,61 +63,106 @@ async fn until(what: &str, mut check: impl AsyncFnMut() -> bool) {
     }
 }
 
-async fn device(base: &str, username: &str, password: &str, name: &str) -> (Arc<App>, Engine) {
+async fn device(base: &str, username: &str, password: &str, name: &str, settings: Json) -> (Arc<App>, Session) {
     let mut api = Api::new(base, None);
-    let session = api.sign_in(username, password, name, "Test", "0.6").await.unwrap();
+    let signed = api.sign_in(username, password, name, "Test", "0.6").await.unwrap();
     let app = Arc::new(App::default());
-    let engine = Engine::start(app.clone(), api, &session.user, &session.device).await.unwrap();
-    engine.connect().unwrap();
-    (app, engine)
+    *app.settings.lock().unwrap() = settings.to_string();
+    let session = Session::start(app.clone(), api, &signed.user.profile.username, &signed.device.id).await.unwrap();
+    (app, session)
 }
 
-fn text(json: &str) -> String {
-    serde_json::from_str::<serde_json::Value>(json).unwrap()["text"].as_str().unwrap().to_string()
+/// Saves a note's new text on a device, as its app does.
+async fn edit(app: &App, session: &Session, id: &str, text: String) {
+    let mut note: Json = serde_json::from_str(&app.note(id).unwrap()).unwrap();
+    note["text"] = text.into();
+    app.save_note(note.to_string());
+    session.engine().note_changed(id).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
-async fn two_devices_sync_a_note_through_the_server() {
+async fn devices_sync_through_the_server() {
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/server.mjs");
     let mut server = Command::new("node").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("node");
     let mut line = String::new();
     BufReader::new(server.stdout.take().unwrap()).read_line(&mut line).unwrap();
-    let info: serde_json::Value = serde_json::from_str(&line).expect("the server's details");
-    let (base, user, password) = (info["base"].as_str().unwrap(), info["username"].as_str().unwrap(), info["password"].as_str().unwrap());
+    let info: Json = serde_json::from_str(&line).expect("the server's details");
+    let s = |k: &str| info[k].as_str().unwrap().to_string();
+    let (base, user, password) = (s("base"), s("username"), s("password"));
 
-    let (mac, mac_engine) = device(base, user, password, "Mac").await;
-    let (phone, phone_engine) = device(base, user, password, "Pixel").await;
+    // The Mac connects first, to an account with no settings: its own go up.
+    let (mac, mac_session) = device(&base, &user, &password, "Mac", json!({ "defaultColor": "blue" })).await;
+    until("the Mac to connect", async || mac_session.status() == Status::Connected).await;
+    assert!(mac.saw(|e| matches!(e, Event::Profile(p) if p.username == "piper")), "hello gives the profile");
+    assert_eq!(mac.last_settings(), None);
+    let (phone, phone_session) = device(&base, &user, &password, "Pixel", json!({ "defaultColor": "green" })).await;
+    until("the phone to take the account's settings", async || phone.last_settings() == Some(json!({ "defaultColor": "blue" }))).await;
+    let mac_engine = mac_session.engine();
 
     // A note made on the Mac goes up, and comes down on the phone.
     let fixture = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../format/fixtures/notes/styles.json")).unwrap();
-    let id = serde_json::from_str::<serde_json::Value>(&fixture).unwrap()["id"].as_str().unwrap().to_string();
+    let id = serde_json::from_str::<Json>(&fixture).unwrap()["id"].as_str().unwrap().to_string();
     mac.save_note(fixture.clone());
-    until("the Mac to connect", async || mac_engine.role(&id).await.is_some() || mac_engine.note_changed(&id).await.is_ok() && mac_engine.role(&id).await.is_some()).await;
-    let mut want: serde_json::Value = serde_json::from_str(&fixture).unwrap();
+    mac_engine.note_changed(&id).await.unwrap();
+    until("the note on the server", async || mac_engine.role(&id).await.is_some()).await;
+    let mut want: Json = serde_json::from_str(&fixture).unwrap();
     // Each device's own keys stay on it: the phone has the defaults.
     for k in ["frame", "pinned", "collapsedToBar"] { want.as_object_mut().unwrap().remove(k); }
     want["pinned"] = false.into();
     // The shared document goes up as one change, so it arrives whole; the personal one (color, text size) can follow a
     // moment later.
-    let parse = |j: String| serde_json::from_str::<serde_json::Value>(&j).unwrap();
+    let parse = |j: String| serde_json::from_str::<Json>(&j).unwrap();
     until("the note on the phone, as it went up", async || {
-        let _ = phone_engine.catch_up().await;
+        phone_session.sync_now().await;
         phone.note(&id).map(parse) == Some(want.clone())
     }).await;
-    let theirs = parse(phone.note(&id).unwrap());
 
     // An edit on the phone comes down on the Mac, by itself.
-    let mut edited = theirs.clone();
-    edited["text"] = format!("Edited on the phone. {}", text(&phone.note(&id).unwrap())).into();
-    phone.save_note(edited.to_string());
-    phone_engine.note_changed(&id).await.unwrap();
-    until("the phone's edit on the Mac", async || text(&mac.note(&id).unwrap()).starts_with("Edited on the phone.")).await;
+    edit(&phone, &phone_session, &id, format!("Edited on the phone. {}", phone.text(&id))).await;
+    until("the phone's edit on the Mac", async || mac.text(&id).starts_with("Edited on the phone.")).await;
+
+    // Paused on the phone, edits stay where they're made; resumed, they merge.
+    phone_session.set_paused(&id, true).await.unwrap();
+    edit(&mac, &mac_session, &id, format!("Mac while paused. {}", mac.text(&id))).await;
+    edit(&phone, &phone_session, &id, format!("Phone while paused. {}", phone.text(&id))).await;
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    assert!(!phone.text(&id).contains("Mac while paused."), "a paused note takes no changes");
+    assert!(!mac.text(&id).contains("Phone while paused."), "a paused note sends no changes");
+    phone_session.set_paused(&id, false).await.unwrap();
+    let both = |t: String| t.contains("Mac while paused.") && t.contains("Phone while paused.");
+    until("the paused edits merged on the phone", async || both(phone.text(&id))).await;
+    until("the paused edits merged on the Mac", async || both(mac.text(&id))).await;
+
+    // Shared with another account, it arrives there by itself (a notice), and they see each other in it.
+    let (sam, sam_session) = device(&base, &s("other"), &s("otherPassword"), "Sam's Mac", json!({})).await;
+    until("Sam to connect", async || sam_session.status() == Status::Connected).await;
+    mac_session.api().share(&id, "sam", "editor").await.unwrap();
+    until("the shared note at Sam's", async || both(sam.text(&id))).await;
+    assert_eq!(sam_session.engine().role(&id).await.as_deref(), Some("editor"));
+    until("Sam in the note, on the Mac", async || {
+        sam_session.present(&id, vec![Range { location: 5, length: 0 }]);
+        mac_session.present(&id, vec![Range { location: 0, length: 3 }]);
+        mac.saw(|e| matches!(e, Event::Peers { peers, .. }
+            if peers.iter().any(|p| p.user.username == "sam" && !p.is_mine && p.ranges == [Range { location: 5, length: 0 }])))
+    }).await;
+    sam_session.leave(&id).await;
+    until("Sam to leave the note, on the Mac", async || {
+        mac.events.lock().unwrap().iter().rev().find_map(|e| match e { Event::Peers { peers, .. } => Some(peers.is_empty()), _ => None }) == Some(true)
+    }).await;
+
+    // A synced setting changed on the phone reaches the Mac; one set back to its default goes.
+    phone_session.settings_changed(r#"{"defaultColor": null, "autoPairs": false}"#).await.unwrap();
+    until("the phone's settings on the Mac", async || mac.last_settings() == Some(json!({ "autoPairs": false }))).await;
+
+    // Taken off the note, Sam no longer has it.
+    mac_session.api().unshare(&id, "sam").await.unwrap();
+    until("the note to go from Sam's", async || sam.note(&id).is_none()).await;
 
     // Trashed on the Mac (its owner), it's trashed on the phone; deleted for good there, it's gone from the phone at
     // the next catch-up. (A note deleted without going through the trash is put back by an owner's device that still
     // has it live: a server that forgets a note never loses it.)
-    let mut trashed: serde_json::Value = serde_json::from_str(&mac.note(&id).unwrap()).unwrap();
+    let mut trashed: Json = serde_json::from_str(&mac.note(&id).unwrap()).unwrap();
     trashed["trashedAt"] = "2026-12-13T12:00:00Z".into();
     mac.save_note(trashed.to_string());
     mac_engine.note_changed(&id).await.unwrap();
@@ -109,12 +170,16 @@ async fn two_devices_sync_a_note_through_the_server() {
     mac.delete_note(&id);
     mac_engine.note_changed(&id).await.unwrap();
     until("the note to go from the phone", async || {
-        let _ = phone_engine.catch_up().await;
+        phone_session.sync_now().await;
         phone.note(&id).is_none()
     }).await;
 
-    mac_engine.stop().await;
-    phone_engine.stop().await;
+    // Signed out from elsewhere, the phone stops.
+    let phone_device = mac_session.api().devices().await.unwrap().into_iter().find(|d| d.name == "Pixel").unwrap().id;
+    mac_session.api().sign_out(&phone_device).await.unwrap();
+    until("the phone to stop", async || matches!(phone_session.status(), Status::Failed(_))).await;
+
+    for session in [mac_session, phone_session, sam_session] { session.stop().await; }
     drop(server.stdin.take().map(|mut s| s.flush()));
     let _ = server.wait();
 }

@@ -58,13 +58,13 @@ Branch `cross-platform/sync/changes-2`, started 2026-12-13.
 - **The mapping in the core** (`core/src/sync.rs`, `apply` and `read` on a note's JSON), with its tests in `core/tests/sync_fixtures.rs`. The core now writes the sync fixtures (`format/fixtures/sync/<name>.shared.automerge`), in place of each app's.
 - **The server reads notes through the core**, built to WebAssembly (`apps/server/src/mapping.ts`), speaks only protocol 2, and its two skipped tests are back on. Its Docker image builds the core in a first stage, from the repository's root.
 - **The sync engine in the core** (`core/src/engine.rs`, a port of the Mac's `SyncEngine`, and `core/src/api.rs`, the HTTP API): a `samod` repo on `/api/ws` through the core's own dialer (`tokio-tungstenite` with rustls and the standard root certificates), catching up on every connection, each save going up as one change with its message, changes from elsewhere read back and handed to the app, deletes (queued while offline), and images. The app supplies one interface, `Host`: its notes (as JSON), its images, and key-value storage, where `samod` keeps the documents under `sync/docs/` and the engine its state. A new note's shared document goes up as one change with the note in it, so no device fetches it half made. `core/tests/server_sync.rs` runs two engines, as two devices of one account, through a real server (in `scripts/check-all.sh`).
+- **The rest of sync in the core** (`core/src/session.rs`, a port of the Mac's `SyncSession` without the Keychain, which stays the app's): status, `/api/live` (`core/src/live.rs`: presence, and notices, which catch up, remove a note, re-read the settings or stop the session), pausing a note (its edits go into forks of its documents, kept in storage across launches, merged back on resuming), the synced settings (format/Settings.md: changes queued until they're sent, a device's own going up only to an empty account), looking up a server, the first sync's plan, and signing out. `core/src/api.rs` has the whole HTTP API. Every connection trusts what the device trusts (`rustls-platform-verifier`). The server test now has three devices, two of one account and one of another, and checks pausing, sharing notices, presence, settings, being taken off a note and being signed out.
 - **The apps' own mapping 1 checks** keep only their in-memory round trips, since the shared fixtures are mapping 2's. The Mac and Android can't sync with a protocol 2 server until they're on the core.
 
 **Next, in order:**
-1. **The rest of sync in the core:** pausing a note, presence and notices (`/api/live`), sharing and the account (the rest of the HTTP API), the synced settings, and catching up when a notice says something changed (today only on connecting). Then measure what the engine adds to each platform's binary (nothing calls it through the bindings yet, so the linker drops it).
-2. **The UniFFI API** the apps call: `Host` as a foreign trait, the engine's calls (async, on a runtime the core owns), signing in, presence.
-3. **Android syncs on it** ([server-sync](server-sync.md), step 5). Run the device tests against the core, and settle 32-bit (build armeabi-v7a and x86, or ship 64-bit only).
-4. **The Mac moves onto it**, replacing `SticklerSync`'s `NoteSync`, `RepoTransport` and `automerge-repo-swift`.
+1. **The UniFFI API** the apps call: `Host` as a foreign trait, `Session` and the API's calls (async, on a runtime the core owns). Then measure what sync adds to each platform's binary (until the bindings call it, the linker drops it).
+2. **Android syncs on it** ([server-sync](server-sync.md), step 5). Run the device tests against the core. 64-bit only (decided below). The certificate verifier needs the app to hand it a JNI context at startup (`rustls_platform_verifier::android::init_hosted`) and its Kotlin classes (the `rustls-platform-verifier-android` Maven artifact).
+3. **The Mac moves onto it**, replacing `SticklerSync`'s `NoteSync`, `RepoTransport` and `automerge-repo-swift`.
 
 **Choices made without asking**, confirmed by Piper 2026-12-13:
 - A line's anchor is a key of its block (`anchor`), beside `type`, `parents` and `attrs`, rather than an object placed by a mark.
@@ -116,6 +116,8 @@ The questions it set out with:
 
 1. **Protocol 2 goes ahead** with mapping 2. Nobody relies on sync yet, so older apps simply stop syncing until they're updated.
 2. **Sync moves into the core, on `samod`**, so every client syncs with the same code: Android first (instead of `automerge-repo-java`), then the Mac (instead of `automerge-repo-swift` and `RepoTransport`), and later iOS, Windows and Linux. The core speaks `/api/ws` itself. The server keeps JavaScript's `automerge-repo`, which `samod` is built to be compatible with. Where something can't be the same across platforms, the reason gets written down here. Check `samod` against the real server early in step 2. If it can't do the job, come back to Piper before falling back to the platforms' repos.
+3. **The core trusts what the device trusts** (`rustls-platform-verifier`): the Keychain on Apple platforms, the system and user certificates on Android. A self-hosted server with its own certificate keeps working when an app moves onto the core.
+4. **Android ships 64-bit only** (arm64-v8a, and x86_64 for the emulator). Google Play requires 64-bit, and 32-bit-only phones are rare and old.
 
 ## Changes
 
@@ -128,3 +130,5 @@ The questions it set out with:
 - 2026-12-13 — Decided: protocol 2 with mapping 2, and sync in the core on `samod` for every client.
 - 2026-12-13 — Step 2 started: `samod` checked against the server, mapping 2 and protocol 2 written down, the mapping in the core with its fixtures, and the server reading notes through the core's WebAssembly build.
 - 2026-12-13 — Step 2: the sync engine and HTTP API in the core, on `samod`, tested with two devices through a real server.
+- 2026-12-13 — Decided: the core trusts the device's certificates; Android is 64-bit only.
+- 2026-12-13 — Step 2: the rest of sync in the core (the session, `/api/live`, pausing, synced settings, the whole HTTP API).
