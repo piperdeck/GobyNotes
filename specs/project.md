@@ -95,7 +95,7 @@ These are also in the root `CLAUDE.md`, which every session reads.
   - Commit regularly on it.
 - **Update the specs when a branch is merged.** When a branch is merged into `main`, update the specs for everything future sessions need to know: the feature spec when what a feature does changed, the app spec when how an app does it changed, and a changes-list entry in each file touched. Anything longer than a couple of sentences goes in a writeup in `long/`, linked from the entry.
 - **Ask which platforms.** When asked to change how a feature behaves, ask, where it isn't clear, whether the change is for every platform (the feature spec changes) or for one (only that app's spec changes).
-- **Work in Piper's checkout** (`~/Documents/stickler`), on a new branch. Use a separate worktree only when Piper asks for one (a sibling folder, `~/Documents/stickler-<name>`): then don't install from it, since Piper judges other branches with the installed app; build and run checks only, do the merge there too, and remove the worktree afterwards.
+- **Work in Piper's checkout** (`~/Documents/stickler`), on a new branch. Use a separate worktree only when Piper asks for one, in the checkout's untracked `.worktrees/` folder (`.worktrees/<name>`, ignored by Git): then don't install from it, since Piper judges other branches with the installed app; build and run checks only, do the merge there too, and remove the worktree afterwards.
 - **Never reword commits that have been pushed.**
 - **Push only when asked.** The GitHub remote is named `GitHub`, not `origin`. Beta testers only get what's on GitHub's `main`.
 - **Say what's ready.** At the end of a session, tell Piper what's ready to review, what wasn't checked, and any choices made without asking. Record those choices in the app spec (or the initiative), so they can be confirmed later.
@@ -158,3 +158,4 @@ Merge only when Piper asks. Always `git merge --no-ff` (even when asked to fast-
 - 2026-12-12 — Planned: P2P sync, Markdown folders, and Stickler Monitor as an app of its own.
 - 2026-12-12 — A roadmap: Markdown characters, Android with sync, Windows, iOS, for four daily users; P2P and Stickler Monitor aspirational; a checklist for getting builds to testers.
 - 2026-12-12 — Roadmap: Markdown characters ends with the Mac; Android's editor without markers and sync mapping 2 move into the Rust core.
+- 2026-12-12 — Worktrees go in the checkout's untracked `.worktrees/` folder, not in sibling folders.
