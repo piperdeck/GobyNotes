@@ -13,86 +13,15 @@ extension NSAttributedString.Key {
     static let stFolded = NSAttributedString.Key("app.stickler.folded")
 }
 
-/// Which paragraphs can be collapsed, and what collapsing them hides.
+/// About folded paragraphs. What a fold hides is the Rust core's (`NoteTextView.hiddenRange`, `OpenNote.foldSections`).
 enum FoldParser {
-    /// What collapsing the paragraph at `para` would hide, or nil when it has nothing under it.
-    /// - A heading hides everything up to the next heading of the same or a higher level,
-    ///   except blank lines just before it, which keep the sections apart.
-    /// - Any other paragraph hides the lines straight after it that are indented deeper.
-    static func hiddenRange(ofParagraph para: NSRange, in storage: NSAttributedString) -> NSRange? {
-        let ns = storage.string as NSString
-        let end = NSMaxRange(para)
-        guard para.length > 0, end < ns.length,
-              LineParser.isNewline(ns.character(at: end - 1)), !isCode(storage, para.location) else { return nil }
-        let prefix = LineParser.parse(storage, paragraphRange: para)
-        if isDoneHeader(prefix, in: storage) { return doneItems(after: para, base: prefix.indent, in: storage) }
-        let level = HeadingParser.level(ns, prefix)
-        var loc = end
-        var last = end
-        while loc < ns.length {
-            let next = ns.paragraphRange(for: NSRange(location: loc, length: 0))
-            guard next.length > 0 else { break }
-            let line = LineParser.parse(storage, paragraphRange: next)
-            if level > 0 {
-                let nextLevel = isCode(storage, next.location) ? 0 : HeadingParser.level(ns, line)
-                if nextLevel > 0, nextLevel <= level { break }
-                if !isBlank(ns, line) { last = NSMaxRange(next) }
-            } else {
-                guard line.indent > prefix.indent else { break }
-                last = NSMaxRange(next)
-            }
-            loc = NSMaxRange(next)
-        }
-        return last > end ? NSRange(location: end, length: last - end) : nil
-    }
-
     static func isDoneHeader(_ prefix: LinePrefix, in storage: NSAttributedString) -> Bool {
         prefix.marker == nil && prefix.contentRange.length == 1
             && storage.attribute(.attachment, at: prefix.contentStart, effectiveRange: nil) is DoneAttachment
     }
 
-    /// A Done section's items: the lines after its header that belong to its checklist group.
-    private static func doneItems(after header: NSRange, base: Int, in storage: NSAttributedString) -> NSRange? {
-        let ns = storage.string as NSString
-        let end = NSMaxRange(header)
-        var loc = end
-        while loc < ns.length {
-            let next = ns.paragraphRange(for: NSRange(location: loc, length: 0))
-            guard next.length > 0, !isCode(storage, next.location) else { break }
-            let line = LineParser.parse(storage, paragraphRange: next)
-            if line.marker?.isCheckbox == true || isDoneHeader(line, in: storage) {
-                guard line.indent >= base else { break }
-            } else if line.indent <= base || isBlank(ns, line) {
-                break
-            }
-            loc = NSMaxRange(next)
-        }
-        return loc > end ? NSRange(location: end, length: loc - end) : nil
-    }
-
     static func isBlank(_ ns: NSString, _ line: LinePrefix) -> Bool {
         line.marker == nil && ns.substring(with: line.contentRange).trimmingCharacters(in: .whitespaces).isEmpty
-    }
-
-    private static func isCode(_ storage: NSAttributedString, _ location: Int) -> Bool {
-        storage.attribute(.stCodeBlock, at: location, effectiveRange: nil) != nil
-    }
-
-    /// Every collapsed paragraph that has something to hide, with what it hides.
-    static func sections(in storage: NSAttributedString) -> [(paragraph: NSRange, hidden: NSRange)] {
-        let ns = storage.string as NSString
-        var result: [(NSRange, NSRange)] = []
-        var lastStart = -1
-        storage.enumerateAttribute(.stCollapsed, in: NSRange(location: 0, length: storage.length), options: []) { value, range, _ in
-            guard value != nil else { return }
-            for para in ns.paragraphs(in: range) {
-                if para.location != lastStart, let hidden = hiddenRange(ofParagraph: para, in: storage) {
-                    result.append((para, hidden))
-                }
-                lastStart = para.location
-            }
-        }
-        return result
     }
 
     /// The hidden ranges of all collapsed sections, merged, in order.

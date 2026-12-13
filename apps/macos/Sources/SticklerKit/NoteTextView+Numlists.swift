@@ -1,5 +1,6 @@
 import AppKit
 import SticklerCore
+import SticklerRust
 
 extension NoteTextView {
     // MARK: Working out the numbers
@@ -73,8 +74,7 @@ extension NoteTextView {
             var options = NumlistOptions(format: format)
             setLineStyles([(prefix.start, .numbered(options))])
             if startsOver {
-                let (items, ends) = NumberedLists.scan(ownedStorage)
-                if NumberedLists.evaluate(ownedStorage, items: items, ends: ends)[prefix.start]?.continues == true {
+                if numberedItems()[prefix.start]?.continues == true {
                     options.start = .restart
                     setLineStyles([(prefix.start, .numbered(options))])
                 }
@@ -164,9 +164,9 @@ extension NoteTextView {
     func setNumlistContinues(_ continues: Bool, at index: Int) {
         guard let item = numlistItems[index], continues != item.continues, !continues || item.canResume else { return }
         // Left to itself, does it carry on? Then that's all it needs.
-        var (options, ends) = NumberedLists.scan(ownedStorage)
-        options[index]?.start = .auto
-        let automatic = NumberedLists.evaluate(ownedStorage, items: options, ends: ends)[index]?.continues ?? false
+        var asIfAuto = ownedStorage.coreParagraphStyle(at: index, ns.paragraphRange(for: NSRange(location: index, length: 0)))
+        asIfAuto.numbering?.start = NumlistOptions.Start.auto.rawValue
+        let automatic = numberedItems(changes: [asIfAuto])[index]?.continues ?? false
         let start: NumlistOptions.Start = automatic == continues ? .auto : continues ? .resume : .restart
         replaceNumlists([index], actionName: continues ? "Continue Sequence" : "Start Over") { $0.start = start }
     }

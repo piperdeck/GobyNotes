@@ -293,24 +293,27 @@ impl OpenNote {
     }
 
     /// Every numbered item, counted (`NumberedLists.evaluate`). `defaults` are the formats for each indent's items that
-    /// have none of their own (deeper indents take turns with them); `trailing`, the style of the empty last line, which
-    /// the editor keeps apart from the text, when there is one.
-    pub fn numbering(&self, defaults: Vec<NumberFormat>, trailing: Option<ParagraphStyle>) -> Vec<NumberedItem> {
+    /// have none of their own (deeper indents take turns with them). `changes` are paragraphs' styles to count with for
+    /// this once: the empty last line's, which the editor keeps apart from the text, or an item's options as they'd be.
+    pub fn numbering(&self, defaults: Vec<NumberFormat>, changes: Vec<ParagraphStyle>) -> Vec<NumberedItem> {
         let mut m = self.state.lock().unwrap();
         let s = m.current();
         s.structure();
         let paras = s.paras.as_ref().unwrap();
         let default = Style::default();
-        let mut styles: Vec<&Style> = (0..paras.len()).map(|k| s.styles.get(k).unwrap_or(&default)).collect();
-        let last = trailing.map(|t| Style { style: t.style, level: t.level, done: t.done, numbering: t.numbering, ends_lists: t.ends_lists });
-        if let (Some(last), Some(p)) = (&last, paras.last()) { if p.start == p.end && p.start == s.text.len() { *styles.last_mut().unwrap() = last; } }
+        let mut styles: Vec<Style> = (0..paras.len()).map(|k| s.styles.get(k).unwrap_or(&default).clone()).collect();
+        for c in changes {
+            if let Ok(k) = paras.binary_search_by_key(&(c.location as usize), |p| p.start) {
+                styles[k] = Style { style: c.style, level: c.level, done: c.done, numbering: c.numbering, ends_lists: c.ends_lists };
+            }
+        }
         let mut out = Vec::new();
         // The item each indent could carry on from directly, with nothing but deeper lines since; and the last item at
         // each indent, for resuming.
         let mut open: std::collections::BTreeMap<u32, NumberedItem> = Default::default();
         let mut latest: std::collections::BTreeMap<u32, NumberedItem> = Default::default();
         for (k, p) in paras.iter().enumerate() {
-            let style = styles[k];
+            let style = &styles[k];
             if style.ends_lists { open.clear(); latest.clear(); continue; }
             let indent = indent(&s.text, p) as u32;
             if style.style != "numbered" { open.retain(|i, _| *i < indent); continue; }
@@ -514,7 +517,7 @@ mod tests {
         // indent, the new list's 1.
         let n = OpenNote::new("a\n\tb\n\tc\nd\ntext\ne\nf".into(),
             vec![item(0, "auto"), item(2, "auto"), item(5, "auto"), item(8, "auto"), item(15, "auto"), item(17, "resume")]);
-        let labels: Vec<_> = n.numbering(defaults, None).into_iter().map(|i| (i.label, i.continues)).collect();
+        let labels: Vec<_> = n.numbering(defaults, vec![]).into_iter().map(|i| (i.label, i.continues)).collect();
         assert_eq!(labels, [("1.".into(), false), ("a)".into(), false), ("b)".into(), true), ("2.".into(), true),
                             ("1.".into(), false), ("2.".into(), true)]);
         assert_eq!(roman(1994).as_deref(), Some("MCMXCIV"));

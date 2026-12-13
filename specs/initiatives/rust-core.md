@@ -65,7 +65,7 @@ On `cross-platform/rust-core/changes`, started 2026-12-13.
   - A paragraph split off by a line break at another's end starts one character past the edit, so the styles sent cover that character too.
 
 **Left:**
-- **The Mac's Swift parsers** (`CodeParser.fencedBlocks`, `FoldParser`, `QuoteParser.runs`, `NumberedLists.evaluate`) stay as the debug cross-check, and for text that isn't the open note (export, copying, other notes); they go once those ask the core too.
+- **The Mac's Swift parsers for a note's structure are gone** (`QuoteParser`, `FoldParser`'s folds, `NumberedLists.scan` and `evaluate`): text that isn't the open note (pasted, exported, copied, a note's headings) gets a core `OpenNote` made for it (`NSAttributedString.coreNote`, `coreNote(of:)`), reading markers for text without line styles as the Mac's line parser does. `CodeParser.fencedBlocks` stays for the widget engine until step 6, checked against the core in a debug build. What stays in Swift on purpose: a line's own prefix (`LineParser.parse`) and inline code (`CodeParser.inlineSpans`), which read one line or cell and would cost more as calls into the core than they do. `TypingPerf`: 5.4–6.1 ms a keystroke.
 - **The Mac's display** (`Note+Display.swift`) stays for now. The Mac reads titles from notes in memory, the open one included while it's typed in, so asking the library by id would lag behind; it moves when the open note does (below).
 - **The editors' parsers** (lines, code, quotes, headings, folds), with the open note in the core and the editors sending it their edits. Android's editor after the Mac's, keeping styles beside its text (formatVersion 2 in memory).
 
@@ -184,3 +184,4 @@ The questions it set out with:
 - 2026-12-13 — Step 5: the open note in the core (`OpenNote`), mirrored from the Mac's editor; fenced code blocks come from it. The Mac goes before Android for the editors' parsers.
 - 2026-12-13 — Step 5: folds come from the core's open note on the Mac.
 - 2026-12-13 — Step 5: quote runs and numbering come from the core's open note on the Mac too.
+- 2026-12-13 — Step 5: the Mac's Swift parsers for quotes, folds and numbering are gone; every caller asks the core.

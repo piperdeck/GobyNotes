@@ -124,10 +124,11 @@ struct QuoteTests {
 
     func consecutiveQuoteLinesMakeOneRun() {
         let ns = "intro\n> a\n\t> b\n> c\nafter\n> d" as NSString
-        let runs = QuoteParser.runs(MarkedText(ns), touching: NSRange(location: 8, length: 0), isCode: { _ in false })
+        let core = coreNote(of: MarkedText(ns))
+        let runs = core.quoteRuns(touching: NSRange(location: 8, length: 0), in: MarkedText(ns))
         expect(runs.count == 1)
         expect(runs.first?.lines.count == 3 && runs.first?.base == 0)
-        let all = QuoteParser.runs(MarkedText(ns), touching: NSRange(location: 0, length: ns.length), isCode: { _ in false })
+        let all = core.quoteRuns(touching: NSRange(location: 0, length: ns.length), in: MarkedText(ns))
         expect(all.map(\.lines.count) == [3, 1])
     }
 }
