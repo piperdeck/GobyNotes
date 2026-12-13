@@ -18,6 +18,8 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 # Myers diff for a note's text against its document, by grapheme with blocks for lines (automerge's own isn't public).
 similar = "2"
 unicode-segmentation = "1"
+# Search ignores accents (src/display.rs).
+unicode-normalization = "0.1"
 
 # Sync with Stickler Server (src/engine.rs, src/api.rs): not in the WebAssembly build, which only reads notes.
 # TLS is rustls with the standard root certificates everywhere (no OpenSSL on Android).
