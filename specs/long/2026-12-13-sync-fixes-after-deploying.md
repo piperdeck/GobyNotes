@@ -1,0 +1,24 @@
+# Sync fixes after the first deployment (2026-12-13)
+
+Branch `android/sync/bugs`, released as 0.6.1 on the Mac, Android and the server. Found by deploying protocol 2 and using it on a Mac and a Pixel against a real server over HTTPS.
+
+## What was wrong, and what changed
+
+- **The server emptied small documents.** It dropped documents idle for 10 minutes from memory with automerge-repo's `removeFromCache`. That unloads the handle, which replaces its document with an empty one and saves that. A document under about 1 KB is compacted on every save, and compaction deletes the older chunks, so the empty snapshot (key `…/snapshot/e3b0c442…`, the hash of no heads) replaced the stored changes. Personal documents and short notes were hit; larger documents got a harmless empty incremental save. This dates from the first server (3 December). The Swift engine hid it: each Mac kept every document whole and refilled the server whenever it synced. **Now** the server keeps documents in memory once used (`sync.ts`, with a `shortcut:` on memory and a warning never to drop documents that way).
+- **The Mac lost documents from its own storage.** `CoreHost.remove` deleted emptied folders recursively, and the core stores and removes from several threads. When a document was compacted, its new snapshot could be written into the folder between the "empty?" check and the deletion, and go with it. **Now** storing and removing take turns, and a folder goes only with `rmdir`, which refuses one that isn't empty. Android's `LibraryHost` had a narrower version of the race (a folder going between being made and written into) and takes turns too.
+- **A note's document the server has nothing for** was skipped at every catch-up, so its edits went nowhere. **Now** a device that has the note makes the document again from its copy (the shared one only for an owner or editor), puts it in storage, and holds it from the next start: samod doesn't look in storage again for a document it found nowhere in the same run. The made document holds the note from the start, so reading it never empties the app's copy. Its history starts again, which is safe only while no device holds the old one.
+- **A note still in mapping 1 stayed so** when the device that had it held it from storage without changing it, since rewriting happens on writing, and a render with nothing new returns early. **Now** a device that has a mapping 1 note writes it, which rewrites it, changed or not. A device without the note can't, and catch-up used to stop at the first note it couldn't read. **Now** that note is logged and skipped.
+- **Android couldn't sign in over HTTPS.** The certificate verifier was set up only once sync started, after signing in. **Now** `Tls.start` runs in `Sync.init`, at launch.
+- **Android called Let's Encrypt certificates untrusted.** `rustls-platform-verifier`'s Android side checks revocation with OCSP, soft-failing, but a certificate naming no OCSP responder fails outright ("Certificate does not specify OCSP responder"), and Let's Encrypt's haven't named one since 2025. **Now** the core wraps the verifier on Android (`core/src/android.rs`). When it says revoked and the certificate names no OCSP responder, the host name is checked (the verifier checks it last) and the certificate accepted. `shortcut:` such a certificate's revocation isn't checked, as Android's own HTTPS checks none; its CRL could be.
+- **The Mac asked for the keychain password after each install.** The sync token's partition list names the app's team, or, for an app without one, each build's code hash. A self-signed certificate keeps the app's identity but has no team. **Now** `build.sh` signs with an "Apple Development" certificate when there is one (made in Xcode with a free Apple ID; it needs Apple's WWDR G3 intermediate in the keychain to count as valid).
+
+## How it was checked
+
+- The server's emptying was reproduced through the core with the idle time at a second: a second device couldn't fetch the note, and the server stored a 14-byte snapshot. With the sweep gone, it could.
+- New tests in `core/tests/server_sync.rs`: `documents_the_server_lost_are_made_again` and `an_unchanged_mapping_1_note_is_rewritten` (it fails without the fix).
+- On the phone: the core accepts a Let's Encrypt server and letsencrypt.org, and still refuses wrong-host, expired and self-signed certificates (`CoreOnDeviceTest`).
+- A real deployment's data recovered with these fixes: the Mac rebuilt its notes' missing documents and rewrote the mapping 1 ones, and every note it had became readable on the server. A note no device had could only come back from a backup.
+
+## Upgrading a server that ran 0.6
+
+Back up `/data`, deploy 0.6.1, then open an updated app on a device that has every note, twice: the first start makes the missing documents, the second sends them up.

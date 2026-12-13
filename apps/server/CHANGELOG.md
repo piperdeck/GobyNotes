@@ -9,6 +9,10 @@ Stickler Server shares its version line with the Stickler apps (`specs/project.m
 - Speaks sync protocol 2 only: update every app at the same time. Older apps are told to update; the first updated device with each note rewrites it in the new form.
 - Reads notes through Stickler's shared core (built to WebAssembly). The Docker image is built from the repository's root: `docker build -f apps/server/Dockerfile .`
 
+### Bugs
+
+- Small notes' documents were emptied in storage when they'd gone unused for ten minutes (dropping them from memory saved an empty copy over them). Documents now stay in memory. An app with the note sends it up again; one no device has can only come back from a backup.
+
 ## 0.6 - 2026-12-13
 
 ### Tweaks

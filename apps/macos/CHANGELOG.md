@@ -13,6 +13,9 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 - Stickler no longer quits as soon as it signs in to an updated server when a note has folded sections: their saved places pointed into the note's text from before the update.
 - An image put in a shared note now reaches the other person straight away. It only arrived when their Mac next caught up with the server.
+- Notes no longer stop syncing after a while. Saving a note's sync data could delete it from this Mac, and the server was emptying small notes' data, so their changes had nowhere to go. A note the server lost is now sent up again from this Mac's copy (after Stickler next opens).
+- A note still in the old sync form is now rewritten by a Mac that has it even when it hasn't changed, so your other devices can read it. One note that can't be read no longer stops the rest syncing.
+- Updating Stickler no longer asks for your keychain password every time, when it's built with an Apple Development certificate.
 
 ### Tweaks
 
