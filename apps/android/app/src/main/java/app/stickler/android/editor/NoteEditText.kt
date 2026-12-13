@@ -1,5 +1,7 @@
 package app.stickler.android.editor
 
+import app.stickler.android.format.keptOffset
+
 import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -132,6 +134,44 @@ class NoteEditText(context: Context) : EditText(context) {
     }
 
     fun content(base: Note): Note = NoteContent.note(base, text!!)
+
+    /** The note as it changed elsewhere, put in place: the caret and selection stay after the characters they followed,
+     * and the scroll stays. */
+    fun loadFromElsewhere(note: Note) {
+        val old = text?.toString() ?: ""
+        val (start, end) = selectionStart to selectionEnd
+        val scroll = scrollY
+        load(note)
+        if (start >= 0) setSelection(keptOffset(old, note.text, start), keptOffset(old, note.text, end))
+        scrollTo(scrollX, scroll)
+    }
+
+    /** Another device's cursor or selection in the note, in its person's color (specs/features/live-editing.md). */
+    data class RemoteCursor(val location: Int, val length: Int, val color: Int)
+    var remoteCursors: List<RemoteCursor> = emptyList()
+        set(value) { if (field != value) { field = value; invalidate() } }
+
+    private fun drawRemoteCursors(canvas: android.graphics.Canvas, l: android.text.Layout) {
+        val n = text?.length ?: return
+        val paint = android.graphics.Paint()
+        canvas.save()
+        canvas.translate(totalPaddingLeft.toFloat(), totalPaddingTop.toFloat())
+        for (c in remoteCursors) {
+            val start = c.location.coerceIn(0, n)
+            val end = (c.location + c.length).coerceIn(start, n)
+            if (end > start) {
+                val path = android.graphics.Path()
+                l.getSelectionPath(start, end, path)
+                paint.color = c.color and 0x00FFFFFF or 0x40000000
+                canvas.drawPath(path, paint)
+            }
+            val line = l.getLineForOffset(end)
+            val x = l.getPrimaryHorizontal(end)
+            paint.color = c.color
+            canvas.drawRect(x - density, l.getLineTop(line).toFloat(), x + density, l.getLineBottom(line).toFloat(), paint)
+        }
+        canvas.restore()
+    }
 
     fun restyle() {
         val e = text ?: return
@@ -1054,6 +1094,7 @@ class NoteEditText(context: Context) : EditText(context) {
     override fun onDraw(canvas: android.graphics.Canvas) {
         super.onDraw(canvas)
         val l = layout ?: return
+        if (remoteCursors.isNotEmpty()) drawRemoteCursors(canvas, l)
         val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             color = renderer.colors.muted; style = android.graphics.Paint.Style.STROKE; strokeWidth = density * 2
             strokeCap = android.graphics.Paint.Cap.ROUND; strokeJoin = android.graphics.Paint.Join.ROUND

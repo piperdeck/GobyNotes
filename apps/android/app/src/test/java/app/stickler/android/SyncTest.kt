@@ -2,6 +2,7 @@ package app.stickler.android
 
 import app.stickler.android.format.Note
 import app.stickler.android.format.json
+import app.stickler.android.format.keptOffset
 import app.stickler.android.sync.SyncHost
 import app.stickler.android.sync.SyncedSettings
 import kotlinx.coroutines.delay
@@ -37,6 +38,15 @@ class SyncTest {
         val other = SyncedSettings.apply(Json.parseToJsonElement("""{"defaultColor": "ultraviolet", "stampFormat": "custom", "codeLineNumbers": false}""").jsonObject)
         assertEquals(AppSettings(), other)
         assertEquals(setOf("defaultColor"), SyncedSettings.changes(AppSettings(), AppSettings(defaultColor = "dusk")).keys)
+    }
+
+    @Test fun theCaretStaysAfterWhatItFollowed() {
+        val old = "Hello world"
+        // Typed before it moves it along; typed after it leaves it; a deleted run it was in takes it to where that was.
+        assertEquals(12, keptOffset(old, "Oh, Hello world", 8))
+        assertEquals(5, keptOffset(old, "Hello there, world", 5))
+        assertEquals(15, keptOffset(old, "Hello, my world", 11))
+        assertEquals(5, keptOffset(old, "Hello", 8))
     }
 
     private class Device(dir: File) {

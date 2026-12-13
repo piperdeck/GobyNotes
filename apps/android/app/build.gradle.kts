@@ -22,11 +22,11 @@ android {
         versionCode = 1
         versionName = sticklerVersion
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // The Rust core is built for 64-bit only (specs/initiatives/rust-core.md, decided 2026-12-13).
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
 
     buildFeatures { compose = true }
-    // automerge's jar carries native libraries for desktops (the unit tests use them); devices get androidnative's.
-    packaging { resources.excludes += "native/**" }
     testOptions { unitTests.isReturnDefaultValues = true }
     // The shared format fixtures, for the instrumented editor tests.
     sourceSets["androidTest"].assets.directories += "../../../format/fixtures/notes"
@@ -54,8 +54,6 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.datastore.preferences)
     implementation(libs.documentfile)
-    implementation(libs.automerge)
-    implementation(libs.automerge.androidnative)
     implementation(libs.jna) { artifact { type = "aar" } }
     implementation(libs.rustls.verifier)
     implementation(libs.work)
