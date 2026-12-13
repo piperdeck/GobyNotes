@@ -2,7 +2,7 @@
 
 **Goal:** a note's logic is written once, in Rust, in `core/`, and every app is a front end on top of it. That logic is loading, normalising and converting notes, the parsers, widgets, folding and numbering, the editing rules, and the note ↔ Automerge mapping. Adding a platform then means writing its front end, not porting the model again. Today Android is a line-by-line port of the Mac's model (`Parsers.kt`, `WidgetEngine.kt`, `FormatV2`, `NoteSync.kt`), and the server keeps a third copy of the mapping (`apps/server/src/mapping.ts`).
 
-**State:** started 2026-12-13. Step 1, the spike, is done on `cross-platform/rust-core/spike` ([long/2026-12-13-rust-core-spike.md](../long/2026-12-13-rust-core-spike.md)): `core/` builds for the Mac, Android and WebAssembly, and each app's checks call it. Step 2 is under way ("Step 2: where it's got to", below): mapping 2 is in the core and the server reads it, and the apps' sync on the core is next. It started once [markdown-characters](../old/markdown-characters.md)'s Mac work is merged, and takes over that initiative's last steps (see "Taken over from Markdown characters"), in the order of the roadmap in `specs/project.md` ("Roadmap"): steps 1–3 unblock Android's sync, steps 4–6 come before Windows, and step 8 is iOS.
+**State:** started 2026-12-13. Steps 1 and 2 are done and released in 0.6 (with fixes in 0.6.1): `core/` builds for the Mac, Android and WebAssembly, holds mapping 2 and the whole of sync, and every app and the server sync through it. Step 4 is under way. Step 3 waits (decided 2026-12-13): sync didn't need it, and what the library is on disk is easier to decide once the core owns the model, so steps 4–6, which Windows needs, come first. The order follows the roadmap in `specs/project.md` ("Roadmap"): steps 4–6 come before Windows, and step 8 is iOS. The initiative took over [markdown-characters](../old/markdown-characters.md)'s last steps (see "Taken over from Markdown characters").
 
 ## The shape
 
@@ -39,8 +39,8 @@ Extract, don't rewrite. Each step moves one piece into `core/`, replacing Androi
 | --- | --- | --- |
 | 1 | Spike: `core/` crate, UniFFI into both apps, a WebAssembly build, and how it fits each build (an XCFramework for SwiftPM, `cargo-ndk` for Gradle) | Done 2026-12-13 ([writeup](../long/2026-12-13-rust-core-spike.md)) |
 | 2 | The note ↔ Automerge mapping as **mapping version 2 (blocks)**, on the `automerge` crate directly: **used for Android's sync** ([server-sync](server-sync.md), step 5), by the Mac in place of `SticklerSync`'s mapping, and by the server through the WebAssembly build. Protocol 2 cuts older apps off (approved 2026-12-13). Sync moves into the core on `samod` | Done 2026-12-13 ([writeup](../long/2026-12-13-sync-on-the-core.md)) |
-| 3 | Note storage: the core owns the library, as Automerge documents on disk, behind a storage interface each platform supplies (files on desktops and phones, the server on the web). Done with step 2 if Android's sync needs it | Not started |
-| 4 | Loading, normalising and writing notes: formatVersion conversion, and JSON byte-identical to today's (`AppleJson`) | Not started |
+| 3 | Note storage: the core owns the library, as Automerge documents on disk, behind a storage interface each platform supplies (files on desktops and phones, the server on the web). Done with step 2 if Android's sync needs it | Waits until after step 6 (decided 2026-12-13): sync didn't need it. To decide then: whether a note's Automerge documents or its JSON file is the library on disk |
+| 4 | Loading, normalising and writing notes: formatVersion conversion, and JSON byte-identical to today's (`AppleJson`) | Started 2026-12-13 |
 | 5 | Parsers (line, code, quote, heading, fold, tag), titles, previews and search | Not started |
 | 6 | Widgets: evaluation, dependencies, the display model, actions | Not started |
 | 7 | **Windows**: the Qt front end ([windows.md](../apps/windows.md)) | Not started |
@@ -65,7 +65,7 @@ Branch `cross-platform/sync/changes-2`, started 2026-12-13.
 - **Android syncs on it**: `LibraryHost` (the core's `SyncHost` over the library), `Sync` (the account, the token in the Keystore, background catch-up), Settings ▸ Sync, Share…, presence and pausing in the editor; automerge-java is gone and the app is 64-bit only. Its unit tests sync two libraries through a real server. Tried on a Pixel 8 Pro (2026-12-13) against a local test server, with a second device and another account on the core: the device tests pass (the core loads, and Android checks certificates), and signing in, the first upload, notes and edits both ways, presence and cursors, pausing and resuming, Share… both ways, a viewer's read-only note with "Shared by", and signing out all work.
 - **The Mac is on it**: `SticklerSync` is `CoreHost` (the core's `SyncHost` over the `NoteStore`), `SyncSession` on the core's `SyncClient`, and `ServerAPI` over its `Server`; `SticklerKit`'s `SyncedSettings` syncs the settings. `NoteSync`, `SyncEngine`, `RepoTransport`, `LiveSocket`, automerge-swift and automerge-repo-swift are gone. `swift run SticklerChecks server-sync` syncs three Macs through a real server.
 
-**Done 2026-12-13**, merged into `main`. Next is step 3 (storage), per the steps above.
+**Done 2026-12-13**, merged into `main` and released in 0.6. Next is step 4; step 3 waits until after step 6.
 
 **Choices made without asking**, confirmed by Piper 2026-12-13:
 - A line's anchor is a key of its block (`anchor`), beside `type`, `parents` and `attrs`, rather than an object placed by a mark.
@@ -143,3 +143,4 @@ The questions it set out with:
 - 2026-12-13 — Step 2: images in a change from elsewhere are fetched when it arrives (they were only at catch-up), and go up before the change that uses them; checked between two accounts sharing a note, on the core, the Mac and Android.
 - 2026-12-13 — Step 2 done and merged ([long/2026-12-13-sync-on-the-core.md](../long/2026-12-13-sync-on-the-core.md)).
 - 2026-12-13 — A fold whose saved cursor points into another text object (an upgraded note's) is dropped instead of aborting the app: Automerge 0.12 panics on one, which the core now catches (it unwinds rather than aborts, at about 1.2 MB more on the Mac). `shortcut:` until Automerge returns an error; the server's WebAssembly build can't catch it, so `stickler-server export` can still fail on such a note.
+- 2026-12-13 — Released in 0.6, with sync fixes in 0.6.1 ([long/2026-12-13-sync-fixes-after-deploying.md](../long/2026-12-13-sync-fixes-after-deploying.md)). Step 3 (storage) waits until after step 6; step 4 started.

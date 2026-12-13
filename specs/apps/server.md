@@ -75,6 +75,10 @@ HTTP for everything but note editing; the full protocol is in `format/SyncFormat
 - Images no note uses are kept, and still count against their uploader.
 - **Tests:** `npm test` reads the core's documents in `format/fixtures/sync/`, and scripted clients against real servers on temporary data folders (`test/helpers.ts`). `spikes/automerge/simulate.sh` runs the container with up to five Swift and JVM clients editing one note through typing, formatting, offline spells, dropped connections, a restart and slow links, and checks every copy; run it after changing `sync.ts` (it predates mapping 2, so its clients need moving onto the core first). `core/tests/server_sync.rs` (`scripts/check-all.sh` runs it) syncs three devices on the core through a real server.
 
+## Known bugs
+
+- **`stickler-server export` can fail on a note with folds whose saved places point into replaced text** (an upgraded note's: they pointed into its mapping 1 text). Automerge 0.12 panics on such a cursor rather than returning an error. The apps catch the panic (the core unwinds), but the server's WebAssembly build can't, so reading that note fails. Normal serving is unaffected, since `noteTitle` reads without the personal document. Fix when Automerge returns an error, or check the cursor's object before asking for its position. Found 2026-12-13.
+
 ## Later
 
 A web app served by the server (keep the API free of native-client assumptions), online only ([web.md](web.md)), which needs a summaries endpoint for its note grid and search, and cookie sign-in for the API, WebSockets and images; passkeys; sharing by tag; mentions; a hosted version (keep storage behind interfaces, SQLite → Postgres and the images folder → object storage, and a note's live editing in one process at a time).
@@ -87,3 +91,4 @@ A web app served by the server (keep the API free of native-client assumptions),
 - 2026-12-11 — Planned for the web app: a summaries endpoint and cookie sign-in ([web.md](web.md)).
 - 2026-12-13 — Protocol 2 only (mapping 2): reads notes through the Rust core's WebAssembly build; the image is built from the repository's root ([long/2026-12-13-sync-on-the-core.md](../long/2026-12-13-sync-on-the-core.md)).
 - 2026-12-13 — 0.6.1: documents are no longer dropped from memory when idle; doing so emptied small ones in storage ([long/2026-12-13-sync-fixes-after-deploying.md](../long/2026-12-13-sync-fixes-after-deploying.md)).
+- 2026-12-13 — Known bugs listed: export can fail on an upgraded note's folds.
