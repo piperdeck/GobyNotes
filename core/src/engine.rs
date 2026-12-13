@@ -1,0 +1,462 @@
+//! Keeps an app's notes in sync with Stickler Server (specs/features/sync.md, "When changes go up and come down";
+//! ported from the Mac's `SyncEngine`), on `samod`, the Rust automerge-repo.
+//!
+//! Each note on the server has its shared document and this person's personal document, kept in the app's storage
+//! (`Host`) by `samod`. Each save of a note is written into them as one change with a message saying who made it,
+//! which `samod` sends up; changes that come down are read back into a note and handed to the app. On each connection,
+//! `catch_up` matches the device's notes with the server's.
+//!
+//! The app keeps its notes (until the core owns them, rust-core step 4). It tells the engine when it saved one
+//! (`note_changed`), and the engine hands it notes that changed elsewhere (`Host::save_note`). Handing a note back to
+//! the engine that came from it changes nothing, so the app needn't tell the two apart.
+
+use crate::api::{Api, ApiError, NoteEntry};
+use crate::sync::{self, Note, SyncError};
+use automerge::{Automerge, ChangeHash, ReadDoc, transaction::{CommitOptions, Transactable}};
+use futures::{FutureExt, SinkExt, StreamExt, TryStreamExt, future::BoxFuture};
+use samod::storage::{Storage, StorageKey};
+use samod::{BackoffConfig, DialError, DialerEvent, DocHandle, DocumentId, Repo, Transport, Url};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::str::FromStr;
+use std::sync::{Arc, Weak};
+use std::time::Duration;
+use tokio::sync::Mutex;
+use tokio_tungstenite::tungstenite::Message;
+
+/// What the app supplies: its notes, its images, and storage for the documents and the engine's state.
+/// Called from the engine's threads.
+pub trait Host: Send + Sync + 'static {
+    /// The IDs of every note the app has.
+    fn note_ids(&self) -> Vec<String>;
+    /// A note's JSON, as its file holds it.
+    fn note(&self, id: &str) -> Option<String>;
+    /// A note changed elsewhere: save it, and show it if it's open.
+    fn save_note(&self, json: String);
+    /// The note was deleted for everyone, or this person was taken off it.
+    fn delete_note(&self, id: &str);
+    /// Write any edits waiting in the note's window to the app's copy now, before the note changes.
+    fn flush_edits(&self, id: &str);
+    /// A note shared with this person, arriving for the first time with no personal values yet: give it this
+    /// person's own, as for a new note (specs/features/sharing.md).
+    fn shared_note_arrives(&self, json: String) -> String;
+    /// The names of the images the app's notes use.
+    fn image_names(&self) -> Vec<String>;
+    fn read_image(&self, name: &str) -> Option<Vec<u8>>;
+    fn write_image(&self, name: &str, data: Vec<u8>);
+    /// Storage, by key. Keys are paths of `/`-separated parts.
+    fn load(&self, key: &str) -> Option<Vec<u8>>;
+    /// Every key starting with `prefix`, with its value.
+    fn load_prefix(&self, prefix: &str) -> Vec<(String, Vec<u8>)>;
+    fn put(&self, key: &str, data: Vec<u8>);
+    fn remove(&self, key: &str);
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum EngineError {
+    #[error(transparent)]
+    Api(#[from] ApiError),
+    #[error(transparent)]
+    Sync(#[from] SyncError),
+    #[error("{0}")]
+    Other(String),
+}
+
+type Result<T> = std::result::Result<T, EngineError>;
+
+const STATE_KEY: &str = "sync/state.json";
+const DOCS: &str = "sync/docs";
+
+/// What the engine remembers between launches.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct State {
+    /// The server's entry for every note it has given this device.
+    entries: BTreeMap<String, NoteEntry>,
+    /// Notes deleted here while offline, to delete on the server when it's back.
+    pending_deletes: BTreeSet<String>,
+    /// Images the server has.
+    uploaded: BTreeSet<String>,
+}
+
+struct Live {
+    state: State,
+    docs: HashMap<String, (DocHandle, DocHandle)>,
+    /// Each note's documents' heads when the engine last wrote or read them, to tell others' changes from its own.
+    seen: HashMap<String, (Vec<ChangeHash>, Vec<ChangeHash>)>,
+    connected: bool,
+}
+
+struct Inner {
+    host: Arc<dyn Host>,
+    api: Api,
+    repo: Repo,
+    /// Each change's commit message (format/SyncFormat.md, "Who made a change").
+    message: String,
+    /// Everything the engine does happens under this lock, one thing at a time.
+    live: Mutex<Live>,
+}
+
+#[derive(Clone)]
+pub struct Engine(Arc<Inner>);
+
+impl Engine {
+    /// Loads the documents from storage. Works offline: saves queue in the documents until `connect`.
+    pub async fn start(host: Arc<dyn Host>, api: Api, user: &str, device: &str) -> Result<Engine> {
+        let repo = Repo::build_tokio().with_storage(HostStorage(host.clone())).load().await;
+        let state: State = host.load(STATE_KEY).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let message = serde_json::json!({ "device": device, "user": user }).to_string();
+        let engine = Engine(Arc::new(Inner {
+            host, api, repo, message,
+            live: Mutex::new(Live { state, docs: HashMap::new(), seen: HashMap::new(), connected: false }),
+        }));
+        let mut live = engine.0.live.lock().await;
+        for (id, entry) in live.state.entries.clone() {
+            // From storage only: one that isn't there is fetched on the next catch-up.
+            if let (Some(s), Some(p)) = (engine.local(&entry.document).await, engine.local(&entry.personal_document).await) {
+                engine.hold(&mut live, &id, s, p);
+            }
+        }
+        drop(live);
+        Ok(engine)
+    }
+
+    /// Connects to `/api/ws`, reconnecting when the connection drops, and catches up on every connection.
+    pub fn connect(&self) -> Result<()> {
+        let url = Url::parse(&self.0.api.websocket_url()).map_err(|e| EngineError::Other(e.to_string()))?;
+        let dialer = self.0.repo.dial(BackoffConfig::default(), Arc::new(WsDialer(url))).map_err(|_| EngineError::Other("stopped".into()))?;
+        let weak = Arc::downgrade(&self.0);
+        tokio::spawn(async move {
+            let mut events = dialer.events();
+            while let Some(event) = events.next().await {
+                let Some(inner) = weak.upgrade() else { return };
+                let engine = Engine(inner);
+                match event {
+                    DialerEvent::Connected { .. } => {
+                        if let Err(e) = engine.catch_up().await { eprintln!("Stickler: catching up failed: {e}"); }
+                    }
+                    DialerEvent::Disconnected { .. } => engine.0.live.lock().await.connected = false,
+                    _ => {}
+                }
+            }
+        });
+        Ok(())
+    }
+
+    pub async fn stop(&self) {
+        self.0.repo.stop().await;
+    }
+
+    /// Every note's documents, and the engine's state, removed from storage (signing out).
+    pub async fn forget(&self) {
+        self.stop().await;
+        let mut live = self.0.live.lock().await;
+        for (k, _) in self.0.host.load_prefix("sync/") { self.0.host.remove(&k); }
+        live.docs.clear();
+        live.seen.clear();
+        live.state = State::default();
+    }
+
+    /// The note's role for this person, once the server has it: `owner`, `editor` or `viewer`.
+    pub async fn role(&self, id: &str) -> Option<String> {
+        self.0.live.lock().await.state.entries.get(&key(id)).map(|e| e.role.clone())
+    }
+
+    // Catching up
+
+    /// Matches this device's notes with the server's: uploads the ones the server doesn't have, downloads the ones
+    /// this device doesn't, and merges the ones both have.
+    pub async fn catch_up(&self) -> Result<()> {
+        let mut live = self.0.live.lock().await;
+        live.connected = true;
+        for id in live.state.pending_deletes.clone() {
+            self.0.api.delete(&id).await?;
+            live.state.pending_deletes.remove(&id);
+        }
+        let remote: BTreeMap<String, NoteEntry> = self.0.api.notes().await?.into_iter().map(|e| (key(&e.id), e)).collect();
+
+        // Gone from the server while this device wasn't listening.
+        for (id, entry) in live.state.entries.clone() {
+            if remote.contains_key(&id) { continue; }
+            let live_note = self.note(&id).is_some_and(|n| !n.contains_key("trashedAt"));
+            if entry.role == "owner" && live_note {
+                // Never lose an owner's live note to a server that forgot it: upload it again.
+                live.state.entries.remove(&id);
+                self.drop_docs(&mut live, &id, &entry);
+            } else {
+                self.remove(&mut live, &id);
+            }
+        }
+        for (id, entry) in &remote {
+            live.state.entries.insert(id.clone(), entry.clone());
+            if !live.docs.contains_key(id) {
+                // A note another device has only just registered may not have its documents up yet: the next catch-up has it.
+                let (shared, personal) = match (self.fetch(&entry.document).await, self.fetch(&entry.personal_document).await) {
+                    (Ok(s), Ok(p)) => (s, p),
+                    (Err(e), _) | (_, Err(e)) => { eprintln!("Stickler: note {id} not fetched yet: {e}"); continue; }
+                };
+                self.hold(&mut live, id, shared, personal);
+                if self.note(id).is_some() { self.write(&mut live, id)?; } else { live.seen.remove(id); }
+            }
+            self.render(&mut live, id)?;
+        }
+        let ids: Vec<String> = self.0.host.note_ids().iter().map(|i| key(i)).collect();
+        for id in ids.into_iter().filter(|i| !remote.contains_key(i)) { self.upload(&mut live, &id).await?; }
+        self.save_state(&live);
+        self.sync_images(&mut live).await;
+        Ok(())
+    }
+
+    /// The server has no entry for this note yet: registers it and sends its documents.
+    async fn upload(&self, live: &mut Live, id: &str) -> Result<()> {
+        let entry = match self.0.api.register(id).await {
+            Ok(e) => e,
+            Err(e) if e.code == "note_taken" => {
+                eprintln!("Stickler: note {id} belongs to another account on the server; not syncing it");
+                return Ok(());
+            }
+            Err(e) => return Err(e.into()),
+        };
+        live.state.entries.insert(id.to_string(), entry.clone());
+        // samod has no import: the new document goes into its storage under the note's ID, then it's found there.
+        let doc_id = doc_id(&entry.document)?;
+        let parts = [DOCS.to_string(), doc_id.to_string(), "snapshot".into(), "new".into()];
+        // Made with the note in it, as one change, so no device ever fetches it half made. (Its personal values go into
+        // the server's personal document below.)
+        let mut shared = sync::new_shared_document();
+        if let Some(note) = self.note(id) {
+            sync::save(&note, &mut shared, &mut sync::new_personal_document(), true, &self.0.message, now())?;
+        }
+        self.0.host.put(&parts.join("/"), shared.save());
+        let shared = self.local(&entry.document).await.ok_or_else(|| EngineError::Other("new document not found".into()))?;
+        // The server made the personal document, so no two devices make one at once.
+        let personal = self.fetch(&entry.personal_document).await?;
+        self.hold(live, id, shared, personal);
+        self.write(live, id)?;
+        self.save_state(live);
+        Ok(())
+    }
+
+    /// A document from storage, or from the server.
+    async fn fetch(&self, id: &str) -> Result<DocHandle> {
+        self.0.repo.find(doc_id(id)?).await.map_err(|_| EngineError::Other("stopped".into()))?
+            .ok_or_else(|| EngineError::Other(format!("the server doesn't have document {id}")))
+    }
+
+    /// A document from storage only.
+    async fn local(&self, id: &str) -> Option<DocHandle> {
+        let id = doc_id(id).ok()?;
+        let prefix = format!("{DOCS}/{id}/");
+        if self.0.host.load_prefix(&prefix).is_empty() { return None; }
+        self.0.repo.find(id).await.ok().flatten()
+    }
+
+    /// Takes a note off this device: it was deleted for everyone, or this person was taken off it.
+    fn remove(&self, live: &mut Live, id: &str) {
+        if let Some(entry) = live.state.entries.remove(id) { self.drop_docs(live, id, &entry); }
+        self.0.host.delete_note(id);
+        self.save_state(live);
+    }
+
+    fn drop_docs(&self, live: &mut Live, id: &str, entry: &NoteEntry) {
+        live.docs.remove(id);
+        live.seen.remove(id);
+        for doc in [&entry.document, &entry.personal_document] {
+            let Ok(d) = doc_id(doc) else { continue };
+            for (k, _) in self.0.host.load_prefix(&format!("{DOCS}/{d}/")) { self.0.host.remove(&k); }
+        }
+    }
+
+    // Changes going up
+
+    /// The app saved a note (or deleted it, when it no longer has it).
+    pub async fn note_changed(&self, id: &str) -> Result<()> {
+        let id = key(id);
+        let mut live = self.0.live.lock().await;
+        if self.note(&id).is_none() {
+            // Left the trash: deleted for everyone if it's this person's, left otherwise.
+            let Some(entry) = live.state.entries.remove(&id) else { return Ok(()) };
+            self.drop_docs(&mut live, &id, &entry);
+            if self.0.api.delete(&id).await.is_err() { live.state.pending_deletes.insert(id); }
+            self.save_state(&live);
+            return Ok(());
+        }
+        if live.docs.contains_key(&id) {
+            self.write(&mut live, &id)?;
+            if live.connected { self.sync_images(&mut live).await; }
+        } else if live.connected && !live.state.entries.contains_key(&id) {
+            self.upload(&mut live, &id).await?;
+        }
+        Ok(())
+    }
+
+    /// Writes the app's copy of the note into its documents, as one change each made by this device.
+    fn write(&self, live: &mut Live, id: &str) -> Result<()> {
+        let role = live.state.entries.get(id).map(|e| e.role.clone());
+        let (Some(note), Some((shared, personal))) = (self.note(id), live.docs.get(id)) else { return Ok(()) };
+        if role.as_deref() == Some("viewer") { return Ok(()); }
+        let owner = role.as_deref() != Some("editor");
+        let options = || CommitOptions::default().with_message(self.0.message.clone()).with_time(now());
+        shared.with_document(|s| personal.with_document(|p| -> Result<()> {
+            let (mut ts, mut tp) = (s.transaction(), p.transaction());
+            sync::apply(&note, &mut ts, &mut tp, owner)?;
+            // A save that changed nothing makes no change.
+            for tx in [ts, tp] {
+                if tx.pending_ops() > 0 { tx.commit_with(options()); } else { tx.rollback(); }
+            }
+            Ok(())
+        }))?;
+        live.seen.insert(id.to_string(), heads(shared, personal));
+        Ok(())
+    }
+
+    // Changes coming down
+
+    /// Keeps a note's documents, and renders them whenever someone else's changes arrive.
+    fn hold(&self, live: &mut Live, id: &str, shared: DocHandle, personal: DocHandle) {
+        live.seen.insert(id.to_string(), heads(&shared, &personal));
+        let changes = futures::stream::select(shared.changes(), personal.changes());
+        live.docs.insert(id.to_string(), (shared, personal));
+        let (weak, id) = (Arc::downgrade(&self.0), id.to_string());
+        tokio::spawn(watch(weak, id, changes));
+    }
+
+    /// Reads the note back from its documents into the app, if someone else changed them.
+    fn render(&self, live: &mut Live, id: &str) -> Result<()> {
+        let Some((shared, personal)) = live.docs.get(id) else { return Ok(()) };
+        let now = heads(shared, personal);
+        if live.seen.get(id) == Some(&now) { return Ok(()); }
+        // The window's waiting edits go in first, so they merge rather than being overwritten.
+        self.0.host.flush_edits(id);
+        let device = self.note(id);
+        let mut note = shared.with_document(|s| personal.with_document(|p| sync::read(s, Some(p), device.as_ref())))?;
+        // A document still arriving may not have its props yet: the note is still this one.
+        note.insert("id".into(), id.into());
+        let role = live.state.entries.get(id).map(|e| e.role.as_str());
+        let personal_empty = personal.with_document(|p| {
+            p.get(automerge::ROOT, "props").ok().flatten().is_none_or(|(_, props)| p.length(&props) == 0)
+        });
+        if device.is_none() && role != Some("owner") && personal_empty {
+            let json = self.0.host.shared_note_arrives(serde_json::Value::Object(note).to_string());
+            note = serde_json::from_str(&json).map_err(|e| EngineError::Other(e.to_string()))?;
+        }
+        live.seen.insert(id.to_string(), now);
+        if device.as_ref() != Some(&note) { self.0.host.save_note(serde_json::Value::Object(note).to_string()); }
+        Ok(())
+    }
+
+    // Images
+
+    /// Uploads the images the app's notes use that the server doesn't have, and downloads the ones it's missing.
+    /// An image the server refuses (too large, storage full) stays here.
+    async fn sync_images(&self, live: &mut Live) {
+        for name in self.0.host.image_names() {
+            if live.state.uploaded.contains(&name) { continue; }
+            if let Some(data) = self.0.host.read_image(&name) {
+                match self.0.api.upload_image(&name, data).await {
+                    Ok(()) => { live.state.uploaded.insert(name); }
+                    Err(e) => eprintln!("Stickler: image {name} not uploaded: {e}"),
+                }
+            } else if let Ok(data) = self.0.api.image(&name).await {
+                self.0.host.write_image(&name, data);
+                live.state.uploaded.insert(name);
+            }
+        }
+        self.save_state(live);
+    }
+
+    // Helpers
+
+    fn note(&self, id: &str) -> Option<Note> {
+        self.0.host.note(id).and_then(|j| serde_json::from_str(&j).ok())
+    }
+
+    fn save_state(&self, live: &Live) {
+        self.0.host.put(STATE_KEY, serde_json::to_vec(&live.state).unwrap_or_default());
+    }
+}
+
+/// Renders a note whenever its documents change, a moment after the last change of a burst.
+async fn watch(weak: Weak<Inner>, id: String, mut changes: impl futures::Stream + Unpin) {
+    while changes.next().await.is_some() {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        while changes.next().now_or_never().flatten().is_some() {}
+        let Some(inner) = weak.upgrade() else { return };
+        let engine = Engine(inner);
+        let mut live = engine.0.live.lock().await;
+        if let Err(e) = engine.render(&mut live, &id) { eprintln!("Stickler: couldn't read note {id} from its documents: {e}"); }
+    }
+}
+
+/// Seconds since 1970, for each change's time.
+fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
+fn heads(shared: &DocHandle, personal: &DocHandle) -> (Vec<ChangeHash>, Vec<ChangeHash>) {
+    (shared.with_document(|d: &mut Automerge| d.get_heads()), personal.with_document(|d: &mut Automerge| d.get_heads()))
+}
+
+/// Notes' IDs as the format writes them: upper case.
+fn key(id: &str) -> String { id.to_uppercase() }
+
+fn doc_id(id: &str) -> Result<DocumentId> {
+    DocumentId::from_str(id).map_err(|_| EngineError::Other(format!("bad document ID {id}")))
+}
+
+/// The app's storage, as `samod`'s: keys under `sync/docs/`.
+#[derive(Clone)]
+struct HostStorage(Arc<dyn Host>);
+
+impl HostStorage {
+    fn path(key: &StorageKey) -> String {
+        std::iter::once(DOCS.to_string()).chain(key.into_iter().map(|p| p.to_string())).collect::<Vec<_>>().join("/")
+    }
+    fn key(path: &str) -> Option<StorageKey> {
+        StorageKey::from_parts(path.strip_prefix(DOCS)?.trim_start_matches('/').split('/')).ok()
+    }
+}
+
+impl Storage for HostStorage {
+    fn load(&self, key: StorageKey) -> impl Future<Output = Option<Vec<u8>>> + Send {
+        let v = self.0.load(&Self::path(&key));
+        async move { v }
+    }
+    fn load_range(&self, prefix: StorageKey) -> impl Future<Output = HashMap<StorageKey, Vec<u8>>> + Send {
+        let found = self.0.load_prefix(&Self::path(&prefix)).into_iter()
+            .filter_map(|(k, v)| Some((Self::key(&k)?, v)))
+            .filter(|(k, _)| prefix.is_prefix_of(k))
+            .collect();
+        async move { found }
+    }
+    fn put(&self, key: StorageKey, data: Vec<u8>) -> impl Future<Output = ()> + Send {
+        self.0.put(&Self::path(&key), data);
+        async {}
+    }
+    fn delete(&self, key: StorageKey) -> impl Future<Output = ()> + Send {
+        self.0.remove(&Self::path(&key));
+        async {}
+    }
+}
+
+/// `/api/ws` over `tokio-tungstenite` with rustls. (samod's own dialer uses native-tls, which is OpenSSL on Android.)
+/// shortcut: trusts the standard root certificates only, so a server needs a real certificate (specs/project.md,
+/// "Getting it to testers"); a certificate trusted only in the Mac's Keychain isn't.
+struct WsDialer(Url);
+
+impl samod::Dialer for WsDialer {
+    type Error = tokio_tungstenite::tungstenite::Error;
+
+    fn url(&self) -> Url { self.0.clone() }
+
+    fn connect(&self) -> BoxFuture<'static, std::result::Result<Transport, DialError<Self::Error>>> {
+        let url = self.0.clone();
+        async move {
+            let (ws, _) = tokio_tungstenite::connect_async(url.as_str()).await.map_err(DialError::transient)?;
+            let (sink, stream) = ws.split();
+            let stream = stream.try_filter_map(|m| async move { Ok(match m { Message::Binary(b) => Some(b.to_vec()), _ => None }) });
+            let sink = sink.with(|b: Vec<u8>| async move { Ok::<_, Self::Error>(Message::Binary(b.into())) });
+            Ok(Transport::new(Box::pin(stream), Box::pin(sink)))
+        }.boxed()
+    }
+}

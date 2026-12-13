@@ -32,6 +32,9 @@ fi
 
 if command -v node >/dev/null && node -e 'const [a,b]=process.versions.node.split(".").map(Number); process.exit(a>24||(a==24&&b>=7)?0:1)'; then
     run "Server tests" bash -c 'cd apps/server && npm install --silent --no-audit --no-fund && npm test --silent && npm run --silent typecheck'
+    if command -v cargo >/dev/null; then
+        run "Rust core syncing through a server" bash -c 'cd core && cargo test -q --test server_sync -- --ignored'
+    fi
 else
     echo "▸ Skipping the server tests: Node 24.7 or later isn't installed"
 fi

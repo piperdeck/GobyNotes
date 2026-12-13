@@ -7,6 +7,10 @@ use automerge::{AutoCommit, ObjType, ReadDoc, ROOT};
 uniffi::setup_scaffolding!();
 
 pub mod sync;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod api;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod engine;
 
 #[cfg(target_arch = "wasm32")]
 mod wasm;

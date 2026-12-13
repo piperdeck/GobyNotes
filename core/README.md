@@ -1,6 +1,10 @@
 # Stickler's core
 
-A note's logic, written once in Rust, for every app: see [specs/initiatives/rust-core.md](../specs/initiatives/rust-core.md). So far it's step 1's spike: a small API (Automerge included) that each app calls through its bindings.
+A note's logic, written once in Rust, for every app: see [specs/initiatives/rust-core.md](../specs/initiatives/rust-core.md). So far:
+
+- `src/sync.rs`: the note ↔ Automerge mapping (`format/SyncFormat.md`, mapping version 2), which the server reads through the WebAssembly build.
+- `src/engine.rs` and `src/api.rs`: syncing with Stickler Server on `samod` (not in the WebAssembly build). An app supplies `Host`: its notes, images and storage.
+- `src/lib.rs`: step 1's small API through the bindings; the apps don't call the mapping or the engine yet.
 
 ## Setup (once)
 
@@ -25,7 +29,8 @@ Android also needs an NDK (Android Studio ▸ SDK Manager ▸ SDK Tools ▸ NDK)
 
 ## Tests
 
-- `cargo test -p stickler-core`: the core itself.
+- `cargo test -p stickler-core`: the core itself, including the mapping against `format/fixtures/sync` (`STICKLER_WRITE_SYNC_FIXTURES=1` rewrites them).
+- `cargo test --test server_sync -- --ignored`: two engines syncing through a real Stickler Server (needs Node and `apps/server`'s `npm install`).
 - `node scripts/check-wasm.mjs`: the WebAssembly build from Node.
 - The Mac's `swift run SticklerChecks CoreTests` and Android's `CoreTest` call it through their bindings, beside each app's own Automerge library.
 

@@ -57,15 +57,16 @@ Branch `cross-platform/sync/changes-2`, started 2026-12-13.
 - **Mapping 2 written down** in `format/SyncFormat.md`, with protocol 2.
 - **The mapping in the core** (`core/src/sync.rs`, `apply` and `read` on a note's JSON), with its tests in `core/tests/sync_fixtures.rs`. The core now writes the sync fixtures (`format/fixtures/sync/<name>.shared.automerge`), in place of each app's.
 - **The server reads notes through the core**, built to WebAssembly (`apps/server/src/mapping.ts`), speaks only protocol 2, and its two skipped tests are back on. Its Docker image builds the core in a first stage, from the repository's root.
+- **The sync engine in the core** (`core/src/engine.rs`, a port of the Mac's `SyncEngine`, and `core/src/api.rs`, the HTTP API): a `samod` repo on `/api/ws` through the core's own dialer (`tokio-tungstenite` with rustls and the standard root certificates), catching up on every connection, each save going up as one change with its message, changes from elsewhere read back and handed to the app, deletes (queued while offline), and images. The app supplies one interface, `Host`: its notes (as JSON), its images, and key-value storage, where `samod` keeps the documents under `sync/docs/` and the engine its state. A new note's shared document goes up as one change with the note in it, so no device fetches it half made. `core/tests/server_sync.rs` runs two engines, as two devices of one account, through a real server (in `scripts/check-all.sh`).
 - **The apps' own mapping 1 checks** keep only their in-memory round trips, since the shared fixtures are mapping 2's. The Mac and Android can't sync with a protocol 2 server until they're on the core.
 
 **Next, in order:**
-1. **Sync in the core:** a `samod` repo, the storage interface each platform supplies (step 3), a `Dialer` over `rustls` (`samod`'s own uses `native-tls`, which means OpenSSL on Android), the token in `/api/ws`'s URL, and saving through `with_document` as one change with its message. Also decide whether the HTTP API (`ServerAPI`) moves into the core too, which the "same on every platform" decision suggests.
-2. **The UniFFI API** the apps call: the account, the connection, notes in and out as JSON, changes from elsewhere, presence.
+1. **The rest of sync in the core:** pausing a note, presence and notices (`/api/live`), sharing and the account (the rest of the HTTP API), the synced settings, and catching up when a notice says something changed (today only on connecting). Then measure what the engine adds to each platform's binary (nothing calls it through the bindings yet, so the linker drops it).
+2. **The UniFFI API** the apps call: `Host` as a foreign trait, the engine's calls (async, on a runtime the core owns), signing in, presence.
 3. **Android syncs on it** ([server-sync](server-sync.md), step 5). Run the device tests against the core, and settle 32-bit (build armeabi-v7a and x86, or ship 64-bit only).
 4. **The Mac moves onto it**, replacing `SticklerSync`'s `NoteSync`, `RepoTransport` and `automerge-repo-swift`.
 
-**Choices made without asking** (to confirm):
+**Choices made without asking**, confirmed by Piper 2026-12-13:
 - A line's anchor is a key of its block (`anchor`), beside `type`, `parents` and `attrs`, rather than an object placed by a mark.
 - An empty note's document is one block, and the first block holds no character of the note, so a mark on it is ignored.
 - A shared document from mapping 1 is rewritten in mapping 2 by the first protocol 2 device that has its note; a device without the note leaves it alone until then.
@@ -126,3 +127,4 @@ The questions it set out with:
 - 2026-12-13 — Step 1 done: `core/` with UniFFI bindings in the Mac's checks and Android's unit tests, a WebAssembly build for Node, and the build scripts. See [long/2026-12-13-rust-core-spike.md](../long/2026-12-13-rust-core-spike.md).
 - 2026-12-13 — Decided: protocol 2 with mapping 2, and sync in the core on `samod` for every client.
 - 2026-12-13 — Step 2 started: `samod` checked against the server, mapping 2 and protocol 2 written down, the mapping in the core with its fixtures, and the server reading notes through the core's WebAssembly build.
+- 2026-12-13 — Step 2: the sync engine and HTTP API in the core, on `samod`, tested with two devices through a real server.
