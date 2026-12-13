@@ -2,7 +2,7 @@
 
 **Goal:** a note's logic is written once, in Rust, in `core/`, and every app is a front end on top of it. That logic is loading, normalising and converting notes, the parsers, widgets, folding and numbering, the editing rules, and the note ↔ Automerge mapping. Adding a platform then means writing its front end, not porting the model again. Today Android is a line-by-line port of the Mac's model (`Parsers.kt`, `WidgetEngine.kt`, `FormatV2`, `NoteSync.kt`), and the server keeps a third copy of the mapping (`apps/server/src/mapping.ts`).
 
-**State:** started 2026-12-13. Steps 1, 2 and 4 are done and released (0.6, 0.6.1). Step 5 is under way: the core holds the notes (in `main`), and the open note is mirrored in the core with the Mac on it (`cross-platform/rust-core/changes-2`); Android's editor is next ("Step 5: where it's got to", and [long/2026-12-13-open-note.md](../long/2026-12-13-open-note.md)). Step 3 waits until after step 6 (decided 2026-12-13): sync didn't need it, and what the library is on disk is easier to decide once the core owns the model. The order follows the roadmap in `specs/project.md` ("Roadmap"): steps 4–6 come before Windows, and step 8 is iOS. The initiative took over [markdown-characters](../old/markdown-characters.md)'s last steps (see "Taken over from Markdown characters").
+**State:** started 2026-12-13. Steps 1, 2 and 4 are done and released (0.6, 0.6.1). Step 5 is under way: the core holds the notes (in `main`), and the open note is mirrored in the core with the Mac on it (in `main`); Android's editor is next ("Step 5: where it's got to", and [long/2026-12-13-open-note.md](../long/2026-12-13-open-note.md)). Step 3 waits until after step 6 (decided 2026-12-13): sync didn't need it, and what the library is on disk is easier to decide once the core owns the model. The order follows the roadmap in `specs/project.md` ("Roadmap"): steps 4–6 come before Windows, and step 8 is iOS. The initiative took over [markdown-characters](../old/markdown-characters.md)'s last steps (see "Taken over from Markdown characters").
 
 ## The shape
 
@@ -58,7 +58,7 @@ Started 2026-12-13. The detail, what was learned, and the plan for Android: [lon
 
 **Done:**
 - **In `main`:** `core/src/display.rs` (titles, previews, tags, search: a port of the Mac's `Note+Display.swift`), and Android's `Library` on `NoteLibrary`.
-- **On `cross-platform/rust-core/changes-2`** (not merged or pushed): `OpenNote` (fenced code blocks, folds, quote runs, numbering). The Mac's editor mirrors every edit to it (`NoteTextView+Core.swift`), and every Mac caller asks it: other text gets one made for it. The Mac's Swift `QuoteParser`, `FoldParser` folds and `NumberedLists.evaluate` are gone. All 653 checks pass. `TypingPerf`: 5.4–6.1 ms a keystroke, from 5.1–5.8.
+- **Merged into `main`** (from `cross-platform/rust-core/changes-2`, 2026-12-13): `OpenNote` (fenced code blocks, folds, quote runs, numbering). The Mac's editor mirrors every edit to it (`NoteTextView+Core.swift`), and every Mac caller asks it: other text gets one made for it. The Mac's Swift `QuoteParser`, `FoldParser` folds and `NumberedLists.evaluate` are gone. All 653 checks pass. `TypingPerf`: 5.4–6.1 ms a keystroke, from 5.1–5.8.
 
 **Next: Android**, in four stages, each leaving it working (detail in the write-up):
 1. Styles beside the text: formatVersion 2 in memory (`FormatV2.kt` and `LINE_DATA` go), with the editor (`NoteEditText`, `Styler`, `NoteContent`) drawing line styles from spans, and the Mac's editing rules.
