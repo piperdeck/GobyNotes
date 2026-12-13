@@ -2,6 +2,8 @@ package app.stickler.android
 
 import app.stickler.android.format.Note
 import app.stickler.android.format.json
+import app.stickler.android.format.FileOffsets
+import app.stickler.android.format.FormatV2
 import app.stickler.android.format.keptOffset
 import app.stickler.android.format.retype
 import app.stickler.android.sync.LibraryHost
@@ -48,6 +50,19 @@ class SyncTest {
         assertEquals(5, keptOffset(old, "Hello there, world", 5))
         assertEquals(15, keptOffset(old, "Hello, my world", 11))
         assertEquals(5, keptOffset(old, "Hello", 8))
+    }
+
+    @Test fun cursorsGoBetweenTheEditorsTextAndTheFiles() {
+        val note = Note.new().with("text" to json("# Title\n• milk #shop now\nend"))
+        val file = (FormatV2.write(note.json)["text"] as JsonPrimitive).content
+        assertEquals("Title\nmilk \uFFFC now\nend", file)
+        val o = FileOffsets(note.text, file)
+        // The editor's offsets after `# ` and `• ` are the file's line starts, and back; a caret in a marker goes to its line's start.
+        assertEquals(0, o.file(2)); assertEquals(2, o.memory(0))
+        assertEquals(6, o.file(10)); assertEquals(10, o.memory(6)); assertEquals(6, o.file(8))
+        // After the tag, and the text's end.
+        assertEquals(12, o.file(20)); assertEquals(20, o.memory(12))
+        assertEquals(file.length, o.file(note.text.length)); assertEquals(note.text.length, o.memory(file.length))
     }
 
     @Test fun removingStorageLeavesNoEmptyFolders() {

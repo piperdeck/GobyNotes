@@ -91,6 +91,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -118,7 +119,10 @@ import app.stickler.android.editor.EditorColors
 import app.stickler.android.editor.NoteContent
 import app.stickler.android.editor.NoteEditText
 import app.stickler.android.editor.ObjectSpan
+import app.stickler.android.format.FileOffsets
+import app.stickler.android.format.FormatV2
 import app.stickler.android.format.Macro
+import app.stickler.android.format.keptOffset
 import app.stickler.android.format.Markdown
 import app.stickler.android.format.Marker
 import app.stickler.android.format.Note
@@ -170,6 +174,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
     val readOnly = !current.isActive || viewer
     var changes by remember { mutableIntStateOf(0) }
     var selection by remember { mutableIntStateOf(0) }
+    var received by remember { mutableIntStateOf(0) }
     var history by remember { mutableIntStateOf(0) }
     var menu by remember { mutableStateOf(false) }
     var dialog by remember { mutableStateOf<String?>(null) }
@@ -212,7 +217,8 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
         back()
     }
 
-    LaunchedEffect(changes) { if (changes > 0) { delay(500); save() } }
+    // While others are in the note, changes go up about every 100 ms (specs/features/live-editing.md).
+    LaunchedEffect(changes) { if (changes > 0) { delay(if (peers.isEmpty()) 500 else 100); save() } }
     // Changes from elsewhere go into the open note in place. Before they're read, what's waiting here is saved, so the
     // two merge; text typed in the moment between that save and the change arriving is typed again into it.
     // shortcut: only text is carried over that way, not a style changed in that moment, and keys arriving in bursts of
@@ -232,13 +238,31 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
             if (stored == null) return@collect
             editor.loadFromElsewhere(stored)
             if (typed != null) retype(editor, saved!!, typed, stored.text)
+            received++
         }
     }
-    LaunchedEffect(selection, role) { Sync.present(id, listOf(editor.selectionStart until editor.selectionEnd)) }
-    LaunchedEffect(peers) {
+    // Cursors are sent and read as offsets in the file's text (formatVersion 2), against the note as last saved or
+    // received, which is what the others have seen: typing here that hasn't gone up yet is left out of what's sent,
+    // and others' cursors are moved along by it.
+    val offsets = remember(note) { note?.let { FileOffsets(it.text, FormatV2.write(it.json).str("text") ?: "") } }
+    val currentOffsets by rememberUpdatedState(offsets)
+    LaunchedEffect(selection, role, offsets) {
+        val synced = note?.text ?: return@LaunchedEffect
+        val o = offsets ?: return@LaunchedEffect
+        val now = editor.text.toString()
+        fun at(i: Int) = o.file(keptOffset(now, synced, i))
+        Sync.present(id, listOf(at(editor.selectionStart) until at(editor.selectionEnd)))
+    }
+    // Read again when the note changes elsewhere, since others' cursors moved with their own changes; not when it's
+    // saved here, since what they sent was about the note before it.
+    LaunchedEffect(peers, received) {
+        val synced = note?.text ?: return@LaunchedEffect
+        val o = currentOffsets ?: return@LaunchedEffect
+        val now = editor.text.toString()
+        fun at(i: UInt) = keptOffset(synced, now, o.memory(i.toInt()))
         editor.remoteCursors = peers.flatMap { p ->
             val color = runCatching { android.graphics.Color.parseColor(p.user.color) }.getOrDefault(android.graphics.Color.GRAY)
-            p.ranges.map { NoteEditText.RemoteCursor(it.location.toInt(), it.length.toInt(), color) }
+            p.ranges.map { r -> at(r.location).let { a -> NoteEditText.RemoteCursor(a, at(r.location + r.length) - a, color) } }
         }
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
