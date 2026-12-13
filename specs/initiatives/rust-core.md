@@ -2,7 +2,7 @@
 
 **Goal:** a note's logic is written once, in Rust, in `core/`, and every app is a front end on top of it. That logic is loading, normalising and converting notes, the parsers, widgets, folding and numbering, the editing rules, and the note ↔ Automerge mapping. Adding a platform then means writing its front end, not porting the model again. Today Android is a line-by-line port of the Mac's model (`Parsers.kt`, `WidgetEngine.kt`, `FormatV2`, `NoteSync.kt`), and the server keeps a third copy of the mapping (`apps/server/src/mapping.ts`).
 
-**State:** started 2026-12-13. Steps 1 and 2 are done and released in 0.6 (with fixes in 0.6.1): `core/` builds for the Mac, Android and WebAssembly, holds mapping 2 and the whole of sync, and every app and the server sync through it. Step 4 is under way. Step 3 waits (decided 2026-12-13): sync didn't need it, and what the library is on disk is easier to decide once the core owns the model, so steps 4–6, which Windows needs, come first. The order follows the roadmap in `specs/project.md` ("Roadmap"): steps 4–6 come before Windows, and step 8 is iOS. The initiative took over [markdown-characters](../old/markdown-characters.md)'s last steps (see "Taken over from Markdown characters").
+**State:** started 2026-12-13. Steps 1, 2 and 4 are done and released (0.6, 0.6.1). Step 5 is under way: the core holds the notes (in `main`), and the open note is mirrored in the core with the Mac on it (`cross-platform/rust-core/changes-2`); Android's editor is next ("Step 5: where it's got to", and [long/2026-12-13-open-note.md](../long/2026-12-13-open-note.md)). Step 3 waits until after step 6 (decided 2026-12-13): sync didn't need it, and what the library is on disk is easier to decide once the core owns the model. The order follows the roadmap in `specs/project.md` ("Roadmap"): steps 4–6 come before Windows, and step 8 is iOS. The initiative took over [markdown-characters](../old/markdown-characters.md)'s last steps (see "Taken over from Markdown characters").
 
 ## The shape
 
@@ -50,24 +50,25 @@ Extract, don't rewrite. Each step moves one piece into `core/`, replacing Androi
 
 ### Step 5: where it's got to
 
-On `cross-platform/rust-core/changes`, started 2026-12-13.
+Started 2026-12-13. The detail, what was learned, and the plan for Android: [long/2026-12-13-open-note.md](../long/2026-12-13-open-note.md).
 
-**Decided (2026-12-13):** the core holds the open notes (`core/src/library.rs`, `NoteLibrary`), loading and saving them through the app's storage (`NoteFiles`: its files, and how it shows a date stamp), with the files on disk as they are. Apps ask it by id, rather than sending whole notes across for each title or search (the API rules). This is the in-memory half of step 3; what's on disk is still step 3's question.
+**Decided (2026-12-13):**
+- The core holds the open notes (`core/src/library.rs`, `NoteLibrary`), loading and saving them through the app's storage (`NoteFiles`), with the files on disk as they are. Apps ask it by id rather than sending whole notes across. This is the in-memory half of step 3; what's on disk is still step 3's question.
+- The note open in an editor is mirrored in the core (`core/src/open_note.rs`, `OpenNote`), which answers questions about its structure. **The Mac went first** (its model was already formatVersion 2, and its checks and `TypingPerf` test it without a phone); Android follows.
 
 **Done:**
-- `core/src/display.rs`, a port of the Mac's `Note+Display.swift`: display text, title, explicit title, preview lines, blankness, tags, and search (ignoring case and accents, `#name` for tags). Links to a note or a heading with no title of their own show what they link to, from the library. `core/tests/library.rs` tests it.
-- **Android:** `Library` is on `NoteLibrary`: it loads, saves and deletes through it, and lists, search, tag counts and labels ask it. `NoteDisplay.kt`'s ports are gone.
+- **In `main`:** `core/src/display.rs` (titles, previews, tags, search: a port of the Mac's `Note+Display.swift`), and Android's `Library` on `NoteLibrary`.
+- **On `cross-platform/rust-core/changes-2`** (not merged or pushed): `OpenNote` (fenced code blocks, folds, quote runs, numbering). The Mac's editor mirrors every edit to it (`NoteTextView+Core.swift`), and every Mac caller asks it: other text gets one made for it. The Mac's Swift `QuoteParser`, `FoldParser` folds and `NumberedLists.evaluate` are gone. All 653 checks pass. `TypingPerf`: 5.4–6.1 ms a keystroke, from 5.1–5.8.
 
-- **The open note in the core** (`core/src/open_note.rs`, `OpenNote`): the editor's text and each paragraph's line style, mirrored from every edit, and what the editor asks about the note's structure, worked out once per edit. **The Mac goes first** (decided 2026-12-13: its model is already formatVersion 2, and its checks and `TypingPerf` test it without a phone): `NoteTextView+Core` mirrors each text-storage edit (the characters, and the styles of the paragraphs it touched), and fenced code blocks, folds (what each hides, and the folded sections), quote runs and numbering (each numbered item's number and label) come from the core. Headings need nothing more: a heading's level is its line style, and what's built on headings (folds, sticky headings) asks the core. In a debug build every answer is checked against the Swift parser, and the checks fail on any difference (`NoteTextView.coreMismatches`). Typing in `TypingPerf`'s 42,000-character note took 5.2–6.0 ms a keystroke, from 5.1–5.8 before (the core keeps the paragraphs and code blocks it works out until the next edit; worked out on every question, it was 6.0–6.6).
-  - The storage reports a batch of edits only at its end, and the editor asks things in the middle of one, so it sends what's pending first as a preview (`OpenNote.preview`, `NoteTextView.syncCore`). An edit counts as reported from the storage's delegate until its layout manager has had it (`NoteLayoutManager.processEditing`); a preview of it then would apply it twice.
-  - Numbering takes the formats for each indent from the editor (they're Settings), and the empty last line's style, which the Mac keeps apart from the text.
-  - Which paragraphs are folded is the editor's, sent with the question (`fold_sections(folded:)`), not mirrored: the editor changes fold marks while the storage is reporting an edit, which the storage never reports.
-  - A paragraph split off by a line break at another's end starts one character past the edit, so the styles sent cover that character too.
+**Next: Android**, in four stages, each leaving it working (detail in the write-up):
+1. Styles beside the text: formatVersion 2 in memory (`FormatV2.kt` and `LINE_DATA` go), with the editor (`NoteEditText`, `Styler`, `NoteContent`) drawing line styles from spans, and the Mac's editing rules.
+2. The structure from an `OpenNote` mirrored from the editor; `Folding.kt` and the parser ports go once checked against the core.
+3. Export, paste and completions read styles, with an `OpenNote` where they need structure.
+4. The widget engine waits for step 6.
 
-**Left:**
-- **The Mac's Swift parsers for a note's structure are gone** (`QuoteParser`, `FoldParser`'s folds, `NumberedLists.scan` and `evaluate`): text that isn't the open note (pasted, exported, copied, a note's headings) gets a core `OpenNote` made for it (`NSAttributedString.coreNote`, `coreNote(of:)`), reading markers for text without line styles as the Mac's line parser does. `CodeParser.fencedBlocks` stays for the widget engine until step 6, checked against the core in a debug build. What stays in Swift on purpose: a line's own prefix (`LineParser.parse`) and inline code (`CodeParser.inlineSpans`), which read one line or cell and would cost more as calls into the core than they do. `TypingPerf`: 5.4–6.1 ms a keystroke.
-- **The Mac's display** (`Note+Display.swift`) stays for now. The Mac reads titles from notes in memory, the open one included while it's typed in, so asking the library by id would lag behind; it moves when the open note does (below).
-- **The editors' parsers** (lines, code, quotes, headings, folds), with the open note in the core and the editors sending it their edits. Android's editor after the Mac's, keeping styles beside its text (formatVersion 2 in memory).
+**Left on the Mac:**
+- `CodeParser.fencedBlocks` stays for the widget engine until step 6.
+- The Mac's display (`Note+Display.swift`) stays: the Mac reads titles from notes in memory, the open one included.
 
 ### Step 4: where it's got to
 
@@ -185,3 +186,4 @@ The questions it set out with:
 - 2026-12-13 — Step 5: folds come from the core's open note on the Mac.
 - 2026-12-13 — Step 5: quote runs and numbering come from the core's open note on the Mac too.
 - 2026-12-13 — Step 5: the Mac's Swift parsers for quotes, folds and numbering are gone; every caller asks the core.
+- 2026-12-13 — Step 5: the Mac on the open note; the plan for Android written down for the next session ([long/2026-12-13-open-note.md](../long/2026-12-13-open-note.md)).
