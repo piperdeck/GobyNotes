@@ -305,10 +305,13 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
         if (lineSpacingExtra != spacing || lineSpacingMultiplier != 1f) setLineSpacing(spacing, 1f)
         highlightColor = { Palette.highlight(it, dark) }
         val accent = MaterialTheme.colorScheme.primary.toArgb()
-        renderer.colors = EditorColors(
+        val colors = EditorColors(
             onNote = ink.toArgb(), muted = ink.copy(alpha = 0.6f).toArgb(), outline = ink.copy(alpha = 0.3f).toArgb(),
             tonal = ink.copy(alpha = 0.09f).toArgb(), accent = accent, code = ink.copy(alpha = 0.06f).toArgb(),
             disabled = ink.copy(alpha = 0.38f).toArgb(), divider = ink.copy(alpha = 0.14f).toArgb())
+        // The styler puts colors into the spans it makes, and the note was styled when the editor was made, before
+        // these were known (or before dark mode changed): styled again with them.
+        if (renderer.colors != colors) { renderer.colors = colors; restyle() }
         renderer.noteTitle = { library.note(it)?.label }
         onLinkTap = { url ->
             val target = NoteLinkTarget.parse(url)
