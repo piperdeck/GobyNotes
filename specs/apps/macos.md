@@ -16,6 +16,7 @@ Code in `apps/macos/`. User docs (the "Using it" table) in `apps/macos/README.md
 | --- | --- |
 | `SticklerCore` | Foundation only, to share with a future iOS app: the model (`Note`, `NoteImage`, `NoteLink`, `NoteWidget`, `NoteStamp`, `NoteTable`, `NoteAnchor`, `ChecklistMark`, `NumberedList`, `TableObjects`, `UnknownKeys`), parsers (`LineParser`, `CodeParser`, `Tags`), `WidgetEngine`, `MathOperation`, and `NoteStore` (files on disk) |
 | `SticklerSync` | Stickler Server sync: `NoteSync` (the note ↔ Automerge mapping), `ServerAPI`, `SyncEngine`, `RepoTransport`, `LiveSocket`, `SyncSession` |
+| `SticklerCoreFFI`, `SticklerRust` | The Rust core (`core/`): its XCFramework, and the Swift bindings `core/scripts/build.sh mac` generates (ignored by Git). Only `SticklerChecks` uses them so far |
 | `SticklerKit` | Everything that draws or handles events: windows, the editor, tables, All Notes, settings, export |
 | `Stickler` | `main.swift`, which starts `SticklerApp` |
 | `SticklerChecks` | The checks: `swift run SticklerChecks [name]`, plus `snapshot`, `fixtures`, `sync-fixtures`, `typing-perf` and `server-sync` modes |
@@ -48,6 +49,7 @@ Public access in `SticklerCore` was added by a compiler-error-driven script, so 
 
 ## Building, checks and distribution
 
+- `scripts/build.sh` builds the Rust core first (`core/scripts/build.sh mac`), since SwiftPM won't load the package without its XCFramework; that needs the Rust toolchain (`core/README.md`). A bare `swift build` or `swift run SticklerChecks` on a fresh checkout needs that step run once by hand.
 - `scripts/build.sh install` builds, quits Stickler (waiting up to 10 s), installs to `/Applications` and is followed by `open /Applications/Stickler.app`. The version is the newest `macos/v*` (or old `v*`) branch HEAD contains, the build number the commit count. The app icon is `Resources/Stickler.icon`, rendered to `AppIcon.icns` by Icon Composer's `ictool` when it changes.
 - Signing: with the "Stickler Dev" certificate when the login keychain has it (a self-signed code-signing certificate made with Keychain Access's Certificate Assistant, or `openssl` and `security import`), so the app keeps the same identity across builds and the Keychain's "Always Allow" for the sync token lasts. Without it the build is signed ad hoc, and macOS asks for the keychain password after each install.
 - `swift run SticklerChecks` runs about 650 checks (editor behaviour through real `NoteTextView`s and windows, storage, export, the format fixtures, sync mapping, the sync engine against a fake server). `swift run SticklerChecks snapshot out/` renders windows to PNGs.
@@ -328,3 +330,4 @@ Hovering a chip shows its address as a tooltip, in tables' cells too.
 - 2026-12-05 — One text style per line: list commands replace heading marks and leave code blocks alone, and lines made into a code block by ⌥⌘C or a typed backtick lose their markers (`cross-platform/formatting/audit`).
 - 2026-12-05 — Notes saved as formatVersion 2 (`FormatV2`), converted on reading and writing; checks `lineStylesSurviveEditing` and the `v1-*` and `styles` fixtures (`cross-platform/formatting/changes-2`).
 - 2026-12-12 — Tags are objects (`NoteTag`, `tags` in a file), made only from the list, which opens only with whitespace after the caret and offers `Create`. Automatic tag-making from typed and pasted text is gone, and so is the saved/shown offset conversion ([long/2026-12-12-tags-as-objects.md](../long/2026-12-12-tags-as-objects.md)).
+- 2026-12-13 — Links the Rust core into `SticklerChecks` (`CoreTests`), through an XCFramework built by `core/scripts/build.sh mac`; the app's build runs it first ([long/2026-12-13-rust-core-spike.md](../long/2026-12-13-rust-core-spike.md)).
