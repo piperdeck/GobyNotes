@@ -129,7 +129,7 @@ Choices made without asking: the line length is in points, not characters; a sma
 
 **Implementation.** `HeadingParser.maxLevel` (6) sets how many levels there are; `NoteStyle.headingScale` and `headingSpacing` size them. Marks get the display-only `.stHeadingMarks` attribute; `NoteLayoutManager` makes them control characters with zero advancement (not `.null`, which TextKit lays out at the end of the previous line fragment). The caret is clamped past them; Left, Backspace, forward delete and copy (`takingHeadingMarks`) handle them.
 
-**Sticky headings.** `StickyHeadings.swift`: `NoteTextView.stickyHeadings()` works out the stack from the top of `visibleRect` plus `stickyInset` (the bar's height when auto-hide is off, otherwise 0, so a bar coming down for a moment covers the headings rather than moving them): it walks back from the top line to the headings enclosing it, then forward through headings that have scrolled up under the stack, and pushes each up by the bottom of the last line showing in its section (`FoldParser.hiddenRange`). A heading's height is its line fragments less the paragraph spacing above and below. `StickyHeadingView`, the text view's topmost subview, redraws them on scroll (the clip view's bounds notification) and after layout (`refreshSoon`), on the window's background color, by calling the layout manager's `drawBackground`/`drawGlyphs` for the heading's glyphs, shifted, and draws its chevron when it shows (on hover, as elsewhere). It ignores clicks; `mouseDown` swallows any click on a stuck heading, except on its chevron, which folds it with `toggleStickyFold` (scrolling to keep it in place). `stickyHeadingsEnabled` follows `Settings.stickyHeadings`. Checks: `StickyHeadingTests`.
+**Sticky headings.** `StickyHeadings.swift`: `NoteTextView.stickyHeadings()` works out the stack from the top of `visibleRect` plus `stickyInset` (the bar's height when auto-hide is off, otherwise 0, so a bar coming down for a moment covers the headings rather than moving them): it walks back from the top line to the headings enclosing it, then forward through headings that have scrolled up under the stack, and pushes each up by the bottom of the last line showing in its section (`hiddenRange(ofParagraph:)`, the core's). A heading's height is its line fragments less the paragraph spacing above and below. `StickyHeadingView`, the text view's topmost subview, redraws them on scroll (the clip view's bounds notification) and after layout (`refreshSoon`), on the window's background color, by calling the layout manager's `drawBackground`/`drawGlyphs` for the heading's glyphs, shifted, and draws its chevron when it shows (on hover, as elsewhere). It ignores clicks; `mouseDown` swallows any click on a stuck heading, except on its chevron, which folds it with `toggleStickyFold` (scrolling to keep it in place). `stickyHeadingsEnabled` follows `Settings.stickyHeadings`. Checks: `StickyHeadingTests`.
 
 ### Lists ([features/lists.md](../features/lists.md))
 
@@ -153,7 +153,7 @@ Choices made without asking: the line length is in points, not characters; a sma
 
 **Design.** ⇧⌘8 for the selected lines. Click a number for a popover with Sequence (Continue, Start Over) and Style, each choice drawn as it will look.
 
-**Implementation.** `NumberedList` (core: numbering and formats), `NumberedLists.swift`, `NoteTextView+Numlists`, `NumlistOptionsEditor`. Defaults per level from `NumlistFormat.levelDefaults` and the `numlistLevels` setting.
+**Implementation.** `NumberedList` (`SticklerCore`: formats), the counting in the Rust core (`OpenNote.numbering`, through `NoteTextView.numberedItems`), `NumberedLists.swift`, `NoteTextView+Numlists`, `NumlistOptionsEditor`. Defaults per level from `NumlistFormat.levelDefaults` and the `numlistLevels` setting.
 
 ### Quotes ([features/quotes.md](../features/quotes.md))
 
@@ -177,7 +177,7 @@ Choices made without asking: the line length is in points, not characters; a sma
 
 **Design.** A chevron in the margin beside a foldable line (⌥-click for everything inside); the ⋯ is clickable.
 
-**Implementation.** `Folding.swift`, `FoldParser`. Folded text is `.null` glyphs at zero height; the ⋯ room is kerning on the line's last character (`stEllipsisRoom`), and the ⋯ is kept inside its line fragment's right edge. Fold sections are worked out from the whole note on every edit (not cached yet).
+**Implementation.** `Folding.swift`, with what each fold hides from the Rust core (`hiddenRange(ofParagraph:)`, `foldSections`). Folded text is `.null` glyphs at zero height; the ⋯ room is kerning on the line's last character (`stEllipsisRoom`), and the ⋯ is kept inside its line fragment's right edge. Fold sections are worked out from the whole note on every edit (not cached yet).
 
 ### Auto-pairing ([features/auto-pairing.md](../features/auto-pairing.md))
 
