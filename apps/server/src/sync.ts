@@ -100,8 +100,14 @@ export type SyncHooks = {
   permission: (device: Device, docId: string) => Permission
 }
 
-/** The repo behind `/api/ws`. Documents idle for `idleMs` are dropped from memory. */
-export function createRepo(wss: WebSocketServer, storage: any, hooks: SyncHooks, idleMs = 10 * 60_000) {
+/**
+ * The repo behind `/api/ws`. Documents stay in memory once used: automerge-repo's `removeFromCache` unloads a handle,
+ * which empties its document and saves that, and a small document is compacted as it's saved, so the empty one
+ * replaced what was stored. Never drop documents from the repo that way.
+ * shortcut: memory grows with the documents used since the server started; fine for a household's notes, look again if
+ * a server holds many thousands.
+ */
+export function createRepo(wss: WebSocketServer, storage: any, hooks: SyncHooks) {
   const adapter = new SyncAdapter(wss, hooks.permission)
   const repo = new Repo({
     network: [adapter],
@@ -117,17 +123,5 @@ export function createRepo(wss: WebSocketServer, storage: any, hooks: SyncHooks,
       },
     },
   })
-
-  const lastUsed = new Map<string, number>()
-  adapter.on("message", (m: any) => m.documentId && lastUsed.set(m.documentId, Date.now()))
-  const sweep = setInterval(() => {
-    const cutoff = Date.now() - idleMs
-    for (const docId of Object.keys(repo.handles)) {
-      if ((lastUsed.get(docId) ?? 0) > cutoff) continue
-      lastUsed.delete(docId)
-      repo.removeFromCache(docId as DocumentId).catch(() => {})
-    }
-  }, Math.min(idleMs, 60_000))
-  sweep.unref()
-  return { repo, adapter, stop: () => clearInterval(sweep) }
+  return { repo, adapter }
 }
