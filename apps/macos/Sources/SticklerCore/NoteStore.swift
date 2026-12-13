@@ -1,4 +1,5 @@
 import Foundation
+import SticklerRust
 
 extension Notification.Name {
     /// Posted after a note is saved or deleted. `userInfo["id"]` holds the note's UUID.
@@ -40,6 +41,24 @@ public final class NoteStore {
         return d
     }()
 
+    private static let compact: JSONEncoder = {
+        let e = JSONEncoder()
+        e.dateEncodingStrategy = .iso8601
+        return e
+    }()
+
+    /// A note file, of any format version, read by the Rust core as formatVersion 2's note (format/NoteFormat.md), or
+    /// nil when it isn't one. The same reader as every other app's.
+    public static func note(fromFile data: Data) -> Note? {
+        guard let json = readNoteFile(file: String(decoding: data, as: UTF8.self)) else { return nil }
+        return try? decoder.decode(Note.self, from: Data(json.utf8))
+    }
+
+    /// A note as its file, written by the Rust core byte for byte as every app writes it.
+    public static func file(for note: Note) throws -> Data {
+        Data(try writeNoteFile(note: String(decoding: compact.encode(note), as: UTF8.self)).utf8)
+    }
+
     public init(directory: URL) {
         self.directory = directory
     }
@@ -55,7 +74,7 @@ public final class NoteStore {
         let files = (try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         for url in files where url.pathExtension == "json" {
             guard let data = try? Data(contentsOf: url),
-                  let note = try? Self.decoder.decode(Note.self, from: data) else {
+                  let note = Self.note(fromFile: data) else {
                 NSLog("Stickler: skipping unreadable note at \(url.path)")
                 hadUnreadableNotes = true
                 continue
@@ -109,7 +128,7 @@ public final class NoteStore {
         notes[note.id] = note
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let data = try Self.encoder.encode(note)
+            let data = try Self.file(for: note)
             try data.write(to: url(for: note.id), options: .atomic)
         } catch {
             NSLog("Stickler: failed to save note \(note.id): \(error)")
