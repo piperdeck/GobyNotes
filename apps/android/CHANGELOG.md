@@ -4,6 +4,8 @@ Stickler for Android shares its version line with the other Stickler apps (see "
 
 ## Unreleased
 
+## 0.6 - 2026-12-13
+
 ### Tweaks
 - A line has one text style, and code has no formatting: bold, italic and the rest are taken off code, can't be applied in a code block, and step out of inline code; list and heading commands leave code blocks alone; turning lines into a code block takes their list markers off.
 - The home grid no longer has "Starred" and "Others" headings: a gap sets starred notes apart instead.
