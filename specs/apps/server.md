@@ -16,7 +16,7 @@ Code in `apps/server/`. Running it, for people: `apps/server/README.md`. For ses
 - Images, content-addressed, with per-user quotas.
 - Backup and export.
 
-It **reads notes, but never writes them**: it checks only who may send and receive changes. It reads a note back from its documents only to show its title in the admin panel and for export, with a TypeScript copy of the documents → note half of the mapping that keeps unknown keys, so a new note format version needs no server update (a new mapping version does). The only documents it writes are the empty personal documents it makes.
+It **reads notes, but never writes them**: it checks only who may send and receive changes. It reads a note back from its documents only to show its title in the admin panel and for export, through the Rust core built to WebAssembly (`src/mapping.ts`), which keeps unknown keys, so a new note format version needs no server update (a new mapping version does). It indexes the images each note's shared document uses, so the people a note is shared with can download them. The only documents it writes are the empty personal documents it makes.
 
 ## Running it
 
@@ -73,7 +73,7 @@ HTTP for everything but note editing; the full protocol is in `format/SyncFormat
 - `automerge-repo` emits no `document` event, so the server notices changes through its storage's saves (`SqliteStorage.onSave`), which is also how it notices an owner trashing a note and sends the notice.
 - **Each connection is a new peer both ways**, with no storage ID passed on: both repo libraries count changes sent into a dead connection as delivered, so a reconnection must start a fresh sync. A document a device starts sending and never finishes is given up on after a timeout and asked for again; it never stalls other documents or crashes the server (the stock server crashes there).
 - Images no note uses are kept, and still count against their uploader.
-- **Tests:** `npm test` runs the mapping against every app's documents in `format/fixtures/sync/`, and scripted clients against real servers on temporary data folders (`test/helpers.ts`). `spikes/automerge/simulate.sh` runs the container with up to five Swift and JVM clients editing one note through typing, formatting, offline spells, dropped connections, a restart and slow links, and checks every copy; run it after changing `sync.ts`.
+- **Tests:** `npm test` reads the core's documents in `format/fixtures/sync/`, and scripted clients against real servers on temporary data folders (`test/helpers.ts`). `spikes/automerge/simulate.sh` runs the container with up to five Swift and JVM clients editing one note through typing, formatting, offline spells, dropped connections, a restart and slow links, and checks every copy; run it after changing `sync.ts` (it predates mapping 2, so its clients need moving onto the core first). `core/tests/server_sync.rs` (`scripts/check-all.sh` runs it) syncs three devices on the core through a real server.
 
 ## Later
 
@@ -85,3 +85,4 @@ A web app served by the server (keep the API free of native-client assumptions),
 - 2026-12-04 — This spec written in the specs reorganisation.
 - 2026-12-06 — No promise to keep speaking older protocol versions while Stickler is unreleased (was: at least a year).
 - 2026-12-11 — Planned for the web app: a summaries endpoint and cookie sign-in ([web.md](web.md)).
+- 2026-12-13 — Protocol 2 only (mapping 2): reads notes through the Rust core's WebAssembly build; the image is built from the repository's root ([long/2026-12-13-sync-on-the-core.md](../long/2026-12-13-sync-on-the-core.md)).

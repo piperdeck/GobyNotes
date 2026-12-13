@@ -9,6 +9,19 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 ## Unreleased
 
+### Bugs
+
+- An image put in a shared note now reaches the other person straight away. It only arrived when their Mac next caught up with the server.
+
+### Tweaks
+
+- Sync now runs on Stickler's shared core, the same code as Android, and speaks sync protocol 2: update Stickler Server at the same time. The first sync after updating merges every note with the server again.
+- A self-hosted server whose certificate this Mac trusts (in the Keychain) now works.
+
+### Features
+
+- Settings that follow you (new notes' color, font and size, auto-pairing, spell checking, widget aliases, date stamps, numbered lists, tag colors, the highlighter color and the rest) sync between your devices.
+
 ## 0.6 - 2026-12-13
 
 ### Bugs

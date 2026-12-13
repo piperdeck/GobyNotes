@@ -16,7 +16,6 @@ Code in `apps/android/`. Build steps and folders in `apps/android/README.md`; us
 - **Jetpack Compose with Material 3** for every screen except the note's text.
 - **The editor is a custom `EditText`** (`NoteEditText`), hosted with `AndroidView`: inline objects are spans on U+FFFC, which Compose's text field can't do with IME-correct editing. No WebView editor.
 - kotlinx.serialization (`JsonObject` at the edges, so unknown keys survive); coroutines and Flow; DataStore for settings; no Room (notes are files).
-- `automerge-java` 0.0.9 (with `androidnative`) for the sync mapping.
 - **The Rust core** (`core/`): Gradle's `buildRustCore` runs `core/scripts/build.sh android` before every build (needs the Rust toolchain and `cargo-ndk`, `core/README.md`), putting arm64-v8a and x86_64 `.so` files and the UniFFI Kotlin bindings in `app/build/rust`. The bindings use JNA (`jna` aar; the jar in unit tests, which load the host library through `jna.library.path`). Not built for 32-bit ABIs yet, and not used by the app yet.
 - `applicationId` and namespace `app.stickler.android`.
 
@@ -24,8 +23,8 @@ Code in `apps/android/`. Build steps and folders in `apps/android/README.md`; us
 
 - `format/`: the model. `Note` keeps the note's `JsonObject` plus `Note.normalize` (the format's canonical rules), in formatVersion 1's form: `FormatV2` converts files on `Note.load` and `encode`, keeping what lines' `styles` entries hold beyond that under the in-memory key `FormatV2.LINE_DATA` (a `PlaceMark` in the editor, skipped by `NoteSync`); `AppleJson` writes JSON byte-identical to Apple's encoder; `Parsers.kt` ports the line, code, quote, heading, fold and tag parsers with the same names; `Markdown.kt` (export), `NoteHtml.kt` (rich copy), `Paste.kt`, `WidgetEngine.kt` (a line-by-line port), `Completions.kt` (the `:` list, `@` operations, variables), `TableModel.kt`, `Folding.kt`, `NoteDisplay.kt` (titles, previews, search).
 - `editor/`: `NoteEditText`, the data spans (`NoteContent`: `BoldMark`, `ItalicMark`, `StrikeMark`, `ObjectSpan` holding an object's JSON, `PlaceMark` for anchors, checklist items and folds), `Chips.kt` (drawing chips, images and tables), `Styler.kt` (display-only spans, derived from the text).
-- `sync/NoteSync.kt`: the note ↔ Automerge mapping (`format/SyncFormat.md`), with its own LCS text diff since `automerge-java` has no `updateText`. Not used by the app yet.
-- `ui/`: Compose screens: `HomeScreen`, `EditorScreen`, `ArchiveScreen`, `SettingsScreen`, `TableEditor`, `ImageSheet`, `StampSheet`, `WidgetOptions`, `Palette`, `Common`.
+- `sync/`: Android's side of the core's sync: `LibraryHost` (the core's `SyncHost` over the library, its storage in `<library>/sync/`), `Sync` (the account, the session's state as flows, presence, pausing, signing in and out, `SyncWorker`), `SyncedSettings` (`AppSettings` as `format/Settings.md`'s keys), `Tls` (hands the core's certificate verifier a context), `TokenStore` (the token, encrypted with a Keystore key).
+- `ui/`: Compose screens: `HomeScreen`, `EditorScreen`, `SyncScreen`, `SharePanel`, `ArchiveScreen`, `SettingsScreen`, `TableEditor`, `ImageSheet`, `StampSheet`, `WidgetOptions`, `Palette`, `Common`.
 - `Library.kt` (notes on disk, `<filesDir>/library/Notes`, as on the Mac), `Prefs.kt`, `LinkFetcher.kt`, `MainActivity.kt`.
 
 ## Look
@@ -38,9 +37,9 @@ Code in `apps/android/`. Build steps and folders in `apps/android/README.md`; us
 ## Building and testing
 
 - `scripts/build.sh` builds, installs on the connected device or emulator, and relaunches. Piper's device is a Pixel 8 Pro.
-- `./gradlew :app:testDebugUnitTest`: every fixture loads, saves back byte for byte and exports the Mac's Markdown; the widget engine (ported from the Mac's checks); paste; completions; the sync mapping against `format/fixtures/sync` (`STICKLER_WRITE_SYNC_FIXTURES=1` rewrites Android's documents there).
-- `CoreTest` calls the Rust core beside automerge-java.
-- Device tests (`EditorTest`, `SyncOnDeviceTest`): `connectedDebugAndroidTest` **uninstalls the app and its notes**. To keep the notes, run `installDebug`, `installDebugAndroidTest`, then `adb shell am instrument -w -r app.stickler.android.test/androidx.test.runner.AndroidJUnitRunner`. Drive the phone only when it's idle (`dumpsys power`). Test notes can be put in the library with `adb run-as`, then removed.
+- `./gradlew :app:testDebugUnitTest`: every fixture loads, saves back byte for byte and exports the Mac's Markdown; the widget engine (ported from the Mac's checks); paste; completions; synced settings; `retype`; and `SyncTest`, two libraries syncing through a real server (`core/tests/server.mjs`; skipped without Node and the server's `npm install`).
+- `CoreTest` calls the Rust core.
+- Device tests (`EditorTest`, `CoreOnDeviceTest`: the core loads, and Android checks a server's certificate): `connectedDebugAndroidTest` **uninstalls the app and its notes**. To keep the notes, run `installDebug`, `installDebugAndroidTest`, then `adb shell am instrument -w -r app.stickler.android.test/androidx.test.runner.AndroidJUnitRunner`. Drive the phone only when it's idle (`dumpsys power`). Test notes can be put in the library with `adb run-as`, then removed.
 - Version: `versionName` from the newest `android/v*` branch HEAD contains, `versionCode` the commit count.
 
 ## Features
@@ -227,15 +226,17 @@ Shown as a "Contents" chip. *Not built: tapping a heading to go to it.*
 
 ### Sync ([features/sync.md](../features/sync.md))
 
-**Not built.** The mapping is done and tested (on a device too). Android can't hold a connection in the background: it catches up on opening, and with WorkManager at most every 15 minutes otherwise. `automerge-java` 0.0.9 can't give a change a commit message, which has to be fixed first. See [initiatives/server-sync.md](../initiatives/server-sync.md).
+**Design.** Settings ▸ Sync, as on the Mac: address, sign in or invite, the first-sync question, profile, this device's name, storage, devices, Change Password, Sync Now, Sign Out. In a note, the toolbar's indicator (or the badges of who else is in it) pauses and resumes.
+
+**Implementation.** Sync is the Rust core's (`core/`), through `LibraryHost` and `Sync`. Android can't hold a connection in the background: it catches up on opening (`onResume`) and with `SyncWorker` (WorkManager) at most every 15 minutes. Changes from elsewhere go into an open note with `loadFromElsewhere`, the caret kept after what it followed (`keptOffset`); text typed while one was on its way is typed again into it (`retype`). `shortcut:` a style changed in that moment isn't, and keys arriving in bursts of a few milliseconds can still lose one; changes go in as edits when the editing rules move into the core. Signing in backs the library up to `Backups/Notes <date>`. The core trusts the device's certificates, user-installed ones included. Tried on a Pixel 8 Pro on 2026-12-13 ([long/2026-12-13-sync-on-the-core.md](../long/2026-12-13-sync-on-the-core.md)).
 
 ### Sharing ([features/sharing.md](../features/sharing.md))
 
-**Not built**, with sync.
+**Design.** Share… in the note's menu (`SharePanel`, a bottom sheet). A note shared with you says "Shared by" on its card; a viewer's note opens read-only.
 
 ### Live editing ([features/live-editing.md](../features/live-editing.md))
 
-**Not built**, with sync. Presence needs `/api/live`, since `org.automerge.repo` has no ephemeral messages API.
+**Design.** Others' carets and selections in their colors (`RemoteCursor`), and their badges in the toolbar.
 
 ## Later
 
@@ -255,3 +256,4 @@ A home screen widget (Glance) showing one chosen note, read-only, tapping to ope
 - 2026-12-05 — Notes saved as formatVersion 2 (`FormatV2`, a port of the Mac's), converted on load and save; device check `EditorTest.lineStylesSurviveEditing` (`cross-platform/formatting/changes-2`).
 - 2026-12-12 — Reads and writes tags as objects in files (`FormatV2`) and reads them from the Mac's sync documents; in memory and in the editor they're still `#name` text.
 - 2026-12-13 — Builds the Rust core and its Kotlin bindings before every build; unit test `CoreTest` ([long/2026-12-13-rust-core-spike.md](../long/2026-12-13-rust-core-spike.md)).
+- 2026-12-13 — Syncs on the Rust core: Settings ▸ Sync, background catch-up, changes from elsewhere in the open note, presence and cursors, pausing, Share…, read-only for viewers, synced settings; automerge-java gone; 64-bit only ([long/2026-12-13-sync-on-the-core.md](../long/2026-12-13-sync-on-the-core.md)).

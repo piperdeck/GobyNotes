@@ -4,6 +4,16 @@ Stickler for Android shares its version line with the other Stickler apps (see "
 
 ## Unreleased
 
+### Features
+
+- Sync with Stickler Server: Settings ▸ Sync to sign in, notes and images syncing both ways, catching up when Stickler opens and every 15 minutes in the background, and synced settings.
+- Sharing: Share… in a note's menu, "Shared by" on notes shared with you, and notes you can only view open read-only.
+- Live editing: others' edits appear in the open note, with their cursors and badges; tap the toolbar's indicator to pause syncing a note.
+
+### Tweaks
+
+- Stickler for Android is 64-bit only.
+
 ## 0.6 - 2026-12-13
 
 ### Tweaks

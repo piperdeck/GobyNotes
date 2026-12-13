@@ -218,7 +218,12 @@ impl Api {
             if e.status == 404 || e.code == "not_json" { ApiError { code: "no_server".into(), ..e } } else { e }
         })?;
         if !info.protocols.contains(&PROTOCOL) {
-            return Err(ApiError::new(426, "app_too_old", "This is a Stickler Server, but it needs a newer version of Stickler."));
+            // Which side is behind: a server that only speaks older protocols needs updating, not the app.
+            return Err(if info.protocols.iter().all(|&p| p < PROTOCOL) {
+                ApiError::new(426, "server_too_old", "This Stickler Server needs updating to work with this version of Stickler.")
+            } else {
+                ApiError::new(426, "app_too_old", "This is a Stickler Server, but it needs a newer version of Stickler.")
+            });
         }
         Ok(info)
     }
