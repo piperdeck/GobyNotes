@@ -21,4 +21,4 @@
 
 Before you finish a piece of work that involved changes, build and reinstall each app you changed, as its own CLAUDE.md (or, for Android, README) describes (apps/macos/CLAUDE.md for the Mac). If it won't install because it's running, quit it cleanly and relaunch it afterwards. If you changed `format/`, run `scripts/check-all.sh`.
 
-Ignore the above if you've been asked to work in a separate worktree. In that case, only build and install if specifically instructed to at runtime.
+Ignore the above if you've been asked to work in a separate worktree (always created in `.worktrees/<name>`, which Git ignores). In that case, only build and install if specifically instructed to at runtime.

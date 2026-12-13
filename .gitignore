@@ -11,3 +11,6 @@ apps/android/.idea/
 *.apk
 *.aab
 *.keystore
+
+# Worktrees (specs/project.md, "Working rules")
+.worktrees/
