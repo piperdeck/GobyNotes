@@ -101,7 +101,7 @@ These are also in the root `CLAUDE.md`, which every session reads.
 - **Never reword commits that have been pushed.**
 - **Push only when asked.** The GitHub remote is named `GitHub`, not `origin`. Beta testers only get what's on GitHub's `main`.
 - **Say what's ready.** At the end of a session, tell Piper what's ready to review, what wasn't checked, and any choices made without asking. Record those choices in the app spec (or the initiative), so they can be confirmed later.
-- **Android tests run on the emulator.** Android's device tests run on the `stickler` emulator, not on Piper's Pixel: start it at the start of Android work, and shut it down as part of the cleanup when the work is merged ([apps/android.md](apps/android.md), "Building and testing").
+- **Android tests run on the emulator.** Android's device tests run on the `stickler` emulator, not on Piper's Pixel: start it at the start of Android work, and shut it down as part of the cleanup when the work is merged. The updated build is still installed on the Pixel ([apps/android.md](apps/android.md), "Building and testing").
 - **"From now on" means here too.** When Piper says something like "from now on, we do things this way", record it in this file's working rules (as well as in Claude's memory, and in `CLAUDE.md` where it's a rule for every session).
 
 ## The repository
@@ -168,4 +168,4 @@ Merge only when Piper asks. Always `git merge --no-ff` (even when asked to fast-
 - 2026-12-14 — Windows code signing put off until paying customers are near.
 - 2026-12-14 — The server-sync initiative finished and moved to `old/` (Android with sync and the server deployed); what it left open is in features/sync.md, sharing.md, paste-widget.md and initiatives/rust-core.md.
 - 2026-12-14 — Planned: updates that reach testers by themselves, before the first beta tester ([initiatives/ota-updates.md](initiatives/ota-updates.md)).
-- 2026-12-14 — Android's device tests run on the `stickler` emulator instead of Piper's Pixel, started at the start of Android work and shut down when it's merged.
+- 2026-12-14 — Android's device tests run on the `stickler` emulator instead of Piper's Pixel, started at the start of Android work and shut down when it's merged; the updated build is still installed on the Pixel.

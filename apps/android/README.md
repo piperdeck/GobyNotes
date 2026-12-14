@@ -4,7 +4,7 @@ The Android app. What each feature does is in [specs/features/](../../specs/feat
 
 Run everything from this folder (`apps/android`).
 
-- **Build, install and relaunch:** `scripts/build.sh` (needs a connected device or a running emulator).
+- **Build, install and relaunch:** `scripts/build.sh` (needs a connected device or a running emulator). With the emulator running too, pick the phone: `ANDROID_SERIAL=<the phone's serial from adb devices> scripts/build.sh`.
 - **Unit tests:** `./gradlew :app:testDebugUnitTest`. They check every note in `../../format/fixtures/notes` loads, saves back byte for byte, and exports the same Markdown as the Mac, and sync on the Rust core: `SyncTest` runs two libraries through a real Stickler Server (it needs Node and `apps/server`'s `npm install`, and skips without them).
 - **Editor tests, on the `stickler` emulator** (never the phone; see [specs/apps/android.md](../../specs/apps/android.md), "Building and testing"): `ANDROID_SERIAL=emulator-5554 ./gradlew :app:connectedDebugAndroidTest`. They uninstall the app from the emulator when they finish.
 
