@@ -12,6 +12,7 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 ### Tweaks
 
 - A note with a link, date stamp, tag or checklist mark that can't be read loses only that one rather than all of its kind. Old notes (from before line styles were kept beside the text) are converted by Stickler's shared core.
+- Tables of contents, where `:paste` writes (in the text and in table cells), what widget chips show, and changing a widget's options or turning its arrow are worked out by Stickler's shared core, the same as on Android. Nothing should look different.
 
 ## 0.7 - 2026-12-14
 
