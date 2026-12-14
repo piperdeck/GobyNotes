@@ -5,9 +5,8 @@
 //! ("Unknown data"). What the Mac's `Note` decoder and encoder do to a file (apps/macos/Sources/SticklerCore: `Note`,
 //! `FormatV2`, `NumberedList`, `NoteImage`, `NoteWidget`, `Tags`) is done here to its JSON.
 //!
-//! shortcut: tables, links, stamps, tags and checklist marks are kept as they are, not normalised as the Mac's
-//! decoder does (rectangular cells, objects in cells that don't exist dropped); files Stickler writes are already so.
-//! Port `NoteTable`'s decoding when a file needs it.
+//! An object the Mac's decoder can't read (a link with no `url`, a stamp whose date isn't ISO 8601) is dropped on its
+//! own. The Mac's decoder drops the whole list it's in; since the Mac reads files through the core, it never sees one.
 
 use crate::parse::{self, Marker, Span, code_parser, heading_parser, line_parser, tag_parser};
 use serde_json::{Map, Value as Json, json};
@@ -84,7 +83,17 @@ pub fn normalize(mut o: Note) -> Note {
     set_non_empty(&mut o, "images", images);
     let widgets = o.get("widgets").and_then(Json::as_array).map(|l| l.iter().map(|w| map_object(w, normalize_widget)).collect());
     set_non_empty(&mut o, "widgets", widgets);
-    for key in ["links", "tables", "stamps", "collapsed", "anchors", "checklist"] {
+    let links = readable(o.get("links"), normalize_link);
+    set_non_empty(&mut o, "links", links);
+    let tables = readable(o.get("tables"), normalize_table);
+    set_non_empty(&mut o, "tables", tables);
+    let stamps = readable(o.get("stamps"), normalize_stamp);
+    set_non_empty(&mut o, "stamps", stamps);
+    let checklist = readable(o.get("checklist"), normalize_checklist_mark);
+    set_non_empty(&mut o, "checklist", checklist);
+    // Written even when empty (a note without it was saved when tags were text), so only tidied when it's there.
+    if o.contains_key("tags") { let tags = readable(o.get("tags"), normalize_tag).unwrap_or_default(); o.insert("tags".into(), Json::Array(tags)); }
+    for key in ["collapsed", "anchors"] {
         let list = o.get(key).and_then(Json::as_array).cloned();
         set_non_empty(&mut o, key, list);
     }
@@ -252,6 +261,208 @@ fn normalize_widget(widget: &Note) -> Note {
         out.insert("numlist".into(), Json::Object(n));
     }
     out
+}
+
+/// Each object in `list` as the Mac reads it, leaving out any it can't read. None when `list` isn't a list.
+fn readable(list: Option<&Json>, f: impl Fn(&Note) -> Option<Note>) -> Option<Vec<Json>> {
+    list.and_then(Json::as_array).map(|l| l.iter().filter_map(|v| v.as_object().and_then(&f)).map(Json::Object).collect())
+}
+
+/// `o` with `key` a string or absent, as an optional string reads: null is no value, so isn't written. None when it's
+/// something else.
+fn optional_string(mut o: Note, key: &str) -> Option<Note> {
+    match o.get(key) {
+        None => {}
+        Some(Json::Null) => { o.remove(key); }
+        Some(v) if v.is_string() => {}
+        _ => return None,
+    }
+    Some(o)
+}
+
+fn has_int(o: &Note, key: &str) -> bool { o.get(key).is_some_and(|v| v.as_i64().is_some()) }
+fn has_string(o: &Note, key: &str) -> bool { o.get(key).is_some_and(Json::is_string) }
+
+/// A link (`NoteLink`): its icon, when it has one, is base64 PNG data.
+fn normalize_link(link: &Note) -> Option<Note> {
+    use base64::Engine;
+    if !has_int(link, "location") || !has_string(link, "url") || !has_string(link, "title") { return None; }
+    let link = optional_string(link.clone(), "icon")?;
+    if let Some(icon) = link.get("icon").and_then(Json::as_str) { base64::engine::general_purpose::STANDARD.decode(icon).ok()?; }
+    Some(link)
+}
+
+/// A date stamp (`NoteStamp`): a `now` or `today`, its date in UTC.
+fn normalize_stamp(stamp: &Note) -> Option<Note> {
+    if !has_int(stamp, "location") || !stamp.get("kind").and_then(Json::as_str).is_some_and(|k| k == "now" || k == "today") { return None; }
+    let secs = parse_iso_date(stamp.get("date")?.as_str()?)?;
+    let mut out = stamp.clone();
+    out.insert("date".into(), iso_date(secs).into());
+    Some(out)
+}
+
+fn normalize_tag(tag: &Note) -> Option<Note> {
+    (has_int(tag, "location") && has_string(tag, "name")).then(|| tag.clone())
+}
+
+/// A smart checklist's mark (`ChecklistMark`): a Done header, an item, or a copy of one.
+fn normalize_checklist_mark(mark: &Note) -> Option<Note> {
+    if !has_int(mark, "location") || !mark.get("kind").and_then(Json::as_str).is_some_and(|k| ["done", "item", "copy"].contains(&k)) { return None; }
+    optional_string(optional_string(mark.clone(), "id")?, "text")
+}
+
+/// A table (`NoteTable`, `TableContent.normalize`): its cells rectangular and at least 1×1; formatting cut to each cell's
+/// text; images, links, `:paste` widgets and stamps only in cells that exist, each object on a U+FFFC of its cell's text,
+/// one to a character (links first, then widgets, then stamps), in order; a width or height for no more columns or rows
+/// than there are; at most three rows and three columns frozen.
+fn normalize_table(table: &Note) -> Option<Note> {
+    if !has_int(table, "location") { return None; }
+    let mut out = table.clone();
+    let read: Option<Vec<Vec<String>>> = table.get("cells").and_then(Json::as_array).and_then(|rows| rows.iter()
+        .map(|r| r.as_array()?.iter().map(|c| c.as_str().map(str::to_string)).collect()).collect());
+    let shape = read.unwrap_or_else(|| vec![vec![String::new()]]);
+    let in_shape = |r: i64, c: i64| r >= 0 && c >= 0 && (r as usize) < shape.len() && (c as usize) < shape[r as usize].len();
+    let mut cells = if shape.is_empty() { vec![vec![String::new()]] } else { shape.clone() };
+    let columns = cells.iter().map(Vec::len).max().unwrap_or(1).max(1);
+    for row in &mut cells { row.resize(columns, String::new()); }
+    let lengths: Vec<Vec<usize>> = cells.iter().map(|r| r.iter().map(|c| c.encode_utf16().count()).collect()).collect();
+    let units: Vec<Vec<Vec<u16>>> = cells.iter().map(|r| r.iter().map(|c| c.encode_utf16().collect()).collect()).collect();
+    out.insert("cells".into(), json!(cells));
+
+    // Formatting: `{kind: [[location, length], …]}` a cell, cut to its text; written only when some cell has any.
+    let formatting: Option<Vec<Vec<Map<String, Json>>>> = table.get("formatting").and_then(Json::as_array).and_then(|rows| rows.iter().map(|r| {
+        r.as_array()?.iter().map(|cell| {
+            cell.as_object()?.iter().map(|(kind, list)| {
+                let spans: Option<Vec<(i64, i64)>> = list.as_array()?.iter().map(|s| {
+                    let a = s.as_array()?;
+                    Some((a.first()?.as_i64()?, a.get(1)?.as_i64()?))
+                }).collect();
+                Some((kind.clone(), spans?))
+            }).collect::<Option<Vec<_>>>().map(|kinds| kinds.into_iter().filter(|(_, l)| !l.is_empty()).map(|(k, l)| (k, json!(l))).collect())
+        }).collect()
+    }).collect());
+    let formatting: Vec<Vec<Map<String, Json>>> = (0..cells.len()).map(|r| (0..columns).map(|c| {
+        let Some(cell) = formatting.as_ref().and_then(|f| f.get(r)).and_then(|row| row.get(c)) else { return Map::new() };
+        let length = lengths[r][c] as i64;
+        cell.iter().filter_map(|(kind, list)| {
+            let kept: Vec<Json> = list.as_array()?.iter().filter_map(|s| {
+                let (location, len) = (s[0].as_i64()?, s[1].as_i64()?);
+                let start = location.clamp(0, length);
+                let end = (location + len).min(length).max(start);
+                (end > start).then(|| json!([start, end - start]))
+            }).collect();
+            (!kept.is_empty()).then(|| (kind.clone(), Json::Array(kept)))
+        }).collect()
+    }).collect()).collect();
+    if formatting.iter().flatten().any(|c| !c.is_empty()) { out.insert("formatting".into(), json!(formatting)); } else { out.remove("formatting"); }
+
+    // Images, at their cells; a later one for the same cell takes its place.
+    let placed: Option<Vec<Note>> = table.get("images").and_then(Json::as_array).map(|l| l.iter().filter_map(|i| {
+        let i = i.as_object()?;
+        if !has_int(i, "row") || !has_int(i, "column") || !has_string(i, "file") { return None; }
+        let mut image = i.clone();
+        if !i.get("background").and_then(Json::as_str).is_some_and(|b| ["white", "light", "gray", "dark", "black"].contains(&b)) { image.remove("background"); }
+        match i.get("crop").and_then(Json::as_object).and_then(normalize_crop) {
+            Some(c) => { image.insert("crop".into(), Json::Object(c)); }
+            None => { image.remove("crop"); }
+        }
+        Some(image)
+    }).collect());
+    let mut images: Vec<Vec<Option<Note>>> = vec![vec![None; columns]; cells.len()];
+    for image in placed.unwrap_or_default() {
+        let (r, c) = (image["row"].as_i64().unwrap(), image["column"].as_i64().unwrap());
+        if in_shape(r, c) { images[r as usize][c as usize] = Some(image); }
+    }
+    let images: Vec<Json> = images.into_iter().flatten().flatten().map(Json::Object).collect();
+    set_non_empty(&mut out, "images", Some(images));
+
+    // Links, widgets and stamps: each a U+FFFC its cell's text has, unclaimed by one before it.
+    let mut claimed: std::collections::HashSet<(usize, usize, i64)> = Default::default();
+    let mut place = |key: &str, f: &dyn Fn(&Note) -> Option<Note>| {
+        let list: Option<Vec<Note>> = table.get(key).and_then(Json::as_array).map(|l| l.iter().filter_map(|o| {
+            let o = o.as_object()?;
+            if !has_int(o, "row") || !has_int(o, "column") { return None; }
+            let mut v = f(o)?;
+            for k in ["row", "column"] { v.insert(k.into(), o[k].clone()); }
+            Some(v)
+        }).collect());
+        let mut grid: Vec<Vec<Vec<Note>>> = vec![vec![vec![]; columns]; cells.len()];
+        for o in list.unwrap_or_default() {
+            let (r, c) = (o["row"].as_i64().unwrap(), o["column"].as_i64().unwrap());
+            if in_shape(r, c) { grid[r as usize][c as usize].push(o); }
+        }
+        let mut kept = vec![];
+        for (r, row) in grid.into_iter().enumerate() {
+            for (c, mut cell) in row.into_iter().enumerate() {
+                cell.sort_by_key(location);
+                for o in cell {
+                    let at = location(&o);
+                    if at >= 0 && (at as usize) < units[r][c].len() && units[r][c][at as usize] == 0xFFFC && claimed.insert((r, c, at)) {
+                        kept.push(Json::Object(o));
+                    }
+                }
+            }
+        }
+        kept
+    };
+    let links = place("links", &normalize_link);
+    // Only a `:paste` belongs in a cell; one of a kind this version doesn't know stays where it was saved.
+    let widgets = place("widgets", &|w: &Note| {
+        let kind = w.get("kind")?.as_str()?;
+        if !has_int(w, "location") || (kind != "paste" && (kind == "wc" || WIDGET_KINDS.contains(&kind))) { return None; }
+        Some(normalize_widget(w))
+    });
+    let stamps = place("stamps", &normalize_stamp);
+    set_non_empty(&mut out, "links", Some(links));
+    set_non_empty(&mut out, "widgets", Some(widgets));
+    set_non_empty(&mut out, "stamps", Some(stamps));
+
+    // Sizes: one a column (or row), null for the default, written only when one is set.
+    for (key, count) in [("columnWidths", columns), ("rowHeights", cells.len())] {
+        let read: Option<Vec<Json>> = table.get(key).and_then(Json::as_array)
+            .filter(|l| l.iter().all(|v| v.is_null() || v.is_number())).cloned();
+        let mut sizes = read.unwrap_or_default();
+        sizes.resize(count, Json::Null);
+        if sizes.iter().any(|v| !v.is_null()) { out.insert(key.into(), Json::Array(sizes)); } else { out.remove(key); }
+    }
+    for (key, count) in [("frozenRows", cells.len()), ("frozenColumns", columns)] {
+        let n = table.get(key).and_then(Json::as_i64).unwrap_or(0).clamp(0, 3.min(count as i64));
+        if n > 0 { out.insert(key.into(), n.into()); } else { out.remove(key); }
+    }
+    Some(out)
+}
+
+/// `2026-11-22T16:49:16Z` (or with an offset, `+05:30`) as seconds since 1970: ISO 8601 as the Mac's decoder reads it,
+/// without fractional seconds.
+fn parse_iso_date(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    if b.len() < 20 || b[4] != b'-' || b[7] != b'-' || !(b[10] == b'T' || b[10] == b't') || b[13] != b':' || b[16] != b':' { return None; }
+    let num = |r: std::ops::Range<usize>| -> Option<i64> {
+        let t = s.get(r)?;
+        t.bytes().all(|c| c.is_ascii_digit()).then(|| t.parse().ok())?
+    };
+    let (year, month, day, hour, minute, second) = (num(0..4)?, num(5..7)?, num(8..10)?, num(11..13)?, num(14..16)?, num(17..19)?);
+    let offset = match &s[19..] {
+        "Z" | "z" => 0,
+        z if (z.len() == 6 && z.as_bytes()[3] == b':') || z.len() == 5 => {
+            let sign = match z.as_bytes()[0] { b'+' => 1, b'-' => -1, _ => return None };
+            let (h, m) = (num(20..22)?, if z.len() == 6 { num(23..25)? } else { num(22..24)? });
+            if h > 23 || m > 59 { return None; }
+            sign * (h * 3600 + m * 60)
+        }
+        _ => return None,
+    };
+    let days_in = [31, if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    if !(1..=12).contains(&month) || day < 1 || day > days_in[month as usize - 1] || hour > 23 || minute > 59 || second > 59 { return None; }
+    // Howard Hinnant's days-from-civil.
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400 + hour * 3600 + minute * 60 + second - offset)
 }
 
 /// A numbered list's `format` as the Mac's `NumlistFormat` reads it: values it doesn't know become the defaults.

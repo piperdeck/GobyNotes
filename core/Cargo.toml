@@ -23,6 +23,8 @@ unicode-normalization = "0.1"
 # Widgets (src/widgets.rs): numbers as the Mac's pattern finds them, and `:count`'s regular expressions, which have
 # look-around and back-references as ICU's do.
 fancy-regex = "0.14"
+# A link's icon is base64 PNG data in a note (src/note.rs), and images go up as base64 in sync.
+base64 = "0.22"
 
 # Sync with Stickler Server (src/engine.rs, src/api.rs): not in the WebAssembly build, which only reads notes.
 # TLS is rustls with the standard root certificates everywhere (no OpenSSL on Android).
@@ -33,7 +35,6 @@ tokio-tungstenite = { version = "0.27", features = ["rustls-tls-webpki-roots"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
 futures = "0.3"
-base64 = "0.22"
 # The device's own trust (the Keychain, Android's certificates), so a self-hosted server's certificate works.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 rustls-platform-verifier = "0.6"

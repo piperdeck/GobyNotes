@@ -1,5 +1,6 @@
 import Foundation
 @testable import SticklerCore
+import SticklerRust
 @testable import SticklerKit
 
 /// The shared note fixtures in `format/fixtures/notes`, which every Stickler app checks: each
@@ -143,6 +144,35 @@ enum FormatConformanceTests {
         expect(NoteWidget.parse(":unknown") == nil)
     }
 
+    /// A file whose objects aren't as Stickler writes them is read by the Rust core (`readNoteFile`) as the Mac's own
+    /// decoder reads it: the same bytes come back from either. (One the Mac's decoder can't read at all is dropped by the
+    /// core on its own, where the Mac drops its whole list, so none is here.)
+    static func messyObjectsAreReadAsTheMacReadsThem() throws {
+        let messy = #"""
+        {"id": "0d0b8e1a-6a54-4b5e-9a39-2a1f6d7c9e02", "formatVersion": 2, "text": "x\n\uFFFC\nend", "tags": [{"location": 0, "name": "t", "odd": 1}],
+         "links": [{"location": 0, "url": "https://a.example", "title": "A", "icon": null}],
+         "stamps": [{"location": 0, "kind": "today", "date": "2026-01-01T05:00:00-05:00"}],
+         "checklist": [{"location": 2, "kind": "done", "id": null}],
+         "tables": [{"location": 2, "future": true,
+           "cells": [["a\uFFFCb", "\uFFFC"], ["\uFFFC"]],
+           "formatting": [[{"bold": [[0, 9]], "italic": []}, {}], [{"italic": [[0, 1]]}]],
+           "images": [{"row": 5, "column": 0, "file": "gone.png"}, {"row": 1, "column": 0, "file": "i.png", "background": "purple", "kept": 2}],
+           "links": [{"row": 0, "column": 0, "location": 1, "url": "https://b.example", "title": "B"},
+                     {"row": 0, "column": 0, "location": 0, "url": "https://c.example", "title": "Not on a U+FFFC"},
+                     {"row": 3, "column": 0, "location": 0, "url": "https://d.example", "title": "No such cell"}],
+           "widgets": [{"row": 1, "column": 0, "location": 0, "kind": "paste", "direction": "down"},
+                       {"row": 0, "column": 1, "location": 0, "kind": "sum", "direction": "up"},
+                       {"row": 1, "column": 1, "location": 0, "kind": "paste", "direction": "down"}],
+           "stamps": [{"row": 0, "column": 0, "location": 1, "kind": "now", "date": "2026-12-14T10:00:00Z"},
+                      {"row": 0, "column": 1, "location": 0, "kind": "now", "date": "2026-12-14T10:00:00+02:00"}],
+           "columnWidths": [100, null, 50], "rowHeights": [null], "frozenRows": 9, "frozenColumns": -1}]}
+        """#
+        let swift = String(decoding: try NoteStore.file(for: NoteStore.decoder.decode(Note.self, from: Data(messy.utf8))), as: UTF8.self)
+        let core = try writeNoteFile(note: try require(readNoteFile(file: messy)))
+        expect(swift == core)
+        if swift != core { print(swift, core, separator: "\n---\n") }
+    }
+
     /// `swift run SticklerChecks fixtures`: writes what the Mac saves each fixture as (to
     /// `<name>.json`, or `<name>.saved.json` where there is one) and its Markdown export.
     /// Review the diff: a change to a `.json` means the Mac didn't keep something.
@@ -163,4 +193,5 @@ let conformanceChecks: [(String, () throws -> Void)] = [
     ("FormatConformanceTests.unknownKeysSurviveEditing", { try FormatConformanceTests.unknownKeysSurviveEditing() }),
     ("FormatConformanceTests.lineStylesSurviveEditing", { try FormatConformanceTests.lineStylesSurviveEditing() }),
     ("FormatConformanceTests.unknownWidgetsAreKept", { try FormatConformanceTests.unknownWidgetsAreKept() }),
+    ("FormatConformanceTests.messyObjectsAreReadAsTheMacReadsThem", { try FormatConformanceTests.messyObjectsAreReadAsTheMacReadsThem() }),
 ]
