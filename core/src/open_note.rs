@@ -243,6 +243,35 @@ pub struct WidgetDisplay {
     pub current: Option<u32>,
 }
 
+/// What happens to the list markers on the first line of what a `:paste` writes (`NoteDocument.normalizeLists`): made
+/// the line's style, dropped (the line keeps its own), or left as they are.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
+pub enum FirstLine { Convert, Strip, Untouched }
+
+/// A piece of what a `:paste` writes in place of `PasteEdit.range`, in order.
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum PastePiece {
+    /// The note's own text, with its formatting and objects.
+    Existing { span: TextSpan },
+    /// A line break, formatted as the widget's line.
+    Break,
+    /// The new line's indentation, in tabs.
+    Indent { tabs: u32 },
+    /// What was copied, its lists made the note's as `first_line` says. With `style_of`, the line it's written into
+    /// keeps the line style of the paragraph that starts there.
+    Copied { first_line: FirstLine, style_of: Option<u32> },
+}
+
+/// Where a `:paste` writes what was copied, and what with (`OpenNote.paste_edit`).
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct PasteEdit {
+    pub range: TextSpan,
+    pub pieces: Vec<PastePiece>,
+    /// The widget inserts lines from now on (it's set to overwrite and is up against an `:end`): its options change,
+    /// in the same undo step.
+    pub then_insert: bool,
+}
+
 /// What every widget shows (`OpenNote.widgets`).
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct WidgetResults {
@@ -588,6 +617,83 @@ impl OpenNote {
         widget_results(&lines, widgets, tables, folded, objects)
     }
 
+    /// Where the `:paste` `widget` writes what was copied, and moves on past it (specs/features/paste-widget.md, "In
+    /// the text"). Inserting, a new line with the widget's indentation, above it pointing down, below it pointing up.
+    /// Overwriting, the next line its way in place of what's after its indentation (keeping its style), hopping over
+    /// lines holding only an image, table or widget (`blocks`, every one's location), the widget moving past it; at an
+    /// `:end` (`ends`) or past the end of the note, it inserts. `copied_blocks`: what was copied holds images or
+    /// tables, so it takes the whole line. None when `widget` isn't a `:paste`.
+    pub fn paste_edit(&self, widget: WidgetInput, blocks: Vec<u32>, ends: Vec<u32>, copied_blocks: bool) -> Option<PasteEdit> {
+        let json: serde_json::Value = serde_json::from_str(&widget.json).unwrap_or(serde_json::Value::Null);
+        let w = widgets::Widget::from_json(widget.location as usize, &json);
+        if w.kind != widgets::Kind::Paste { return None; }
+        let overwrite = json.get("paste").and_then(|p| p.get("overwrite")).and_then(serde_json::Value::as_bool) == Some(true);
+        let up = w.direction.vertical() == widgets::Direction::Up;
+        let mut m = self.state.lock().unwrap();
+        let s = m.current();
+        s.structure();
+        let (text, paras) = (&s.text, s.paras.as_ref().unwrap());
+        if w.location >= text.len() { return None; }
+        let own_k = paras.partition_point(|p| p.start <= w.location) - 1;
+        let own = paras[own_k];
+        // A line holding nothing but one of `set`.
+        let only = |p: &Para, set: &[u32]| { let start = p.start + indent(text, p); p.end == start + 1 && set.contains(&(start as u32)) };
+        enum Target { Insert, End, Overwrite(usize, Option<(usize, usize)>) }
+        // The line the widget overwrites next, from the paragraph `k` it's after (or before).
+        let target = |mut k: usize| {
+            let mut skipped: Option<(usize, usize)> = None;
+            loop {
+                if up {
+                    if k == 0 { return Target::Insert; }
+                    k -= 1;
+                } else {
+                    if paras[k].next >= text.len() { return Target::Insert; }
+                    k += 1;
+                }
+                if only(&paras[k], &ends) { return Target::End; }
+                if !only(&paras[k], &blocks) { return Target::Overwrite(k, skipped); }
+                skipped = Some(skipped.map_or((k, k), |(a, b)| (a.min(k), b.max(k))));
+            }
+        };
+        let span = |start: usize, end: usize| PastePiece::Existing { span: Span::new(start, end - start).into() };
+        let found = if overwrite { target(own_k) } else { Target::Insert };
+        let (range, pieces, then_insert) = match found {
+            Target::Insert | Target::End => {
+                let at_end = matches!(found, Target::End);
+                let line = [PastePiece::Indent { tabs: indent(text, &own) as u32 }, PastePiece::Copied { first_line: FirstLine::Convert, style_of: None }];
+                if up { (Span::new(own.end, 0), [vec![PastePiece::Break], line.to_vec()].concat(), at_end) }
+                else { (Span::new(own.start, 0), [line.to_vec(), vec![PastePiece::Break]].concat(), at_end) }
+            }
+            Target::Overwrite(k, skipped) => {
+                let t = paras[k];
+                let written = if copied_blocks {
+                    vec![PastePiece::Copied { first_line: FirstLine::Untouched, style_of: None }]
+                } else {
+                    let keep = t.start + indent(text, &t);
+                    let marker = s.styles.get(k).is_some_and(Style::has_marker);
+                    let copied = PastePiece::Copied { first_line: if marker { FirstLine::Strip } else { FirstLine::Convert }, style_of: Some(t.start as u32) };
+                    if keep > t.start { vec![span(t.start, keep), copied] } else { vec![copied] }
+                };
+                let between = skipped.map(|(a, b)| vec![span(paras[a].start, paras[b].end)]);
+                let own_line = vec![span(own.start, own.end)];
+                let (range, lines) = if up {
+                    (Span::new(t.start, own.next - t.start), [Some(own_line), Some(written), between].into_iter().flatten().collect::<Vec<_>>())
+                } else {
+                    (Span::new(own.start, t.next - own.start), [between, Some(written), Some(own_line)].into_iter().flatten().collect())
+                };
+                let mut pieces = Vec::new();
+                for (i, line) in lines.into_iter().enumerate() {
+                    if i > 0 { pieces.push(PastePiece::Break); }
+                    pieces.extend(line);
+                }
+                if range.end() > 0 && is_newline(text[range.end() - 1]) { pieces.push(PastePiece::Break); }
+                // Moved past the line it wrote, is the widget up against an `:end` now?
+                (range, pieces, matches!(target(k), Target::End))
+            }
+        };
+        Some(PasteEdit { range: range.into(), pieces, then_insert })
+    }
+
     /// Each paragraph's style as the core has it (`style level`, `done`), for checking the mirror.
     pub fn debug_styles(&self) -> Vec<String> {
         self.state.lock().unwrap().current().styles.iter()
@@ -735,6 +841,41 @@ mod tests {
     use super::*;
 
     fn style(location: u32, style: &str) -> ParagraphStyle { ParagraphStyle { location, style: style.into(), level: 0, done: false, numbering: None, ends_lists: false } }
+
+    #[test]
+    fn paste_widgets_insert_or_overwrite() {
+        use PastePiece::*;
+        let paste = |location, json: &str| WidgetInput { location, json: json.into() };
+        let existing = |location, length| Existing { span: TextSpan { location, length } };
+        let copied = |first_line, style_of| Copied { first_line, style_of };
+        // Inserting going up: a line below the widget, at its indentation.
+        let n = OpenNote::new("top\n\t\u{FFFC}\nx".into(), vec![]);
+        let e = n.paste_edit(paste(5, r#"{"kind": "paste", "direction": "up"}"#), vec![5], vec![], false).unwrap();
+        assert_eq!((e.range, e.then_insert), (TextSpan { location: 6, length: 0 }, false));
+        assert_eq!(e.pieces, vec![Break, Indent { tabs: 1 }, copied(FirstLine::Convert, None)]);
+        // Overwriting going down: the next line's indentation and style kept, the widget moving below it.
+        let mut bullet = style(4, "bullet");
+        bullet.level = 0;
+        let n = OpenNote::new("a\n\u{FFFC}\n\tb\nc".into(), vec![bullet]);
+        let over = r#"{"kind": "paste", "direction": "down", "paste": {"overwrite": true}}"#;
+        let e = n.paste_edit(paste(2, over), vec![2], vec![], false).unwrap();
+        assert_eq!((e.range, e.then_insert), (TextSpan { location: 2, length: 5 }, false));
+        assert_eq!(e.pieces, vec![existing(4, 1), copied(FirstLine::Strip, Some(4)), Break, existing(2, 1), Break]);
+        // An image or table copied takes the whole line.
+        let e = n.paste_edit(paste(2, over), vec![2], vec![], true).unwrap();
+        assert_eq!(e.pieces, vec![copied(FirstLine::Untouched, None), Break, existing(2, 1), Break]);
+        // Hopping over a widget's line to the next, then up against an `:end`.
+        let n = OpenNote::new("\u{FFFC}\n\u{FFFC}\nX\n\u{FFFC}".into(), vec![]);
+        let e = n.paste_edit(paste(0, over), vec![0, 2, 6], vec![6], false).unwrap();
+        assert_eq!((e.range, e.then_insert), (TextSpan { location: 0, length: 6 }, true));
+        assert_eq!(e.pieces, vec![existing(2, 1), Break, copied(FirstLine::Convert, Some(4)), Break, existing(0, 1), Break]);
+        // Against an `:end` already, or at the end of the note, it inserts.
+        let e = n.paste_edit(paste(0, over), vec![0, 2, 6], vec![2], false).unwrap();
+        assert_eq!((e.range, e.then_insert), (TextSpan { location: 0, length: 0 }, true));
+        let e = n.paste_edit(paste(6, over), vec![0, 2, 6], vec![], false).unwrap();
+        assert_eq!((e.range, e.then_insert), (TextSpan { location: 6, length: 0 }, false));
+        assert!(n.paste_edit(paste(0, r#"{"kind": "sum"}"#), vec![], vec![], false).is_none());
+    }
 
     #[test]
     fn tables_of_contents_list_the_headings() {

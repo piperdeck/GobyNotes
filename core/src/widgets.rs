@@ -96,7 +96,7 @@ pub enum Direction { Down, Up, Left, Right, Both }
 
 impl Direction {
     /// Up or down: left counts as up, right as down.
-    fn vertical(self) -> Direction { match self { Direction::Up | Direction::Left => Direction::Up, _ => Direction::Down } }
+    pub fn vertical(self) -> Direction { match self { Direction::Up | Direction::Left => Direction::Up, _ => Direction::Down } }
 }
 
 #[derive(Debug, Clone, PartialEq)]
