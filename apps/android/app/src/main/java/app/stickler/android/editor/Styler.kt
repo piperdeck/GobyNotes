@@ -120,7 +120,9 @@ object CheckBox {
  * A list line's leading room: its indentation (its tabs take none of their own: see [Styler.restyle]), then its marker,
  * drawn on its first line. Every line of the item starts after the marker.
  */
-class LineMarker(val indent: Int, val room: Int, private val marker: (Canvas, Paint, Float, Float) -> Unit) : LeadingMarginSpan, Display {
+// UpdateLayout: adding or removing it wraps its lines again, which a margin alone doesn't. Without it, a restyle wrapped
+// an indented item's lines (on the span hiding its tabs) while its margin was off, and they ran past the right edge.
+class LineMarker(val indent: Int, val room: Int, private val marker: (Canvas, Paint, Float, Float) -> Unit) : LeadingMarginSpan, android.text.style.UpdateLayout, Display {
     override fun getLeadingMargin(first: Boolean) = indent + room
     override fun drawLeadingMargin(c: Canvas, p: Paint, x: Int, dir: Int, top: Int, baseline: Int, bottom: Int, text: CharSequence?, start: Int, end: Int, first: Boolean, layout: Layout?) {
         if (first) marker(c, p, (x + indent * dir).toFloat(), baseline + (p.ascent() + p.descent()) / 2)

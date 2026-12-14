@@ -96,6 +96,10 @@ fun SettingsScreen(back: () -> Unit, openSync: () -> Unit) {
                 ListItem(headlineContent = { Text("Sticky headings") }, supportingContent = { Text("As you scroll, the headings you're reading under stay at the top") },
                     trailingContent = { Switch(s.stickyHeadings, { v -> update { it.copy(stickyHeadings = v) } }) })
             }
+            item {
+                ListItem(headlineContent = { Text("Smart checklists") }, supportingContent = { Text("Checked items move to a Done section at the end of their list") },
+                    trailingContent = { Switch(s.smartChecklists, { v -> update { it.copy(smartChecklists = v) } }) })
+            }
             item { Header("Date stamps") }
             item { Text("How date stamps are written when a note is exported or shared.", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp)) }
             for (format in StampFormat.entries) item {

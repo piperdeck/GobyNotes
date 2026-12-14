@@ -4,6 +4,21 @@ Stickler for Android shares its version line with the other Stickler apps (see "
 
 ## Unreleased
 
+## 0.7.1 - 2026-12-14
+
+### Features
+
+- Smart checklists, as on the Mac: checking an item moves it to a Done section at the end of its list, a checked nested item leaves a faded copy of its parent there, and unchecking brings it back. Turn them on in Settings ▸ Editing, or for one note in its ⋮ menu. Tapping Done opens or closes the section.
+
+### Bugs
+
+- Typing while the note is open on another device no longer loses letters or types them twice.
+- Scrolling is Android's own: a drag never drops the caret, a swipe keeps the note moving, and a touch that stops it can drag on from there.
+- When the keyboard opens over the caret, the note scrolls just far enough to show it, and otherwise stays where it is.
+- Indented list items no longer run past the right edge of the screen, and the note never slides sideways.
+- Tables wider than the screen narrow their columns to fit.
+- Typing a new checklist item no longer moves the caret to the list's first item.
+
 ## 0.7 - 2026-12-14
 
 ### Features

@@ -22,6 +22,7 @@ object SyncedSettings {
         "autoPairs" to JsonPrimitive(s.autoPairs),
         "spellChecking" to JsonPrimitive(s.spellCheck),
         "stickyHeadings" to JsonPrimitive(s.stickyHeadings),
+        "smartChecklists" to JsonPrimitive(s.smartChecklists),
         "stampFormat" to JsonPrimitive(stampNames.getValue(s.stampFormat)),
         "widgetAliases" to JsonObject(s.widgetAliases.filterValues { it.isNotBlank() }.mapValues { JsonPrimitive(it.value) }),
     ))
@@ -38,6 +39,7 @@ object SyncedSettings {
             autoPairs = bool("autoPairs") ?: d.autoPairs,
             spellCheck = bool("spellChecking") ?: d.spellCheck,
             stickyHeadings = bool("stickyHeadings") ?: d.stickyHeadings,
+            smartChecklists = bool("smartChecklists") ?: d.smartChecklists,
             stampFormat = string("stampFormat")?.let { n -> stampNames.entries.firstOrNull { it.value == n }?.key } ?: d.stampFormat,
             widgetAliases = (account["widgetAliases"] as? JsonObject)?.mapNotNull { (k, v) ->
                 (v as? JsonPrimitive)?.takeIf { it.isString }?.let { k to it.content }

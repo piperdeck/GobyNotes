@@ -7,6 +7,7 @@ import app.stickler.android.editor.NoteContent
 import app.stickler.android.editor.NoteEditText
 import app.stickler.android.format.Note
 import app.stickler.android.format.int
+import app.stickler.android.format.bool
 import app.stickler.android.format.str
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -309,6 +310,166 @@ class EditorTest {
             e.setSelection(e.text!!.length)
             type(e, "0")
             assertEquals("50", e.widgetResults.values[0])
+        }
+    }
+
+    /** Draws a note from the library (its id in the `note` argument) at the screen's width into the cache (`note.png`), to look at. */
+    @Test fun rendersALibraryNote() {
+        val id = InstrumentationRegistry.getArguments().getString("note") ?: return
+        val file = java.io.File(context.filesDir, "library/Notes/$id.json")
+        if (!file.exists()) return
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val e = editor(Note.load(file.readText())!!)
+            val width = context.resources.displayMetrics.widthPixels - (16 * context.resources.displayMetrics.density).toInt()
+            e.layoutParams = android.view.ViewGroup.LayoutParams(width, 2600)
+            e.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f)
+            e.setTextColor(0xFF000000.toInt())
+            e.measure(android.view.View.MeasureSpec.makeMeasureSpec(width, android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec(2600, android.view.View.MeasureSpec.EXACTLY))
+            e.layout(0, 0, width, 2600)
+            val l = e.layout!!
+            val widest = (0 until l.lineCount).maxOf { l.getLineRight(it) }
+            android.util.Log.i("Stickler", "layout width ${l.width}, widest line ${widest}, view ${e.width - e.totalPaddingLeft - e.totalPaddingRight}")
+            val bitmap = android.graphics.Bitmap.createBitmap(width, 2600, android.graphics.Bitmap.Config.ARGB_8888)
+            android.graphics.Canvas(bitmap).also { it.drawColor(0xFFFFF59D.toInt()); e.draw(it) }
+            java.io.File(context.cacheDir, "note.png").outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
+
+    /** Indented list items wrap within the note's width after an edit restyles them, not past its right edge. */
+    @Test fun indentedItemsWrapWithinTheWidth() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val e = editor(note("Bugs\n\tWhen you create a new empty checklist item between two headers, the second header shifts up\n\t\tWhen choosing direction, option to toggle all directions independently and capture",
+                1 to "checklist", 2 to "checklist"))
+            e.layoutParams = android.view.ViewGroup.LayoutParams(1300, 2000)
+            e.measure(android.view.View.MeasureSpec.makeMeasureSpec(1300, android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec(2000, android.view.View.MeasureSpec.EXACTLY))
+            e.layout(0, 0, 1300, 2000)
+            e.setSelection(e.text!!.length)
+            type(e, "s")
+            val l = e.layout!!
+            for (i in 0 until l.lineCount) assertTrue("line $i is ${l.getLineMax(i)} wide in ${l.width}", l.getLineMax(i) <= l.width)
+        }
+    }
+
+    /** In its ScrollView, a drag scrolls the note without moving the caret, a quick one flings on, and a touch that
+     * catches the fling drags on from there; the note never scrolls sideways. */
+    @Test fun scrollingNeverMovesTheCaret() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val e = editor(Note.new().with("text" to JsonPrimitive((1..200).joinToString("\n") { "line $it" })))
+            val v = app.stickler.android.editor.NoteScroller(context, e)
+            v.measure(android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec(1200, android.view.View.MeasureSpec.EXACTLY))
+            v.layout(0, 0, 1080, 1200)
+            e.setSelection(3)
+            var t = 0L
+            fun touch(action: Int, y: Float) = android.view.MotionEvent.obtain(0, t, action, 500f, y, 0).also { v.dispatchTouchEvent(it); it.recycle() }
+            fun drag(from: Float) {
+                touch(android.view.MotionEvent.ACTION_DOWN, from)
+                for (k in 1..10) { t += 8; touch(android.view.MotionEvent.ACTION_MOVE, from - k * 60) }
+                t += 8; touch(android.view.MotionEvent.ACTION_UP, from - 600)
+                t += 100
+            }
+            drag(1000f)
+            assertEquals(3, e.selectionStart)
+            val first = v.scrollY
+            assertTrue("scrolled $first", first >= 500)
+            // The fling is under way (no frames run here): the next drag catches it and goes on.
+            drag(1000f)
+            assertEquals(3, e.selectionStart)
+            assertTrue("scrolled on ${v.scrollY} from $first", v.scrollY >= first + 500)
+            e.scrollTo(200, 300)
+            assertEquals(0, e.scrollX)
+            assertEquals(0, e.scrollY)
+        }
+    }
+
+    /** A change from elsewhere, with letters typed meanwhile, goes in as one edit: the keyboard's word in progress is
+     * left alone, and nothing typed is lost or repeated. */
+    @Test fun changesFromElsewhereLeaveTheWordInProgress() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val saved = note("Shopping\nmil", 1 to "checklist")
+            val e = editor(saved)
+            e.setSelection(e.text!!.length)
+            // The keyboard is composing "mil", and its next letter comes after the save, as a keyboard sends it.
+            val ic = e.onCreateInputConnection(android.view.inputmethod.EditorInfo())!!
+            ic.setComposingRegion(e.text!!.length - 3, e.text!!.length)
+            ic.setComposingText("milk", 1)
+            // Meanwhile the Mac changed the first line.
+            val incoming = note("Shopping list\nmil", 1 to "checklist")
+            val typed = app.stickler.android.format.retype(saved.text, e.content(saved).text, incoming.text)
+            e.loadFromElsewhere(incoming, typed)
+            // The keyboard goes on with its word.
+            ic.setComposingText("milks", 1)
+            ic.finishComposingText()
+            assertEquals("Shopping list\nmilks", e.text.toString())
+            assertEquals(listOf(1 to "checklist"), styles(e))
+        }
+    }
+
+    /** Each line as the tests read it: its text (a Done header as "[Done]", a copy as "[copy of …]"), and its style. */
+    private fun shown(e: NoteEditText): List<String> {
+        val n = e.content(Note.new())
+        val starts = Note.lineStarts(n.text)
+        val styles = n.styles.associateBy { it.int("line") }
+        val marks = n.checklist.associateBy { it.int("location") }
+        return n.text.split("\n").mapIndexed { k, line ->
+            val at = starts[k] + line.takeWhile { it == '\t' }.length
+            val mark = marks[at]
+            val text = when (mark?.str("kind")) { "done" -> "[Done]"; "copy" -> "[copy of ${mark.str("text")}]"; else -> line.trim('\t') }
+            val st = styles[k]?.let { if (it.str("style") == "checklist") (if (it.bool("checked") == true) "[x] " else "[ ] ") else "" } ?: ""
+            "\t".repeat(line.takeWhile { it == '\t' }.length) + st + text
+        }.filter { it.isNotEmpty() }
+    }
+
+    /** Smart checklists: checked items move to a Done section, a nested one leaving a copy of its parent; unchecking
+     * brings them back; checking a copy checks its item; turning them off puts everything back. */
+    @Test fun smartChecklists() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val e = editor(note("Groceries\nmilk\neggs\nbread\n\tbrown", 1 to "checklist", 2 to "checklist", 3 to "checklist", 4 to "checklist"))
+            e.smartChecklists = true
+            fun line(text: String) = e.text.toString().indexOf(text).let { NoteContent.lineStart(e.text!!, it) }
+            e.toggleChecked(line("eggs"))
+            assertEquals(listOf("Groceries", "[ ] milk", "[ ] bread", "\t[ ] brown", "[Done]", "[x] eggs"), shown(e))
+            // A nested item leaves a copy of its parent.
+            e.toggleChecked(line("brown"))
+            assertEquals(listOf("Groceries", "[ ] milk", "[ ] bread", "[Done]", "[x] eggs", "[ ] [copy of bread]", "\t[x] brown"), shown(e))
+            val saved = e.content(Note.new())
+            assertEquals(listOf("done", "copy"), saved.checklist.map { it.str("kind") })
+            assertEquals(saved.checklist[1].str("id"), saved.styles.first { it.str("id") != null }.str("id"))
+            // Unchecking an item in the Done section brings it back to the end of the group.
+            e.toggleChecked(line("eggs"))
+            assertEquals(listOf("Groceries", "[ ] milk", "[ ] bread", "[ ] eggs", "[Done]", "[ ] [copy of bread]", "\t[x] brown"), shown(e))
+            // Checking the copy checks its item, which takes the copy's place.
+            e.toggleChecked(e.text.toString().indexOf("\uFFFC", e.text.toString().indexOf("\uFFFC") + 1).let { NoteContent.lineStart(e.text!!, it) })
+            assertEquals(listOf("Groceries", "[ ] milk", "[ ] eggs", "[Done]", "[x] bread", "\t[x] brown"), shown(e))
+            // A tap on the Done label closes its section and opens it again, and puts no caret there.
+            e.layoutParams = android.view.ViewGroup.LayoutParams(1080, 1200)
+            e.measure(android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec(1200, android.view.View.MeasureSpec.EXACTLY))
+            e.layout(0, 0, 1080, 1200)
+            e.setSelection(2)
+            fun tapDone() {
+                val at = e.text.toString().indexOf("\uFFFC")
+                val l = e.layout!!
+                val x = l.getPrimaryHorizontal(at) + e.totalPaddingLeft + 20
+                val y = (l.getLineTop(l.getLineForOffset(at)) + l.getLineBottom(l.getLineForOffset(at))) / 2f + e.totalPaddingTop
+                for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP))
+                    android.view.MotionEvent.obtain(0, 50, action, x, y, 0).also { e.onTouchEvent(it); it.recycle() }
+            }
+            tapDone()
+            assertEquals(listOf(3), e.content(Note.new()).collapsed)
+            assertEquals(2, e.selectionStart)
+            tapDone()
+            assertEquals(emptyList<Int>(), e.content(Note.new()).collapsed)
+            // Typing a new item keeps the caret where it's typing.
+            e.setSelection(e.text.toString().indexOf("eggs") + 4)
+            type(e, "\nbutter")
+            assertEquals(e.text.toString().indexOf("butter") + 6, e.selectionStart)
+            assertEquals(listOf("Groceries", "[ ] milk", "[ ] eggs", "[ ] butter", "[Done]", "[x] bread", "\t[x] brown"), shown(e))
+            // Off: everything goes back where it was.
+            e.smartChecklists = false
+            assertEquals(listOf("Groceries", "[ ] milk", "[ ] eggs", "[ ] butter", "[x] bread", "\t[x] brown"), shown(e))
         }
     }
 }

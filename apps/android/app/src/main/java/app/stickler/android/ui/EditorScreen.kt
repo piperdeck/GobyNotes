@@ -108,6 +108,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -118,6 +119,7 @@ import app.stickler.android.Prefs
 import app.stickler.android.editor.EditorColors
 import app.stickler.android.editor.NoteContent
 import app.stickler.android.editor.NoteEditText
+import app.stickler.android.editor.NoteScroller
 import app.stickler.android.editor.ObjectSpan
 import app.stickler.android.format.Macro
 import app.stickler.android.format.keptOffset
@@ -129,6 +131,7 @@ import app.stickler.android.format.Obj
 import app.stickler.android.format.TagParser
 import app.stickler.android.format.isoDate
 import app.stickler.android.format.json
+import app.stickler.android.format.bool
 import app.stickler.android.format.str
 import app.stickler.android.format.title
 import app.stickler.android.format.with
@@ -136,15 +139,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import java.time.Instant
-
-/** Types again what was typed while a change from elsewhere arrived ([retype]); it saves and goes up as typing does. */
-private fun retype(editor: NoteEditText, saved: String, typed: String, incoming: String) {
-    val r = app.stickler.android.format.retype(saved, typed, incoming) ?: return
-    val text = editor.text ?: return
-    if (r.end > text.length) return
-    text.replace(r.start, r.end, r.text)
-    editor.setSelection(r.start + r.text.length)
-}
 
 /** A note, full screen in its color. Archived and trashed notes open read-only, with Restore. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -193,6 +187,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
             markClipboardSeen()
         }
     }
+    val scroller = remember { NoteScroller(context, editor) }
 
     /** Takes the editor's text into the note and saves it, if anything changed. */
     fun save(change: (Note) -> Note = { it }) {
@@ -203,6 +198,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
         val edited = change(if (fromEditor == NoteContent.note(base, NoteContent.editable(base) { 0 })) base else fromEditor)
         if (edited == base) return
         note = edited.with("modifiedAt" to json(isoDate(Instant.now())))
+        editor.trace("save: ${note!!.text.length} characters")
         library.save(note!!)
     }
 
@@ -232,8 +228,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
             val typed = if (saved != null && stored != null && !readOnly) editor.content(note!!).text.takeIf { it != saved } else null
             note = stored
             if (stored == null) return@collect
-            editor.loadFromElsewhere(stored)
-            if (typed != null) retype(editor, saved!!, typed, stored.text)
+            editor.loadFromElsewhere(stored, typed?.let { app.stickler.android.format.retype(saved!!, it, stored.text) })
             received++
         }
     }
@@ -283,6 +278,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
         if (readOnly && keyListener != null) keyListener = null
         autoPairs = settings.autoPairs
         if (stickyHeadings != settings.stickyHeadings) stickyHeadings = settings.stickyHeadings
+        smartChecklists = current.json.bool("smartChecklists") ?: settings.smartChecklists
         stickyBackground = paper.toArgb()
         // Only set what changed: resetting the font, size or spacing lays the text out again, which ends a selection
         // and its handles, and this runs on every selection change.
@@ -412,8 +408,13 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
                             }
                             item("Export…") { save(); dialog = "export" }
                             if (account != null) item("Share…") { save(); dialog = "share" }
-                            // shortcut: Smart checklists aren't built on Android yet; the item is a placeholder until they are.
-                            item("Smart checklists", enabled = false, trailing = { Icon(Icons.AutoMirrored.Filled.ArrowRight, null) }) {}
+                            // This note's own choice, or the app's setting.
+                            label("Smart checklists")
+                            val own = current.json.bool("smartChecklists")
+                            for ((value, name) in listOf(null to "Use setting (${if (settings.smartChecklists) "on" else "off"})", true to "On", false to "Off")) {
+                                DropdownMenuItem(text = { Text(name) }, onClick = { save { it.with("smartChecklists" to value?.let(::json)) } },
+                                    trailingIcon = if (own == value) { { Icon(Icons.Filled.Check, "Current") } } else null)
+                            }
                             HorizontalDivider()
                             item("Archive") { save { it.archived() }; back() }
                             item("Move to trash") { save { it.trashed() }; back() }
@@ -422,7 +423,8 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
                 }
             },
         )
-        AndroidView({ editor }, Modifier.weight(1f).fillMaxWidth().padding(end = 16.dp))
+        // Compose doesn't clip a view to its bounds: without this the note would show over the app bar as it scrolls.
+        AndroidView({ scroller }, Modifier.weight(1f).fillMaxWidth().padding(end = 8.dp).clipToBounds())
         if (!readOnly) {
             Suggestions(editor, selection) { TagSuggestions(editor, selection) }
             Toolbar(editor, selection, linkDialog = { dialog = "link" }, image = {

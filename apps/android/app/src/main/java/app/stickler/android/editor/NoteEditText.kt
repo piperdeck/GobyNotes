@@ -106,8 +106,9 @@ class NoteEditText(context: Context) : EditText(context) {
         setEditableFactory(object : Editable.Factory() { override fun newEditable(source: CharSequence) = NoteText(source) })
         gravity = Gravity.TOP or Gravity.START
         background = null
-        // Room in the left margin for folding chevrons.
-        setPadding((density * 24).toInt(), paddingTop, paddingRight, paddingBottom)
+        // Room in the left margin for folding chevrons, and on the right for the caret and letters that lean past their
+        // width, which would otherwise be cut off at the edge.
+        setPadding((density * 24).toInt(), paddingTop, (density * 8).toInt(), paddingBottom)
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
         setHorizontallyScrolling(false)
         addTextChangedListener(object : TextWatcher {
@@ -129,6 +130,7 @@ class NoteEditText(context: Context) : EditText(context) {
                     c.copy(location = a, length = shiftedOffset(c.location + c.length, start, before, count) - a)
                 }
                 core.edit(start.toUInt(), before.toUInt(), s.subSequence(start, start + count).toString())
+                trace("edit at $start: ${before} → ${count} ${s.subSequence(start, start + count).toString().replace("\n", "⏎")}${if (applying) " (ours)" else ""}, composing ${composing(s)}")
                 if (!applying) edit = Triple(start, before, count)
             }
             override fun afterTextChanged(e: Editable) {
@@ -160,13 +162,17 @@ class NoteEditText(context: Context) : EditText(context) {
     /** The note as it changed elsewhere, put in place as an edit of only what changed, so the keyboard's word in
      * progress isn't lost or typed again: the caret and selection stay after the characters they followed, and the
      * scroll stays. */
-    fun loadFromElsewhere(note: Note) {
+    /** `typed`: text typed here while the change was on its way, put into it first (`retype`), so it's never taken out
+     * and typed again under the keyboard's word in progress, which then lost letters or repeated them. */
+    fun loadFromElsewhere(note: Note, typed: app.stickler.android.format.Retype? = null) {
         val e = text ?: return load(note)
         val old = e.toString()
         val fresh = NoteContent.editable(note, highlightColor)
+        if (typed != null && typed.end <= fresh.length) fresh.replace(typed.start, typed.end, typed.text)
+        trace("from elsewhere: ${old.length} → ${fresh.length} characters, typed again ${typed?.let { "${it.text.length} at ${it.start}" } ?: "none"}, composing ${composing(e)}")
         val new = fresh.toString()
         val (start, end) = selectionStart to selectionEnd
-        val scroll = scrollY
+        val scroll = shownTop
         val prefix = old.commonPrefixWith(new).length
         var suffix = 0
         while (suffix < minOf(old.length, new.length) - prefix && old[old.length - 1 - suffix] == new[new.length - 1 - suffix]) suffix++
@@ -179,7 +185,7 @@ class NoteEditText(context: Context) : EditText(context) {
         syncCore()
         restyle()
         if (start >= 0) setSelection(keptOffset(old, new, start), keptOffset(old, new, end))
-        scrollTo(scrollX, scroll)
+        scrollNoteTo(scroll)
     }
 
     private val noteSpans = listOf(BoldMark::class.java, ItalicMark::class.java, StrikeMark::class.java, HighlightMark::class.java,
@@ -234,7 +240,12 @@ class NoteEditText(context: Context) : EditText(context) {
         applying = true
         try { change() } finally { applying = was }
         if (!was) {
-            text?.let { applying = true; NoteContent.tidyStyles(it); NoteContent.tidyTrailer(it); applying = false }
+            text?.let {
+                applying = true
+                if (smartChecklists) tidyChecklists()
+                NoteContent.tidyStyles(it); NoteContent.tidyTrailer(it)
+                applying = false
+            }
             syncCore(); dropStaleFolds(); restyle(); onChanged()
         }
     }
@@ -1295,6 +1306,12 @@ class NoteEditText(context: Context) : EditText(context) {
             val span = objectAt(event.x, event.y)
             val obj = span?.obj
             if (obj is Obj.Link) { obj.json.str("url")?.let(onLinkTap); return true }
+            // A Done section's label opens or closes it, as its chevron does.
+            if (obj is Obj.Check && obj.json.str("kind") == "done") {
+                text?.let { toggleFold(paragraphRange(it, it.getSpanStart(span)).location) }
+                cancelLongPress()
+                return true
+            }
             if (obj is Obj.Stamp && !readOnly) { onStampTap(span); return true }
             if (obj is Obj.Table && !readOnly) { onTableTap(span); return true }
             if (obj is Obj.Widget && !readOnly && obj.json.str("kind") in listOf("sum", "count", "math", "paste")) { onWidgetTap(span); return true }
@@ -1311,9 +1328,9 @@ class NoteEditText(context: Context) : EditText(context) {
         // Compose doesn't clip the editor's view to its bounds, so what's drawn here would show over the app bar and
         // toolbar: everything stays in the view, and what goes with lines of text stays where the text is shown.
         canvas.save()
-        canvas.clipRect(scrollX, scrollY, scrollX + width, scrollY + height)
+        canvas.clipRect(0, shownTop, width, shownTop + shownHeight)
         canvas.save()
-        canvas.clipRect(scrollX, scrollY + extendedPaddingTop, scrollX + width, scrollY + height - extendedPaddingBottom)
+        canvas.clipRect(0, maxOf(shownTop, scrollY + extendedPaddingTop), width, minOf(shownTop + shownHeight, scrollY + height - extendedPaddingBottom))
         if (remoteCursors.isNotEmpty()) drawRemoteCursors(canvas, l)
         val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             color = renderer.colors.muted; style = android.graphics.Paint.Style.STROKE; strokeWidth = density * 2
@@ -1372,6 +1389,71 @@ class NoteEditText(context: Context) : EditText(context) {
         }
         canvas.restore()
     }
+
+    // MARK: Smart checklists
+
+    /** Smart checklists on for this note (its own setting, or the app's): checked items move to a Done section.
+     * Turning them off puts the checked items back. */
+    var smartChecklists = false
+        set(value) {
+            if (field == value) return
+            field = value
+            val e = text ?: return
+            changing(record = false) { if (value) tidyChecklists() else SmartChecklists.dissolved(e, structure().fencedBlocks().map(::span)) }
+        }
+
+    private class CaretMark
+
+    /** Puts the checklist groups in order ([SmartChecklists.normalized]), the caret staying with its text: if its line
+     * went into a Done section, it stays above it instead. Part of the edit it follows, for undo. */
+    private fun tidyChecklists(checkingCopies: Set<String> = emptySet()) {
+        val e = text ?: return
+        val code = structure().fencedBlocks().map(::span)
+        fun doneSections(): List<Pair<Int, Int>> {
+            val lines = SmartChecklists.lines(e, code)
+            return SmartChecklists.groups(lines).mapNotNull { g ->
+                val h = (g.first until g.end).firstOrNull { lines[it].isHeader } ?: return@mapNotNull null
+                lines[h].range.location to lines[g.end - 1].range.end
+            }
+        }
+        val (a, b) = selectionStart to selectionEnd
+        val wasDone = doneSections().any { (h, end) -> a > h && a < end }
+        val marks = listOf(CaretMark(), CaretMark())
+        if (a >= 0) { e.setSpan(marks[0], a, a, Spanned.SPAN_MARK_MARK); e.setSpan(marks[1], b, b, Spanned.SPAN_MARK_MARK) }
+        val changed = SmartChecklists.normalized(e, code, checkingCopies)
+        val (na, nb) = e.getSpanStart(marks[0]) to e.getSpanEnd(marks[1])
+        marks.forEach(e::removeSpan)
+        if (!changed || a < 0 || na < 0) return
+        val section = doneSections().firstOrNull { (h, end) -> na > h && na < end }
+        if (section != null && !wasDone) setSelection(maxOf(0, section.first - 1)) else setSelection(na, maxOf(na, nb))
+    }
+
+    // MARK: Tracing
+
+    /** Debug builds: each edit, change from elsewhere and save, in the log (`adb logcat -s StickEdit`), for finding what
+     * goes wrong while typing in a note open elsewhere too. */
+    private val tracing = context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+    fun trace(what: String) { if (tracing) android.util.Log.d("StickEdit", what) }
+    private fun composing(s: CharSequence): String {
+        val t = s as? android.text.Spannable ?: return "-"
+        val a = android.view.inputmethod.BaseInputConnection.getComposingSpanStart(t)
+        return if (a < 0) "none" else "$a-${android.view.inputmethod.BaseInputConnection.getComposingSpanEnd(t)}"
+    }
+
+    // MARK: Scrolling
+
+    /** The note scrolls in Android's own ScrollView ([NoteScroller]), which drags, flings and keeps the caret in view,
+     * the editor as tall as its text. On its own (in tests), the editor scrolls itself. */
+    private val host get() = parent as? android.widget.ScrollView
+    /** The top of what's on screen, in the editor's coordinates. */
+    val shownTop get() = host?.scrollY ?: scrollY
+    private val shownHeight get() = host?.height ?: height
+    /** Scrolls the note so `y` (the editor's coordinates) is at the top of the screen. */
+    private fun scrollNoteTo(y: Int) { host?.scrollTo(0, y) ?: scrollTo(0, y) }
+
+    /** Never sideways: the text wraps, so anything wider than the note (a long chip) is cut off rather than slid to.
+     * In a ScrollView, never itself: the ScrollView scrolls it. */
+    override fun scrollTo(x: Int, y: Int) = super.scrollTo(0, if (host != null) 0 else y)
 
     // MARK: Resizing images
 
@@ -1465,10 +1547,10 @@ class NoteEditText(context: Context) : EditText(context) {
         fun shown(i: Int) = folded.none { i >= it.location && i < it.end }
         fun level(p: Span) = if (p.length <= 0 || code(p.location)) 0 else HeadingParser.level(s, LineParser.parse(s, p))
         val pad = totalPaddingTop.toFloat()
-        val top = scrollY.toFloat()
+        val top = shownTop.toFloat()
         fun lineTop(i: Int) = l.getLineTop(l.getLineForOffset(i)) + pad
         fun lineBottom(i: Int) = l.getLineBottom(l.getLineForOffset(i)) + pad
-        val first = paragraphRange(s, l.getLineStart(l.getLineForVertical(maxOf(0, scrollY - totalPaddingTop))))
+        val first = paragraphRange(s, l.getLineStart(l.getLineForVertical(maxOf(0, shownTop - totalPaddingTop))))
 
         // The headings the top line is inside, from the outermost.
         val ancestors = ArrayList<Span>()
@@ -1527,10 +1609,10 @@ class NoteEditText(context: Context) : EditText(context) {
 
     /** Folds or unfolds a stuck heading, scrolling so it stays where it is on screen. */
     private fun toggleStuckFold(h: Sticky) {
-        val fromTop = h.top - scrollY
+        val fromTop = h.top - shownTop
         toggleFold(h.start)
         val l = layout ?: return
-        scrollTo(0, maxOf(0, (l.getLineTop(l.getLineForOffset(h.start)) + totalPaddingTop - fromTop).toInt()))
+        scrollNoteTo(maxOf(0, (l.getLineTop(l.getLineForOffset(h.start)) + totalPaddingTop - fromTop).toInt()))
         invalidate()
     }
 
@@ -1555,10 +1637,37 @@ class NoteEditText(context: Context) : EditText(context) {
         val marker = e.getSpans(p.start, p.start, LineMarker::class.java).firstOrNull() ?: return false
         val left = totalPaddingLeft + marker.indent
         if (x < left - density * 9 || x > left + density * 39) return false
-        val style = NoteContent.style(e, p.start) ?: return false
-        changing { NoteContent.setStyle(e, p.start, style.json.with("checked" to json(p.marker != Marker.CHECKED)), trailer = true) }
+        toggleChecked(p.start)
         cancelLongPress()
         return true
+    }
+
+    /** Checks or unchecks the checklist item on the line starting at `start`, as tapping its box does. */
+    internal fun toggleChecked(start: Int) {
+        val e = text ?: return
+        val p = LineParser.parse(e, paragraphRange(e, start))
+        val style = NoteContent.style(e, p.start) ?: return
+        val copy = (e.getSpans(p.contentStart, p.contentStart + 1, ObjectSpan::class.java).firstOrNull()?.obj as? Obj.Check)?.json
+            ?.takeIf { it.str("kind") == "copy" && p.contentEnd - p.contentStart == 1 }
+        val checking = p.marker != Marker.CHECKED
+        changing {
+            if (smartChecklists && copy != null) {
+                // A copy's box checks the item it stands for, which then lives only in the Done section.
+                tidyChecklists(setOf(copy.str("id") ?: ""))
+                return@changing
+            }
+            NoteContent.setStyle(e, p.start, style.json.with("checked" to json(checking)), trailer = true)
+            // With smart checklists, checking an item checks everything under it too.
+            if (smartChecklists && checking) {
+                var at = NoteContent.lineEnd(e, p.start)
+                while (at < e.length) {
+                    val q = LineParser.parse(e, paragraphRange(e, at))
+                    if (q.indent <= p.indent) break
+                    NoteContent.style(e, at)?.json?.takeIf { it.str("style") == "checklist" }?.let { NoteContent.setStyle(e, at, it.with("checked" to json(true))) }
+                    at = NoteContent.lineEnd(e, at)
+                }
+            }
+        }
     }
 
     /** The object drawn under a point, if any. */

@@ -134,9 +134,14 @@ class ObjectRenderer(private val density: Float, private val availableWidth: () 
             }
             return box.first
         }
+        return (chipWidth(o, paint, start) + dp(4f)).toInt()
+    }
+
+    /** A chip's width: what it holds, but never wider than the note's line (a long link's title is cut short). */
+    private fun chipWidth(o: Obj, paint: Paint, start: Int): Float {
         label.textSize = paint.textSize * 0.9f
         val iconWidth = if (icon(o) != null) dp(18f) + dp(6f) else 0f
-        return (dp(12f) * 2 + iconWidth + label.measureText(chipText(o)) + valueWidth(o, start)).toInt() + dp(4f).toInt()
+        return min(dp(12f) * 2 + iconWidth + label.measureText(chipText(o)) + valueWidth(o, start), blockWidth() - dp(4f))
     }
 
     /** The width a block (an image, say) has to fit in. */
@@ -172,7 +177,7 @@ class ObjectRenderer(private val density: Float, private val availableWidth: () 
         val text = chipText(o)
         val ic = icon(o)
         val iconWidth = if (ic != null) dp(18f) + dp(6f) else 0f
-        val w = dp(12f) * 2 + iconWidth + label.measureText(text) + valueWidth(o, start)
+        val w = chipWidth(o, paint, start)
         val rect = RectF(x + dp(2f), y + paint.ascent() - dp(3f), x + dp(2f) + w, y + paint.descent() + dp(3f))
         val r = dp(8f)
         val copy = o is Obj.Check && o.json.str("kind") == "copy"
@@ -192,6 +197,9 @@ class ObjectRenderer(private val density: Float, private val availableWidth: () 
             tx += s + dp(6f)
         }
         label.color = if (copy) colors.disabled else if (o is Obj.Widget) colors.muted else colors.onNote
+        // What doesn't fit a chip cut short is cut off inside it.
+        c.save()
+        c.clipRect(rect.left, rect.top, rect.right - dp(6f), rect.bottom)
         c.drawText(text, tx, y.toFloat(), label)
         // A widget's answer, in the note's own color and bold.
         val value = (o as? Obj.Widget)?.let { widgetLabel(it.json, start).second } ?: ""
@@ -199,6 +207,7 @@ class ObjectRenderer(private val density: Float, private val availableWidth: () 
             bold.set(label); bold.isFakeBoldText = true; bold.color = colors.onNote
             c.drawText(value, tx + label.measureText(text) + dp(8f), y.toFloat(), bold)
         }
+        c.restore()
     }
 
     // Images: drawn at their maxWidth (points as dp) or the note's width, aligned, cropped and on their background.
@@ -279,7 +288,8 @@ class ObjectRenderer(private val density: Float, private val availableWidth: () 
     private class TableLayout(val columns: List<Float>, val rows: List<Float>, val cells: List<List<StaticLayout>>, val frozenRows: Int, val frozenColumns: Int) {
         val height get() = rows.sum().toInt() + 2
     }
-    private val tables = LruCache<JsonObject, TableLayout>(16)
+    /** Tables laid out, by their JSON and the width they fit in. */
+    private val tables = LruCache<Pair<JsonObject, Int>, TableLayout>(16)
 
     private fun cellText(t: JsonObject, r: Int, col: Int, text: String): String {
         if ('\uFFFC' !in text) return text
@@ -293,16 +303,19 @@ class ObjectRenderer(private val density: Float, private val availableWidth: () 
         return out.toString()
     }
 
-    private fun table(t: JsonObject, paint: Paint): TableLayout = tables.get(t) ?: run {
+    private fun table(t: JsonObject, paint: Paint): TableLayout = tables.get(t to blockWidth()) ?: run {
         val cells = t.array("cells")?.map { row -> (row as? JsonArray)?.map { (it as? JsonPrimitive)?.content ?: "" } ?: emptyList() }
             ?.takeIf { it.isNotEmpty() && it[0].isNotEmpty() } ?: listOf(listOf(""))
         val p = TextPaint(paint).apply { textSize = paint.textSize * 0.95f }
         val pad = dp(12f)
         val columnWidths = t.array("columnWidths")
-        val columns = cells[0].indices.map { col ->
+        val natural = cells[0].indices.map { col ->
             ((columnWidths?.getOrNull(col) as? JsonPrimitive)?.doubleOrNull?.let { dp(it.toFloat()) }
                 ?: cells.maxOf { row -> cellText(t, 0, col, row.getOrElse(col) { "" }).lines().maxOf { p.measureText(it) } }.coerceIn(dp(48f), dp(240f))) + pad * 2
         }
+        // Wider than the note: every column narrows alike to fit, its text wrapping, down to a cell's padding and a little.
+        val fit = blockWidth().toFloat() / natural.sum()
+        val columns = if (fit >= 1f) natural else natural.map { max(it * fit, pad * 2 + dp(24f)) }
         val texts = cells.mapIndexed { r, row -> columns.indices.map { col -> cellText(t, r, col, row.getOrElse(col) { "" }) } }
         val layouts = texts.mapIndexed { r, row ->
             row.mapIndexed { col, s ->
@@ -314,10 +327,10 @@ class ObjectRenderer(private val density: Float, private val availableWidth: () 
         val rows = layouts.mapIndexed { r, row ->
             (rowHeights?.getOrNull(r) as? JsonPrimitive)?.doubleOrNull?.let { dp(it.toFloat()) } ?: (row.maxOf { it.height }.toFloat() + dp(16f)).coerceAtLeast(dp(40f))
         }
-        TableLayout(columns, rows, layouts, t.int("frozenRows") ?: 0, t.int("frozenColumns") ?: 0).also { tables.put(t, it) }
+        TableLayout(columns, rows, layouts, t.int("frozenRows") ?: 0, t.int("frozenColumns") ?: 0).also { tables.put(t to blockWidth(), it) }
     }
 
-    // shortcut: wide tables are clipped at the note's edge; the table editor (phase 2) scrolls them.
+    // shortcut: a table with too many columns to fit even narrowed is clipped at the note's edge; the table editor scrolls it.
     private fun drawTable(t: JsonObject, c: Canvas, x: Float, top: Float, paint: Paint) {
         val l = table(t, paint)
         val width = min(l.columns.sum(), availableWidth().toFloat())
