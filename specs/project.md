@@ -68,7 +68,7 @@ Decided 2026-12-12. The goal is **four people using Stickler every day**, who be
 
 1. ~~**Finish [Markdown characters](old/markdown-characters.md) on the Mac**, and merge it.~~ Done 2026-12-13. Android's editor and sync mapping 2 wait for the Rust core (decided 2026-12-12: Android isn't usable yet, and the core's mapping replaces the Swift and Kotlin ones).
 2. ~~**Android with sync**~~ Done 2026-12-13, on the Rust core (with the Mac moved onto it too). For Piper and their best friend: the [Rust core](initiatives/rust-core.md)'s spike, mapping version 2 and storage (steps 1–3), then Android's sync on them ([server-sync](old/server-sync.md), step 5).
-3. **Windows**: the core's model (steps 4–6), tried on Android first, then a Qt front end (step 7).
+3. **Windows**: the core's model (steps 4–6, done 2026-12-14), tried on Android first, then a Qt front end (step 7).
 4. **iOS**: on the core (step 8), with the editing rules and undo moving into it.
 
 Each step leaves every app building and shippable. Not on the roadmap: the web app, hosted Stickler Sync and end-to-end encryption (needed before hosting), Linux. **Aspirational, if there's ever a team:** [P2P sync](features/p2p-sync.md) and [Markdown folders](features/markdown-folders.md) through [Stickler Monitor](apps/monitor.md).
@@ -169,3 +169,4 @@ Merge only when Piper asks. Always `git merge --no-ff` (even when asked to fast-
 - 2026-12-14 — The server-sync initiative finished and moved to `old/` (Android with sync and the server deployed); what it left open is in features/sync.md, sharing.md, paste-widget.md and initiatives/rust-core.md.
 - 2026-12-14 — Planned: updates that reach testers by themselves, before the first beta tester ([initiatives/ota-updates.md](initiatives/ota-updates.md)).
 - 2026-12-14 — Android's device tests run on the `stickler` emulator instead of Piper's Pixel, started at the start of Android work and shut down when it's merged; the updated build is still installed on the Pixel.
+- 2026-12-14 — Roadmap step 3: the core's model for Windows (rust-core steps 4–6) done; the Qt front end (step 7) is next.

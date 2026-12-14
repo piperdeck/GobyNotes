@@ -277,3 +277,4 @@ A home screen widget (Glance) showing one chosen note, read-only, tapping to ope
 - 2026-12-14 — Tables, links, stamps, tags and checklist marks are normalised by the core as notes are read (rust-core step 4).
 - 2026-12-14 — Fenced code blocks are the core's everywhere (`CodeParser.fencedBlocks` asks an `OpenNote` made for the text); the editor's debug check compares only the mirror's text now.
 - 2026-12-14 — Device tests run on the `stickler` emulator instead of Piper's Pixel (`android/various/tweaks`).
+- 2026-12-14 — Where `:paste` writes is the core's (`OpenNote.paste_edit`, with `EditorTest.pasteWidgetOverwritesUntilEndThenInserts`), and the options sheet sets the direction through the core; `core/scripts/build.sh android` keeps its Maven repository in place, which had failed builds at random (rust-core step 6).

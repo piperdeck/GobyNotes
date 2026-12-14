@@ -256,3 +256,4 @@ The questions it set out with:
 - 2026-12-14 — Step 4 done: the Mac's formatVersion 1 conversion is the core's, and the core normalises tables, links, stamps, tags and checklist marks as the Mac's decoder reads them.
 - 2026-12-14 — Step 5 done: fenced code blocks are the core's on every platform; what's answered about one line stays native on purpose, with Windows to call the core's.
 - 2026-12-14 — Step 3 includes the links table for [Linked from](../features/linked-from.md).
+- 2026-12-14 — Step 6 done: tables of contents, `:paste`'s placement (in the text and in table cells), the Mac's chips on the display model, its options through `widget_with_option`, and a tap on a widget's arrow (`widget_turned`) are the core's. Windows (step 7) is next.
