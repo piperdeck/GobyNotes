@@ -77,6 +77,8 @@ Each step leaves every app building and shippable. Not on the roadmap: the web a
 
 Started early, since they take calendar time rather than coding time:
 
+- [ ] **Updates that arrive by themselves**, before the first tester: Sparkle on the Mac, Play's internal testing track on Android, then TestFlight and Velopack. See [initiatives/ota-updates.md](initiatives/ota-updates.md).
+
 - [ ] **Server:** hosted with a real certificate (Caddy gets one by itself), so devices never need to trust a self-signed one.
 - [ ] **Android:** an APK to sideload, or Google Play's internal testing track for automatic updates.
 - [ ] **Windows:** code signing (Azure Trusted Signing, or a certificate), or SmartScreen warns people away from the installer, Smart App Control blocks it outright, and antivirus is quicker to flag a self-updating app. Verification can take days to weeks. *Put off (Piper, 2026-12-14) until paying customers are near: testers can click through SmartScreen once, and an updater of Stickler's own doesn't trigger it.*
@@ -164,3 +166,4 @@ Merge only when Piper asks. Always `git merge --no-ff` (even when asked to fast-
 - 2026-12-13 — Roadmap step 1 done: Markdown characters finished, its initiative moved to `old/`.
 - 2026-12-14 — Windows code signing put off until paying customers are near.
 - 2026-12-14 — The server-sync initiative finished and moved to `old/` (Android with sync and the server deployed); what it left open is in features/sync.md, sharing.md, paste-widget.md and initiatives/rust-core.md.
+- 2026-12-14 — Planned: updates that reach testers by themselves, before the first beta tester ([initiatives/ota-updates.md](initiatives/ota-updates.md)).
