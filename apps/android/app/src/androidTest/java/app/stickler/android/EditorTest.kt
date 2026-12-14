@@ -282,6 +282,26 @@ class EditorTest {
         }
     }
 
+    /** As the Mac's overwritesUntilEndThenInserts: a `:paste` overwrites the next line, keeping its indentation and style, until an `:end`, then inserts. */
+    @Test fun pasteWidgetOverwritesUntilEndThenInserts() {
+        fun widget(location: Int, json: String) = kotlinx.serialization.json.Json.parseToJsonElement(json).let { JsonObject((it as JsonObject) + ("location" to JsonPrimitive(location))) }
+        val note = note("a\n\uFFFC\n\tb\n\uFFFC\nc", 2 to "bullet").with("widgets" to JsonArray(listOf(
+            widget(2, """{"kind": "paste", "direction": "down", "paste": {"overwrite": true}}"""), widget(7, """{"kind": "end", "direction": "down"}"""))))
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val e = editor(note)
+            e.writeCopied("X")
+            var edited = e.content(Note.new())
+            assertEquals("a\n\tX\n\uFFFC\n\uFFFC\nc", edited.text)
+            assertEquals(listOf(1 to "bullet"), styles(e))
+            // Up against the `:end` now, it inserts from here on.
+            assertEquals(false, (edited.json.getValue("widgets") as JsonArray).map { it as JsonObject }.first { it.str("kind") == "paste" }
+                .let { (it["paste"] as JsonObject).bool("overwrite") })
+            e.writeCopied("Y")
+            edited = e.content(Note.new())
+            assertEquals("a\n\tX\nY\n\uFFFC\n\uFFFC\nc", edited.text)
+        }
+    }
+
     /** Pasted Markdown becomes styled lines, whole lines going above the line pasted at; copied, they're Markdown again. */
     @Test fun pasteAndCopyKeepStyles() {
         InstrumentationRegistry.getInstrumentation().runOnMainSync {

@@ -1,5 +1,6 @@
 import AppKit
 import SticklerCore
+import SticklerRust
 
 // `:paste` widgets in table cells. One works as it does in a note's text, stepping through
 // cells instead of lines, in any of four directions: inserting, it adds a row (or column) for
@@ -70,77 +71,28 @@ extension TableContent {
     }
 
     /// Writes `pieces` (the lines of one thing copied, or its images) where the `:paste` at
-    /// `index` in `cell` points, and moves the widget on past it. Nil (and nothing changed)
-    /// when there's no `:paste` there.
+    /// `index` in `cell` points, as the core plans it (`cellPasteStep`), and moves the widget on
+    /// past it. Nil (and nothing changed) when there's no `:paste` there.
     mutating func pasteStep(_ pieces: [CellPastePiece], widgetIn cell: TableView.Cell, index: Int) -> CellPasteStep? {
         guard !pieces.isEmpty, cell.row < rowCount, cell.column < columnCount,
-              let widget = pasteWidget(row: cell.row, column: cell.column, index: index) else { return nil }
-        let direction = widget.direction
-        let (dr, dc): (Int, Int) = {
-            switch direction {
-            case .down, .both: return (1, 0)
-            case .up: return (-1, 0)
-            case .right: return (0, 1)
-            case .left: return (0, -1)
-            }
-        }()
-        // Lines go across the widget's way.
-        let acrossRow = dc == 0
-        var step = CellPasteStep(widget: cell)
-
-        guard widget.paste?.overwrite == true else {
-            // Inserting: a new row (or column) on the widget's far side holds what was copied.
-            // Leaving the last frozen row (or column) for the rest, the widget doesn't take
-            // the frozen ones with it: the new one is frozen in its place.
-            let frozenBefore = (rows: frozenRows, columns: frozenColumns)
-            switch direction {
-            case .down, .both:
-                insertRow(at: cell.row)
-                if cell.row == frozenBefore.rows - 1 { frozenRows = frozenBefore.rows }
-                step.insertedRow = cell.row
-                step.widget.row += 1
-                put(pieces, from: cell, acrossRow: acrossRow)
-            case .up:
-                insertRow(at: cell.row + 1)
-                step.insertedRow = cell.row + 1
-                put(pieces, from: TableView.Cell(row: cell.row + 1, column: cell.column), acrossRow: acrossRow)
-            case .right:
-                insertColumn(at: cell.column)
-                if cell.column == frozenBefore.columns - 1 { frozenColumns = frozenBefore.columns }
-                step.insertedColumn = cell.column
-                step.widget.column += 1
-                put(pieces, from: cell, acrossRow: acrossRow)
-            case .left:
-                insertColumn(at: cell.column + 1)
-                step.insertedColumn = cell.column + 1
-                put(pieces, from: TableView.Cell(row: cell.row, column: cell.column + 1), acrossRow: acrossRow)
-            }
-            return step
-        }
-
-        // Going back and forth, the last cell of the row sends the widget back to the column it
-        // started in, a row down, adding a row at the bottom when there isn't one.
-        if let across = widget.paste?.backAndForth, dr == 0 {
-            let crossed = widget.paste?.crossedCount ?? 0
-            guard crossed + 1 >= across else {
-                let out = overwriteStep(pieces, widgetIn: cell, direction: direction, step: step)
-                setCrossed(crossed + 1, widgetIn: out.widget, index: index)
-                return out
-            }
-            let start = min(max(0, cell.column - crossed * dc), columnCount - 1)
-            let target = TableView.Cell(row: cell.row + 1, column: start)
-            if target.row >= rowCount {
-                insertRow(at: rowCount)
-                step.insertedRow = target.row
-            }
-            let moving = cellValue(row: cell.row, column: cell.column)
-            put(pieces, from: cell, acrossRow: false)
-            put(moving, row: target.row, column: target.column)
-            step.widget = target
-            setCrossed(0, widgetIn: target, index: index)
-            return step
-        }
-        return overwriteStep(pieces, widgetIn: cell, direction: direction, step: step)
+              let widget = pasteWidget(row: cell.row, column: cell.column, index: index),
+              let data = try? JSONEncoder().encode(widget),
+              let plan = cellPasteStep(widget: String(decoding: data, as: UTF8.self),
+                                       table: TableShape(rows: UInt32(rowCount), columns: UInt32(columnCount),
+                                                         frozenRows: UInt32(frozenRows), frozenColumns: UInt32(frozenColumns)),
+                                       row: UInt32(cell.row), column: UInt32(cell.column)) else { return nil }
+        func spot(_ s: CellSpot) -> TableView.Cell { TableView.Cell(row: Int(s.row), column: Int(s.column)) }
+        if let row = plan.insertedRow { insertRow(at: Int(row)) }
+        if let column = plan.insertedColumn { insertColumn(at: Int(column)) }
+        if let rows = plan.frozenRows { frozenRows = Int(rows) }
+        if let columns = plan.frozenColumns { frozenColumns = Int(columns) }
+        let at = spot(plan.piecesAt)
+        let moving = plan.movesTo.map { _ in cellValue(row: at.row, column: at.column) }
+        put(pieces, from: at, acrossRow: plan.acrossRow)
+        if let to = plan.movesTo, let moving { put(moving, row: Int(to.row), column: Int(to.column)) }
+        if let crossed = plan.crossed { setCrossed(Int(crossed), widgetIn: spot(plan.widget), index: index) }
+        return CellPasteStep(widget: spot(plan.widget), insertedRow: plan.insertedRow.map(Int.init),
+                             insertedColumn: plan.insertedColumn.map(Int.init))
     }
 
     /// Sets how many cells the back-and-forth `:paste` at `index` in `cell` has written in its row.
@@ -149,55 +101,6 @@ extension TableContent {
               var options = widgets[cell.row][cell.column][i].paste else { return }
         options.crossed = crossed == 0 ? nil : crossed
         widgets[cell.row][cell.column][i].paste = options
-    }
-
-    /// An overwriting step of the `:paste` in `cell`, pointing `direction`.
-    private mutating func overwriteStep(_ pieces: [CellPastePiece], widgetIn cell: TableView.Cell,
-                                        direction: NoteWidget.Direction, step: CellPasteStep) -> CellPasteStep {
-        var step = step
-        let (dr, dc): (Int, Int) = {
-            switch direction {
-            case .down, .both: return (1, 0)
-            case .up: return (-1, 0)
-            case .right: return (0, 1)
-            case .left: return (0, -1)
-            }
-        }()
-        let acrossRow = dc == 0
-        // Overwriting: the next cell the arrow points at, whatever it holds. Frozen rows and
-        // columns are the edge, unless the widget is in them already.
-        let inFrozenRow = cell.row < frozenRows, inFrozenColumn = cell.column < frozenColumns
-        var target = TableView.Cell(row: cell.row + dr, column: cell.column + dc)
-        let atEdge = target.row < 0 || target.column < 0 || target.row >= rowCount || target.column >= columnCount
-            || (dr < 0 && !inFrozenRow && target.row < frozenRows) || (dc < 0 && !inFrozenColumn && target.column < frozenColumns)
-        var own = cell
-        if atEdge {
-            // At the edge, a row or column is added just inside it, and the widget moves into that.
-            switch direction {
-            case .down, .both:
-                insertRow(at: target.row)
-                step.insertedRow = target.row
-            case .right:
-                insertColumn(at: target.column)
-                step.insertedColumn = target.column
-            case .up:
-                target.row += 1
-                insertRow(at: target.row)
-                step.insertedRow = target.row
-                own.row += 1
-            case .left:
-                target.column += 1
-                insertColumn(at: target.column)
-                step.insertedColumn = target.column
-                own.column += 1
-            }
-        }
-        // What was copied goes where the widget was, and the widget's cell goes over the target.
-        let moving = cellValue(row: own.row, column: own.column)
-        put(pieces, from: own, acrossRow: acrossRow)
-        put(moving, row: target.row, column: target.column)
-        step.widget = target
-        return step
     }
 }
 

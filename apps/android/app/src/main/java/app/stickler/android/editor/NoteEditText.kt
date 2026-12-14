@@ -1,5 +1,8 @@
 package app.stickler.android.editor
 
+import uniffi.stickler_core.FirstLine
+import uniffi.stickler_core.PastePiece
+import uniffi.stickler_core.WidgetInput
 import app.stickler.android.format.keptOffset
 import app.stickler.android.format.shiftedOffset
 
@@ -836,6 +839,13 @@ class NoteEditText(context: Context) : EditText(context) {
         val clip = cm.primaryClip ?: return
         val raw = Paste.sanitize((0 until clip.itemCount).joinToString("\n") { clip.getItemAt(it).coerceToText(context).toString() }).trim('\n')
         if (raw.isBlank()) return
+        writeCopied(raw, pasteWidgets)
+    }
+
+    /** Writes `raw`, copied, into each of `pasteWidgets`. One undoable step. */
+    internal fun writeCopied(raw: String, pasteWidgets: List<ObjectSpan> = text!!.let { e ->
+        e.getSpans(0, e.length, ObjectSpan::class.java).filter { (it.obj as? Obj.Widget)?.json?.str("kind") == "paste" } }) {
+        val e = text!!
         changing {
             for (widget in pasteWidgets) {
                 val entry = Styled(raw)
@@ -847,82 +857,51 @@ class NoteEditText(context: Context) : EditText(context) {
         }
     }
 
-    private fun isEndLine(e: CharSequence, para: Span): Boolean {
-        val p = LineParser.parse(e, para)
-        if (p.contentEnd - p.contentStart != 1) return false
-        return (objectAt(p.contentStart) as? Obj.Widget)?.json?.str("kind") == "end"
-    }
-
     private fun objectAt(i: Int): Obj? = text?.getSpans(i, i + 1, ObjectSpan::class.java)?.firstOrNull { text!!.getSpanStart(it) == i }?.obj
-
-    private fun isBlockLine(e: CharSequence, para: Span): Boolean {
-        val p = LineParser.parse(e, para)
-        return p.contentEnd - p.contentStart == 1 && (isLineBlock(p.contentStart) || objectAt(p.contentStart) is Obj.Image)
-    }
-
-    /** Where a `:paste` writes next: null to insert a line, the line to overwrite (and block lines skipped on the way), or "end" at an `:end`. */
-    private sealed class Target { object Insert : Target(); object AtEnd : Target(); class Overwrite(val line: Span, val skipping: Span?) : Target() }
-
-    private fun pasteTarget(e: CharSequence, location: Int, widget: JsonObject): Target {
-        if (widget.obj("paste")?.bool("overwrite") != true) return Target.Insert
-        val down = widget.str("direction") !in listOf("up", "left")
-        var para = paragraphRange(e, location)
-        var skipped: Span? = null
-        while (true) {
-            if (down) { if (para.end >= e.length) return Target.Insert; para = paragraphRange(e, para.end) }
-            else { if (para.location == 0) return Target.Insert; para = paragraphRange(e, para.location - 1) }
-            if (isEndLine(e, para)) return Target.AtEnd
-            if (isBlockLine(e, para)) { skipped = skipped?.let { Span(minOf(it.location, para.location), maxOf(it.end, para.end) - minOf(it.location, para.location)) } ?: para; continue }
-            return Target.Overwrite(para, skipped)
-        }
-    }
 
     private fun switchToInsert(span: ObjectSpan) {
         val json = span.obj.json
         span.obj = Obj.Widget(json.with("paste" to JsonObject((json.obj("paste") ?: JsonObject(emptyMap())) + ("overwrite" to json(false)) - "backAndForth" - "crossed")))
     }
 
-    /** Writes `entry` where the `:paste` on `span` points, carrying the widget along. */
+    /** Writes `entry` where the `:paste` on `span` points, as the core places it (`OpenNote.pasteEdit`), carrying the widget along. */
     private fun pasteEntry(entry: Styled, span: ObjectSpan) {
         val e = text!!
         val location = e.getSpanStart(span)
         if (location < 0) return
-        if (pasteTarget(e, location, span.obj.json) == Target.AtEnd) switchToInsert(span)
-        val own = LineParser.parse(e, paragraphRange(e, location))
-        val down = span.obj.json.str("direction") !in listOf("up", "left")
-        fun body(p: Span): CharSequence = e.subSequence(p.location, if (p.end > p.location && e[p.end - 1] == '\n') p.end - 1 else p.end)
-        when (val target = pasteTarget(e, location, span.obj.json)) {
-            Target.AtEnd -> return
-            Target.Insert -> {
-                // The new line keeps the widget's indentation.
-                Paste.normalizeLists(entry, Paste.FirstLine.CONVERT)
-                val line = SpannableStringBuilder("\t".repeat(own.indent)).append(NoteContent.spannable(entry, highlightColor))
-                if (down) e.insert(own.start, line.append("\n")) else e.insert(own.contentEnd, SpannableStringBuilder("\n").append(line))
-            }
-            is Target.Overwrite -> {
-                val p = LineParser.parse(e, target.line)
-                val written = SpannableStringBuilder(body(target.line))
-                val hasBlocks = entry.objects().any { (_, o) -> o is Obj.Image || o is Obj.Table }
-                if (hasBlocks) { written.clear(); written.append(NoteContent.spannable(entry, highlightColor)) }
-                else {
-                    // The line keeps its indentation, list marker and heading marks.
-                    Paste.normalizeLists(entry, if (p.marker == null) Paste.FirstLine.CONVERT else Paste.FirstLine.STRIP)
-                    val keep = (HeadingParser.marksRange(e, p)?.end ?: p.contentStart) - p.start
-                    written.replace(keep, written.length, NoteContent.spannable(entry, highlightColor))
+        // Lines holding only one of these are hopped over; an `:end` stops overwriting.
+        val blocks = ArrayList<UInt>(); val ends = ArrayList<UInt>()
+        for (o in e.getSpans(0, e.length, ObjectSpan::class.java)) {
+            val at = e.getSpanStart(o)
+            if (at < 0 || !(isLineBlock(at) || o.obj is Obj.Image)) continue
+            blocks += at.toUInt()
+            if ((o.obj as? Obj.Widget)?.json?.str("kind") == "end") ends += at.toUInt()
+        }
+        val copiedBlocks = entry.objects().any { (_, o) -> o is Obj.Image || o is Obj.Table }
+        val edit = structure().pasteEdit(WidgetInput(location.toUInt(), span.obj.json.toString()), blocks, ends, copiedBlocks) ?: return
+        val replacement = SpannableStringBuilder()
+        // Lines written into that keep a paragraph's style: where each starts in `replacement`, and the style.
+        val styles = ArrayList<Pair<Int, JsonObject>>()
+        var lineStart = 0
+        for (piece in edit.pieces) when (piece) {
+            is PastePiece.Existing -> replacement.append(e.subSequence(piece.span.location.toInt(), (piece.span.location + piece.span.length).toInt()))
+            is PastePiece.Break -> { replacement.append("\n"); lineStart = replacement.length }
+            is PastePiece.Indent -> replacement.append("\t".repeat(piece.tabs.toInt()))
+            is PastePiece.Copied -> {
+                when (piece.firstLine) {
+                    FirstLine.CONVERT -> Paste.normalizeLists(entry, Paste.FirstLine.CONVERT)
+                    FirstLine.STRIP -> Paste.normalizeLists(entry, Paste.FirstLine.STRIP)
+                    FirstLine.UNTOUCHED -> {}
                 }
-                val ownLine = e.subSequence(own.start, own.contentEnd)
-                val between = target.skipping?.let { listOf(body(it)) }.orEmpty()
-                val (range, lines) = if (down) Span(own.start, target.line.end - own.start) to (between + listOf(written, ownLine))
-                    else Span(target.line.location, own.paragraphRange.end - target.line.location) to (listOf(ownLine, written) + between)
-                val replacement = SpannableStringBuilder()
-                lines.forEachIndexed { i, l -> if (i > 0) replacement.append("\n"); replacement.append(l) }
-                if (range.end > 0 && e[range.end - 1] == '\n') replacement.append("\n")
-                e.replace(range.location, range.end, replacement)
-                // Moved along with the write: up against an `:end` now, it inserts from here on.
-                val moved = e.getSpans(0, e.length, ObjectSpan::class.java).firstOrNull { it.obj.json === span.obj.json || it === span }
-                if (moved != null && pasteTarget(e, e.getSpanStart(moved), moved.obj.json) == Target.AtEnd) switchToInsert(moved)
+                replacement.append(NoteContent.spannable(entry, highlightColor))
+                piece.styleOf?.let { NoteContent.style(e, it.toInt())?.json }?.let { styles += lineStart to it }
             }
         }
+        val start = edit.range.location.toInt()
+        e.replace(start, start + edit.range.length.toInt(), replacement)
+        for ((at, style) in styles) NoteContent.setStyle(e, start + at, style)
+        // Up against an `:end`, it inserts from here on.
+        if (edit.thenInsert) e.getSpans(0, e.length, ObjectSpan::class.java).firstOrNull { it === span || it.obj.json === span.obj.json }?.let(::switchToInsert)
     }
 
     /** Replaces a range with text and selects what's given: a math operation, or a variable's whole name. */
