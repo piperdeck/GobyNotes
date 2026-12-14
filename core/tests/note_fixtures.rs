@@ -93,3 +93,22 @@ fn tags_written_as_text_become_objects() {
     assert_eq!(n["bold"], serde_json::json!([[10, 5]]));
     assert_eq!(n["links"][0]["location"], 14);
 }
+
+/// An object the Mac's decoder can't read is dropped on its own, rather than with its whole list as the Mac drops it.
+#[test]
+fn an_unreadable_object_is_dropped_alone() {
+    let file = serde_json::json!({
+        "id": "0d0b8e1a-6a54-4b5e-9a39-2a1f6d7c9e03", "formatVersion": 2, "text": "\u{FFFC}\u{FFFC}", "tags": [{"location": 0, "name": "a"}, {"location": 1}],
+        "links": [{"location": 0, "url": "https://a.example", "title": "A"}, {"location": 1, "title": "No URL"},
+                  {"location": 1, "url": "https://b.example", "title": "B", "icon": "not base64!"}],
+        "stamps": [{"location": 0, "kind": "now", "date": "2026-12-14T10:00:00+02:00"}, {"location": 1, "kind": "now", "date": "yesterday"},
+                   {"location": 1, "kind": "later", "date": "2026-12-14T10:00:00Z"}],
+        "checklist": [{"location": 0, "kind": "done", "id": null}, {"location": 1, "kind": "maybe"}],
+    });
+    let n = note::load(&file.to_string()).unwrap();
+    assert_eq!(n["links"], serde_json::json!([{"location": 0, "url": "https://a.example", "title": "A"}]));
+    // Dates are written in UTC.
+    assert_eq!(n["stamps"], serde_json::json!([{"location": 0, "kind": "now", "date": "2026-12-14T08:00:00Z"}]));
+    assert_eq!(n["tags"], serde_json::json!([{"location": 0, "name": "a"}]));
+    assert_eq!(n["checklist"], serde_json::json!([{"location": 0, "kind": "done"}]));
+}

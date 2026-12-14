@@ -1,7 +1,9 @@
 package app.stickler.android.format
 
 // Ports of the Mac's LineParser, CodeParser, HeadingParser and TagParser
-// (apps/macos/Sources/SticklerCore), with the same names, so the two can be read side by side.
+// (apps/macos/Sources/SticklerCore), with the same names, so the two can be read side by side. What they answer about
+// a whole text (fenced code blocks) is the Rust core's; what they answer about one line stays here, where it costs less
+// than a call into the core (specs/initiatives/rust-core.md, step 5).
 // Ranges are Spans: UTF-16 location and length.
 
 /** A list marker or quote mark at the start of a line (after any indentation tabs). */
@@ -132,18 +134,9 @@ object CodeParser {
         return content.drop(3).all { it.isLetter() || it.isDigit() || it in "+-#_." }
     }
 
-    /** Every complete fenced block, from its opening fence through its closing one. */
-    fun fencedBlocks(s: CharSequence): List<Span> {
-        val blocks = ArrayList<Span>()
-        var open: Int? = null
-        for (para in paragraphs(s)) {
-            if (isFence(s, LineParser.parse(s, para))) {
-                val start = open
-                if (start != null) { blocks += Span(start, para.end - start); open = null } else open = para.location
-            }
-        }
-        return blocks
-    }
+    /** Every complete fenced block, from its opening fence through its closing one: the Rust core's answer. */
+    fun fencedBlocks(s: CharSequence): List<Span> =
+        coreNote(s).use { core -> core.fencedBlocks().map { Span(it.location.toInt(), it.length.toInt()) } }
 
     /** Inline code spans in `range` (one paragraph's text), backticks included. */
     fun inlineSpans(s: CharSequence, range: Span): List<Span> {
@@ -248,4 +241,24 @@ object TagParser {
     fun tags(text: String): List<String> = allSpans(text).map { text.substring(it.location + 1, it.end) }.distinct()
 
     fun key(name: String) = name.lowercase()
+}
+
+/**
+ * The note as the Rust core sees it, made for `s`'s lines: each paragraph's style as [LineParser] reads it (kept beside
+ * the text, or spelled by its marker or heading marks), as the Mac's `coreNote(lines:)`. A whole note has a fuller one
+ * (`Note.coreNote`, `NoteContent.coreNote`). Close it when done.
+ */
+fun coreNote(s: CharSequence): uniffi.stickler_core.OpenNote {
+    val styles = paragraphs(s).map { para ->
+        val p = LineParser.parse(s, para)
+        val name = when (p.marker) {
+            Marker.BULLET -> "bullet"
+            Marker.UNCHECKED, Marker.CHECKED -> "checklist"
+            Marker.QUOTE -> "quote"
+            Marker.NUMBERED -> "numbered"
+            null -> if (p.heading > 0) "heading" else "body"
+        }
+        uniffi.stickler_core.ParagraphStyle(para.location.toUInt(), name, p.heading.toUInt(), false, null, false)
+    }
+    return uniffi.stickler_core.OpenNote(s.toString(), styles)
 }

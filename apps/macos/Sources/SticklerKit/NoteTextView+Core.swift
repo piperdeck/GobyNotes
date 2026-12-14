@@ -83,21 +83,7 @@ extension NSAttributedString {
 /// The note as the core sees it, made for `source`: attributed text with its styles, or a note's lines.
 func coreNote(of source: LineSource) -> OpenNote {
     if let s = source as? NSAttributedString { return s.coreNote }
-    let ns = source.lineText
-    var styles: [ParagraphStyle] = []
-    for para in ns.paragraphs() {
-        let prefix = LineParser.parse(source, paragraphRange: para)
-        var name = "body"
-        switch prefix.marker {
-        case .bullet: name = "bullet"
-        case .unchecked, .checked: name = "checklist"
-        case .quote: name = "quote"
-        case .numbered: name = "numbered"
-        case nil: if prefix.heading > 0 { name = "heading" }
-        }
-        styles.append(ParagraphStyle(location: UInt32(para.location), style: name, level: UInt32(prefix.heading), done: false, numbering: nil, endsLists: false))
-    }
-    return OpenNote(text: ns as String, styles: styles)
+    return SticklerCore.coreNote(lines: source)
 }
 
 /// A run of consecutive quote lines: its lines, and the shallowest indent among them (the outer quote's level).
@@ -204,14 +190,9 @@ extension NoteTextView {
     /// Every complete fenced code block in the note.
     var fencedBlocks: [NSRange] {
         syncCore()
-        let blocks = coreNote.fencedRanges
         #if DEBUG
-        // `CodeParser.fencedBlocks` stays until the widget engine moves into the core (step 6): checked against it.
-        let swift = CodeParser.fencedBlocks(ownedStorage)
-        if blocks != swift || coreNote.text() != ownedStorage.string {
-            Self.coreMismatches.append("fenced blocks \(blocks) where Swift has \(swift)\(coreNote.text() != ownedStorage.string ? ", and the text differs" : "")")
-        }
+        if coreNote.text() != ownedStorage.string { Self.coreMismatches.append("the core's text differs from the editor's") }
         #endif
-        return blocks
+        return coreNote.fencedRanges
     }
 }

@@ -9,6 +9,10 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 ## Unreleased
 
+### Tweaks
+
+- A note with a link, date stamp, tag or checklist mark that can't be read loses only that one rather than all of its kind. Old notes (from before line styles were kept beside the text) are converted by Stickler's shared core.
+
 ## 0.7 - 2026-12-14
 
 ### Tweaks

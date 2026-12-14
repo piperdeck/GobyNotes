@@ -4,6 +4,10 @@ Stickler for Android shares its version line with the other Stickler apps (see "
 
 ## Unreleased
 
+### Tweaks
+
+- A note whose tables, links or date stamps aren't quite as Stickler writes them is tidied as it's read, as on the Mac: a table's missing cells are filled in, and only the link, stamp or tag that can't be read is dropped rather than its whole list.
+
 ## 0.7.1 - 2026-12-14
 
 ### Features
