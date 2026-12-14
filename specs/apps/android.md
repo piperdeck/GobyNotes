@@ -88,6 +88,8 @@ Not on Android: it's a desktop feature, since a phone's note is never wider than
 
 **Implementation.** `NoteEditText`, with its own undo stack over note snapshots (not `EditText`'s).
 
+*Gap: typing is slow in long notes (features/editing.md: "a keystroke's work mustn't grow with the length of the note"). `TypingPerf`, a device test, types into a 42,000-character note: 1.1 s a keystroke in a debug build on a Pixel 8 Pro (2026-12-13; 6.3 s before the editor kept styles beside its text). Nearly all of it is the `Styler` removing and setting every display span after each keystroke, each of which Android lays out again: it should set only the spans that changed.*
+
 ### Formatting ([features/formatting.md](../features/formatting.md))
 
 **Design.** Toolbar Bold, Italic; strikethrough by shortcut. Clear formatting by Ctrl+\\.
