@@ -285,7 +285,7 @@ Hovering a chip shows its address as a tooltip, in tables' cells too.
 
 ### Table of contents ([features/table-of-contents.md](../features/table-of-contents.md))
 
-**Implementation.** `WidgetCell` draws a multi-row chip sized to the headings (`WidgetBlock.toc`, `tocCurrent`, filled in `refreshWidgets` from `HeadingLinks.headings`); the current heading's row gets a faint highlight. `:t` offers table first. Laid out again only when a heading's text or level changes.
+**Implementation.** `WidgetCell` draws a multi-row chip sized to the headings (`WidgetBlock.toc`, `tocCurrent`, filled in `refreshWidgets` from the core's `WidgetResults.headings` and each display's `current`, given the text of tags, date stamps and link chips through `HeadingLinks.objectText`; a debug build asserts they match `HeadingLinks.headings`); the current heading's row gets a faint highlight. `:t` offers table first. Laid out again only when a heading's text or level changes.
 
 ### Export ([features/export.md](../features/export.md))
 
