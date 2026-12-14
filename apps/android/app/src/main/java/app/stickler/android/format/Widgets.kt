@@ -39,7 +39,8 @@ object WidgetEngine {
     /** `widgets` by their locations; `tables`' cells by theirs; `folded` the text collapsed sections hide. */
     fun evaluate(core: OpenNote, widgets: Map<Int, JsonObject>, tables: Map<Int, List<List<String>>>, folded: List<Span>): Results {
         val r = core.widgets(widgets.map { (at, w) -> WidgetInput(at.toUInt(), w.toString()) },
-            tables.map { (at, cells) -> TableCells(at.toUInt(), cells) }, folded.map { TextSpan(it.location.toUInt(), it.length.toUInt()) })
+            tables.map { (at, cells) -> TableCells(at.toUInt(), cells) }, folded.map { TextSpan(it.location.toUInt(), it.length.toUInt()) },
+            emptyList()) // objects' text: for tables of contents' entries, which Android doesn't draw yet
         return Results(
             r.values.associate { it.location.toInt() to it.text },
             r.answers.map { Answer(it.location.toInt(), it.text) },

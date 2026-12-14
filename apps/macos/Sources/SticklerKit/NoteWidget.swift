@@ -48,12 +48,7 @@ final class WidgetBlock: NSObject {
     var tocCurrent: Int?
 
     /// One line of a `:toc`.
-    struct TOCEntry: Equatable {
-        var level: Int
-        var text: String
-        /// Where the heading's paragraph starts.
-        var location: Int
-    }
+    typealias TOCEntry = WidgetEngine.Heading
 
     init(kind: NoteWidget.Kind, direction: NoteWidget.Direction? = nil,
          count: NoteWidget.CountOptions = .words, math: NoteWidget.MathOptions = .init(),

@@ -17,9 +17,12 @@ extension WidgetEngine {
         return evaluate(coreNote(of: source), widgets: widgets, tables: tables, folded: folded)
     }
 
-    /// What every widget shows in the note `core` keeps.
-    public static func evaluate(_ core: OpenNote, widgets: [Widget], tables: [Int: [[String]]] = [:], folded: [NSRange] = []) -> Results {
-        Results(core.widgets(widgets: widgets.map(\.coreInput), tables: coreTables(tables), folded: coreRanges(folded)))
+    /// What every widget shows in the note `core` keeps. `objects` is the text of the objects in headings (tags, date
+    /// stamps, link chips) by location, for tables of contents.
+    public static func evaluate(_ core: OpenNote, widgets: [Widget], tables: [Int: [[String]]] = [:], folded: [NSRange] = [],
+                                objects: [Int: String] = [:]) -> Results {
+        Results(core.widgets(widgets: widgets.map(\.coreInput), tables: coreTables(tables), folded: coreRanges(folded),
+                             objects: objects.map { ObjectText(location: UInt32($0.key), text: $0.value) }))
     }
 
     private static func coreTables(_ tables: [Int: [[String]]]) -> [TableCells] {

@@ -93,11 +93,20 @@ extension NoteTextView {
         guard !found.isEmpty || hasWidgetDecorations else { return }
         if selectedAnswer != nil { selectedAnswer = nil }
         syncCore()
+        let tocs = found.filter { $0.1.block.kind == .toc }
+        // Tables of contents read the objects in headings by their text, which only the editor knows.
+        var objects: [Int: String] = [:]
+        if !tocs.isEmpty {
+            ownedStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: ownedStorage.length), options: []) { value, run, _ in
+                guard let text = HeadingLinks.objectText(value) else { return }
+                for i in run.location..<NSMaxRange(run) { objects[i] = text }
+            }
+        }
         let results = WidgetEngine.evaluate(coreNote, widgets: found.map {
             WidgetEngine.Widget(location: $0.0, kind: $0.1.block.kind, direction: $0.1.block.direction,
                                 count: $0.1.block.count, math: $0.1.block.math, sum: $0.1.block.sum)
         }, tables: Dictionary(tableAttachments.map { ($0.0, $0.1.block.content.cells) },
-                              uniquingKeysWith: { a, _ in a }), folded: foldedRanges)
+                              uniquingKeysWith: { a, _ in a }), folded: foldedRanges, objects: objects)
 
         var changed: [Int] = []
         for (location, attachment) in found {
@@ -108,17 +117,18 @@ extension NoteTextView {
                 changed.append(location)
             }
         }
-        // Tables of contents list the headings, and know which one they're under. Only a change
-        // to the headings' text or levels changes a table's size; the rest just redraws it.
+        // Tables of contents list the headings, and know which one they're under (both the core's).
+        // Only a change to the headings' text or levels changes a table's size; the rest just redraws it.
         var redrawn: [Int] = []
-        let tocs = found.filter { $0.1.block.kind == .toc }
         if !tocs.isEmpty {
-            let entries = headings.map {
-                WidgetBlock.TOCEntry(level: $0.level, text: $0.text, location: $0.location)
-            }
+            let entries = results.headings
             for (location, attachment) in tocs {
                 let block = attachment.block
-                let current = entries.lastIndex { $0.location < location }
+                let current = results.tocCurrent[location]
+                #if DEBUG
+                assert(entries == headings.map { WidgetBlock.TOCEntry(level: $0.level, text: $0.text, location: $0.location) },
+                       "The core's headings differ from the editor's")
+                #endif
                 guard block.toc != entries || block.tocCurrent != current else { continue }
                 let resized = block.toc.count != entries.count
                     || zip(block.toc, entries).contains { $0.level != $1.level || $0.text != $1.text }

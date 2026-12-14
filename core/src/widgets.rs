@@ -27,6 +27,8 @@ pub trait Lines {
     fn text(&self) -> &[u16];
     fn line(&self, paragraph: Span) -> Line;
     fn fenced_blocks(&self) -> Vec<Span>;
+    /// Every paragraph, in order.
+    fn paragraphs(&self) -> Vec<Span> { paragraphs_in(self.text(), Span::new(0, self.text().len())) }
 }
 
 /// Text in formatVersion 1's form, its styles in its characters.
