@@ -1214,6 +1214,53 @@ pub mod expression {
     }
 }
 
+/// A widget's JSON with one of its options set (an action: specs/initiatives/rust-core.md, "Where the engine ends"):
+/// `key` is `direction`, or an option as `<group>.<name>` (`sum.endOfLine`, `count.mode`, `paste.overwrite`…), and
+/// `value` its new value as JSON. The group's options are all written, as the apps' encoders write them, and keys this
+/// version doesn't know are kept (format/NoteFormat.md, "Unknown data"). The JSON as it was when `key` or `value` can't
+/// be read.
+#[uniffi::export]
+pub fn widget_with_option(widget: String, key: String, value: String) -> String {
+    let (Ok(Json::Object(mut w)), Ok(value)) = (serde_json::from_str::<Json>(&widget), serde_json::from_str::<Json>(&value)) else { return widget };
+    if key == "direction" {
+        w.insert(key, value);
+        return Json::Object(w).to_string();
+    }
+    let Some((group, name)) = key.split_once('.') else { return widget };
+    let parsed = Widget::from_json(0, &Json::Object(w.clone()));
+    let known = match group {
+        "sum" => { let o = &parsed.sum; serde_json::json!({"endOfLine": o.end_of_line, "ignoreTables": o.ignore_tables, "ignoreCode": o.ignore_code,
+            "ignoreQuotes": o.ignore_quotes, "ignoreHeadings": o.ignore_headings, "ignoreCollapsed": o.ignore_collapsed}) }
+        "math" => { let o = &parsed.math; serde_json::json!({"fractions": o.fractions, "improper": o.improper, "ignoreHeadings": o.ignore_headings}) }
+        "count" => {
+            let o = &parsed.count;
+            let mode = match o.mode { CountMode::Words => "words", CountMode::Characters => "characters", CountMode::Lines => "lines",
+                CountMode::Sentences => "sentences", CountMode::Regex => "regex" };
+            serde_json::json!({"mode": mode, "whitespace": o.whitespace, "punctuation": o.punctuation, "blankLines": o.blank_lines,
+                "pattern": o.pattern, "ignoreCase": o.ignore_case, "ignoreHeadings": o.ignore_headings, "ignoreCode": o.ignore_code,
+                "ignoreCollapsed": o.ignore_collapsed, "ignoreTables": o.ignore_tables})
+        }
+        "paste" => serde_json::json!({"overwrite": w.get("paste").and_then(|p| p.get("overwrite")).and_then(Json::as_bool).unwrap_or(false)}),
+        _ => return widget,
+    };
+    let mut options = w.get(group).and_then(Json::as_object).cloned().unwrap_or_default();
+    // Before modes a count had `characters`, and once `widgets`: options no longer written.
+    if group == "count" { options.remove("characters"); options.remove("widgets"); }
+    for (k, v) in known.as_object().unwrap() { options.insert(k.clone(), v.clone()); }
+    options.insert(name.to_string(), value);
+    if group == "paste" {
+        // Going back and forth overwrites, at least once; how many times it's crossed goes when it stops.
+        let back = options.get("backAndForth").and_then(Json::as_i64);
+        match back {
+            Some(n) => { options.insert("overwrite".into(), true.into()); options.insert("backAndForth".into(), n.max(1).into()); }
+            None => { options.remove("backAndForth"); }
+        }
+        if back.is_none() || options.get("crossed").and_then(Json::as_i64) == Some(0) { options.remove("crossed"); }
+    }
+    w.insert(group.to_string(), Json::Object(options));
+    Json::Object(w).to_string()
+}
+
 /// Whether `inserted`, put between `before` and `after` in a math line, needs parentheses to be worked out as one piece
 /// (math's `@` operations: specs/features/math.md, "Editing math").
 #[uniffi::export]
@@ -1467,6 +1514,24 @@ mod tests {
         assert!(fractions[5].ends_with(" (-2 - 1/3)"));
         let improper = texts(&[Widget { math: MathOptions { fractions: true, improper: true, ..Default::default() }, ..found[0].clone() }]);
         assert_eq!(improper[4], "3.25 (13/4)");
+    }
+
+    #[test]
+    fn options_are_set_keeping_what_this_version_does_not_know() {
+        let set = |w: &str, k: &str, v: &str| serde_json::from_str::<Json>(&widget_with_option(w.into(), k.into(), v.into())).unwrap();
+        let w = set(r#"{"location": 3, "kind": "count", "direction": "both", "future": 1, "count": {"characters": true, "later": "x"}}"#, "count.mode", r#""lines""#);
+        assert_eq!(w["count"]["mode"], "lines");
+        assert_eq!((w["count"]["later"].clone(), w["future"].clone(), w["location"].clone()), (Json::from("x"), Json::from(1), Json::from(3)));
+        assert!(w["count"].get("characters").is_none() && w["count"]["whitespace"] == true);
+        assert_eq!(set(r#"{"kind": "sum"}"#, "direction", r#""up""#)["direction"], "up");
+        assert_eq!(set(r#"{"kind": "sum"}"#, "sum.endOfLine", "true")["sum"], serde_json::json!({"endOfLine": true, "ignoreTables": true,
+            "ignoreCode": true, "ignoreQuotes": true, "ignoreHeadings": false, "ignoreCollapsed": false}));
+        // Back and forth overwrites; stopping it takes how often it's crossed with it.
+        let p = set(r#"{"kind": "paste", "paste": {"overwrite": false}}"#, "paste.backAndForth", "0");
+        assert_eq!(p["paste"], serde_json::json!({"overwrite": true, "backAndForth": 1}));
+        let p = set(r#"{"kind": "paste", "paste": {"overwrite": true, "backAndForth": 3, "crossed": 2}}"#, "paste.backAndForth", "null");
+        assert_eq!(p["paste"], serde_json::json!({"overwrite": true}));
+        assert_eq!(widget_with_option("not json".into(), "direction".into(), "1".into()), "not json");
     }
 
     #[test]
