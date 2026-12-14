@@ -210,4 +210,23 @@ class EditorTest {
             assertTrue(stuck(top(b) + 40).isEmpty())
         }
     }
+
+    /** Draws a note with every list style into the app's cache (`render.png`), to look at: markers in the margin. */
+    @Test fun rendersLineStyles() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val e = editor(note("Heading\nbullet\n\tnested bullet that is long enough to wrap onto a second line\ntodo\ndone\none\ntwo\nquoted\nbody\n",
+                0 to "h1", 1 to "bullet", 2 to "bullet", 3 to "checklist", 5 to "numbered", 6 to "numbered", 7 to "quote", 9 to "bullet"))
+            e.content(Note.new()).styles.size.let { assertEquals(8, it) }
+            e.text!!.let { t -> NoteContent.setStyle(t, t.indexOf("done"), JsonObject(mapOf("style" to JsonPrimitive("checklist"), "checked" to JsonPrimitive(true)))) }
+            e.restyle()
+            e.textSize = 18f
+            e.setTextColor(0xFF000000.toInt())
+            e.measure(android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec(1400, android.view.View.MeasureSpec.EXACTLY))
+            e.layout(0, 0, 1080, 1400)
+            val bitmap = android.graphics.Bitmap.createBitmap(1080, 1400, android.graphics.Bitmap.Config.ARGB_8888)
+            android.graphics.Canvas(bitmap).also { it.drawColor(0xFFFFF59D.toInt()); e.draw(it) }
+            java.io.File(context.cacheDir, "render.png").outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
 }
