@@ -2,6 +2,7 @@ package app.stickler.android.editor
 
 import android.graphics.Typeface
 import android.text.Editable
+import android.text.Selection
 import android.text.Spannable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -89,7 +90,13 @@ object NoteContent {
         val end = lineEnd(s, start)
         for (m in s.getSpans(start, end, LineStyleMark::class.java)) if (s.getSpanStart(m) < end && s.getSpanEnd(m) > start) s.removeSpan(m)
         if (json == null || json.str("style") == "body") return
-        if (end == start) { if (!trailer || start != s.length) return; s.append(TRAILER) }
+        if (end == start) {
+            if (!trailer || start != s.length) return
+            // A caret at the end stays in front of it, where what's typed goes.
+            val (a, b) = Selection.getSelectionStart(s) to Selection.getSelectionEnd(s)
+            s.append(TRAILER)
+            if (a >= 0) Selection.setSelection(s, minOf(a, start), minOf(b, start))
+        }
         s.setSpan(LineStyleMark(JsonObject(json - "line")), start, lineEnd(s, start), FLAGS)
     }
 

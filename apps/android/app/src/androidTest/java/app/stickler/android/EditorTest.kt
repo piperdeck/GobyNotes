@@ -68,7 +68,8 @@ class EditorTest {
         val note = fixture("styles.json")
         lateinit var edited: Note
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            val e = editor(note)
+            // Unfolded, so the end of the note shows (a caret in a folded section moves out of it).
+            val e = editor(note.with("collapsed" to null))
             e.setSelection(e.text!!.length)
             type(e, "!")
             edited = e.content(note)
