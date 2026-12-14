@@ -257,7 +257,7 @@ Hovering a chip shows its address as a tooltip, in tables' cells too.
 
 **Design.** The `:` list is a completion menu under the caret (↑/↓ and Return, or click). Widgets are chips with an arrow (↕, ↑, ↓); clicking anywhere on one opens its options popover, which has a direction menu. `:hr` is a hairline rule. Unknown widgets: a plain chip "Unknown Widget: <name>", no arrow, no popover.
 
-**Implementation.** `NoteWidget` (core model, `Kind` including `.unknown`, `Direction` with `.both`, `.left`, `.right`), `NoteWidget.swift` in Kit (`WidgetCell` drawing), `NoteTextView+Widgets` (`refreshWidgets`), `WidgetEngine` (core), `Popovers` (`showInPopover`), `CompletionMenu`. Aliases cleaned up in `Settings`.
+**Implementation.** `NoteWidget` (core model, `Kind` including `.unknown`, `Direction` with `.both`, `.left`, `.right`), `NoteWidget.swift` in Kit (`WidgetCell` drawing), `NoteTextView+Widgets` (`refreshWidgets`), `WidgetEngine` (Kit's `WidgetEngine+Core`: what widgets show is worked out by the Rust core, through the editor's `OpenNote` or one made for other text; `SticklerCore` keeps the result types, `Numbers.format`, `MathLine` and math's term and name helpers for editing math), `Popovers` (`showInPopover`), `CompletionMenu`. Aliases cleaned up in `Settings`.
 
 ### Sum ([features/sum.md](../features/sum.md))
 
@@ -336,3 +336,4 @@ Hovering a chip shows its address as a tooltip, in tables' cells too.
 - 2026-12-13 — 0.6.1: storing and removing sync documents take turns, so compacting one no longer loses it; builds are signed with an Apple Development certificate when there is one ([long/2026-12-13-sync-fixes-after-deploying.md](../long/2026-12-13-sync-fixes-after-deploying.md)).
 - 2026-12-13 — Note files are read and written by the Rust core (`NoteStore`); `SticklerCore` depends on `SticklerRust`.
 - 2026-12-13 — A note's structure (code blocks, folds, quote runs, numbering) comes from the Rust core's `OpenNote`: the editor mirrors every edit to it (`NoteTextView+Core`), and other text gets one made for it. `QuoteParser`, `FoldParser`'s folds and `NumberedLists.evaluate` are gone.
+- 2026-12-14 — 0.7: what widgets show is worked out by the Rust core (rust-core step 6); Swift's widget evaluation is gone, and the checks that tested its internals are the core's tests.

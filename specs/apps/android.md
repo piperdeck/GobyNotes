@@ -14,15 +14,15 @@ Code in `apps/android/`. Build steps and folders in `apps/android/README.md`; us
 - **Kotlin** 2.4, AGP 9.5, Gradle 9.9 (wrapper committed), Kotlin DSL, version catalog `gradle/libs.versions.toml`. Gradle runs on Android Studio's JBR 21 (`scripts/build.sh` sets it).
 - minSdk 26; compileSdk and targetSdk 37 (current AndroidX needs it). Compose BOM 2026.09.00 (newer BOMs need compileSdk 37.1).
 - **Jetpack Compose with Material 3** for every screen except the note's text.
-- **The editor is a custom `EditText`** (`NoteEditText`), hosted with `AndroidView`: inline objects are spans on U+FFFC, which Compose's text field can't do with IME-correct editing. No WebView editor.
+- **The editor is a custom `EditText`** (`NoteEditText`) in a `ScrollView` (`NoteScroller`), hosted with `AndroidView`: inline objects are spans on U+FFFC, which Compose's text field can't do with IME-correct editing. No WebView editor.
 - kotlinx.serialization (`JsonObject` at the edges, so unknown keys survive); coroutines and Flow; DataStore for settings; no Room (notes are files).
-- **The Rust core** (`core/`): Gradle's `buildRustCore` runs `core/scripts/build.sh android` before every build (needs the Rust toolchain and `cargo-ndk`, `core/README.md`), putting arm64-v8a and x86_64 `.so` files and the UniFFI Kotlin bindings in `app/build/rust`. The bindings use JNA (`jna` aar; the jar in unit tests, which load the host library through `jna.library.path`). Not built for 32-bit ABIs yet, and not used by the app yet.
+- **The Rust core** (`core/`): Gradle's `buildRustCore` runs `core/scripts/build.sh android` before every build (needs the Rust toolchain and `cargo-ndk`, `core/README.md`), putting arm64-v8a and x86_64 `.so` files and the UniFFI Kotlin bindings in `app/build/rust`. The bindings use JNA (`jna` aar; the jar in unit tests, which load the host library through `jna.library.path`). Not built for 32-bit ABIs yet. The app uses it for the library and its files, sync, the open note's structure (`OpenNote`) and widgets.
 - `applicationId` and namespace `app.stickler.android`.
 
 ## Structure
 
-- `format/`: the model. `Note` keeps the note's `JsonObject`, in formatVersion 1's form. The Rust core reads and writes its file and normalises its keys (`readNoteFile`, `writeNoteFile`, `normalizeNote`), and `FormatV2` converts between formatVersion 2 and that form on `Note.load` and `encode`, keeping what lines' `styles` entries hold beyond that under the in-memory key `FormatV2.LINE_DATA` (a `PlaceMark` in the editor, skipped by `NoteSync`); `Parsers.kt` ports the line, code, quote, heading, fold and tag parsers with the same names; `Markdown.kt` (export), `NoteHtml.kt` (rich copy), `Paste.kt`, `WidgetEngine.kt` (a line-by-line port), `Completions.kt` (the `:` list, `@` operations, variables), `TableModel.kt`, `Folding.kt`, `NoteDisplay.kt` (a stamp's text, and the title set by hand).
-- `editor/`: `NoteEditText`, the data spans (`NoteContent`: `BoldMark`, `ItalicMark`, `StrikeMark`, `ObjectSpan` holding an object's JSON, `PlaceMark` for anchors, checklist items and folds), `Chips.kt` (drawing chips, images and tables), `Styler.kt` (display-only spans, derived from the text).
+- `format/`: the model. `Note` keeps the note's `JsonObject` as the file has it (formatVersion 2: the text holds only what's shown, line styles beside it in `styles`). The Rust core reads and writes its file and normalises its keys (`readNoteFile`, `writeNoteFile`, `normalizeNote`). `Parsers.kt` ports the line, code, heading and tag parsers with the same names, reading lines' styles through `LineSource` (`StyledLines`, as the Mac's); code blocks, folds, quote runs and numbering come from the core's `OpenNote`. `Markdown.kt` (export, its structure from the core), `NoteHtml.kt` (rich copy), `Paste.kt` (`Styled`: text with each line's style), `Widgets.kt` (widgets' options and line text; what they show is the core's), `Completions.kt` (the `:` list, `@` operations, variables), `TableModel.kt`, `Changes.kt` (`keptOffset`, `retype`), `NoteDisplay.kt` (a stamp's text, and the title set by hand).
+- `editor/`: `NoteEditText` (with `core`, its `OpenNote`, kept in step with each edit's changed range), the data spans (`NoteContent`: `LineStyleMark` holding a line's `styles` entry, `BoldMark`, `ItalicMark`, `StrikeMark`, `ObjectSpan` holding an object's JSON, `PlaceMark` for anchors and folds), `NoteScroller` (the `ScrollView`), `SmartChecklists.kt`, `Chips.kt` (drawing chips, images and tables), `Styler.kt` (display-only spans, derived from the text and the core's answers).
 - `sync/`: Android's side of the core's sync: `LibraryHost` (the core's `SyncHost` over the library, its storage in `<library>/sync/`), `Sync` (the account, the session's state as flows, presence, pausing, signing in and out, `SyncWorker`), `SyncedSettings` (`AppSettings` as `format/Settings.md`'s keys), `Tls` (hands the core's certificate verifier a context), `TokenStore` (the token, encrypted with a Keystore key).
 - `ui/`: Compose screens: `HomeScreen`, `EditorScreen`, `SyncScreen`, `SharePanel`, `ArchiveScreen`, `SettingsScreen`, `TableEditor`, `ImageSheet`, `StampSheet`, `WidgetOptions`, `Palette`, `Common`.
 - `Library.kt` (notes on disk, `<filesDir>/library/Notes`, as on the Mac: the Rust core's `NoteLibrary` holds them, reads and writes their files, and gives titles, previews, tags and search by id; `Library` keeps them in memory as Android does too, for the screens and the editor), `Prefs.kt`, `LinkFetcher.kt`, `MainActivity.kt`.
@@ -37,16 +37,16 @@ Code in `apps/android/`. Build steps and folders in `apps/android/README.md`; us
 ## Building and testing
 
 - `scripts/build.sh` builds, installs on the connected device or emulator, and relaunches. Piper's device is a Pixel 8 Pro.
-- `./gradlew :app:testDebugUnitTest`: every fixture loads, saves back byte for byte and exports the Mac's Markdown; the widget engine (ported from the Mac's checks); paste; completions; synced settings; `retype`; and `SyncTest`, two libraries syncing through a real server (`core/tests/server.mjs`; skipped without Node and the server's `npm install`).
+- `./gradlew :app:testDebugUnitTest`: every fixture loads, saves back byte for byte and exports the Mac's Markdown; that widgets reach the core (whose own tests are the Mac's widget checks); paste; completions; synced settings; `retype`; and `SyncTest`, two libraries syncing through a real server (`core/tests/server.mjs`; skipped without Node and the server's `npm install`).
 - `CoreTest` calls the Rust core.
-- Device tests (`EditorTest`, `CoreOnDeviceTest`: the core loads, and Android checks a server's certificate): `connectedDebugAndroidTest` **uninstalls the app and its notes**. To keep the notes, run `installDebug`, `installDebugAndroidTest`, then `adb shell am instrument -w -r app.stickler.android.test/androidx.test.runner.AndroidJUnitRunner`. Drive the phone only when it's idle (`dumpsys power`). Test notes can be put in the library with `adb run-as`, then removed.
+- Device tests (`EditorTest`: editing rules, styles, the core agreeing with the Kotlin parsers after every test, scrolling, wrapping, smart checklists, changes from elsewhere; `TypingPerf`; `CoreOnDeviceTest`: the core loads, and Android checks a server's certificate): `connectedDebugAndroidTest` **uninstalls the app and its notes**. To keep the notes, run `installDebug`, `installDebugAndroidTest`, then `adb shell am instrument -w -r app.stickler.android.test/androidx.test.runner.AndroidJUnitRunner`. Drive the phone only when it's idle (`dumpsys power`). Test notes can be put in the library with `adb run-as`, then removed.
 - Version: `versionName` from the newest `android/v*` branch HEAD contains, `versionCode` the commit count.
 
 ## Features
 
 ### Notes ([features/notes.md](../features/notes.md))
 
-**Design.** The editor fills the screen in the note's color. Top app bar: ← (saves), the title (tap to set one), the highlighter, ⋮ (Color, Font, Text size…, Star, Copy link to this note, Export…, Smart checklists (disabled), Archive, Move to trash). A formatting toolbar above the keyboard. Saves 500 ms after the last change, and on leaving or going to the background.
+**Design.** The editor fills the screen in the note's color. Top app bar: ← (saves), the title (tap to set one), the highlighter, ⋮ (Color, Font, Text size…, Star, Copy link to this note, Export…, Smart checklists (Use setting / On / Off), Archive, Move to trash). A formatting toolbar above the keyboard. Saves 500 ms after the last change, and on leaving or going to the background.
 
 **Implementation.** `EditorScreen`, `Library`. A new note left blank is deleted on leaving.
 
@@ -78,7 +78,7 @@ Not on Android: it's a desktop feature, since a phone's note is never wider than
 
 ### Settings ([features/settings.md](../features/settings.md))
 
-**Design.** `SettingsScreen`: New notes (color, font, text size), Editing (close brackets and quotes, check spelling, sticky headings), Date stamps, Widgets (aliases). No font families (system faces), appearance (follows the system), note size, indenting or code line numbers.
+**Design.** `SettingsScreen`: New notes (color, font, text size), Editing (close brackets and quotes, check spelling, sticky headings, smart checklists), Date stamps, Widgets (aliases). No font families (system faces), appearance (follows the system), note size, indenting or code line numbers.
 
 **Implementation.** `Prefs.kt` on DataStore.
 
@@ -86,7 +86,7 @@ Not on Android: it's a desktop feature, since a phone's note is never wider than
 
 **Design.** Typed triggers as specified. Hardware keyboard: Ctrl for the Mac's ⌘ (Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y, Ctrl+B, Ctrl+I, Ctrl+Shift+X, Ctrl+Shift+H, Ctrl+Alt+C, Ctrl+\\, Ctrl+K, Ctrl+Alt+0–3, Ctrl+Shift+7 bullets, Ctrl+Shift+L checklist, Ctrl+' quote, Ctrl+] / Ctrl+[ indent), Tab / Shift+Tab, Alt+↑/↓. No text style picker, drag and drop, or line breaks typed with Shift+Enter (U+2028 is read and kept).
 
-**Implementation.** `NoteEditText`, with its own undo stack over note snapshots (not `EditText`'s).
+**Implementation.** `NoteEditText`, with its own undo stack over note snapshots (not `EditText`'s). Scrolling is the `ScrollView`'s (`NoteScroller`): drags, flings, catching a fling, and the caret followed as it moves; the editor is as tall as its text, so what's on screen is `shownTop` (the `ScrollView`'s scroll). When the view shrinks (the keyboard opening), a caret it covers that was in view is scrolled back, just far enough. Room past the end is the `ScrollView`'s bottom padding. Compose doesn't clip a view, so the `AndroidView` is `clipToBounds`. List lines' `LineMarker` (their margin) is an `UpdateLayout` span, so adding it wraps its lines again.
 
 *Gap: typing is slow in long notes (features/editing.md: "a keystroke's work mustn't grow with the length of the note"). `TypingPerf`, a device test, types into a 42,000-character note: 1.1 s a keystroke in a debug build on a Pixel 8 Pro (2026-12-13; 6.3 s before the editor kept styles beside its text). Nearly all of it is the `Styler` removing and setting every display span after each keystroke, each of which Android lays out again: it should set only the spans that changed.*
 
@@ -118,7 +118,9 @@ Bold, Italic and Highlight are disabled in a code block.
 
 ### Smart checklists ([features/smart-checklists.md](../features/smart-checklists.md))
 
-**Not built.** Done sections and copies from other devices are shown and kept (`Obj.Check` spans, folded Done sections), but checking doesn't move items. The ⋮ item is a disabled placeholder.
+**Design.** A switch under Settings ▸ Editing (synced, `smartChecklists`), and per note in ⋮ (Use setting / On / Off, the note's `smartChecklists`). The Done header is a chip; tapping it or its chevron opens or closes the section. *Not built: the Done header's count, and its delete and menu controls.*
+
+**Implementation.** `SmartChecklists.kt`, a port of the Mac's: the lines of each checklist group as a forest of items, put in order by `Work` (checked items put away into Done, unchecked ones brought out, copies of parents, checking a copy checks its item) and written back as an edit of only the text that changed, so the caret and the keyboard's word stay put. `NoteEditText.tidyChecklists` runs it after each edit; turning the setting off takes the Done sections apart (`dissolved`). Device check: `EditorTest.smartChecklists`.
 
 ### Numbered lists ([features/numbered-lists.md](../features/numbered-lists.md))
 
@@ -140,7 +142,7 @@ Bold, Italic and Highlight are disabled in a code block.
 
 **Design.** Material chevrons in the margin, 48 dp targets. *Not built: the ⋯ caret stop; Collapse all and Expand all.*
 
-**Implementation.** `Folding.kt`; folds are `PlaceMark`s.
+**Implementation.** Fold sections from the core's `OpenNote` (`foldSections`, `hiddenRange`); folds are `PlaceMark`s.
 
 ### Auto-pairing ([features/auto-pairing.md](../features/auto-pairing.md))
 
@@ -162,7 +164,7 @@ Bold, Italic and Highlight are disabled in a code block.
 
 ### Tags ([features/tags.md](../features/tags.md))
 
-**Design.** Material chips; suggestions in a popup above the keyboard from the first `#`. *Not built: tag colors; tags as objects (in memory a tag is still `#name` text, made from typed and pasted text, and `FormatV2` turns the file's tag objects into that text and back, so a `#word` the Mac keeps as text becomes a tag once Android saves the note); the list's `Create` row and opening only with whitespace after the caret. These wait for the Rust core ([initiatives/rust-core.md](../initiatives/rust-core.md)).*
+**Design.** Material chips; suggestions in a popup above the keyboard from the first `#`. Tags are objects: choosing one from the list, or its `Create` row, makes one, with no space after it. *Not built: tag colors; opening the list only with whitespace after the caret.*
 
 ### Links ([features/links.md](../features/links.md))
 
@@ -190,7 +192,7 @@ Bold, Italic and Highlight are disabled in a code block.
 
 ### Tables ([features/tables.md](../features/tables.md))
 
-**Design.** Shown inline by a `ReplacementSpan` at the note's width. Tapping a cell opens the full-screen **table editor** (`TableEditor`), confirmed as fine for now: editable cells, the formatting toolbar, add, delete, move, freeze and size rows and columns, tab-separated paste. *Gaps: wide tables are clipped, not scrolled, in the note; frozen rows and columns are tinted but scroll with the rest.*
+**Design.** Shown inline by a `ReplacementSpan` at the note's width. Tapping a cell opens the full-screen **table editor** (`TableEditor`), confirmed as fine for now: editable cells, the formatting toolbar, add, delete, move, freeze and size rows and columns, tab-separated paste. A table wider than the note narrows its columns to fit, its cells' text wrapping. *Gaps: a table with too many columns to fit is clipped, not scrolled; frozen rows and columns are tinted but scroll with the rest.*
 
 **Implementation.** `TableModel.kt` keeps tables as raw JSON (no normalising yet), `Chips.kt` draws them.
 
@@ -202,7 +204,7 @@ Bold, Italic and Highlight are disabled in a code block.
 
 **Design.** The toolbar's `:` and typed `:` open the list; widgets are Material chips; tap for options (`WidgetOptions`). Unknown widgets show as a grey chip.
 
-**Implementation.** `WidgetEngine.kt` and `Completions.kt`, checked against the Mac's widget tests ported as JVM tests.
+**Implementation.** What widgets show is worked out by the core (`core/src/widgets.rs`, through `OpenNote.widgets`), which gives each widget's display (`WidgetDisplay`) for `Chips.kt` to draw, and sets an option (`widgetWithOption`) for `WidgetOptions`. `Completions.kt` is Android's own.
 
 ### Sum ([features/sum.md](../features/sum.md))
 
@@ -232,7 +234,7 @@ Shown as a "Contents" chip. *Not built: tapping a heading to go to it.*
 
 **Design.** Settings ▸ Sync, as on the Mac: address, sign in or invite, the first-sync question, profile, this device's name, storage, devices, Change Password, Sync Now, Sign Out. In a note, the toolbar's indicator (or the badges of who else is in it) pauses and resumes.
 
-**Implementation.** Sync is the Rust core's (`core/`), through `LibraryHost` and `Sync`. Android can't hold a connection in the background: it catches up on opening (`onResume`) and with `SyncWorker` (WorkManager) at most every 15 minutes. Changes from elsewhere go into an open note with `loadFromElsewhere`, the caret kept after what it followed (`keptOffset`); text typed while one was on its way is typed again into it (`retype`). `shortcut:` a style changed in that moment isn't, and keys arriving in bursts of a few milliseconds can still lose one; changes go in as edits when the editing rules move into the core. Signing in backs the library up to `Backups/Notes <date>`. The core trusts the device's certificates, user-installed ones included; `Tls` starts at launch. A certificate naming no OCSP responder (Let's Encrypt's) isn't taken as revoked (`shortcut:`, `core/src/android.rs`). Tried on a Pixel 8 Pro on 2026-12-13 ([long/2026-12-13-sync-on-the-core.md](../long/2026-12-13-sync-on-the-core.md)).
+**Implementation.** Sync is the Rust core's (`core/`), through `LibraryHost` and `Sync`. Android can't hold a connection in the background: it catches up on opening (`onResume`) and with `SyncWorker` (WorkManager) at most every 15 minutes. Changes from elsewhere go into an open note with `loadFromElsewhere`, the caret kept after what it followed (`keptOffset`); text typed while one was on its way is typed again into it (`retype`). The typed text is put into the incoming note before the two are compared, so the change goes in as one edit and the keyboard never sees its word taken out and typed again (which made it lose letters or repeat them). `shortcut:` a style changed in that moment isn't carried over. Debug builds log each edit, change from elsewhere and save (`adb logcat -s StickEdit`). Signing in backs the library up to `Backups/Notes <date>`. The core trusts the device's certificates, user-installed ones included; `Tls` starts at launch. A certificate naming no OCSP responder (Let's Encrypt's) isn't taken as revoked (`shortcut:`, `core/src/android.rs`). Tried on a Pixel 8 Pro on 2026-12-13 ([long/2026-12-13-sync-on-the-core.md](../long/2026-12-13-sync-on-the-core.md)).
 
 ### Sharing ([features/sharing.md](../features/sharing.md))
 
@@ -242,7 +244,7 @@ Shown as a "Contents" chip. *Not built: tapping a heading to go to it.*
 
 **Design.** Others' carets and selections in their colors (`RemoteCursor`), and their badges in the toolbar.
 
-**Implementation.** Presence is sent and read in formatVersion 2 offsets (`FileOffsets` in `format/Changes.kt`, since the editor keeps formatVersion 1 in memory), against the note as last saved or received: what's typed here and not yet sent is left out, and others' cursors move with each local edit (`shiftedOffset`) until they send again. Changes from elsewhere go in as an edit of only the range that changed (`NoteEditText.loadFromElsewhere`), with the note's spans taken whole, so the keyboard's composing word survives. Saves go up every 100 ms while others are in the note. `FileOffsets` goes when the editor holds formatVersion 2 ([rust-core](../initiatives/rust-core.md), steps 4–5).
+**Implementation.** Presence is sent and read as offsets in the note's text, against the note as last saved or received: what's typed here and not yet sent is left out, and others' cursors move with each local edit (`shiftedOffset`) until they send again. Changes from elsewhere go in as an edit of only the range that changed (`NoteEditText.loadFromElsewhere`), with the note's spans taken whole, so the keyboard's composing word survives. Saves go up every 100 ms while others are in the note.
 
 ## Later
 
@@ -269,3 +271,5 @@ A home screen widget (Glance) showing one chosen note, read-only, tapping to ope
 - 2026-12-13 — Note files are read and written by the Rust core; `AppleJson` and the Kotlin normalising are gone.
 - 2026-12-13 — The Rust core's library holds the notes and gives titles, previews, tags and search; links to notes with no title of their own show the note's title, as on the Mac (they read "Missing Note").
 - 2026-12-13 — The Android initiative moved to `old/` (`old/android-app-initiative.md`): its phases are done or tracked here. The All Notes title gap recorded under All Notes.
+- 2026-12-14 — Rust-core step 5's stages 1–3 and step 6 merged (Android 0.7): notes are formatVersion 2 in memory with line styles beside the text (`LineStyleMark`), the open note is mirrored in the core (`OpenNote`), whose code blocks, folds, quotes, numbering and widgets the editor uses (`FormatV2`, `FileOffsets`, `Folding.kt` and the Kotlin widget engine are gone), tags are objects, and typed first labels start numbered lists. See [initiatives/rust-core.md](../initiatives/rust-core.md).
+- 2026-12-14 — Android 0.7.1 (`android/various/bugs-2`): smart checklists built; scrolling is a `ScrollView`'s (`NoteScroller`) rather than the editor's own; the caret is brought above the keyboard only when it covers it; changes from elsewhere merge in what was typed meanwhile before the diff; wide tables narrow to fit; list margins re-wrap their lines (`UpdateLayout`), which had let indented items run past the right edge after an edit.
