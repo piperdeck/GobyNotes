@@ -86,13 +86,18 @@ class ObjectRenderer(private val density: Float, private val availableWidth: () 
 
     /** A widget chip's name, and what it shows (a sum's total, say), emphasized after it. */
     private fun widgetLabel(w: JsonObject, start: Int = -1): Pair<String, String> {
-        val kind = w.str("kind") ?: "?"
-        if (kind !in Note.WIDGET_KINDS) return "Unknown Widget: $kind" to ""
-        val arrow = markdown.widgetText(w).substringAfter(' ', "")
-        val value = if (kind == "paste") (if (w.obj("paste")?.let { it["overwrite"]?.toString() == "true" } == true) "overwrite" else "insert") else results.values[start] ?: ""
+        // What the core says it is and shows (its display model); the words around it are Android's.
+        val d = results.displays[start]
+        val kind = d?.kind ?: w.str("kind") ?: "?"
+        if (d?.known == false || kind !in Note.WIDGET_KINDS) return "Unknown Widget: $kind" to ""
+        val direction = d?.direction
+        val arrow = if (direction == null || direction == (if (kind == "paste") "down" else "both")) "" else
+            when (direction) { "up" -> "↑"; "left" -> "←"; "right" -> "→"; "both" -> "↕"; else -> "↓" }
+        val detail = d?.detail ?: ""
+        val value = if (kind == "paste") detail else d?.value ?: ""
         return when (kind) {
             "sum" -> "Sum"
-            "count" -> "Count  " + (w.obj("count")?.let { c -> if (c.str("mode") == "regex") c.str("pattern")?.ifEmpty { "regex" } else c.str("mode") } ?: "words")
+            "count" -> "Count  $detail"
             "math" -> "Math"
             "end" -> "End"
             "paste" -> "Paste"

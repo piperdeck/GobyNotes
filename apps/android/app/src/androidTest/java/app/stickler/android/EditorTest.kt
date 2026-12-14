@@ -302,6 +302,8 @@ class EditorTest {
             val e = editor(Note.new().with("text" to JsonPrimitive("\uFFFC\n\uFFFC\n2 + 3 =\n4"),
                 "widgets" to JsonArray(listOf(widget(0, "sum"), widget(2, "math")))))
             assertEquals("5", e.widgetResults.answers.single().text)
+            // As the chips draw them: what each is and shows, from the core.
+            assertEquals(listOf("sum" to "14", "math" to ""), listOf(0, 2).map { e.widgetResults.displays[it]!!.let { d -> d.kind to d.value } })
             // A sum adds every number in a line it sees, a math answer too: 2 + 3 + 5 + 4.
             assertEquals("14", e.widgetResults.values[0])
             e.setSelection(e.text!!.length)

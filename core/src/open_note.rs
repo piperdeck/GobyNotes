@@ -202,9 +202,33 @@ pub struct WidgetTerm {
     pub placeholder: bool,
 }
 
+/// A widget as the front ends draw it, with no pixels or colours in it: what it is, what it shows beside its name, what
+/// it's worked out, and which way it looks. How each part looks (a sum's `Σ` or its name) is the front end's.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct WidgetDisplay {
+    pub location: u32,
+    /// Its kind as its file has it (`sum`, `count`, `math`, `end`, `hr`, `paste`, `numlist`, `toc`; `wc` reads as
+    /// `count`), or for a kind this version doesn't know, the kind it was written with.
+    pub kind: String,
+    /// Whether this version knows its kind. One it doesn't is shown as "Unknown Widget: <kind>".
+    pub known: bool,
+    /// What it shows beside its name: a count's unit (`words`, `characters`…, or its regex, `regex` while it has none), a
+    /// paste's mode (`insert`, `overwrite`, `back and forth`); empty for the rest.
+    pub detail: String,
+    /// What it's worked out: a sum's total or a count's number; empty for the rest.
+    pub value: String,
+    /// Its value is an error: a count's regex that doesn't compile (`?`).
+    pub error: bool,
+    /// Which way it looks (`down`, `up`, `both`, and `left` or `right` for a paste in a table's cell), for a widget that
+    /// looks one way or another.
+    pub direction: Option<String>,
+}
+
 /// What every widget shows (`OpenNote.widgets`).
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct WidgetResults {
+    /// Every widget given, in order, as the front ends draw it.
+    pub displays: Vec<WidgetDisplay>,
     pub values: Vec<WidgetValue>,
     pub highlights: Vec<WidgetHighlight>,
     pub table_highlights: Vec<WidgetTableHighlight>,
@@ -216,6 +240,7 @@ pub struct WidgetResults {
 
 /// What every widget shows in text read by `lines`: the core's records for `widgets::evaluate`'s results.
 fn widget_results(lines: &dyn widgets::Lines, widgets: Vec<WidgetInput>, tables: Vec<TableCells>, folded: Vec<TextSpan>) -> WidgetResults {
+    let jsons: Vec<serde_json::Value> = widgets.iter().map(|w| serde_json::from_str(&w.json).unwrap_or(serde_json::Value::Null)).collect();
     let found: Vec<widgets::Widget> = widgets.iter().map(|w| {
         widgets::Widget::from_json(w.location as usize, &serde_json::from_str(&w.json).unwrap_or(serde_json::Value::Null))
     }).collect();
@@ -224,6 +249,7 @@ fn widget_results(lines: &dyn widgets::Lines, widgets: Vec<WidgetInput>, tables:
     let r = widgets::evaluate(lines, &found, &tables, &folded);
     let sums = |v: &[usize]| v.iter().map(|x| *x as u32).collect::<Vec<u32>>();
     WidgetResults {
+        displays: found.iter().zip(&jsons).map(|(w, json)| display(w, json, &r)).collect(),
         values: r.values.iter().map(|(location, text)| WidgetValue { location: *location as u32, text: text.clone() }).collect(),
         highlights: r.highlights.iter().map(|h| WidgetHighlight { range: h.range.into(), sums: sums(&h.sums) }).collect(),
         table_highlights: r.table_highlights.iter().map(|(spot, s)| WidgetTableHighlight {
@@ -236,6 +262,37 @@ fn widget_results(lines: &dyn widgets::Lines, widgets: Vec<WidgetInput>, tables:
         variables: r.variables.iter().map(|v| WidgetVariable { name: v.name.clone(), value: v.value, line: v.line as u32, area: v.area.into() }).collect(),
         terms: r.terms.iter().map(|t| WidgetTerm { range: t.range.into(), placeholder: t.is_placeholder }).collect(),
         math_areas: r.math_areas.iter().map(|a| (*a).into()).collect(),
+    }
+}
+
+/// A widget as the front ends draw it (`WidgetDisplay`), from its JSON and what's been worked out.
+fn display(w: &widgets::Widget, json: &serde_json::Value, r: &widgets::Results) -> WidgetDisplay {
+    use widgets::{CountMode, Direction, Kind};
+    let named = json.get("kind").and_then(serde_json::Value::as_str).unwrap_or("");
+    let kind = match w.kind {
+        Kind::Sum => "sum", Kind::Count => "count", Kind::Math => "math", Kind::End => "end", Kind::Hr => "hr",
+        Kind::Paste => "paste", Kind::Numlist => "numlist", Kind::Toc => "toc", Kind::Unknown => named,
+    };
+    let paste = json.get("paste");
+    let detail = match w.kind {
+        Kind::Count => match w.count.mode {
+            CountMode::Words => "words".into(), CountMode::Characters => "characters".into(), CountMode::Lines => "lines".into(),
+            CountMode::Sentences => "sentences".into(),
+            CountMode::Regex => if w.count.pattern.is_empty() { "regex".into() } else { w.count.pattern.clone() },
+        },
+        Kind::Paste if paste.and_then(|p| p.get("backAndForth")).is_some_and(|v| !v.is_null()) => "back and forth".into(),
+        Kind::Paste if paste.and_then(|p| p.get("overwrite")).and_then(serde_json::Value::as_bool) == Some(true) => "overwrite".into(),
+        Kind::Paste => "insert".into(),
+        _ => String::new(),
+    };
+    let value = r.values.get(&w.location).cloned().unwrap_or_default();
+    let looks = matches!(w.kind, Kind::Sum | Kind::Count | Kind::Math | Kind::Paste);
+    let direction = looks.then(|| match w.direction {
+        Direction::Down => "down", Direction::Up => "up", Direction::Left => "left", Direction::Right => "right", Direction::Both => "both",
+    }.to_string());
+    WidgetDisplay {
+        location: w.location as u32, kind: kind.to_string(), known: w.kind != Kind::Unknown, detail,
+        error: w.kind == Kind::Count && value == "?", value, direction,
     }
 }
 
@@ -645,6 +702,24 @@ mod tests {
         assert_eq!(r.answers[0].sums, [19]);
         assert_eq!(r.values, [WidgetValue { location: 19, text: "5".into() }]);
         assert_eq!(r.math_areas, [TextSpan { location: 2, length: 18 }]);
+        assert_eq!(r.displays.iter().map(|d| (d.kind.as_str(), d.value.as_str(), d.direction.as_deref())).collect::<Vec<_>>(),
+            [("math", "", Some("down")), ("sum", "5", Some("up"))]);
+    }
+
+    #[test]
+    fn widgets_are_displayed_without_pixels() {
+        let n = OpenNote::new("\u{FFFC}\n\u{FFFC}\n\u{FFFC}\n\u{FFFC}\nsome words".into(), vec![]);
+        let widgets = vec![
+            WidgetInput { location: 0, json: r#"{"kind": "wc", "direction": "down", "count": {"mode": "regex", "pattern": "("}}"#.into() },
+            WidgetInput { location: 2, json: r#"{"kind": "paste", "direction": "down", "paste": {"overwrite": true}}"#.into() },
+            WidgetInput { location: 4, json: r#"{"kind": "graph", "series": [1, 2]}"#.into() },
+            WidgetInput { location: 6, json: r#"{"kind": "end", "direction": "down"}"#.into() },
+        ];
+        let d = n.widgets(widgets, vec![], vec![]).displays;
+        assert_eq!((d[0].kind.as_str(), d[0].detail.as_str(), d[0].value.as_str(), d[0].error), ("count", "(", "?", true));
+        assert_eq!((d[1].kind.as_str(), d[1].detail.as_str()), ("paste", "overwrite"));
+        assert_eq!((d[2].kind.as_str(), d[2].known, d[2].direction.as_deref()), ("graph", false, None));
+        assert_eq!((d[3].kind.as_str(), d[3].direction.as_deref()), ("end", None));
     }
 
     #[test]

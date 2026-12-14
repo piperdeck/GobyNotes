@@ -4,6 +4,7 @@ import kotlinx.serialization.json.JsonObject
 import uniffi.stickler_core.OpenNote
 import uniffi.stickler_core.TableCells
 import uniffi.stickler_core.TextSpan
+import uniffi.stickler_core.WidgetDisplay
 import uniffi.stickler_core.WidgetInput
 
 // What the editor still keeps of widgets itself: their options, as the options sheet edits them, and the text of a
@@ -29,6 +30,8 @@ object WidgetEngine {
         val variables: List<Variable> = emptyList(),
         /** The text each `:math` can see. */
         val mathAreas: List<Span> = emptyList(),
+        /** Each widget as the core has it drawn: what it is and shows, without the words around it. */
+        val displays: Map<Int, WidgetDisplay> = emptyMap(),
     )
 
     private fun span(t: TextSpan) = Span(t.location.toInt(), t.length.toInt())
@@ -42,6 +45,7 @@ object WidgetEngine {
             r.answers.map { Answer(it.location.toInt(), it.text) },
             r.variables.map { Variable(it.name, it.value, it.line.toInt(), span(it.area)) },
             r.mathAreas.map(::span),
+            r.displays.associateBy { it.location.toInt() },
         )
     }
 }
