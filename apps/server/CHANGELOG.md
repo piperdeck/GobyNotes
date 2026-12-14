@@ -4,6 +4,8 @@ Stickler Server shares its version line with the Stickler apps (`specs/project.m
 
 ## Unreleased
 
+## 0.7.1 - 2026-12-14
+
 ### Bugs
 
 - A note made on one device now shows up on the account's other devices straight away, rather than when they next catch up (on the Mac, only after Stickler restarted or woke). The server tells them once the note has arrived.
