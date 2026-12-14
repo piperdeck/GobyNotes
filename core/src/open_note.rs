@@ -8,6 +8,7 @@
 //! shortcut: `\r\n` counts as two paragraph breaks where `NSString` counts one; Stickler doesn't write `\r`.
 
 use crate::parse::{Span, is_newline};
+use crate::widgets;
 use std::sync::Mutex;
 
 /// A paragraph's line style, as the editor has it: `style` (`body`, `heading`, `bullet`, `checklist`, `quote`,
@@ -134,6 +135,195 @@ struct Mirror {
 impl Mirror {
     /// What questions are answered from.
     fn current(&mut self) -> &mut State { self.pending.as_mut().unwrap_or(&mut self.base) }
+}
+
+/// A widget as the editor has it: where it is, and its JSON (format/NoteFormat.md, "Widget").
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct WidgetInput {
+    pub location: u32,
+    pub json: String,
+}
+
+/// A table's cells' text, row by row, by where the table is: for sums and counts that look in tables.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TableCells {
+    pub location: u32,
+    pub cells: Vec<Vec<String>>,
+}
+
+/// What a widget shows: a sum's total or a count's number, by the widget's location.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct WidgetValue {
+    pub location: u32,
+    pub text: String,
+}
+
+/// A number sums saw, with where each of them is.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct WidgetHighlight {
+    pub range: TextSpan,
+    pub sums: Vec<u32>,
+}
+
+/// A number in a table's cell that sums saw: the table's location, the cell, where in its text, and the sums.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct WidgetTableHighlight {
+    pub table: u32,
+    pub row: u32,
+    pub column: u32,
+    pub range: TextSpan,
+    pub sums: Vec<u32>,
+}
+
+/// A math line's answer: the character it's drawn after, its text, its value (none for `err` or several values), the
+/// line's content (which a sum that sees it adds up as just the answer), and the sums that added it up.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct WidgetAnswer {
+    pub location: u32,
+    pub text: String,
+    pub value: Option<f64>,
+    pub line: Option<TextSpan>,
+    pub sums: Vec<u32>,
+}
+
+/// A variable set in a math area: its name as first typed, its value, where its line starts, and the area.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct WidgetVariable {
+    pub name: String,
+    pub value: f64,
+    pub line: u32,
+    pub area: TextSpan,
+}
+
+/// A number or variable math works with, or an empty slot (`□`) for one.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct WidgetTerm {
+    pub range: TextSpan,
+    pub placeholder: bool,
+}
+
+/// A widget as the front ends draw it, with no pixels or colours in it: what it is, what it shows beside its name, what
+/// it's worked out, and which way it looks. How each part looks (a sum's `Σ` or its name) is the front end's.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct WidgetDisplay {
+    pub location: u32,
+    /// Its kind as its file has it (`sum`, `count`, `math`, `end`, `hr`, `paste`, `numlist`, `toc`; `wc` reads as
+    /// `count`), or for a kind this version doesn't know, the kind it was written with.
+    pub kind: String,
+    /// Whether this version knows its kind. One it doesn't is shown as "Unknown Widget: <kind>".
+    pub known: bool,
+    /// What it shows beside its name: a count's unit (`words`, `characters`…, or its regex, `regex` while it has none), a
+    /// paste's mode (`insert`, `overwrite`, `back and forth`); empty for the rest.
+    pub detail: String,
+    /// What it's worked out: a sum's total or a count's number; empty for the rest.
+    pub value: String,
+    /// Its value is an error: a count's regex that doesn't compile (`?`).
+    pub error: bool,
+    /// Which way it looks (`down`, `up`, `both`, and `left` or `right` for a paste in a table's cell), for a widget that
+    /// looks one way or another.
+    pub direction: Option<String>,
+}
+
+/// What every widget shows (`OpenNote.widgets`).
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct WidgetResults {
+    /// Every widget given, in order, as the front ends draw it.
+    pub displays: Vec<WidgetDisplay>,
+    pub values: Vec<WidgetValue>,
+    pub highlights: Vec<WidgetHighlight>,
+    pub table_highlights: Vec<WidgetTableHighlight>,
+    pub answers: Vec<WidgetAnswer>,
+    pub variables: Vec<WidgetVariable>,
+    pub terms: Vec<WidgetTerm>,
+    pub math_areas: Vec<TextSpan>,
+}
+
+/// What every widget shows in text read by `lines`: the core's records for `widgets::evaluate`'s results.
+fn widget_results(lines: &dyn widgets::Lines, widgets: Vec<WidgetInput>, tables: Vec<TableCells>, folded: Vec<TextSpan>) -> WidgetResults {
+    let jsons: Vec<serde_json::Value> = widgets.iter().map(|w| serde_json::from_str(&w.json).unwrap_or(serde_json::Value::Null)).collect();
+    let found: Vec<widgets::Widget> = widgets.iter().map(|w| {
+        widgets::Widget::from_json(w.location as usize, &serde_json::from_str(&w.json).unwrap_or(serde_json::Value::Null))
+    }).collect();
+    let tables: std::collections::BTreeMap<usize, Vec<Vec<String>>> = tables.into_iter().map(|t| (t.location as usize, t.cells)).collect();
+    let folded: Vec<Span> = folded.iter().map(|f| Span::new(f.location as usize, f.length as usize)).collect();
+    let r = widgets::evaluate(lines, &found, &tables, &folded);
+    let sums = |v: &[usize]| v.iter().map(|x| *x as u32).collect::<Vec<u32>>();
+    WidgetResults {
+        displays: found.iter().zip(&jsons).map(|(w, json)| display(w, json, &r)).collect(),
+        values: r.values.iter().map(|(location, text)| WidgetValue { location: *location as u32, text: text.clone() }).collect(),
+        highlights: r.highlights.iter().map(|h| WidgetHighlight { range: h.range.into(), sums: sums(&h.sums) }).collect(),
+        table_highlights: r.table_highlights.iter().map(|(spot, s)| WidgetTableHighlight {
+            table: spot.table as u32, row: spot.row as u32, column: spot.column as u32, range: spot.range.into(), sums: sums(s),
+        }).collect(),
+        answers: r.answers.iter().map(|a| WidgetAnswer {
+            location: a.location as u32, text: a.text.clone(), value: a.value, line: a.line.map(Into::into),
+            sums: r.answer_sums.get(&a.location).map(|v| sums(v)).unwrap_or_default(),
+        }).collect(),
+        variables: r.variables.iter().map(|v| WidgetVariable { name: v.name.clone(), value: v.value, line: v.line as u32, area: v.area.into() }).collect(),
+        terms: r.terms.iter().map(|t| WidgetTerm { range: t.range.into(), placeholder: t.is_placeholder }).collect(),
+        math_areas: r.math_areas.iter().map(|a| (*a).into()).collect(),
+    }
+}
+
+/// A widget as the front ends draw it (`WidgetDisplay`), from its JSON and what's been worked out.
+fn display(w: &widgets::Widget, json: &serde_json::Value, r: &widgets::Results) -> WidgetDisplay {
+    use widgets::{CountMode, Direction, Kind};
+    let named = json.get("kind").and_then(serde_json::Value::as_str).unwrap_or("");
+    let kind = match w.kind {
+        Kind::Sum => "sum", Kind::Count => "count", Kind::Math => "math", Kind::End => "end", Kind::Hr => "hr",
+        Kind::Paste => "paste", Kind::Numlist => "numlist", Kind::Toc => "toc", Kind::Unknown => named,
+    };
+    let paste = json.get("paste");
+    let detail = match w.kind {
+        Kind::Count => match w.count.mode {
+            CountMode::Words => "words".into(), CountMode::Characters => "characters".into(), CountMode::Lines => "lines".into(),
+            CountMode::Sentences => "sentences".into(),
+            CountMode::Regex => if w.count.pattern.is_empty() { "regex".into() } else { w.count.pattern.clone() },
+        },
+        Kind::Paste if paste.and_then(|p| p.get("backAndForth")).is_some_and(|v| !v.is_null()) => "back and forth".into(),
+        Kind::Paste if paste.and_then(|p| p.get("overwrite")).and_then(serde_json::Value::as_bool) == Some(true) => "overwrite".into(),
+        Kind::Paste => "insert".into(),
+        _ => String::new(),
+    };
+    let value = r.values.get(&w.location).cloned().unwrap_or_default();
+    let looks = matches!(w.kind, Kind::Sum | Kind::Count | Kind::Math | Kind::Paste);
+    let direction = looks.then(|| match w.direction {
+        Direction::Down => "down", Direction::Up => "up", Direction::Left => "left", Direction::Right => "right", Direction::Both => "both",
+    }.to_string());
+    WidgetDisplay {
+        location: w.location as u32, kind: kind.to_string(), known: w.kind != Kind::Unknown, detail,
+        error: w.kind == Kind::Count && value == "?", value, direction,
+    }
+}
+
+/// What every widget shows in text in formatVersion 1's form, its styles in its characters (markers and heading marks):
+/// text as the Mac's checks write it, and as old files and table cells have it.
+#[uniffi::export]
+pub fn widgets_in_marked_text(text: String, widgets: Vec<WidgetInput>, tables: Vec<TableCells>, folded: Vec<TextSpan>) -> WidgetResults {
+    let text: Vec<u16> = text.encode_utf16().collect();
+    widget_results(&widgets::Marked(&text), widgets, tables, folded)
+}
+
+/// The open note's lines as the widgets read them: indentation left out, styles beside the text.
+struct NoteLines<'a> {
+    text: &'a [u16],
+    styles: &'a [Style],
+    paras: &'a [Para],
+    blocks: &'a [Span],
+}
+
+impl widgets::Lines for NoteLines<'_> {
+    fn text(&self) -> &[u16] { self.text }
+    fn line(&self, paragraph: Span) -> widgets::Line {
+        let heading = self.paras.binary_search_by_key(&paragraph.location, |p| p.start).ok()
+            .and_then(|k| self.styles.get(k)).map_or(0, Style::heading);
+        let mut end = paragraph.end().min(self.text.len());
+        while end > paragraph.location && is_newline(self.text[end - 1]) { end -= 1; }
+        let indent = self.text[paragraph.location..end].iter().take_while(|c| **c == 0x09).count();
+        let start = paragraph.location + indent;
+        widgets::Line { paragraph, content: Span::new(start, end - start), heading }
+    }
+    fn fenced_blocks(&self) -> Vec<Span> { self.blocks.to_vec() }
 }
 
 #[derive(uniffi::Object, Default)]
@@ -335,6 +525,18 @@ impl OpenNote {
         out
     }
 
+    /// What every widget shows (specs/features/widgets.md): sums' totals and counts' numbers, the numbers sums saw (in
+    /// the text and in tables' cells), and math's answers, variables, terms and areas (`WidgetEngine.evaluate`).
+    /// `widgets` are where each is and its JSON; `tables` the text of each table's cells, by its location; `folded`
+    /// the text collapsed sections hide.
+    pub fn widgets(&self, widgets: Vec<WidgetInput>, tables: Vec<TableCells>, folded: Vec<TextSpan>) -> WidgetResults {
+        let mut m = self.state.lock().unwrap();
+        let s = m.current();
+        s.structure();
+        let lines = NoteLines { text: &s.text, styles: &s.styles, paras: s.paras.as_ref().unwrap(), blocks: s.blocks.as_ref().unwrap() };
+        widget_results(&lines, widgets, tables, folded)
+    }
+
     /// Each paragraph's style as the core has it (`style level`, `done`), for checking the mirror.
     pub fn debug_styles(&self) -> Vec<String> {
         self.state.lock().unwrap().current().styles.iter()
@@ -482,6 +684,43 @@ mod tests {
     use super::*;
 
     fn style(location: u32, style: &str) -> ParagraphStyle { ParagraphStyle { location, style: style.into(), level: 0, done: false, numbering: None, ends_lists: false } }
+
+    #[test]
+    fn widgets_read_the_open_notes_styles() {
+        // ":math", a heading "5 + 5 =" (by its style, no marks in the text), "2 + 3 =" as a bullet, then ":sum ↑".
+        let text = "\u{FFFC}\n5 + 5 =\n\t2 + 3 =\n\u{FFFC}";
+        let mut heading = style(2, "heading");
+        heading.level = 1;
+        let n = OpenNote::new(text.into(), vec![heading, style(10, "bullet")]);
+        let widgets = vec![
+            WidgetInput { location: 0, json: r#"{"kind": "math", "direction": "down"}"#.into() },
+            WidgetInput { location: 19, json: r#"{"kind": "sum", "direction": "up", "sum": {"endOfLine": true}}"#.into() },
+        ];
+        let r = n.widgets(widgets, vec![], vec![]);
+        // Math leaves headings out; the item's answer is drawn after its `=`, and the sum adds it up.
+        assert_eq!(r.answers.iter().map(|a| (a.location, a.text.as_str())).collect::<Vec<_>>(), [(17, "5")]);
+        assert_eq!(r.answers[0].sums, [19]);
+        assert_eq!(r.values, [WidgetValue { location: 19, text: "5".into() }]);
+        assert_eq!(r.math_areas, [TextSpan { location: 2, length: 18 }]);
+        assert_eq!(r.displays.iter().map(|d| (d.kind.as_str(), d.value.as_str(), d.direction.as_deref())).collect::<Vec<_>>(),
+            [("math", "", Some("down")), ("sum", "5", Some("up"))]);
+    }
+
+    #[test]
+    fn widgets_are_displayed_without_pixels() {
+        let n = OpenNote::new("\u{FFFC}\n\u{FFFC}\n\u{FFFC}\n\u{FFFC}\nsome words".into(), vec![]);
+        let widgets = vec![
+            WidgetInput { location: 0, json: r#"{"kind": "wc", "direction": "down", "count": {"mode": "regex", "pattern": "("}}"#.into() },
+            WidgetInput { location: 2, json: r#"{"kind": "paste", "direction": "down", "paste": {"overwrite": true}}"#.into() },
+            WidgetInput { location: 4, json: r#"{"kind": "graph", "series": [1, 2]}"#.into() },
+            WidgetInput { location: 6, json: r#"{"kind": "end", "direction": "down"}"#.into() },
+        ];
+        let d = n.widgets(widgets, vec![], vec![]).displays;
+        assert_eq!((d[0].kind.as_str(), d[0].detail.as_str(), d[0].value.as_str(), d[0].error), ("count", "(", "?", true));
+        assert_eq!((d[1].kind.as_str(), d[1].detail.as_str()), ("paste", "overwrite"));
+        assert_eq!((d[2].kind.as_str(), d[2].known, d[2].direction.as_deref()), ("graph", false, None));
+        assert_eq!((d[3].kind.as_str(), d[3].direction.as_deref()), ("end", None));
+    }
 
     #[test]
     fn a_batch_in_progress_is_previewed_and_its_edit_replaces_the_preview() {

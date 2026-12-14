@@ -4,7 +4,7 @@
 //! Step 5 of the core (specs/initiatives/rust-core.md) moves the rest of the parsers here.
 
 /// A UTF-16 range: `location` and `length`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Span {
     pub location: usize,
     pub length: usize,

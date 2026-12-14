@@ -125,7 +125,7 @@ enum NoteHTML {
             headings = Dictionary(headingList.map { ($0.location, $0) }, uniquingKeysWith: { a, _ in a })
 
             let found = s.attachments(WidgetAttachment.self).map { ($0.location, $0.attachment.block) }
-            let results = WidgetEngine.evaluate(s, widgets: found.map {
+            let results = WidgetEngine.evaluate(core, widgets: found.map {
                 WidgetEngine.Widget(location: $0.0, kind: $0.1.kind, direction: $0.1.direction,
                                     count: $0.1.count, math: $0.1.math, sum: $0.1.sum)
             }, tables: Self.tableCells(in: s), folded: FoldParser.merged(core.foldSections(of: s.foldedParagraphs).map(\.hidden)))

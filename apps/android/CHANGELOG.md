@@ -14,6 +14,7 @@ Stickler for Android shares its version line with the other Stickler apps (see "
 - Code blocks, folding, quotes and numbered lists are worked out by Stickler's shared core, the code every Stickler app will use, so they behave the same everywhere.
 - Pasting and exporting keep line styles: pasted Markdown lists, quotes and headings become styled lines, and exports write their markers back.
 - Choosing a tag from the list no longer leaves a space after it.
+- Sums, counts and math are worked out by Stickler's shared core, so they give the same answers on every device, and they take about a quarter of the time they did in long notes.
 
 ### Bugs
 

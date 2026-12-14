@@ -174,11 +174,11 @@ object Styler {
         renderer.numberLabels = core.numbering(NoteContent.numberDefaults, emptyList()).associate { (it.location + it.indent).toInt() to it.label }
 
         // What the widgets show, and math's answers.
-        val widgets = objects.mapNotNull { o -> (o.obj as? Obj.Widget)?.json?.let { WidgetEngine.Widget.of(it, s.getSpanStart(o)) } }
+        val widgets = objects.mapNotNull { o -> (o.obj as? Obj.Widget)?.json?.let { s.getSpanStart(o) to it } }.toMap()
         val tables = objects.mapNotNull { o -> (o.obj as? Obj.Table)?.json?.let { s.getSpanStart(o) to cells(it) } }.toMap()
         val collapsedStarts = s.getSpans(0, s.length, PlaceMark::class.java).filter { it.key == "collapsed" }.map { s.getSpanStart(it) }.toSet()
         val folded = merged(core.foldSections(collapsedStarts.sorted().map { it.toUInt() }).map { span(it.hidden) })
-        val results = WidgetEngine.evaluate(text, widgets, tables, folded)
+        val results = WidgetEngine.evaluate(core, widgets, tables, folded)
         // A chip whose value changed is measured and drawn again: Android only lays out and redraws text whose spans change.
         val before = renderer.results.values
         renderer.results = results

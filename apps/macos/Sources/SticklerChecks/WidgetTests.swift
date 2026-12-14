@@ -31,11 +31,6 @@ struct WidgetEngineTests {
         return (s.string as NSString, found)
     }
 
-    func findsStandaloneNumbers() {
-        let s = "rent 1,200.50 and 10-5, H2O v2 -3 .5 3kg" as NSString
-        let values = Numbers.find(in: s, range: NSRange(location: 0, length: s.length)).map(\.value)
-        expect(values == [1200.5, 10, 5, -3, 0.5, 3])
-    }
 
     func sumLooksDownToEnd() {
         let (s, found) = widgets("above 100\n:sum ↓\n1\n2.5\n:end\n1000")
@@ -134,20 +129,6 @@ struct WidgetEngineTests {
         expect(results.values[found[0].location] == "6")
     }
 
-    func evaluatesExpressions() {
-        expect(MathExpression.evaluate("3+4") == 7)
-        expect(MathExpression.evaluate("2 + 3 × 4") == 14)
-        expect(MathExpression.evaluate("(2 + 3) * 4") == 20)
-        expect(MathExpression.evaluate("-2^2") == -4)
-        expect(MathExpression.evaluate("2^3^2") == 512)
-        expect(MathExpression.evaluate("200 * 15%") == 30)
-        expect(MathExpression.evaluate("$1,200 / 4") == 300)
-        expect(MathExpression.evaluate("sqrt(16) + abs(-2)") == 6)
-        expect(MathExpression.evaluate("1/0") == nil)
-        expect(MathExpression.evaluate("3 +") == nil)
-        expect(MathExpression.evaluate("carrots", variables: ["carrots": 4]) == 4)
-        expect(MathExpression.evaluate("carrot price * 2", variables: ["carrot price": 1.5]) == 3)
-    }
 
     func mathAreaAnswersAndAssigns() {
         // Only `:=` sets a variable, so a name not set yet, then `=`, can't be worked out.
@@ -167,48 +148,8 @@ struct WidgetEngineTests {
         expect(Numbers.format(-0.0001, decimals: 2) == "0.00")
     }
 
-    func factorials() {
-        expect(MathExpression.evaluate("5!") == 120)
-        expect(MathExpression.evaluate("0!") == 1)
-        expect(MathExpression.evaluate("3! + 1") == 7)
-        expect(MathExpression.evaluate("(2+1)!") == 6)
-        expect(MathExpression.evaluate("2 * 3!^2") == 72)
-        expect(MathExpression.evaluate("-3!") == -6)
-        expect(MathExpression.evaluate("3!!") == 720)
-        expect(MathExpression.evaluate("2.5!") == nil)
-        expect(MathExpression.evaluate("(-1)!") == nil)
-        expect(MathExpression.evaluate("171!") == nil)
-    }
 
-    func hugeAndTinyAnswersAreScientific() {
-        expect(Numbers.formatAnswer(123456789) == "123,456,789")
-        expect(Numbers.formatAnswer(1e15) == "1 × 10^15")
-        expect(Numbers.formatAnswer(-2.5e20) == "-2.5 × 10^20")
-        expect(Numbers.formatAnswer(Double(MathExpression.factorial(25)!)) == "1.5511 × 10^25")
-        expect(Numbers.formatAnswer(0.0001) == "0.0001")
-        expect(Numbers.formatAnswer(0.000001234) == "1.234 × 10^-6")
-        expect(Numbers.formatAnswer(9.99999e20) == "1 × 10^21")
-        expect(Numbers.formatAnswer(0) == "0")
-        // Math reads the notation back.
-        expect(abs(MathExpression.evaluate("1.5 × 10^25 / 10^24")! - 15) < 1e-9)
-    }
 
-    func fractionsWhenTheyAreExact() {
-        expect(Numbers.fraction(0.75)! == (3, 4))
-        expect(Numbers.fraction(-7.0 / 3)! == (-7, 3))
-        expect(Numbers.fraction(0.1 + 0.2)! == (3, 10))
-        expect(Numbers.fraction(2) == nil)
-        expect(Numbers.fraction(.pi) == nil)
-        expect(Numbers.fraction(2.0.squareRoot()) == nil)
-        let (s, found) = widgets(":math\n3 / 4 =\n1/3 + 1/6 =\n6 / 3 =\nsqrt(2) =\n3 + 1/4 =\n0 - 7/3 =")
-        var withFractions = found
-        withFractions[0].math = .init(fractions: true)
-        expect(WidgetEngine.evaluate(MarkedText(s), widgets: found).answers.map(\.text).prefix(5) == ["0.75", "0.5", "2", "1.4142135624", "3.25"])
-        let texts = WidgetEngine.evaluate(MarkedText(s), widgets: withFractions).answers.map(\.text)
-        expect(texts.prefix(5) == ["0.75 (3/4)", "0.5 (1/2)", "2", "1.4142135624", "3.25 (3 + 1/4)"] && texts[5].hasSuffix(" (-2 - 1/3)"))
-        withFractions[0].math = .init(fractions: true, improper: true)
-        expect(WidgetEngine.evaluate(MarkedText(s), widgets: withFractions).answers.map(\.text)[4] == "3.25 (13/4)")
-    }
 }
 
 /// Widgets in the editor: making them, what they show, and how they behave as text.
@@ -364,22 +305,6 @@ struct WidgetEditorTests {
         expect(e.widgetValues == ["6"] && NoteDocument.widgets(in: e.view.textStorage!).first?.count == nil)
     }
 
-    func countsReachIntoTablesNotWidgets() {
-        // A widget, an image or a table's own character never counts; a table's cells do.
-        let s = "a\u{FFFC}b c\n\u{FFFC}\nHidden line\nlast" as NSString
-        let all = NSRange(location: 0, length: s.length)
-        let tables = [6: [["two words", "x"], ["one\nmore line"]]]
-        let folded = [NSRange(location: 8, length: 12)]
-        func count(_ o: NoteWidget.CountOptions) -> Int? { WidgetEngine.count(MarkedText(s), all, options: o, tables: tables, folded: folded) }
-        expect(count(.init(mode: .characters, ignoreCollapsed: true, ignoreTables: true)) == 8)
-        expect(count(.init(mode: .words, ignoreTables: true)) == 6)
-        expect(count(.init(mode: .words)) == 12)
-        expect(count(.init(mode: .words, ignoreCollapsed: true)) == 10)
-        // The table's own line isn't a line, blank or not; each line of each cell is.
-        expect(count(.init(mode: .lines, blankLines: true, ignoreTables: true)) == 3)
-        expect(count(.init(mode: .lines)) == 7)
-        expect(count(.init(mode: .regex, pattern: "line")) == 2)
-    }
 
     func countInEditorSeesTableCells() {
         let e = Editor()
@@ -389,32 +314,6 @@ struct WidgetEditorTests {
         expect(e.widgetValues == ["5"])
     }
 
-    func countModes() throws {
-        var title = LineStyle(line: 0, style: "heading")
-        title.level = 1
-        let s = StyledLines("Title\nOne. Two, `three`!\n\n```\ncode line\n```\nfour cats Cat", styles: [title])
-        let all = NSRange(location: 0, length: s.lineText.length)
-        func count(_ o: NoteWidget.CountOptions) -> Int? { WidgetEngine.count(s, all, options: o) }
-        expect(count(.init(mode: .lines)) == 6)
-        expect(count(.init(mode: .lines, blankLines: true)) == 7)
-        expect(count(.init(mode: .lines, ignoreHeadings: true, ignoreCode: true)) == 2)
-        // "Title", "One.", "Two, `three`!", "code line", "four cats Cat" (fences have no letters).
-        expect(count(.init(mode: .sentences)) == 5)
-        expect(count(.init(mode: .words, ignoreCode: true)) == 6)
-        expect(count(.init(mode: .characters, whitespace: false, punctuation: false, ignoreHeadings: true, ignoreCode: true)) == 17)
-        expect(count(.init(mode: .regex, pattern: "cat")) == 1)
-        expect(count(.init(mode: .regex, pattern: "cat", ignoreCase: true)) == 2)
-        expect(count(.init(mode: .regex, pattern: "^\\w+")) == 4)
-        expect(count(.init(mode: .regex, pattern: "x*")) == 0)
-        expect(count(.init(mode: .regex, pattern: "(")) == nil)
-        expect(count(.init(mode: .regex)) == nil)
-        // Notes saved before modes read back: `:wc` and `characters`.
-        let old = try JSONDecoder().decode(NoteWidget.self, from: Data(#"{"location":0,"kind":"wc","direction":"down","count":{"characters":true,"whitespace":false,"widgets":false}}"#.utf8))
-        expect(old.kind == .count && old.count == .init(mode: .characters, whitespace: false))
-        let saved = try JSONDecoder().decode(NoteWidget.CountOptions.self, from: JSONEncoder().encode(NoteWidget.CountOptions(mode: .regex, pattern: "a+")))
-        expect(saved == .init(mode: .regex, pattern: "a+"))
-        expect(NoteWidget.parse(":wc ↑")! == (.count, .up))
-    }
 
     func clickingAWordCountOpensItsOptions() throws {
         let e = Editor()
@@ -482,8 +381,11 @@ struct WidgetEditorTests {
         all[0].math = .init(ignoreHeadings: false)
         expect(WidgetEngine.evaluate(mathLines, widgets: all).answers.map(\.text) == ["2", "4"])
         // So does count.
-        let lines = StyledLines("a\nTitle\nb", styles: [heading])
-        expect(WidgetEngine.count(lines, NSRange(location: 0, length: 9), options: .init(mode: .lines, ignoreHeadings: true)) == 2)
+        var below = heading
+        below.line += 1
+        let lines = StyledLines("\u{FFFC}\na\nTitle\nb", styles: [below])
+        let counting = WidgetEngine.Widget(location: 0, kind: .count, direction: .down, count: .init(mode: .lines, ignoreHeadings: true))
+        expect(WidgetEngine.evaluate(lines, widgets: [counting]).values[0] == "2")
         // A quote line holding ``` isn't a fence, so the tag below it isn't in code.
         var note = Note(text: "```\n#tag\n```")
         note.styles = [LineStyle(line: 0, style: "quote")]
@@ -712,7 +614,6 @@ struct WidgetEditorTests {
 @MainActor
 let widgetChecks: [(String, () throws -> Void)] = [
     ("WidgetEditorTests.systemMathResultsOffInMathAreas", { WidgetEditorTests().systemMathResultsOffInMathAreas() }),
-    ("WidgetEngineTests.findsStandaloneNumbers", { WidgetEngineTests().findsStandaloneNumbers() }),
     ("WidgetEngineTests.sumLooksDownToEnd", { WidgetEngineTests().sumLooksDownToEnd() }),
     ("WidgetEngineTests.sumLooksUp", { WidgetEngineTests().sumLooksUp() }),
     ("WidgetEngineTests.numbersKnowWhichSumsSawThem", { WidgetEngineTests().numbersKnowWhichSumsSawThem() }),
@@ -720,12 +621,8 @@ let widgetChecks: [(String, () throws -> Void)] = [
     ("WidgetEngineTests.sumsLeaveOutCodeBlocks", { WidgetEngineTests().sumsLeaveOutCodeBlocks() }),
     ("WidgetEngineTests.sumsCountMathAnswersAsNumbers", { WidgetEngineTests().sumsCountMathAnswersAsNumbers() }),
     ("WidgetEngineTests.countsWords", { WidgetEngineTests().countsWords() }),
-    ("WidgetEngineTests.evaluatesExpressions", { WidgetEngineTests().evaluatesExpressions() }),
     ("WidgetEngineTests.mathAreaAnswersAndAssigns", { WidgetEngineTests().mathAreaAnswersAndAssigns() }),
     ("WidgetEngineTests.formatsNumbers", { WidgetEngineTests().formatsNumbers() }),
-    ("WidgetEngineTests.factorials", { WidgetEngineTests().factorials() }),
-    ("WidgetEngineTests.hugeAndTinyAnswersAreScientific", { WidgetEngineTests().hugeAndTinyAnswersAreScientific() }),
-    ("WidgetEngineTests.fractionsWhenTheyAreExact", { WidgetEngineTests().fractionsWhenTheyAreExact() }),
     ("WidgetEditorTests.typingColonOffersWidgets", { WidgetEditorTests().typingColonOffersWidgets() }),
     ("WidgetEditorTests.noOfferMidLineOrInCode", { WidgetEditorTests().noOfferMidLineOrInCode() }),
     ("WidgetEditorTests.returnChoosesHighlightedWidget", { WidgetEditorTests().returnChoosesHighlightedWidget() }),
@@ -736,9 +633,7 @@ let widgetChecks: [(String, () throws -> Void)] = [
     ("WidgetEditorTests.hoveringASumHighlightsItsNumbers", { WidgetEditorTests().hoveringASumHighlightsItsNumbers() }),
     ("WidgetEditorTests.arrowSetsDirection", { WidgetEditorTests().arrowSetsDirection() }),
     ("WidgetEditorTests.wordCountCanCountCharacters", { WidgetEditorTests().wordCountCanCountCharacters() }),
-    ("WidgetEditorTests.countsReachIntoTablesNotWidgets", { WidgetEditorTests().countsReachIntoTablesNotWidgets() }),
     ("WidgetEditorTests.countInEditorSeesTableCells", { WidgetEditorTests().countInEditorSeesTableCells() }),
-    ("WidgetEditorTests.countModes", { try WidgetEditorTests().countModes() }),
     ("WidgetEditorTests.clickingAWordCountOpensItsOptions", { try WidgetEditorTests().clickingAWordCountOpensItsOptions() }),
     ("WidgetEditorTests.clickingASumOpensItsOptions", { try WidgetEditorTests().clickingASumOpensItsOptions() }),
     ("WidgetEditorTests.sumsAndMathCanIgnoreHeadings", { WidgetEditorTests().sumsAndMathCanIgnoreHeadings() }),

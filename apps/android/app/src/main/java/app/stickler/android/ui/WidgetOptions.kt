@@ -48,6 +48,9 @@ import app.stickler.android.format.str
 import app.stickler.android.format.with
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.jsonObject
 
 /** Widgets, stamps, math operations or variables on offer at the caret, else the tags; tapping one puts it in. */
 @Composable
@@ -77,7 +80,6 @@ fun Suggestions(editor: NoteEditText, selection: Int, tags: @Composable () -> Un
     }
 }
 
-private fun JsonObject.set(key: String, value: Boolean) = with(key to json(value))
 
 /** A widget's options: which way it looks, and what it counts or adds up. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -101,56 +103,55 @@ fun WidgetOptionsSheet(editor: NoteEditText, span: ObjectSpan, dismiss: () -> Un
             @Composable fun toggle(label: String, on: Boolean, enabled: Boolean = true, set: (Boolean) -> Unit) =
                 ListItem(headlineContent = { Text(label) }, colors = ListItemDefaults.colors(containerColor = Color.Transparent), trailingContent = { Switch(on, set, enabled = enabled) },
                     modifier = Modifier.clickable(enabled = enabled) { set(!on) })
-            fun sub(key: String, o: JsonObject) = change(widget.with(key to o))
+            // The core sets an option, writing its group whole and keeping keys this version doesn't know.
+            fun option(key: String, value: JsonElement) = change(widgetWith(widget, key, value))
             when (kind) {
                 "sum" -> {
                     val o = SumOptions.of(widget.obj("sum"))
-                    val base = (widget.obj("sum") ?: JsonObject(emptyMap())).merged(encode(o))
-                    toggle("Only the number that ends each line", o.endOfLine) { sub("sum", base.set("endOfLine", it)) }
-                    toggle("Leave out tables", o.ignoreTables) { sub("sum", base.set("ignoreTables", it)) }
-                    toggle("Leave out code", o.ignoreCode) { sub("sum", base.set("ignoreCode", it)) }
-                    toggle("Leave out numbers in quotes", o.ignoreQuotes) { sub("sum", base.set("ignoreQuotes", it)) }
-                    toggle("Leave out headings", o.ignoreHeadings) { sub("sum", base.set("ignoreHeadings", it)) }
-                    toggle("Leave out collapsed sections", o.ignoreCollapsed) { sub("sum", base.set("ignoreCollapsed", it)) }
+                    toggle("Only the number that ends each line", o.endOfLine) { option("sum.endOfLine", json(it)) }
+                    toggle("Leave out tables", o.ignoreTables) { option("sum.ignoreTables", json(it)) }
+                    toggle("Leave out code", o.ignoreCode) { option("sum.ignoreCode", json(it)) }
+                    toggle("Leave out numbers in quotes", o.ignoreQuotes) { option("sum.ignoreQuotes", json(it)) }
+                    toggle("Leave out headings", o.ignoreHeadings) { option("sum.ignoreHeadings", json(it)) }
+                    toggle("Leave out collapsed sections", o.ignoreCollapsed) { option("sum.ignoreCollapsed", json(it)) }
                 }
                 "math" -> {
                     val o = MathOptions.of(widget.obj("math"))
-                    val base = (widget.obj("math") ?: JsonObject(emptyMap())).merged(encode(o))
-                    toggle("Show fractions", o.fractions) { sub("math", base.set("fractions", it)) }
-                    toggle("As improper fractions (13/4)", o.improper, enabled = o.fractions) { sub("math", base.set("improper", it)) }
-                    toggle("Leave out headings", o.ignoreHeadings) { sub("math", base.set("ignoreHeadings", it)) }
+                    toggle("Show fractions", o.fractions) { option("math.fractions", json(it)) }
+                    toggle("As improper fractions (13/4)", o.improper, enabled = o.fractions) { option("math.improper", json(it)) }
+                    toggle("Leave out headings", o.ignoreHeadings) { option("math.ignoreHeadings", json(it)) }
                 }
                 "count" -> {
                     val o = CountOptions.of(widget.obj("count"))
-                    val base = (widget.obj("count") ?: JsonObject(emptyMap())).merged(encode(o))
                     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp)) {
                         for (mode in listOf("words", "characters", "lines", "sentences", "regex")) {
-                            FilterChip(o.mode == mode, { sub("count", base.with("mode" to json(mode))) },
+                            FilterChip(o.mode == mode, { option("count.mode", json(mode)) },
                                 label = { Text(mode.replaceFirstChar(Char::uppercase)) }, modifier = Modifier.padding(end = 8.dp))
                         }
                     }
                     when (o.mode) {
                         "characters" -> {
-                            toggle("Count spaces", o.whitespace) { sub("count", base.set("whitespace", it)) }
-                            toggle("Count punctuation and symbols", o.punctuation) { sub("count", base.set("punctuation", it)) }
+                            toggle("Count spaces", o.whitespace) { option("count.whitespace", json(it)) }
+                            toggle("Count punctuation and symbols", o.punctuation) { option("count.punctuation", json(it)) }
                         }
-                        "lines" -> toggle("Count blank lines", o.blankLines) { sub("count", base.set("blankLines", it)) }
+                        "lines" -> toggle("Count blank lines", o.blankLines) { option("count.blankLines", json(it)) }
                         "regex" -> {
                             var pattern by remember { mutableStateOf(o.pattern) }
-                            OutlinedTextField(pattern, { pattern = it; sub("count", base.with("pattern" to json(it))) }, label = { Text("Regular expression") },
+                            OutlinedTextField(pattern, { pattern = it; option("count.pattern", json(it)) }, label = { Text("Regular expression") },
                                 singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp))
-                            toggle("Ignore case", o.ignoreCase) { sub("count", base.set("ignoreCase", it)) }
+                            toggle("Ignore case", o.ignoreCase) { option("count.ignoreCase", json(it)) }
                         }
                     }
-                    toggle("Leave out headings", o.ignoreHeadings) { sub("count", base.set("ignoreHeadings", it)) }
-                    toggle("Leave out code", o.ignoreCode) { sub("count", base.set("ignoreCode", it)) }
-                    toggle("Leave out collapsed sections", o.ignoreCollapsed) { sub("count", base.set("ignoreCollapsed", it)) }
-                    toggle("Leave out tables", o.ignoreTables) { sub("count", base.set("ignoreTables", it)) }
+                    toggle("Leave out headings", o.ignoreHeadings) { option("count.ignoreHeadings", json(it)) }
+                    toggle("Leave out code", o.ignoreCode) { option("count.ignoreCode", json(it)) }
+                    toggle("Leave out collapsed sections", o.ignoreCollapsed) { option("count.ignoreCollapsed", json(it)) }
+                    toggle("Leave out tables", o.ignoreTables) { option("count.ignoreTables", json(it)) }
                 }
                 "paste" -> {
                     val overwrite = widget.obj("paste")?.let { it["overwrite"]?.toString() == "true" } == true
                     toggle("Overwrite the next line", overwrite) { on ->
-                        sub("paste", JsonObject((widget.obj("paste") ?: JsonObject(emptyMap())) + ("overwrite" to json(on)) - "backAndForth" - "crossed"))
+                        // Switching it stops going back and forth.
+                        change(JsonObject(widgetWith(widgetWith(widget, "paste.backAndForth", JsonNull), "paste.overwrite", json(on))))
                     }
                 }
             }
@@ -162,14 +163,6 @@ fun WidgetOptionsSheet(editor: NoteEditText, span: ObjectSpan, dismiss: () -> Un
     }
 }
 
-/** `this` with every key of `o` set from it: an options object written whole, as the Mac writes it, keeping keys this version doesn't know. */
-private fun JsonObject.merged(o: JsonObject) = with(*o.entries.map { it.key to it.value as JsonElement? }.toTypedArray())
-
-private fun encode(o: SumOptions) = JsonObject(mapOf("endOfLine" to json(o.endOfLine), "ignoreTables" to json(o.ignoreTables), "ignoreCode" to json(o.ignoreCode),
-    "ignoreQuotes" to json(o.ignoreQuotes), "ignoreHeadings" to json(o.ignoreHeadings), "ignoreCollapsed" to json(o.ignoreCollapsed)))
-
-private fun encode(o: MathOptions) = JsonObject(mapOf("fractions" to json(o.fractions), "improper" to json(o.improper), "ignoreHeadings" to json(o.ignoreHeadings)))
-
-private fun encode(o: CountOptions) = JsonObject(mapOf("mode" to json(o.mode), "whitespace" to json(o.whitespace), "punctuation" to json(o.punctuation),
-    "blankLines" to json(o.blankLines), "pattern" to json(o.pattern), "ignoreCase" to json(o.ignoreCase), "ignoreHeadings" to json(o.ignoreHeadings),
-    "ignoreCode" to json(o.ignoreCode), "ignoreCollapsed" to json(o.ignoreCollapsed), "ignoreTables" to json(o.ignoreTables)))
+/** `widget` with an option set (`direction`, or `<group>.<name>`), by the core. */
+private fun widgetWith(widget: JsonObject, key: String, value: JsonElement): JsonObject =
+    Json.parseToJsonElement(uniffi.stickler_core.widgetWithOption(widget.toString(), key, value.toString())).jsonObject

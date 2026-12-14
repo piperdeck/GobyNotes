@@ -14,8 +14,11 @@ class CompletionsTest {
     /** `text` with each `:math` line as a widget, and what the engine makes of it. */
     private fun math(text: String, direction: String = "both"): Pair<String, WidgetEngine.Results> {
         val s = text.replace(":math", "￼")
-        val widgets = Regex("￼").findAll(s).map { WidgetEngine.Widget(it.range.first, "math", direction) }.toList()
-        return s to WidgetEngine.evaluate(s, widgets)
+        val widgets = Regex("￼").findAll(s).associate { it.range.first to
+            kotlinx.serialization.json.Json.parseToJsonElement("""{"kind": "math", "direction": "$direction"}""").let { j -> j as kotlinx.serialization.json.JsonObject } }
+        // Text with no styles (`OpenNote` with none: every line body text), as the core reads it.
+        val core = uniffi.stickler_core.OpenNote(s, emptyList())
+        return s to WidgetEngine.evaluate(core, widgets, emptyMap(), emptyList()).also { core.destroy() }
     }
 
     @Test fun colonOffersWidgets() {

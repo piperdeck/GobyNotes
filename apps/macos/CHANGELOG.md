@@ -9,6 +9,10 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 ## Unreleased
 
+### Tweaks
+
+- Sums, counts and math are worked out by Stickler's shared core, so they give the same answers on every device, and they take about a quarter of the time they did in long notes.
+
 ## 0.6.2 - 2026-12-13
 
 ### Tweaks
