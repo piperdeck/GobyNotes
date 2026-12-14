@@ -1,4 +1,5 @@
 import Foundation
+import SticklerRust
 
 /// Finds Markdown-style code in a note: fenced blocks between ``` lines, and inline `code`.
 /// The text is stored as-is; this only decides how it is displayed.
@@ -24,23 +25,10 @@ public enum CodeParser {
         return content.dropFirst(3).allSatisfy { $0.isLetter || $0.isNumber || "+-#_.".contains($0) }
     }
 
-    /// Paragraph ranges of every complete fenced block, each running from its opening fence
-    /// through its closing fence. A fence with no closing partner is plain text.
+    /// Paragraph ranges of every complete fenced block, each running from its opening fence through its closing fence.
+    /// A fence with no closing partner is plain text. The Rust core's answer (`OpenNote.fencedBlocks`).
     public static func fencedBlocks(_ source: LineSource) -> [NSRange] {
-        let s = source.lineText
-        var blocks: [NSRange] = []
-        var open: Int?
-        for para in s.paragraphs() {
-            if isFence(s, LineParser.parse(source, paragraphRange: para)) {
-                if let start = open {
-                    blocks.append(NSRange(location: start, length: NSMaxRange(para) - start))
-                    open = nil
-                } else {
-                    open = para.location
-                }
-            }
-        }
-        return blocks
+        coreNote(lines: source).fencedBlocks().map { NSRange(location: Int($0.location), length: Int($0.length)) }
     }
 
     /// Inline code spans in `range` (one paragraph's text), backticks included. A run of n
@@ -85,4 +73,25 @@ public enum HeadingParser {
         guard (1...maxLevel).contains(hashes), i < end, s.character(at: i) == 0x20 else { return 0 }
         return hashes
     }
+}
+
+/// The note as the Rust core sees it, made for `source`'s lines: each paragraph's style as `LineParser` reads it (kept
+/// beside the text, or spelled by its marker or heading marks). Attributed text with Done headers and numbering options
+/// has a fuller one in SticklerKit (`NSAttributedString.coreNote`).
+public func coreNote(lines source: LineSource) -> OpenNote {
+    let ns = source.lineText
+    var styles: [ParagraphStyle] = []
+    for para in ns.paragraphs() {
+        let prefix = LineParser.parse(source, paragraphRange: para)
+        var name = "body"
+        switch prefix.marker {
+        case .bullet: name = "bullet"
+        case .unchecked, .checked: name = "checklist"
+        case .quote: name = "quote"
+        case .numbered: name = "numbered"
+        case nil: if prefix.heading > 0 { name = "heading" }
+        }
+        styles.append(ParagraphStyle(location: UInt32(para.location), style: name, level: UInt32(prefix.heading), done: false, numbering: nil, endsLists: false))
+    }
+    return OpenNote(text: ns as String, styles: styles)
 }

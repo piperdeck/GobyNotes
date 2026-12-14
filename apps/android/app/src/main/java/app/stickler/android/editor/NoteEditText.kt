@@ -280,18 +280,15 @@ class NoteEditText(context: Context) : EditText(context) {
     }
 
     /**
-     * In a debug build, checks the core's answers against the Kotlin parsers still used elsewhere, as the Mac's
-     * `coreMismatches` does (specs/long/2026-12-13-open-note.md): the text, and code blocks (the widget engine's and
-     * paste's, until step 6). Differences go in [coreMismatches], which the device tests fail on.
+     * In a debug build, checks the core's mirror has the editor's text, as the Mac's `coreMismatches` does
+     * (specs/long/2026-12-13-open-note.md). Differences go in [coreMismatches], which the device tests fail on.
      */
     private fun checkCore() {
         if (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) return
         val e = text ?: return
         val s = NoteContent.lines(e)
         fun miss(what: String) { coreMismatches += what; android.util.Log.w("Stickler", "core mismatch: $what") }
-        if (core.text() != s.text) { miss("text: ${core.text().takeLast(20)} / ${s.text.takeLast(20)}"); return }
-        val blocks = core.fencedBlocks().map { Span(it.location.toInt(), it.length.toInt()) }
-        if (blocks != app.stickler.android.format.CodeParser.fencedBlocks(s)) miss("code blocks $blocks")
+        if (core.text() != s.text) miss("text: ${core.text().takeLast(20)} / ${s.text.takeLast(20)}")
     }
 
     private var lines: app.stickler.android.format.StyledLines? = null

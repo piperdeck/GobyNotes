@@ -41,7 +41,7 @@ Extract, don't rewrite. Each step moves one piece into `core/`, replacing Androi
 | 2 | The note ↔ Automerge mapping as **mapping version 2 (blocks)**, on the `automerge` crate directly: **used for Android's sync** ([server-sync](server-sync.md), step 5), by the Mac in place of `SticklerSync`'s mapping, and by the server through the WebAssembly build. Protocol 2 cuts older apps off (approved 2026-12-13). Sync moves into the core on `samod` | Done 2026-12-13 ([writeup](../long/2026-12-13-sync-on-the-core.md)) |
 | 3 | Note storage: the core owns the library, as Automerge documents on disk, behind a storage interface each platform supplies (files on desktops and phones, the server on the web). Done with step 2 if Android's sync needs it | Decided 2026-12-14 (see "Decided (2026-12-14)"): the Automerge documents become the library, with a JSON file written beside each for reading and recovery. Built before step 8, not before Windows |
 | 4 | Loading, normalising and writing notes: formatVersion conversion, and JSON byte-identical to today's (`AppleJson`) | Done 2026-12-14 ("Step 4: where it's got to") |
-| 5 | Parsers (line, code, quote, heading, fold, tag), titles, previews and search | Started 2026-12-13 ("Step 5: where it's got to") |
+| 5 | Parsers (line, code, quote, heading, fold, tag), titles, previews and search | Done 2026-12-14 ("Step 5: where it's got to") |
 | 6 | Widgets: evaluation, dependencies, the display model, actions | Started 2026-12-13: evaluation done on every platform ("Step 6: where it's got to") |
 | 7 | **Windows**: the Qt front end ([windows.md](../apps/windows.md)) | Not started |
 | 8 | **iOS** ([ios.md](../apps/ios.md)), with the editing rules and undo moving into the core as an edit API, since iOS is the second native editor that needs them | Not started |
@@ -99,9 +99,11 @@ Started 2026-12-13. The detail, what was learned, and the plan for Android: [lon
 3. ~~Export, paste and completions~~ (done, above) read styles, with an `OpenNote` where they need structure.
 4. The widget engine waits for step 6.
 
-**Left on the Mac:**
-- `CodeParser.fencedBlocks` stays for the widget engine until step 6.
-- The Mac's display (`Note+Display.swift`) stays: the Mac reads titles from notes in memory, the open one included.
+**Done 2026-12-14** on `cross-platform/rust-core/changes-4`: every answer about a whole text is the core's. `CodeParser.fencedBlocks`, the last, asks an `OpenNote` made for the text's lines (`coreNote(lines:)` in SticklerCore, `coreNote(s)` in Android's `Parsers.kt`), now that the widget engines it was kept for are the core's; the debug checks of it against the native scan went with it (they still check the mirror's text).
+
+**Native on purpose:** what's answered about one line, which costs less than a call into the core: `LineParser.parse` (a line's prefix), `CodeParser.isFence` and `inlineSpans`, `TagParser`'s name rules and spans for typing and search, `HeadingParser`'s marks in text that has them (pasted Markdown). And the Mac's titles and previews (`Note+Display.swift`): it reads them from notes in memory, the open one included; Android's are the core's (`NoteLibrary`).
+
+**For Windows (step 7):** a Qt front end calls into Rust without JNA's or Swift's cost per call, so it should use the core's one-line answers rather than port these again: the core would export a line's prefix, inline code and tag spans as functions of a text and its styles, as it does fenced blocks.
 
 ### Step 4: where it's got to
 
@@ -233,3 +235,4 @@ The questions it set out with:
 - 2026-12-14 — Android's stages 1–3 of step 5 and step 6 so far merged into `main` and released in 0.7 (with Android's bug fixes in 0.7.1).
 - 2026-12-14 — Step 3 decided: Automerge documents as the library, with a JSON copy beside each, built before step 8; later, the apps watch their notes' JSON files and apply outside edits through the engine.
 - 2026-12-14 — Step 4 done: the Mac's formatVersion 1 conversion is the core's, and the core normalises tables, links, stamps, tags and checklist marks as the Mac's decoder reads them.
+- 2026-12-14 — Step 5 done: fenced code blocks are the core's on every platform; what's answered about one line stays native on purpose, with Windows to call the core's.
