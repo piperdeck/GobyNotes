@@ -27,14 +27,15 @@ android)
     # cargo-ndk needs the NDK: the newest one Android Studio installed, unless ANDROID_NDK_HOME says otherwise.
     export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$(ls -d "$HOME/Library/Android/sdk/ndk/"* | sort -V | tail -1)}"
     out=../apps/android/app/build/rust
-    rm -rf "$out" && mkdir -p "$out"
+    # The Maven repository stays: Gradle reads it while this runs (a dependency of the app), so it's never removed.
+    rm -rf "$out/jniLibs" "$out/host" "$out/kotlin" && mkdir -p "$out/maven"
     cargo ndk -t arm64-v8a -t x86_64 -o "$out/jniLibs" build -q --release -p stickler-core
     # The JVM unit tests load the same code built for this computer.
     cargo build -q --release -p stickler-core && mkdir -p "$out/host" && cp target/release/libstickler_core.dylib "$out/host/"
     bindgen target/release/libstickler_core.dylib --language kotlin --out-dir "$out/kotlin"
     # The certificate verifier's Kotlin side, as the Maven repository its crate ships (rustls-platform-verifier's README).
     verifier=$(cargo metadata -q --format-version 1 | python3 -c 'import json,sys,os; print(next(os.path.dirname(p["manifest_path"]) for p in json.load(sys.stdin)["packages"] if p["name"] == "rustls-platform-verifier-android"))')
-    cp -R "$verifier/maven" "$out/maven"
+    rsync -a "$verifier/maven/" "$out/maven/"
     ;;
 wasm)
     cargo build -q --release -p stickler-core --target wasm32-unknown-unknown
