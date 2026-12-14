@@ -38,6 +38,7 @@ import app.stickler.android.format.HeadingParser
 import app.stickler.android.format.LineParser
 import app.stickler.android.format.Marker
 import app.stickler.android.format.Note
+import app.stickler.android.format.NumberedLists
 import app.stickler.android.format.Obj
 import app.stickler.android.format.json
 import app.stickler.android.format.paragraphRange
@@ -294,6 +295,30 @@ class NoteEditText(context: Context) : EditText(context) {
 
     /** Whether the line starting at `start` has any text (the trailer isn't). */
     private fun hasText(e: CharSequence, start: Int) = (start until NoteContent.lineEnd(e, start)).any { e[it] != '\n' && e[it] != NoteContent.TRAILER }
+
+    /**
+     * A list's first label and a space typed at a line's start (`1. `, `a) `, `(i) `…): a numbered item that looks like
+     * it (in its own format unless that's its indent's default), of its own even right under another list.
+     */
+    private fun startNumbered(e: Editable, p: app.stickler.android.format.LinePrefix, start: Int, typed: Pair<String, String>) {
+        val default = NumberedLists.levelDefaults[p.indent % 3] to "period"
+        var style = JsonObject(mapOf("style" to json("numbered")) + if (typed == default) emptyMap() else mapOf("format" to
+            JsonObject(mapOf("style" to json(typed.first), "punctuation" to json(typed.second), "background" to json(true)))))
+        if (continuesAbove(e, p.start, p.indent)) style = style.with("start" to json("restart"))
+        trigger(e, Span(p.contentStart, start + 1 - p.contentStart), style)
+    }
+
+    /** Whether a numbered item at `indent` on the line starting at `line` would count on from one above it. */
+    private fun continuesAbove(e: Editable, line: Int, indent: Int): Boolean {
+        var at = line
+        while (at > 0) {
+            at = NoteContent.lineStart(e, at - 1)
+            val q = LineParser.parse(e, paragraphRange(e, at))
+            if (q.indent > indent) continue
+            return q.indent == indent && q.marker == Marker.NUMBERED
+        }
+        return false
+    }
 
     /** Takes the characters a typed trigger was made of away, and gives the line `style`. Undo puts the characters back. */
     private fun trigger(e: Editable, chars: Span, style: JsonObject?) {
@@ -613,6 +638,9 @@ class NoteEditText(context: Context) : EditText(context) {
                 trigger(e, Span(p.contentStart, 2), NoteContent.styleFor(Marker.UNCHECKED))
             ch == '[' && p.marker == Marker.BULLET && start == p.contentStart ->
                 trigger(e, Span(start, 1), NoteContent.styleFor(Marker.UNCHECKED))
+            ch == ' ' && p.marker == null && p.heading == 0 && start > p.contentStart &&
+                NumberedLists.typedStart(e.substring(p.contentStart, start)) != null ->
+                startNumbered(e, p, start, NumberedLists.typedStart(e.substring(p.contentStart, start))!!)
             ch == ' ' && p.marker != Marker.QUOTE && start == p.contentStart + 1 && e[p.contentStart] == '>' ->
                 trigger(e, Span(p.contentStart, 2), NoteContent.styleFor(Marker.QUOTE))
             ch == ' ' && p.marker == null && start in p.contentStart + 1..p.contentStart + HeadingParser.MAX_LEVEL &&
@@ -994,13 +1022,12 @@ class NoteEditText(context: Context) : EditText(context) {
         }
     }
 
-    /** Makes `start until end` (a `#` and what was typed after it) the tag `name`, with a space after it. */
+    /** Makes `start until end` (a `#` and what was typed after it) the tag `name`. */
     fun insertTag(start: Int, end: Int, name: String) = changing {
         val e = text!!
         e.replace(start, end, "\uFFFC")
         e.setSpan(ObjectSpan(Obj.Tag(JsonObject(mapOf("name" to json(name))))), start, start + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        if (start + 1 >= e.length || !e[start + 1].isWhitespace()) e.insert(start + 1, " ")
-        setSelection(start + 2)
+        setSelection(start + 1)
     }
 
     /** Puts the caret at the end of the note, on a line of its own. */

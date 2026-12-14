@@ -67,8 +67,7 @@ Started 2026-12-13. The detail, what was learned, and the plan for Android: [lon
 - Backspace at a styled line's text start (after its tabs) takes the style off; any other deletion of one line break joins, the upper line keeping its style. Deleting whole lines from a line's start leaves the line after them its own style.
 - Return at the start of an item's or heading's text moves it down a line (before, an indented item's ended the list).
 - List items' tabs take no room of their own: the indent is the item's leading margin, so a wrapped item's lines line up after its marker.
-- A chosen tag gets a space after it, as Android's suggestions did before.
-- Typed numbered labels (`1. `) still don't start a list on Android (they didn't before either).
+- Decided by Piper (2026-12-13): a chosen tag has no space after it, and typed first labels (`1. `, `a) `, `(i) `…) start a numbered list, as on the Mac (`NumberedLists.typedStart`).
 
 **Next: Android**, in four stages, each leaving it working (detail in the write-up):
 1. ~~Styles beside the text~~ (done, above): formatVersion 2 in memory (`FormatV2.kt` and `LINE_DATA` go), with the editor (`NoteEditText`, `Styler`, `NoteContent`) drawing line styles from spans, and the Mac's editing rules.

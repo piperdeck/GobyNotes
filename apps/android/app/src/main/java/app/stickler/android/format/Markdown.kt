@@ -254,6 +254,23 @@ object NumberedLists {
     }
 
     fun numbers(s: CharSequence, items: Map<Int, String>, ends: List<Int>): Map<Int, Int> = evaluate(s, items, ends).mapValues { it.value.number }
+
+    /** The default format of each of the first three levels of indentation; deeper levels take turns with them. */
+    val levelDefaults = listOf("numbers", "lowerLetters", "lowerRoman")
+
+    /**
+     * What typing a list's first label (`1.`, `a)`, `(i)`, `I–`…) at the start of a line asks for, as its style and
+     * punctuation, or null when `lead` isn't one (the Mac's `NumlistFormat.typedStart`).
+     */
+    fun typedStart(lead: String): Pair<String, String>? {
+        val (text, punctuation) = when {
+            lead.length == 3 && lead.startsWith("(") && lead.endsWith(")") -> lead.substring(1, 2) to "parentheses"
+            lead.length == 2 -> lead.substring(0, 1) to when (lead[1]) { '.' -> "period"; ')' -> "parenthesis"; '–', '-' -> "dash"; else -> return null }
+            else -> return null
+        }
+        val style = when (text) { "1" -> "numbers"; "a" -> "lowerLetters"; "A" -> "upperLetters"; "i" -> "lowerRoman"; "I" -> "upperRoman"; else -> return null }
+        return style to punctuation
+    }
 }
 
 /** The Mac's Markdown export (NoteDocument.markdown), ported. */

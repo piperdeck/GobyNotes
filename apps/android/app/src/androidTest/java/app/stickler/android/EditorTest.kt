@@ -118,6 +118,20 @@ class EditorTest {
         }
     }
 
+    /** A list's first label and a space start a numbered list that looks like it, of its own under another. */
+    @Test fun typedLabelsStartNumberedLists() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val e = editor(Note.new())
+            type(e, "1. one\ntwo\n\na) again")
+            assertEquals("one\ntwo\nagain", e.text.toString())
+            val styles = e.content(Note.new()).styles
+            assertEquals(listOf("numbered", "numbered", "numbered"), styles.map { it.str("style") })
+            assertEquals(null, styles[0]["format"])
+            assertEquals("restart", styles[2].str("start"))
+            assertEquals("lowerLetters", (styles[2]["format"] as JsonObject).str("style"))
+        }
+    }
+
     /** Backspace at a styled line's start takes its style off; on a body line it joins it to the line above, which keeps its style. */
     @Test fun backspaceAndJoiningLines() {
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
