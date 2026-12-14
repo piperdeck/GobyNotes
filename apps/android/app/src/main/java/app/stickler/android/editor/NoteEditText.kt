@@ -241,7 +241,12 @@ class NoteEditText(context: Context) : EditText(context) {
         applying = true
         try { change() } finally { applying = was }
         if (!was) {
-            text?.let { applying = true; NoteContent.tidyStyles(it); NoteContent.tidyTrailer(it); applying = false }
+            text?.let {
+                applying = true
+                if (smartChecklists) tidyChecklists()
+                NoteContent.tidyStyles(it); NoteContent.tidyTrailer(it)
+                applying = false
+            }
             syncCore(); dropStaleFolds(); restyle(); onChanged()
         }
     }
@@ -1381,6 +1386,44 @@ class NoteEditText(context: Context) : EditText(context) {
         canvas.restore()
     }
 
+    // MARK: Smart checklists
+
+    /** Smart checklists on for this note (its own setting, or the app's): checked items move to a Done section.
+     * Turning them off puts the checked items back. */
+    var smartChecklists = false
+        set(value) {
+            if (field == value) return
+            field = value
+            val e = text ?: return
+            changing(record = false) { if (value) tidyChecklists() else SmartChecklists.dissolved(e, structure().fencedBlocks().map(::span)) }
+        }
+
+    private class CaretMark
+
+    /** Puts the checklist groups in order ([SmartChecklists.normalized]), the caret staying with its text: if its line
+     * went into a Done section, it stays above it instead. Part of the edit it follows, for undo. */
+    private fun tidyChecklists(checkingCopies: Set<String> = emptySet()) {
+        val e = text ?: return
+        val code = structure().fencedBlocks().map(::span)
+        fun doneSections(): List<Pair<Int, Int>> {
+            val lines = SmartChecklists.lines(e, code)
+            return SmartChecklists.groups(lines).mapNotNull { g ->
+                val h = (g.first until g.end).firstOrNull { lines[it].isHeader } ?: return@mapNotNull null
+                lines[h].range.location to lines[g.end - 1].range.end
+            }
+        }
+        val (a, b) = selectionStart to selectionEnd
+        val wasDone = doneSections().any { (h, end) -> a > h && a < end }
+        val marks = listOf(CaretMark(), CaretMark())
+        if (a >= 0) { e.setSpan(marks[0], a, a, Spanned.SPAN_MARK_MARK); e.setSpan(marks[1], b, b, Spanned.SPAN_MARK_MARK) }
+        val changed = SmartChecklists.normalized(e, code, checkingCopies)
+        val (na, nb) = e.getSpanStart(marks[0]) to e.getSpanEnd(marks[1])
+        marks.forEach(e::removeSpan)
+        if (!changed || a < 0 || na < 0) return
+        val section = doneSections().firstOrNull { (h, end) -> na > h && na < end }
+        if (section != null && !wasDone) setSelection(maxOf(0, section.first - 1)) else setSelection(na, maxOf(na, nb))
+    }
+
     // MARK: Tracing
 
     /** Debug builds: each edit, change from elsewhere and save, in the log (`adb logcat -s StickEdit`), for finding what
@@ -1671,10 +1714,37 @@ class NoteEditText(context: Context) : EditText(context) {
         val marker = e.getSpans(p.start, p.start, LineMarker::class.java).firstOrNull() ?: return false
         val left = totalPaddingLeft + marker.indent
         if (x < left - density * 9 || x > left + density * 39) return false
-        val style = NoteContent.style(e, p.start) ?: return false
-        changing { NoteContent.setStyle(e, p.start, style.json.with("checked" to json(p.marker != Marker.CHECKED)), trailer = true) }
+        toggleChecked(p.start)
         cancelLongPress()
         return true
+    }
+
+    /** Checks or unchecks the checklist item on the line starting at `start`, as tapping its box does. */
+    internal fun toggleChecked(start: Int) {
+        val e = text ?: return
+        val p = LineParser.parse(e, paragraphRange(e, start))
+        val style = NoteContent.style(e, p.start) ?: return
+        val copy = (e.getSpans(p.contentStart, p.contentStart + 1, ObjectSpan::class.java).firstOrNull()?.obj as? Obj.Check)?.json
+            ?.takeIf { it.str("kind") == "copy" && p.contentEnd - p.contentStart == 1 }
+        val checking = p.marker != Marker.CHECKED
+        changing {
+            if (smartChecklists && copy != null) {
+                // A copy's box checks the item it stands for, which then lives only in the Done section.
+                tidyChecklists(setOf(copy.str("id") ?: ""))
+                return@changing
+            }
+            NoteContent.setStyle(e, p.start, style.json.with("checked" to json(checking)), trailer = true)
+            // With smart checklists, checking an item checks everything under it too.
+            if (smartChecklists && checking) {
+                var at = NoteContent.lineEnd(e, p.start)
+                while (at < e.length) {
+                    val q = LineParser.parse(e, paragraphRange(e, at))
+                    if (q.indent <= p.indent) break
+                    NoteContent.style(e, at)?.json?.takeIf { it.str("style") == "checklist" }?.let { NoteContent.setStyle(e, at, it.with("checked" to json(true))) }
+                    at = NoteContent.lineEnd(e, at)
+                }
+            }
+        }
     }
 
     /** The object drawn under a point, if any. */

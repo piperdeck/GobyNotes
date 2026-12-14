@@ -129,6 +129,7 @@ import app.stickler.android.format.Obj
 import app.stickler.android.format.TagParser
 import app.stickler.android.format.isoDate
 import app.stickler.android.format.json
+import app.stickler.android.format.bool
 import app.stickler.android.format.str
 import app.stickler.android.format.title
 import app.stickler.android.format.with
@@ -274,6 +275,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
         if (readOnly && keyListener != null) keyListener = null
         autoPairs = settings.autoPairs
         if (stickyHeadings != settings.stickyHeadings) stickyHeadings = settings.stickyHeadings
+        smartChecklists = current.json.bool("smartChecklists") ?: settings.smartChecklists
         stickyBackground = paper.toArgb()
         // Only set what changed: resetting the font, size or spacing lays the text out again, which ends a selection
         // and its handles, and this runs on every selection change.
@@ -403,8 +405,13 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
                             }
                             item("Export…") { save(); dialog = "export" }
                             if (account != null) item("Share…") { save(); dialog = "share" }
-                            // shortcut: Smart checklists aren't built on Android yet; the item is a placeholder until they are.
-                            item("Smart checklists", enabled = false, trailing = { Icon(Icons.AutoMirrored.Filled.ArrowRight, null) }) {}
+                            // This note's own choice, or the app's setting.
+                            label("Smart checklists")
+                            val own = current.json.bool("smartChecklists")
+                            for ((value, name) in listOf(null to "Use setting (${if (settings.smartChecklists) "on" else "off"})", true to "On", false to "Off")) {
+                                DropdownMenuItem(text = { Text(name) }, onClick = { save { it.with("smartChecklists" to value?.let(::json)) } },
+                                    trailingIcon = if (own == value) { { Icon(Icons.Filled.Check, "Current") } } else null)
+                            }
                             HorizontalDivider()
                             item("Archive") { save { it.archived() }; back() }
                             item("Move to trash") { save { it.trashed() }; back() }
