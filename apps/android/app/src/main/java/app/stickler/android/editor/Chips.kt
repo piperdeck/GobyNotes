@@ -59,7 +59,7 @@ data class EditorColors(
 /** Draws the objects in one editor. Sizes are Material's, in dp; a point is a dp. */
 class ObjectRenderer(private val density: Float, private val availableWidth: () -> Int) {
     var colors = EditorColors(0xFF000000.toInt(), 0xFF555555.toInt(), 0xFF888888.toInt(), 0x22000000, 0xFF6750A4.toInt(), 0x14000000, 0x61000000, 0x1F000000)
-    /** Numbered items' labels, by the location of their marker. */
+    /** Numbered items' labels, by where their line's text starts (drawn by the Styler's `LineMarker`). */
     var numberLabels: Map<Int, String> = emptyMap()
     var noteTitle: (String) -> String? = { null }
     /** What the widgets show and math's answers, worked out by the Styler after every change. */
@@ -80,6 +80,7 @@ class ObjectRenderer(private val density: Float, private val availableWidth: () 
         is Obj.Stamp -> stampDisplay(parseDate(o.json.str("date")) ?: Instant.EPOCH, o.json.str("kind") ?: "now")
         is Obj.Widget -> widgetLabel(o.json).first
         is Obj.Check -> if (o.json.str("kind") == "done") "Done" else o.json.str("text") ?: ""
+        is Obj.Tag -> "#" + (o.json.str("name") ?: "")
         else -> ""
     }
 
@@ -120,7 +121,6 @@ class ObjectRenderer(private val density: Float, private val availableWidth: () 
 
     fun size(span: ObjectSpan, paint: Paint, start: Int, fm: Paint.FontMetricsInt?): Int {
         val o = span.obj
-        if (o is Obj.Widget && o.json.str("kind") == "numlist") return (paint.measureText(numberLabels[start] ?: "1.") + dp(6f)).toInt()
         if (isBlock(o)) {
             val box = blockSize(o, paint)
             if (fm != null) {
@@ -150,10 +150,6 @@ class ObjectRenderer(private val density: Float, private val availableWidth: () 
     fun draw(span: ObjectSpan, c: Canvas, start: Int, x: Float, top: Int, y: Int, bottom: Int, paint: Paint) {
         val o = span.obj
         when {
-            o is Obj.Widget && o.json.str("kind") == "numlist" -> {
-                val p = TextPaint(paint).apply { color = colors.muted }
-                c.drawText(numberLabels[start] ?: "1.", x, y.toFloat(), p)
-            }
             o is Obj.Widget && o.json.str("kind") == "hr" -> {
                 fill.color = colors.divider
                 val mid = (top + y) / 2f

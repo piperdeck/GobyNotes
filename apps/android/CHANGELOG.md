@@ -4,7 +4,20 @@ Stickler for Android shares its version line with the other Stickler apps (see "
 
 ## Unreleased
 
+### Features
+
+- Typing a list's first label and a space (`1. `, `a) `, `(i) `, `I–`) starts a numbered list of that kind.
+
+### Tweaks
+
+- Line styles (headings, lists, checklists, quotes, code) are kept beside the text, as on the Mac, rather than as markers in it, with the Mac's editing rules: typing `- ` or `[] ` sets the style (Undo brings the typed characters back), Backspace at the start of a styled line takes the style off, and joining two lines keeps the upper one's style.
+- Code blocks, folding, quotes and numbered lists are worked out by Stickler's shared core, the code every Stickler app will use, so they behave the same everywhere.
+- Pasting and exporting keep line styles: pasted Markdown lists, quotes and headings become styled lines, and exports write their markers back.
+- Choosing a tag from the list no longer leaves a space after it.
+
 ### Bugs
+
+- The app no longer closes while saving a note that's syncing.
 
 - Fold arrows no longer show over the bar at the top of a note or over stuck headings.
 - A stuck heading no longer carries a sliver of the chip or widget below it.

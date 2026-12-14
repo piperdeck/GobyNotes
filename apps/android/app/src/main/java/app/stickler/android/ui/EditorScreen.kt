@@ -119,8 +119,6 @@ import app.stickler.android.editor.EditorColors
 import app.stickler.android.editor.NoteContent
 import app.stickler.android.editor.NoteEditText
 import app.stickler.android.editor.ObjectSpan
-import app.stickler.android.format.FileOffsets
-import app.stickler.android.format.FormatV2
 import app.stickler.android.format.Macro
 import app.stickler.android.format.keptOffset
 import app.stickler.android.format.Markdown
@@ -239,25 +237,22 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
             received++
         }
     }
-    // Cursors are sent and read as offsets in the file's text (formatVersion 2), against the note as last saved or
-    // received, which is what the others have seen: typing here that hasn't gone up yet is left out of what's sent,
-    // and others' cursors are moved along by it.
-    val offsets = remember(note) { note?.let { FileOffsets(it.text, FormatV2.write(it.json).str("text") ?: "") } }
-    val currentOffsets by rememberUpdatedState(offsets)
-    LaunchedEffect(selection, role, offsets) {
+    // Cursors are sent and read as offsets in the note's text, against the note as last saved or received, which is
+    // what the others have seen: typing here that hasn't gone up yet is left out of what's sent, and others' cursors are
+    // moved along by it.
+    val currentNote by rememberUpdatedState(note)
+    LaunchedEffect(selection, role, note) {
         val synced = note?.text ?: return@LaunchedEffect
-        val o = offsets ?: return@LaunchedEffect
         val now = editor.text.toString()
-        fun at(i: Int) = o.file(keptOffset(now, synced, i))
+        fun at(i: Int) = keptOffset(now, synced, i)
         Sync.present(id, listOf(at(editor.selectionStart) until at(editor.selectionEnd)))
     }
     // Read again when the note changes elsewhere, since others' cursors moved with their own changes; not when it's
     // saved here, since what they sent was about the note before it.
     LaunchedEffect(peers, received) {
-        val synced = note?.text ?: return@LaunchedEffect
-        val o = currentOffsets ?: return@LaunchedEffect
+        val synced = currentNote?.text ?: return@LaunchedEffect
         val now = editor.text.toString()
-        fun at(i: UInt) = keptOffset(synced, now, o.memory(i.toInt()))
+        fun at(i: UInt) = keptOffset(synced, now, i.toInt())
         editor.remoteCursors = peers.flatMap { p ->
             val color = runCatching { android.graphics.Color.parseColor(p.user.color) }.getOrDefault(android.graphics.Color.GRAY)
             p.ranges.map { r -> at(r.location).let { a -> NoteEditText.RemoteCursor(a, at(r.location + r.length) - a, color) } }
@@ -482,7 +477,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
 }
 
 private fun objectName(o: Obj) = when (o) {
-    is Obj.Image -> "Image"; is Obj.Table -> "Table"; is Obj.Stamp -> "Date stamp"; is Obj.Widget -> "Widget"; is Obj.Check -> "Checklist"; is Obj.Link -> "Link"
+    is Obj.Image -> "Image"; is Obj.Table -> "Table"; is Obj.Stamp -> "Date stamp"; is Obj.Widget -> "Widget"; is Obj.Check -> "Checklist"; is Obj.Link -> "Link"; is Obj.Tag -> "Tag"
 }
 
 /**
@@ -551,7 +546,10 @@ internal fun Toolbar(editor: NoteEditText, selection: Int, linkDialog: () -> Uni
     }
 }
 
-/** The tags used in any note, offered while a `#tag` is typed. */
+/**
+ * The tags used in any note, offered while a `#tag` is typed, with `Create` first for a new one (specs/features/tags.md):
+ * choosing one makes the tag. Put away without choosing, what was typed stays text.
+ */
 @Composable
 private fun TagSuggestions(editor: NoteEditText, selection: Int) {
     if (selection < 0) return
@@ -562,15 +560,15 @@ private fun TagSuggestions(editor: NoteEditText, selection: Int) {
     while (start > 0 && TagParser.isNameCharacter(text[start - 1])) start--
     if (start < 1 || text[start - 1] != '#') return
     val hash = start - 1
-    if (!(hash == 0 || text[hash - 1].isWhitespace() || text[hash - 1] in "([{\"'“‘«#")) return
+    val afterTag = hash > 0 && text.getSpans(hash - 1, hash, ObjectSpan::class.java).any { it.obj is Obj.Tag }
+    if (!(hash == 0 || text[hash - 1].isWhitespace() || text[hash - 1] in "([{\"'“‘«" || afterTag)) return
     val typed = text.substring(start, caret)
-    val tags = Library.shared.tagCounts().map { it.first }.filter { TagParser.key(it).startsWith(TagParser.key(typed)) && it != typed }.take(12)
-    if (tags.isEmpty()) return
+    val known = Library.shared.tagCounts().map { it.first }.filter { TagParser.key(it).startsWith(TagParser.key(typed)) }.take(12)
+    val create = typed.takeIf { t -> t.any { it.isLetter() } && known.none { TagParser.key(it) == TagParser.key(t) } }
+    if (known.isEmpty() && create == null) return
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
-        for (tag in tags) AssistChip(onClick = {
-            text.replace(start, caret, "$tag ")
-            editor.setSelection((start + tag.length + 1).coerceAtMost(text.length))
-        }, label = { Text("#$tag") }, modifier = Modifier.padding(end = 8.dp))
+        create?.let { name -> AssistChip(onClick = { editor.insertTag(hash, caret, name) }, label = { Text("Create \"$name\"") }, modifier = Modifier.padding(end = 8.dp)) }
+        for (tag in known) AssistChip(onClick = { editor.insertTag(hash, caret, tag) }, label = { Text("#$tag") }, modifier = Modifier.padding(end = 8.dp))
     }
 }
 

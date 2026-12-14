@@ -1,6 +1,6 @@
 package app.stickler.android.format
 
-// Ports of the Mac's LineParser, CodeParser, HeadingParser, QuoteParser and TagParser
+// Ports of the Mac's LineParser, CodeParser, HeadingParser and TagParser
 // (apps/macos/Sources/SticklerCore), with the same names, so the two can be read side by side.
 // Ranges are Spans: UTF-16 location and length.
 
@@ -20,15 +20,41 @@ data class LinePrefix(
     val contentEnd: Int,
     val indent: Int,
     val marker: Marker?,
+    /** The heading level (1…6), or 0. Every reader of a line's heading goes through this ([HeadingParser.level]). */
+    val heading: Int = 0,
+    /** How many characters the marker takes in the text: its text's length, or 0 for a style kept beside the text. */
+    val markerLength: Int = marker?.length ?: 0,
+    /** How many characters the heading's `#` marks and space take: 0 for a style kept beside the text. */
+    val headingMarks: Int = 0,
 ) {
     val start get() = paragraphRange.location
     val markerLocation get() = start + indent
-    val length get() = indent + (marker?.length ?: 0)
+    val length get() = indent + markerLength
     val contentStart get() = start + length
     val contentRange get() = Span(contentStart, maxOf(0, contentEnd - contentStart))
     val isContentEmpty get() = contentEnd <= contentStart
-    val markerRange get() = marker?.let { Span(markerLocation, it.length) }
+    val markerRange get() = marker?.let { Span(markerLocation, markerLength) }
     val isQuote get() = marker == Marker.QUOTE
+}
+
+/** A line's style kept beside the text rather than written into it. */
+data class StoredStyle(val marker: Marker? = null, val heading: Int = 0)
+
+/**
+ * What [LineParser] reads lines from, where the text keeps styles beside it (the Mac's `LineSource`): the style kept for
+ * the paragraph starting at `start`, or null to read it from the characters (formatVersion 1's form: markers and heading
+ * marks, as pasted Markdown and table cells have them). Plain strings read them from their characters.
+ */
+interface LineSource {
+    fun storedStyle(paragraphStart: Int): StoredStyle?
+}
+
+/** Text in formatVersion 2's form with its styles by paragraph start: what a [Note] holds, or a snapshot of the editor's. */
+class StyledLines(val text: String, private val styleAt: Map<Int, StoredStyle>) : CharSequence by text, LineSource {
+    override fun storedStyle(paragraphStart: Int) = styleAt[paragraphStart] ?: StoredStyle()
+    override fun toString() = text
+    /** The same styles over `text` changed after the last line the styles are about (or within a line, its length aside). */
+    fun withText(text: String) = StyledLines(text, styleAt)
 }
 
 fun isNewline(c: Char) = c == '\n' || c == '\r' || c == '\u2028' || c == '\u2029'
@@ -67,7 +93,14 @@ object LineParser {
         var i = paragraph.location
         var indent = 0
         while (i < contentEnd && s[i] == '\t') { indent++; i++ }
-        return LinePrefix(paragraph, contentEnd, indent, markerAt(s, i, contentEnd))
+        (s as? LineSource)?.storedStyle(paragraph.location)?.let { stored ->
+            // List items are never headings.
+            return LinePrefix(paragraph, contentEnd, indent, stored.marker, if (stored.marker == null) stored.heading else 0, 0, 0)
+        }
+        val marker = markerAt(s, i, contentEnd)
+        val start = i + (marker?.length ?: 0)
+        val heading = if (marker == null) HeadingParser.level(s, start, contentEnd) else 0
+        return LinePrefix(paragraph, contentEnd, indent, marker, heading, headingMarks = if (heading > 0) heading + 1 else 0)
     }
 
     fun markerAt(s: CharSequence, i: Int, end: Int): Marker? {
@@ -143,8 +176,8 @@ object HeadingParser {
     const val MAX_LEVEL = 6
 
     /** The heading level (1…6) of a paragraph, or 0. List items are never headings. */
-    fun level(s: CharSequence, prefix: LinePrefix): Int =
-        if (prefix.marker != null) 0 else level(s, prefix.contentStart, prefix.contentEnd)
+    @Suppress("UNUSED_PARAMETER")
+    fun level(s: CharSequence, prefix: LinePrefix): Int = prefix.heading
 
     fun level(s: CharSequence, start: Int, end: Int): Int {
         var i = start
@@ -153,30 +186,12 @@ object HeadingParser {
         return if (hashes in 1..MAX_LEVEL && i < end && s[i] == ' ') hashes else 0
     }
 
+    /** A heading's `#` marks and space in the text: empty for a heading kept beside the text, null for any other line. */
+    @Suppress("UNUSED_PARAMETER")
     fun marksRange(s: CharSequence, prefix: LinePrefix): Span? =
-        level(s, prefix).takeIf { it > 0 }?.let { Span(prefix.contentStart, it + 1) }
+        prefix.heading.takeIf { it > 0 }?.let { Span(prefix.contentStart, prefix.headingMarks) }
 
     fun stripped(line: String): String = level(line, 0, line.length).let { if (it > 0) line.substring(it + 1) else line }
-}
-
-object QuoteParser {
-    data class Run(val lines: List<LinePrefix>, val base: Int)
-
-    /** Every run of consecutive quote lines in `s`. */
-    fun runs(s: CharSequence, isCode: (Int) -> Boolean): List<Run> {
-        val runs = ArrayList<Run>()
-        var current = ArrayList<LinePrefix>()
-        fun finish() {
-            if (current.isNotEmpty()) runs += Run(current, current.minOf { it.indent })
-            current = ArrayList()
-        }
-        for (para in paragraphs(s)) {
-            val line = LineParser.parse(s, para)
-            if (line.isQuote && !isCode(line.start)) current += line else finish()
-        }
-        finish()
-        return runs
-    }
 }
 
 object TagParser {

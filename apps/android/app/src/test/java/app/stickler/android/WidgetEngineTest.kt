@@ -306,4 +306,13 @@ class WidgetEngineTest {
         assertTrue(MathExpression.needsParentheses("□ + □", "", "!"))
         assertTrue(!MathExpression.needsParentheses("□!", "", " ^ 2"))
     }
+
+    @Test fun typedFirstLabels() {
+        assertEquals("numbers" to "period", app.stickler.android.format.NumberedLists.typedStart("1."))
+        assertEquals("lowerRoman" to "parentheses", app.stickler.android.format.NumberedLists.typedStart("(i)"))
+        assertEquals("upperRoman" to "dash", app.stickler.android.format.NumberedLists.typedStart("I–"))
+        assertEquals("upperLetters" to "parenthesis", app.stickler.android.format.NumberedLists.typedStart("A)"))
+        assertEquals(null, app.stickler.android.format.NumberedLists.typedStart("2."))
+        assertEquals(null, app.stickler.android.format.NumberedLists.typedStart("b)"))
+    }
 }

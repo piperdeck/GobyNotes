@@ -9,6 +9,9 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
+import uniffi.stickler_core.NumberingOptions
+import uniffi.stickler_core.OpenNote
+import uniffi.stickler_core.ParagraphStyle
 import uniffi.stickler_core.normalizeNote
 import uniffi.stickler_core.readNoteFile
 import uniffi.stickler_core.writeNoteFile
@@ -66,7 +69,18 @@ class Note private constructor(val json: JsonObject) {
     val stamps get() = json.objects("stamps")
     val anchors get() = json.objects("anchors")
     val checklist get() = json.objects("checklist")
+    val tags get() = json.objects("tags")
+    /** Each line's style that isn't body text: `{line, style, …}` (format/NoteFormat.md, "Lines"). */
+    val styles get() = json.objects("styles")
+    /** The folded lines, counted from 0. */
     val collapsed: List<Int> get() = json.array("collapsed").orEmpty().mapNotNull { (it as? JsonPrimitive)?.intOrNull }
+    /** The text with its lines' styles, for reading its lines ([LineParser]). */
+    val lines: StyledLines get() {
+        val starts = lineStarts(text)
+        val byStart = HashMap<Int, StoredStyle>()
+        for (style in styles) starts.getOrNull(style.int("line") ?: -1)?.let { byStart.putIfAbsent(it, storedStyle(style)) }
+        return StyledLines(text, byStart)
+    }
     val fontSize: Double get() = json.double("fontSize") ?: DEFAULT_FONT_SIZE
     val color: String get() = json.str("color") ?: "yellow"
     val font: String get() = json.str("font") ?: "sans"
@@ -87,9 +101,33 @@ class Note private constructor(val json: JsonObject) {
         Span(loc, len)
     }
 
-    /** The file's text, as every Stickler app writes it (the core's `writeNoteFile`): formatVersion 2, where in memory
-     * it's 1's form (see [FormatV2]). */
-    fun encode(): String = writeNoteFile(FormatV2.write(json).toString())
+    /**
+     * The note as the core sees it (core/src/open_note.rs), for questions about its structure: code blocks, folds, quotes
+     * and numbering. Destroy it after.
+     */
+    fun coreNote(): OpenNote {
+        val text = text
+        val starts = lineStarts(text)
+        val lineAt = starts.withIndex().associate { (k, start) -> start to k }
+        val byLine = styles.associateBy { it.int("line") }
+        val ends = widgets.filter { it.str("kind") == "end" }.mapNotNull { it.int("location") }
+        val done = checklist.filter { it.str("kind") == "done" }.mapNotNull { it.int("location") }.toSet()
+        fun style(para: Span): ParagraphStyle {
+            val st = lineAt[para.location]?.let { byLine[it] }
+            val p = LineParser.parse(text, para)
+            val name = st?.str("style") ?: "body"
+            val isDone = p.contentEnd - p.contentStart == 1 && p.contentStart in done && text[p.contentStart] == '\uFFFC'
+            val numbering = if (name == "numbered") NumberingOptions(st?.str("start") ?: "auto", st?.obj("format")?.let(NumberedLists::coreFormat)) else null
+            return ParagraphStyle(para.location.toUInt(), name, (st?.int("level") ?: 0).coerceAtLeast(0).toUInt(), isDone, numbering,
+                ends.any { it >= para.location && it < para.end })
+        }
+        val all = paragraphs(text).map(::style).toMutableList()
+        if (text.isEmpty() || isNewline(text.last())) all += style(Span(text.length, 0))
+        return OpenNote(text, all)
+    }
+
+    /** The file's text, as every Stickler app writes it (the core's `writeNoteFile`). */
+    fun encode(): String = writeNoteFile(json.toString())
 
     /** The note with keys changed (null removes one), normalized again. Doesn't touch `modifiedAt`. */
     fun with(vararg changes: Pair<String, JsonElement?>): Note = Note(normalize(json.with(*changes)))
@@ -111,17 +149,48 @@ class Note private constructor(val json: JsonObject) {
         val HIGHLIGHT_COLORS = listOf("yellow", "green", "blue", "pink", "purple")
         val WIDGET_KINDS = listOf("sum", "count", "math", "end", "hr", "paste", "numlist", "toc")
 
-        /** Reads a note file, of any format version (the core's `readNoteFile`), as it's kept in memory: formatVersion
-         * 1's form, with tags as `#name` text. Null where the Mac's decoder fails: no UUID `id`. */
+        const val FORMAT_VERSION = 2
+
+        /** Reads a note file, of any format version (the core's `readNoteFile`), as formatVersion 2's note. Null where
+         * the Mac's decoder fails: no UUID `id`. */
         fun load(text: String): Note? = readNoteFile(text)?.let(::fromJson)
 
-        /** formatVersion 2's note, as the core gives it, as it's kept in memory. */
-        fun fromJson(json: String): Note = Note(normalize(FormatV2.read(parse(json))))
+        /** formatVersion 2's note, as the core gives it. */
+        fun fromJson(json: String): Note = Note(normalize(parse(json)))
+
+        /** Where each line starts: a line is what's between two `\n`s (format/NoteFormat.md, "Lines"). */
+        fun lineStarts(text: CharSequence): List<Int> {
+            val starts = arrayListOf(0)
+            for (i in text.indices) if (text[i] == '\n') starts += i + 1
+            return starts
+        }
+
+        /** A line style's entry for a marker (formatVersion 1's characters, or Markdown's), or a heading's level; null for body text. */
+        fun styleFor(marker: Marker?, heading: Int = 0): JsonObject? = when {
+            marker == Marker.BULLET -> JsonObject(mapOf("style" to json("bullet")))
+            marker == Marker.UNCHECKED || marker == Marker.CHECKED -> JsonObject(mapOf("style" to json("checklist"), "checked" to json(marker == Marker.CHECKED)))
+            marker == Marker.QUOTE -> JsonObject(mapOf("style" to json("quote")))
+            marker == Marker.NUMBERED -> JsonObject(mapOf("style" to json("numbered")))
+            heading > 0 -> JsonObject(mapOf("style" to json("heading"), "level" to json(heading)))
+            else -> null
+        }
+
+        /** What a line's `styles` entry means to the parsers. A style this version doesn't know is body text. */
+        fun storedStyle(style: JsonObject): StoredStyle = when (style.str("style")) {
+            "heading" -> StoredStyle(heading = (style.int("level") ?: 1).coerceIn(1, HeadingParser.MAX_LEVEL))
+            "bullet" -> StoredStyle(Marker.BULLET)
+            "checklist" -> StoredStyle(if (style.bool("checked") == true) Marker.CHECKED else Marker.UNCHECKED)
+            "quote" -> StoredStyle(Marker.QUOTE)
+            "numbered" -> StoredStyle(Marker.NUMBERED)
+            else -> StoredStyle()
+        }
 
         fun new(color: String = "yellow", font: String = "sans", fontSize: Double = DEFAULT_FONT_SIZE, now: Instant = Instant.now()) =
             Note(normalize(JsonObject(mapOf(
                 "id" to json(UUID.randomUUID().toString().uppercase()),
+                "formatVersion" to json(FORMAT_VERSION),
                 "text" to json(""),
+                "tags" to JsonArray(emptyList()),
                 "color" to json(color), "font" to json(font), "fontSize" to json(fontSize),
                 "createdAt" to json(isoDate(now)), "modifiedAt" to json(isoDate(now)),
             ))))

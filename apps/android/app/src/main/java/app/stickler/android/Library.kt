@@ -2,7 +2,6 @@ package app.stickler.android
 
 import android.content.Context
 import android.util.Log
-import app.stickler.android.format.FormatV2
 import app.stickler.android.format.Note
 import app.stickler.android.format.TagParser
 import app.stickler.android.format.parseDate
@@ -22,7 +21,7 @@ import uniffi.stickler_core.NoteSummary
  * `Notes/Images/`, as on the Mac. Every write is atomic (a temporary file, then a rename).
  *
  * The Rust core's library holds the notes, reads and writes their files, and says what lists show of them ([summary],
- * [search]). The notes here are the same notes in memory as Android keeps them (formatVersion 1's form, see FormatV2),
+ * [search]). The notes here are the same notes in memory as Android keeps them (formatVersion 2's),
  * for the screens and the editor.
  */
 class Library(root: File) {
@@ -69,7 +68,7 @@ class Library(root: File) {
     fun save(note: Note, fromSync: Boolean = false) {
         synchronized(this) {
             if (_notes.value[note.id] == note && file(note.id).exists()) return
-            core.save(FormatV2.write(note.json).toString())
+            core.save(note.json.toString())
             _notes.value = _notes.value + (note.id to note)
         }
         if (!fromSync) changed?.invoke(note.id)

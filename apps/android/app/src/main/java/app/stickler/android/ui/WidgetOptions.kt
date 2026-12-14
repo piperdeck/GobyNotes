@@ -57,7 +57,7 @@ fun Suggestions(editor: NoteEditText, selection: Int, tags: @Composable () -> Un
     val text = editor.text ?: return
     val caret = editor.selectionStart
     if (caret < 0 || caret != editor.selectionEnd) return
-    val s = text.toString()
+    val s = app.stickler.android.editor.NoteContent.lines(text)
     val c: Completion = Completions.macros(s, caret, editor.aliases)
         ?: Completions.operations(s, caret, editor.widgetResults)
         ?: Completions.variables(s, caret, editor.widgetResults)

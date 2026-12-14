@@ -31,9 +31,9 @@ class LibraryHost(
 ) : SyncHost {
     override fun noteIds() = library.notes.value.keys.toList()
     override fun note(id: String) = library.note(id)?.encode()
-    override fun saveNote(json: String) { Note.load(json)?.let { library.save(it, fromSync = true) } }
-    override fun deleteNote(id: String) = library.delete(id, fromSync = true)
-    override fun flushEdits(id: String) = flush(id)
+    override fun saveNote(json: String) { stayAttached(); Note.load(json)?.let { library.save(it, fromSync = true) } }
+    override fun deleteNote(id: String) { stayAttached(); library.delete(id, fromSync = true) }
+    override fun flushEdits(id: String) { stayAttached(); flush(id) }
     override fun sharedNoteArrives(json: String): String = Note.load(json)?.let { arriving(it).encode() } ?: json
 
     override fun imageNames() = library.notes.value.values.flatMap { imageFiles(it) }.distinct()
@@ -59,9 +59,17 @@ class LibraryHost(
         while (f != null && f != root && f.delete()) f = f.parentFile
     }
 
-    override fun event(event: SyncEvent) = events(event)
+    override fun event(event: SyncEvent) { stayAttached(); events(event) }
     override fun settings() = settings.invoke()
-    override fun applySettings(json: String) = applySettings.invoke(json)
+    override fun applySettings(json: String) { stayAttached(); applySettings.invoke(json) }
+
+    /**
+     * Keeps the core's thread attached to the JVM after this callback. These call back into the core, which calls the
+     * library's `NoteFiles` on the same thread; JNA detaches a native thread when such a nested callback returns, while
+     * this one is still running, and Android aborts the app for it ("attempting to detach while still running code").
+     * The core's threads are a fixed pool, so they stay attached for good.
+     */
+    private fun stayAttached() { runCatching { com.sun.jna.Native.detach(false) } }
 
     companion object {
         /** Every image a note uses: its own, and its tables' cells'. */
