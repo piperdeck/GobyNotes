@@ -108,6 +108,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -422,7 +423,8 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
                 }
             },
         )
-        AndroidView({ scroller }, Modifier.weight(1f).fillMaxWidth().padding(end = 8.dp))
+        // Compose doesn't clip a view to its bounds: without this the note would show over the app bar as it scrolls.
+        AndroidView({ scroller }, Modifier.weight(1f).fillMaxWidth().padding(end = 8.dp).clipToBounds())
         if (!readOnly) {
             Suggestions(editor, selection) { TagSuggestions(editor, selection) }
             Toolbar(editor, selection, linkDialog = { dialog = "link" }, image = {

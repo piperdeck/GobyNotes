@@ -336,6 +336,22 @@ class EditorTest {
         }
     }
 
+    /** Indented list items wrap within the note's width after an edit restyles them, not past its right edge. */
+    @Test fun indentedItemsWrapWithinTheWidth() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val e = editor(note("Bugs\n\tWhen you create a new empty checklist item between two headers, the second header shifts up\n\t\tWhen choosing direction, option to toggle all directions independently and capture",
+                1 to "checklist", 2 to "checklist"))
+            e.layoutParams = android.view.ViewGroup.LayoutParams(1300, 2000)
+            e.measure(android.view.View.MeasureSpec.makeMeasureSpec(1300, android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec(2000, android.view.View.MeasureSpec.EXACTLY))
+            e.layout(0, 0, 1300, 2000)
+            e.setSelection(e.text!!.length)
+            type(e, "s")
+            val l = e.layout!!
+            for (i in 0 until l.lineCount) assertTrue("line $i is ${l.getLineMax(i)} wide in ${l.width}", l.getLineMax(i) <= l.width)
+        }
+    }
+
     /** In its ScrollView, a drag scrolls the note without moving the caret, a quick one flings on, and a touch that
      * catches the fling drags on from there; the note never scrolls sideways. */
     @Test fun scrollingNeverMovesTheCaret() {
