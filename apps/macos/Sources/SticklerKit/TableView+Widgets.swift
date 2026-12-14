@@ -142,8 +142,8 @@ extension TableView {
     /// Turns the widget at `index` in `cell` to point the next way round, clockwise.
     func turnWidget(in cell: Cell, at index: Int) {
         guard let widget = widget(in: cell, at: index), widget.kind.hasDirection else { return }
-        // Going back and forth, it only goes along the row: right or left.
-        let next = widget.paste?.backAndForth != nil ? (widget.direction == .right ? .left : .right) : widget.direction.clockwise
+        // Going back and forth, it only goes along the row: right or left (the core's rule).
+        let next = widget.turned(inCell: true).direction
         changeWidget(in: cell, at: index, actionName: "Look " + next.title) { $0 = $0.pointing(next) }
     }
 

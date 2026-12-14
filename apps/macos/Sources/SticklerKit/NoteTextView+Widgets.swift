@@ -442,7 +442,7 @@ extension NoteTextView {
     func toggleWidgetDirection(at index: Int) {
         guard index < ownedStorage.length,
               let old = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? WidgetAttachment else { return }
-        setWidgetDirection(old.block.direction.flipped, at: index)
+        setWidgetDirection(old.block.noteWidget(at: index).turned(inCell: false).direction, at: index)
     }
 
     /// Points the widget at `index` `direction`'s way, as one undoable step.

@@ -56,6 +56,13 @@ extension NoteWidget {
         return (try? JSONDecoder().decode(NoteWidget.self, from: Data(json.utf8))) ?? self
     }
 
+    /// This widget after a tap on its arrow (in a table cell when `inCell`), as the core turns it.
+    func turned(inCell: Bool) -> NoteWidget {
+        guard let data = try? JSONEncoder().encode(self) else { return self }
+        let json = widgetTurned(widget: String(decoding: data, as: UTF8.self), inCell: inCell)
+        return (try? JSONDecoder().decode(NoteWidget.self, from: Data(json.utf8))) ?? self
+    }
+
     /// This widget pointing `direction`'s way, set through the core.
     func pointing(_ direction: Direction) -> NoteWidget {
         guard let data = try? JSONEncoder().encode(self) else { return self }

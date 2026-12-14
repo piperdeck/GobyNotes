@@ -1263,6 +1263,27 @@ pub fn widget_with_option(widget: String, key: String, value: String) -> String 
     Json::Object(w).to_string()
 }
 
+/// A widget's JSON after a tap on its arrow (an action): in a note's text it turns the other way, up or down; in a table
+/// cell (`in_cell`) it turns clockwise, down, left, up, right, except going back and forth, when it's right or left.
+/// The JSON as it was when it can't be read, or the widget doesn't look any way.
+#[uniffi::export]
+pub fn widget_turned(widget: String, in_cell: bool) -> String {
+    let Ok(json) = serde_json::from_str::<Json>(&widget) else { return widget };
+    let w = Widget::from_json(0, &json);
+    if !matches!(w.kind, Kind::Sum | Kind::Count | Kind::Math | Kind::Paste) { return widget; }
+    let back_and_forth = json.get("paste").and_then(|p| p.get("backAndForth")).is_some_and(|v| !v.is_null());
+    let next = match (in_cell, back_and_forth, w.direction) {
+        (false, _, d) => if d.vertical() == Direction::Down { "up" } else { "down" },
+        (true, true, Direction::Right) => "left",
+        (true, true, _) => "right",
+        (true, false, Direction::Down) => "left",
+        (true, false, Direction::Left) => "up",
+        (true, false, Direction::Up) => "right",
+        (true, false, _) => "down",
+    };
+    widget_with_option(widget, "direction".into(), format!("\"{next}\""))
+}
+
 /// Whether `inserted`, put between `before` and `after` in a math line, needs parentheses to be worked out as one piece
 /// (math's `@` operations: specs/features/math.md, "Editing math").
 #[uniffi::export]
@@ -1537,6 +1558,18 @@ mod tests {
         let p = set(r#"{"kind": "paste", "paste": {"overwrite": true, "backAndForth": 3, "crossed": 2}}"#, "paste.crossed", "null");
         assert_eq!(p["paste"], serde_json::json!({"overwrite": true, "backAndForth": 3}));
         assert_eq!(widget_with_option("not json".into(), "direction".into(), "1".into()), "not json");
+    }
+
+    #[test]
+    fn a_tap_on_the_arrow_turns_a_widget() {
+        let turned = |w: &str, cell: bool| serde_json::from_str::<Json>(&widget_turned(w.into(), cell)).unwrap()["direction"].clone();
+        assert_eq!(turned(r#"{"kind": "sum", "direction": "both"}"#, false), "up");
+        assert_eq!(turned(r#"{"kind": "paste", "direction": "up"}"#, false), "down");
+        let order: Vec<Json> = ["down", "left", "up", "right"].iter().map(|d| turned(&format!(r#"{{"kind": "paste", "direction": "{d}"}}"#), true)).collect();
+        assert_eq!(order, ["left", "up", "right", "down"]);
+        assert_eq!(turned(r#"{"kind": "paste", "direction": "right", "paste": {"overwrite": true, "backAndForth": 3}}"#, true), "left");
+        assert_eq!(turned(r#"{"kind": "paste", "direction": "left", "paste": {"overwrite": true, "backAndForth": 3}}"#, true), "right");
+        assert_eq!(widget_turned(r#"{"kind": "hr"}"#.into(), false), r#"{"kind": "hr"}"#);
     }
 
     #[test]
