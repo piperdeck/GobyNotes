@@ -204,7 +204,7 @@ Bold, Italic and Highlight are disabled in a code block.
 
 **Design.** The toolbar's `:` and typed `:` open the list; widgets are Material chips; tap for options (`WidgetOptions`). Unknown widgets show as a grey chip.
 
-**Implementation.** What widgets show is worked out by the core (`core/src/widgets.rs`, through `OpenNote.widgets`), which gives each widget's display (`WidgetDisplay`) for `Chips.kt` to draw, and sets an option (`widgetWithOption`) for `WidgetOptions`. `Completions.kt` is Android's own.
+**Implementation.** What widgets show is worked out by the core (`core/src/widgets.rs`, through `OpenNote.widgets`), which gives each widget's display (`WidgetDisplay`) for `Chips.kt` to draw, and sets an option or the direction (`widgetWithOption`) for `WidgetOptions`. `Completions.kt` is Android's own.
 
 ### Sum ([features/sum.md](../features/sum.md))
 
