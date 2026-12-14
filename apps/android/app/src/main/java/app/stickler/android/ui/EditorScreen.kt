@@ -137,15 +137,6 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import java.time.Instant
 
-/** Types again what was typed while a change from elsewhere arrived ([retype]); it saves and goes up as typing does. */
-private fun retype(editor: NoteEditText, saved: String, typed: String, incoming: String) {
-    val r = app.stickler.android.format.retype(saved, typed, incoming) ?: return
-    val text = editor.text ?: return
-    if (r.end > text.length) return
-    text.replace(r.start, r.end, r.text)
-    editor.setSelection(r.start + r.text.length)
-}
-
 /** A note, full screen in its color. Archived and trashed notes open read-only, with Restore. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -203,6 +194,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
         val edited = change(if (fromEditor == NoteContent.note(base, NoteContent.editable(base) { 0 })) base else fromEditor)
         if (edited == base) return
         note = edited.with("modifiedAt" to json(isoDate(Instant.now())))
+        editor.trace("save: ${note!!.text.length} characters")
         library.save(note!!)
     }
 
@@ -232,8 +224,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
             val typed = if (saved != null && stored != null && !readOnly) editor.content(note!!).text.takeIf { it != saved } else null
             note = stored
             if (stored == null) return@collect
-            editor.loadFromElsewhere(stored)
-            if (typed != null) retype(editor, saved!!, typed, stored.text)
+            editor.loadFromElsewhere(stored, typed?.let { app.stickler.android.format.retype(saved!!, it, stored.text) })
             received++
         }
     }
@@ -422,7 +413,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
                 }
             },
         )
-        AndroidView({ editor }, Modifier.weight(1f).fillMaxWidth().padding(end = 16.dp))
+        AndroidView({ editor }, Modifier.weight(1f).fillMaxWidth().padding(end = 8.dp))
         if (!readOnly) {
             Suggestions(editor, selection) { TagSuggestions(editor, selection) }
             Toolbar(editor, selection, linkDialog = { dialog = "link" }, image = {

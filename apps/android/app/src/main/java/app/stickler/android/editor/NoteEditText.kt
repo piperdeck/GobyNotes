@@ -14,6 +14,7 @@ import android.text.Spanned
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.widget.EditText
 import app.stickler.android.format.CodeParser
 import app.stickler.android.format.Completions
@@ -106,8 +107,9 @@ class NoteEditText(context: Context) : EditText(context) {
         setEditableFactory(object : Editable.Factory() { override fun newEditable(source: CharSequence) = NoteText(source) })
         gravity = Gravity.TOP or Gravity.START
         background = null
-        // Room in the left margin for folding chevrons.
-        setPadding((density * 24).toInt(), paddingTop, paddingRight, paddingBottom)
+        // Room in the left margin for folding chevrons, and on the right for the caret and letters that lean past their
+        // width, which would otherwise be cut off at the edge.
+        setPadding((density * 24).toInt(), paddingTop, (density * 8).toInt(), paddingBottom)
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
         setHorizontallyScrolling(false)
         addTextChangedListener(object : TextWatcher {
@@ -129,6 +131,7 @@ class NoteEditText(context: Context) : EditText(context) {
                     c.copy(location = a, length = shiftedOffset(c.location + c.length, start, before, count) - a)
                 }
                 core.edit(start.toUInt(), before.toUInt(), s.subSequence(start, start + count).toString())
+                trace("edit at $start: ${before} → ${count} ${s.subSequence(start, start + count).toString().replace("\n", "⏎")}${if (applying) " (ours)" else ""}, composing ${composing(s)}")
                 if (!applying) edit = Triple(start, before, count)
             }
             override fun afterTextChanged(e: Editable) {
@@ -160,10 +163,14 @@ class NoteEditText(context: Context) : EditText(context) {
     /** The note as it changed elsewhere, put in place as an edit of only what changed, so the keyboard's word in
      * progress isn't lost or typed again: the caret and selection stay after the characters they followed, and the
      * scroll stays. */
-    fun loadFromElsewhere(note: Note) {
+    /** `typed`: text typed here while the change was on its way, put into it first (`retype`), so it's never taken out
+     * and typed again under the keyboard's word in progress, which then lost letters or repeated them. */
+    fun loadFromElsewhere(note: Note, typed: app.stickler.android.format.Retype? = null) {
         val e = text ?: return load(note)
         val old = e.toString()
         val fresh = NoteContent.editable(note, highlightColor)
+        if (typed != null && typed.end <= fresh.length) fresh.replace(typed.start, typed.end, typed.text)
+        trace("from elsewhere: ${old.length} → ${fresh.length} characters, typed again ${typed?.let { "${it.text.length} at ${it.start}" } ?: "none"}, composing ${composing(e)}")
         val new = fresh.toString()
         val (start, end) = selectionStart to selectionEnd
         val scroll = scrollY
@@ -1279,6 +1286,7 @@ class NoteEditText(context: Context) : EditText(context) {
     override fun onTouchEvent(event: MotionEvent): Boolean {
         lastTouchX = event.x; lastTouchY = event.y
         if (resize(event)) return true
+        if (scrolling(event)) return true
         if (event.action == MotionEvent.ACTION_DOWN) downAt = event.eventTime
         // A stuck heading's chevron folds it, leaving it where it is on screen.
         stuckChevronAt(event.x, event.y)?.let { h ->
@@ -1371,6 +1379,114 @@ class NoteEditText(context: Context) : EditText(context) {
             canvas.drawCircle(h.x, h.y, density * 3, fill)
         }
         canvas.restore()
+    }
+
+    // MARK: Tracing
+
+    /** Debug builds: each edit, change from elsewhere and save, in the log (`adb logcat -s StickEdit`), for finding what
+     * goes wrong while typing in a note open elsewhere too. */
+    private val tracing = context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+    fun trace(what: String) { if (tracing) android.util.Log.d("StickEdit", what) }
+    private fun composing(s: CharSequence): String {
+        val t = s as? android.text.Spannable ?: return "-"
+        val a = android.view.inputmethod.BaseInputConnection.getComposingSpanStart(t)
+        return if (a < 0) "none" else "$a-${android.view.inputmethod.BaseInputConnection.getComposingSpanEnd(t)}"
+    }
+
+    // MARK: Scrolling
+
+    /**
+     * A drag up or down scrolls the note, and flings it on with what speed it had (a text view neither flings nor
+     * keeps from putting the caret where a drag began). A drag that starts before a long press is the note's: the text
+     * view's own gesture is cancelled, so no caret is dropped and nothing is selected. A touch that stops a fling is
+     * only that. Returns whether it took the event.
+     */
+    private fun scrolling(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                stoppingFling = !scroller.isFinished
+                scroller.forceFinished(true)
+                dragging = false
+                downY = event.y; lastY = event.y
+                velocity?.recycle(); velocity = VelocityTracker.obtain().apply { addMovement(event) }
+                return stoppingFling
+            }
+            MotionEvent.ACTION_MOVE -> {
+                velocity?.addMovement(event)
+                if (stoppingFling) return true
+                if (!dragging && kotlin.math.abs(event.y - downY) > touchSlop && event.eventTime - event.downTime < longPressTimeout) {
+                    dragging = true
+                    cancelLongPress()
+                    super.onTouchEvent(MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL })
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                }
+                if (!dragging) return false
+                scrollTo(0, (scrollY + (lastY - event.y)).toInt().coerceIn(0, maxScroll()))
+                lastY = event.y
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val was = dragging || stoppingFling
+                if (dragging && event.actionMasked == MotionEvent.ACTION_UP) {
+                    velocity?.addMovement(event)
+                    velocity?.computeCurrentVelocity(1000, maxFling.toFloat())
+                    val vy = velocity?.yVelocity?.toInt() ?: 0
+                    if (kotlin.math.abs(vy) > minFling) {
+                        scroller.fling(0, scrollY, 0, -vy, 0, 0, 0, maxScroll())
+                        postInvalidateOnAnimation()
+                    }
+                }
+                dragging = false; stoppingFling = false
+                velocity?.recycle(); velocity = null
+                return was
+            }
+        }
+        return dragging || stoppingFling
+    }
+
+    private val scroller = android.widget.OverScroller(context)
+    /** Whether the note is still moving from a fling. */
+    val isFlinging get() = !scroller.isFinished
+    private var velocity: android.view.VelocityTracker? = null
+    private var dragging = false
+    private var stoppingFling = false
+    private var downY = 0f
+    private var lastY = 0f
+    private val touchSlop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+    private val minFling = android.view.ViewConfiguration.get(context).scaledMinimumFlingVelocity
+    private val maxFling = android.view.ViewConfiguration.get(context).scaledMaximumFlingVelocity
+    private val longPressTimeout = android.view.ViewConfiguration.getLongPressTimeout()
+
+    /** Room kept below the caret, and past the note's last line. */
+    private val comfort get() = (density * 48).toInt()
+
+    /** How far the note scrolls: to its last line, and a little past it. */
+    private fun maxScroll() = maxOf(0, (layout?.height ?: 0) + totalPaddingTop + totalPaddingBottom + comfort - height)
+
+    override fun computeScroll() {
+        if (scroller.computeScrollOffset()) {
+            scrollTo(0, scroller.currY)
+            postInvalidateOnAnimation()
+        } else super.computeScroll()
+    }
+
+    /** Never sideways: the text wraps, so anything wider than the note (a long chip) is cut off rather than slid to. */
+    override fun scrollTo(x: Int, y: Int) = super.scrollTo(0, y)
+
+    /** The caret kept some room above the bottom, as typing near it scrolls (features/editing.md, "Room past the end"). */
+    override fun bringPointIntoView(offset: Int): Boolean {
+        val moved = super.bringPointIntoView(offset)
+        val l = layout ?: return moved
+        val bottom = l.getLineBottom(l.getLineForOffset(offset)) + totalPaddingTop + comfort
+        val visible = scrollY + height - totalPaddingBottom
+        if (bottom > visible && scroller.isFinished) { scrollTo(0, minOf(scrollY + bottom - visible, maxScroll())); return true }
+        return moved
+    }
+
+    /** Smaller (the keyboard came up): the caret is brought back into view, where it would otherwise be under the keyboard. */
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (h < oldh && hasFocus() && selectionEnd >= 0) post { bringPointIntoView(selectionEnd) }
     }
 
     // MARK: Resizing images

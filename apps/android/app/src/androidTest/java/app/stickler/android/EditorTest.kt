@@ -311,4 +311,71 @@ class EditorTest {
             assertEquals("50", e.widgetResults.values[0])
         }
     }
+
+    /** Draws a note from the library (its id in the `note` argument) at the screen's width into the cache (`note.png`), to look at. */
+    @Test fun rendersALibraryNote() {
+        val id = InstrumentationRegistry.getArguments().getString("note") ?: return
+        val file = java.io.File(context.filesDir, "library/Notes/$id.json")
+        if (!file.exists()) return
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val e = editor(Note.load(file.readText())!!)
+            val width = context.resources.displayMetrics.widthPixels - (16 * context.resources.displayMetrics.density).toInt()
+            e.layoutParams = android.view.ViewGroup.LayoutParams(width, 2600)
+            e.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f)
+            e.setTextColor(0xFF000000.toInt())
+            e.measure(android.view.View.MeasureSpec.makeMeasureSpec(width, android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec(2600, android.view.View.MeasureSpec.EXACTLY))
+            e.layout(0, 0, width, 2600)
+            val l = e.layout!!
+            val widest = (0 until l.lineCount).maxOf { l.getLineRight(it) }
+            android.util.Log.i("Stickler", "layout width ${l.width}, widest line ${widest}, view ${e.width - e.totalPaddingLeft - e.totalPaddingRight}")
+            val bitmap = android.graphics.Bitmap.createBitmap(width, 2600, android.graphics.Bitmap.Config.ARGB_8888)
+            android.graphics.Canvas(bitmap).also { it.drawColor(0xFFFFF59D.toInt()); e.draw(it) }
+            java.io.File(context.cacheDir, "note.png").outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
+
+    /** A drag scrolls the note without moving the caret, and a quick one flings on; the note never scrolls sideways. */
+    @Test fun scrollingNeverMovesTheCaret() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val e = editor(Note.new().with("text" to JsonPrimitive((1..200).joinToString("\n") { "line $it" })))
+            e.layoutParams = android.view.ViewGroup.LayoutParams(1080, 1200)
+            e.measure(android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec(1200, android.view.View.MeasureSpec.EXACTLY))
+            e.layout(0, 0, 1080, 1200)
+            e.setSelection(3)
+            fun touch(action: Int, y: Float, t: Long) = android.view.MotionEvent.obtain(0, t, action, 500f, y, 0).also { e.onTouchEvent(it); it.recycle() }
+            touch(android.view.MotionEvent.ACTION_DOWN, 1000f, 0)
+            for (k in 1..10) touch(android.view.MotionEvent.ACTION_MOVE, 1000f - k * 80, k * 8L)
+            touch(android.view.MotionEvent.ACTION_UP, 200f, 88)
+            assertEquals(3, e.selectionStart)
+            assertTrue("scrolled ${e.scrollY}", e.scrollY >= 700)
+            assertTrue(e.isFlinging)
+            e.scrollTo(200, e.scrollY)
+            assertEquals(0, e.scrollX)
+        }
+    }
+
+    /** A change from elsewhere, with letters typed meanwhile, goes in as one edit: the keyboard's word in progress is
+     * left alone, and nothing typed is lost or repeated. */
+    @Test fun changesFromElsewhereLeaveTheWordInProgress() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val saved = note("Shopping\nmil", 1 to "checklist")
+            val e = editor(saved)
+            e.setSelection(e.text!!.length)
+            // The keyboard is composing "mil", and its next letter comes after the save, as a keyboard sends it.
+            val ic = e.onCreateInputConnection(android.view.inputmethod.EditorInfo())!!
+            ic.setComposingRegion(e.text!!.length - 3, e.text!!.length)
+            ic.setComposingText("milk", 1)
+            // Meanwhile the Mac changed the first line.
+            val incoming = note("Shopping list\nmil", 1 to "checklist")
+            val typed = app.stickler.android.format.retype(saved.text, e.content(saved).text, incoming.text)
+            e.loadFromElsewhere(incoming, typed)
+            // The keyboard goes on with its word.
+            ic.setComposingText("milks", 1)
+            ic.finishComposingText()
+            assertEquals("Shopping list\nmilks", e.text.toString())
+            assertEquals(listOf(1 to "checklist"), styles(e))
+        }
+    }
 }
