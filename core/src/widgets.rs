@@ -9,7 +9,6 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::OnceLock;
 use unicode_segmentation::UnicodeSegmentation;
 
-const OBJECT: u16 = 0xFFFC;
 const OBJECT_CHAR: char = '\u{FFFC}';
 
 // MARK: Lines
@@ -1159,7 +1158,7 @@ mod tests {
                 Some((kind, direction)) => {
                     found.push(Widget::new(out_text.len() + p.indent, kind, direction));
                     out_text.extend(&s[para.location..p.content_start()]);
-                    out_text.push(OBJECT);
+                    out_text.push(0xFFFC);
                     out_text.extend(&s[p.content_end..para.end()]);
                 }
                 None => out_text.extend(&s[para.location..para.end()]),

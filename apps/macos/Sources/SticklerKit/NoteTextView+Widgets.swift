@@ -92,7 +92,8 @@ extension NoteTextView {
         let found = widgetAttachments
         guard !found.isEmpty || hasWidgetDecorations else { return }
         if selectedAnswer != nil { selectedAnswer = nil }
-        let results = WidgetEngine.evaluate(ownedStorage, widgets: found.map {
+        syncCore()
+        let results = WidgetEngine.evaluate(coreNote, widgets: found.map {
             WidgetEngine.Widget(location: $0.0, kind: $0.1.block.kind, direction: $0.1.block.direction,
                                 count: $0.1.block.count, math: $0.1.block.math, sum: $0.1.block.sum)
         }, tables: Dictionary(tableAttachments.map { ($0.0, $0.1.block.content.cells) },

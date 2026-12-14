@@ -1,15 +1,17 @@
 import Foundation
+import SticklerRust
 
-/// Works out what every widget in a note shows. Each widget looks up or down the note,
-/// paragraph by paragraph, to the end of the note or the first `:end` in the way.
+/// What every widget in a note shows. The Rust core works it out (core/src/widgets.rs, through `OpenNote.widgets`;
+/// `WidgetEngine.evaluate` in SticklerKit asks it); these are its answers, as the editor reads them. Each widget looks up
+/// or down the note, paragraph by paragraph, to the end of the note or the first `:end` in the way.
 public enum WidgetEngine {
     public struct Widget {
         public var location: Int
-        var kind: NoteWidget.Kind
-        var direction: NoteWidget.Direction
-        var count: NoteWidget.CountOptions = .words
-        var math: NoteWidget.MathOptions = .init()
-        var sum: NoteWidget.SumOptions = .init()
+        public var kind: NoteWidget.Kind
+        public var direction: NoteWidget.Direction
+        public var count: NoteWidget.CountOptions = .words
+        public var math: NoteWidget.MathOptions = .init()
+        public var sum: NoteWidget.SumOptions = .init()
 
         public init(location: Int, kind: NoteWidget.Kind, direction: NoteWidget.Direction, count: NoteWidget.CountOptions = .words,
                     math: NoteWidget.MathOptions = .init(), sum: NoteWidget.SumOptions = .init()) {
@@ -84,280 +86,47 @@ public enum WidgetEngine {
         /// The line's content, which a sum that sees the answer adds up as just the answer.
         public var line: NSRange = NSRange(location: NSNotFound, length: 0)
     }
+}
 
-    /// `tables` holds the text of each table's cells, by the table's location, for sums and
-    /// counts that look in tables. `folded` is the text hidden in collapsed sections.
-    public static func evaluate(_ source: LineSource, widgets: [Widget], tables: [Int: [[String]]] = [:], folded: [NSRange] = []) -> Results {
-        let s = source.lineText
-        var results = Results()
-        guard !widgets.isEmpty else { return results }
-        let sorted = widgets.sorted { $0.location < $1.location }
-        let ends = sorted.filter { $0.kind == .end }.map(\.location)
-
-        // Math first, so sums can add up its answers.
-        for widget in sorted where widget.kind == .math {
-            let range = sightline(of: widget, ends: ends, in: s)
-            let area = MathArea.evaluate(source, range: range, options: widget.math)
-            results.mathAreas.append(range)
-            results.answers += area.answers
-            results.variables += area.variables
-            results.terms += area.terms
+extension WidgetEngine.Widget {
+    /// The widget as a note file has it (format/NoteFormat.md, "Widget"), for the core.
+    public var coreInput: WidgetInput {
+        var object: [String: Any] = ["kind": kind.rawValue, "direction": direction.rawValue]
+        func add<T: Encodable>(_ key: String, _ value: T) {
+            if let data = try? JSONEncoder().encode(value), let json = try? JSONSerialization.jsonObject(with: data) { object[key] = json }
         }
-        // Two math areas can see the same line.
-        var answersSeen = Set<Int>()
-        let answered = results.answers.filter { $0.value != nil && answersSeen.insert($0.location).inserted }
-
-        let codeBlocks = sorted.contains { $0.kind == .sum } ? CodeParser.fencedBlocks(source) : []
-
-        var seen: [NSRange: [Int]] = [:]
-        var tableSeen: [TableSpot: [Int]] = [:]
-        for widget in sorted {
-            let range = sightline(of: widget, ends: ends, in: s)
-            switch widget.kind {
-            case .sum:
-                let options = widget.sum
-                var numbers: [Numbers.Found] = []
-                for para in s.paragraphs(in: range) {
-                    if options.ignoreCode, codeBlocks.contains(where: { NSLocationInRange(para.location, $0) }) { continue }
-                    if options.ignoreCollapsed, folded.contains(where: { NSLocationInRange(para.location, $0) }) { continue }
-                    let prefix = LineParser.parse(source, paragraphRange: para)
-                    if options.ignoreHeadings, prefix.heading > 0 { continue }
-                    // A math answer is a number at the end of its line, like any other.
-                    let answer = answered.first { NSLocationInRange($0.location, para) }
-                    var found = sumNumbers(in: s, line: prefix.contentRange, options: options, endsWithNumber: answer != nil)
-                    for number in found { seen[number.range, default: []].append(widget.location) }
-                    if let answer {
-                        results.answerSums[answer.location, default: []].append(widget.location)
-                        let value = answer.value ?? 0
-                        let written = Numbers.format(value)
-                        let decimals = written.firstIndex(of: ".").map { written.distance(from: $0, to: written.endIndex) - 1 } ?? 0
-                        found.append(Numbers.Found(range: NSRange(location: answer.location, length: 0), value: value, decimals: decimals))
-                    }
-                    numbers += found
-                }
-                // Tables' cells, when the sum looks in them.
-                if !options.ignoreTables {
-                    for (location, rows) in tables where NSLocationInRange(location, range)
-                        && !(options.ignoreCollapsed && folded.contains { NSLocationInRange(location, $0) }) {
-                        for (r, row) in rows.enumerated() {
-                            for (c, cell) in row.enumerated() {
-                                let text = cell as NSString
-                                var at = 0
-                                while at < text.length {
-                                    let line = text.lineRange(for: NSRange(location: at, length: 0))
-                                    at = NSMaxRange(line)
-                                    var content = line
-                                    while content.length > 0, let last = UnicodeScalar(text.character(at: NSMaxRange(content) - 1)),
-                                          CharacterSet.newlines.contains(last) || last.value == 0x2028 { content.length -= 1 }
-                                    for number in sumNumbers(in: text, line: content, options: options) {
-                                        numbers.append(number)
-                                        tableSeen[TableSpot(table: location, row: r, column: c, range: number.range), default: []]
-                                            .append(widget.location)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                results.values[widget.location] = Numbers.formatSum(numbers)
-            case .count:
-                // A regex that doesn't compile counts nothing.
-                results.values[widget.location] = count(source, range, options: widget.count, tables: tables, folded: folded).map(Numbers.grouped) ?? "?"
-            case .math, .end, .hr, .paste, .numlist, .toc, .unknown:
-                break
-            }
-        }
-        results.highlights = seen.map { Highlight(range: $0.key, sums: $0.value) }
-            .sorted { $0.range.location < $1.range.location }
-        results.tableHighlights = tableSeen
-        results.answers.sort { $0.location < $1.location }
-        // Two math areas can see the same line.
-        var termsSeen = Set<Int>()
-        results.terms = results.terms.sorted { $0.range.location < $1.range.location }
-            .filter { termsSeen.insert($0.range.location).inserted }
-        return results
+        add("count", count)
+        add("math", math)
+        add("sum", sum)
+        let data = (try? JSONSerialization.data(withJSONObject: object)) ?? Data("{}".utf8)
+        return WidgetInput(location: UInt32(location), json: String(decoding: data, as: UTF8.self))
     }
+}
 
-    /// The numbers a sum adds up in one line's text (`line`): all of them, or only the one
-    /// that ends the line, leaving out any in backticks or quotation marks as `options` say.
-    /// `endsWithNumber` says something after the text (a math answer) ends the line instead.
-    static func sumNumbers(in s: NSString, line: NSRange, options: NoteWidget.SumOptions,
-                           endsWithNumber: Bool = false) -> [Numbers.Found] {
-        var found = Numbers.find(in: s, range: line)
-        if options.endOfLine {
-            if endsWithNumber { return [] }
-            // Only a number with nothing after it but spaces or closing punctuation.
-            guard let last = found.last else { return [] }
-            let rest = s.substring(with: NSRange(location: NSMaxRange(last.range), length: NSMaxRange(line) - NSMaxRange(last.range)))
-            guard rest.allSatisfy({ $0.isWhitespace || ".,;:!?)]}%\"”'’`".contains($0) }) else { return [] }
-            found = [last]
+extension WidgetEngine.Results {
+    /// The core's answers (`OpenNote.widgets`), as the editor reads them.
+    public init(_ r: WidgetResults) {
+        func range(_ t: TextSpan) -> NSRange { NSRange(location: Int(t.location), length: Int(t.length)) }
+        self.init()
+        values = Dictionary(r.values.map { (Int($0.location), $0.text) }, uniquingKeysWith: { a, _ in a })
+        highlights = r.highlights.map { WidgetEngine.Highlight(range: range($0.range), sums: $0.sums.map(Int.init)) }
+        tableHighlights = Dictionary(r.tableHighlights.map {
+            (WidgetEngine.TableSpot(table: Int($0.table), row: Int($0.row), column: Int($0.column), range: range($0.range)), $0.sums.map(Int.init))
+        }, uniquingKeysWith: { a, _ in a })
+        answers = r.answers.map {
+            WidgetEngine.Answer(location: Int($0.location), text: $0.text, value: $0.value,
+                                line: $0.line.map(range) ?? NSRange(location: NSNotFound, length: 0))
         }
-        var excluded: [NSRange] = []
-        if options.ignoreCode { excluded += CodeParser.inlineSpans(s, in: line) }
-        if options.ignoreQuotes { excluded += quotedSpans(s, in: line) }
-        return found.filter { number in !excluded.contains { NSIntersectionRange($0, number.range).length > 0 } }
-    }
-
-    /// The stretches of `range` in double quotation marks, straight or curly, marks included.
-    static func quotedSpans(_ s: NSString, in range: NSRange) -> [NSRange] {
-        var spans: [NSRange] = []
-        var open: Int?
-        var curly = false
-        for i in range.location..<NSMaxRange(range) {
-            switch s.character(at: i) {
-            case 0x22:  // "
-                if let start = open, !curly {
-                    spans.append(NSRange(location: start, length: i + 1 - start))
-                    open = nil
-                } else if open == nil {
-                    open = i
-                    curly = false
-                }
-            case 0x201C:  // “
-                if open == nil { open = i; curly = true }
-            case 0x201D:  // ”
-                if let start = open, curly {
-                    spans.append(NSRange(location: start, length: i + 1 - start))
-                    open = nil
-                }
-            default: break
-            }
-        }
-        return spans
-    }
-
-    /// The text a widget can see: whole paragraphs, from beside it to the end of the note or
-    /// the nearest `:end` in its direction. Looking both ways, its own line is in the middle.
-    static func sightline(of widget: Widget, ends: [Int], in s: NSString) -> NSRange {
-        let own = s.paragraphRange(for: NSRange(location: widget.location, length: 0))
-        if widget.direction == .both {
-            var up = widget, down = widget
-            (up.direction, down.direction) = (.up, .down)
-            return NSUnionRange(sightline(of: up, ends: ends, in: s), sightline(of: down, ends: ends, in: s))
-        }
-        switch widget.direction.vertical {
-        case .down, .right, .both:
-            let start = NSMaxRange(own)
-            let stop = ends.first { $0 > widget.location }
-                .map { s.paragraphRange(for: NSRange(location: $0, length: 0)).location } ?? s.length
-            return NSRange(location: start, length: max(0, stop - start))
-        case .up, .left:
-            let stop = own.location
-            let start = ends.last { $0 < widget.location }
-                .map { NSMaxRange(s.paragraphRange(for: NSRange(location: $0, length: 0))) } ?? 0
-            return NSRange(location: start, length: max(0, stop - start))
-        }
-    }
-
-    /// What a `:count` counts in `range`; nil for a regex that doesn't compile.
-    static func count(_ source: LineSource, _ range: NSRange, options: NoteWidget.CountOptions,
-                      tables: [Int: [[String]]] = [:], folded: [NSRange] = []) -> Int? {
-        let lines = countedLines(source, range, options: options, tables: tables, folded: folded)
-        // Widgets, images and links aren't words, sentences or matches, but they do part words.
-        let text = lines.joined(separator: "\n").replacingOccurrences(of: "\u{FFFC}", with: " ")
-        switch options.mode {
-        case .words:
-            return pieces(of: text, .byWords)
-        case .sentences:
-            return pieces(of: text, .bySentences) { $0.contains { $0.isLetter || $0.isNumber } }
-        case .lines:
-            return lines.filter { options.blankLines || !$0.allSatisfy(\.isWhitespace) }.count
-        case .characters:
-            return lines.joined().reduce(0) { count, ch in
-                if ch.isNewline || ch == "\u{FFFC}" { return count }
-                if ch.isWhitespace { return count + (options.whitespace ? 1 : 0) }
-                if ch.isPunctuation || ch.isSymbol { return count + (options.punctuation ? 1 : 0) }
-                return count + 1
-            }
-        case .regex:
-            guard !options.pattern.isEmpty,
-                  let regex = try? NSRegularExpression(pattern: options.pattern,
-                                                       options: options.ignoreCase ? [.anchorsMatchLines, .caseInsensitive] : .anchorsMatchLines)
-            else { return nil }
-            // Empty matches (`a*` between letters) aren't anything to count.
-            return regex.matches(in: text, range: NSRange(location: 0, length: (text as NSString).length)).filter { $0.range.length > 0 }.count
-        }
-    }
-
-    private static func pieces(of text: String, _ unit: String.EnumerationOptions, counting: @escaping (String) -> Bool = { _ in true }) -> Int {
-        var count = 0
-        text.enumerateSubstrings(in: text.startIndex..., options: unit) { piece, _, _, _ in
-            if counting(piece ?? "") { count += 1 }
-        }
-        return count
-    }
-
-    /// The text of each paragraph in `range`, leaving out indentation, list markers, heading
-    /// marks, line breaks and widgets (images and links too), and headings, code, collapsed
-    /// sections or tables as `options` says. A table's cells follow its line, each line of a
-    /// cell a line of its own.
-    static func countedLines(_ source: LineSource, _ range: NSRange, options: NoteWidget.CountOptions,
-                             tables: [Int: [[String]]] = [:], folded: [NSRange] = []) -> [String] {
-        let s = source.lineText
-        guard range.length > 0 else { return [] }
-        let blocks = options.ignoreCode ? CodeParser.fencedBlocks(source) : []
-        var lines: [String] = []
-        func add(_ text: String) {
-            // A line of nothing but widgets isn't a line at all, even a blank one.
-            if text.contains("\u{FFFC}"), text.allSatisfy({ $0 == "\u{FFFC}" || $0.isWhitespace }) { return }
-            lines.append(text)
-        }
-        for para in s.paragraphs(in: range) {
-            if options.ignoreCollapsed, folded.contains(where: { NSLocationInRange(para.location, $0) }) { continue }
-            let prefix = LineParser.parse(source, paragraphRange: para)
-            if prefix.heading > 0, options.ignoreHeadings { continue }
-            let start = max(prefix.contentStart, range.location)
-            if blocks.contains(where: { NSLocationInRange(para.location, $0) }) { continue }
-            let end = min(prefix.contentEnd, NSMaxRange(range))
-            let content = NSRange(location: start, length: max(0, end - start))
-            let kept = options.ignoreCode ? CodeParser.outside(CodeParser.inlineSpans(s, in: content), in: content) : [content]
-            add(kept.map { s.substring(with: $0) }.joined().trimmingCharacters(in: .newlines))
-            guard !options.ignoreTables else { continue }
-            for (location, rows) in tables.sorted(by: { $0.key < $1.key }) where NSLocationInRange(location, content) {
-                for cell in rows.joined() {
-                    let cell = cell as NSString
-                    for line in cell.paragraphs() {
-                        let content = LineParser.parse(MarkedText(cell), paragraphRange: line).contentRange
-                        let kept = options.ignoreCode ? CodeParser.outside(CodeParser.inlineSpans(cell, in: content), in: content) : [content]
-                        add(kept.map { cell.substring(with: $0) }.joined().trimmingCharacters(in: .newlines))
-                    }
-                }
-            }
-        }
-        return lines
+        for answer in r.answers where !answer.sums.isEmpty { answerSums[Int(answer.location)] = answer.sums.map(Int.init) }
+        variables = r.variables.map { WidgetEngine.Variable(name: $0.name, value: $0.value, line: Int($0.line), area: range($0.area)) }
+        terms = r.terms.map { WidgetEngine.Term(range: range($0.range), isPlaceholder: $0.placeholder) }
+        mathAreas = r.mathAreas.map(range)
     }
 }
 
 // MARK: - Numbers
 
 public enum Numbers {
-    struct Found {
-        public var range: NSRange
-        public var value: Double
-        var decimals: Int
-    }
-
-    /// A number standing on its own: not part of a word ("H2O", "v2") or another number. A
-    /// minus sign counts when nothing is right before it ("-5", but "10-5" is 10 and 5).
-    /// Thousands may be grouped with commas.
-    static let pattern = try! NSRegularExpression(
-        pattern: #"(?<![\p{L}\p{N}_.])(?:-(?=\.?\d))?(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)?(?:\.\d+)?(?<=\d)(?![\p{N}])"#)
-
-    static func find(in s: NSString, range: NSRange) -> [Found] {
-        guard range.length > 0 else { return [] }
-        return pattern.matches(in: s as String, range: range).compactMap { match in
-            let text = s.substring(with: match.range)
-            guard let value = Double(text.replacingOccurrences(of: ",", with: "")) else { return nil }
-            let decimals = text.firstIndex(of: ".").map { text.distance(from: $0, to: text.endIndex) - 1 } ?? 0
-            return Found(range: match.range, value: value, decimals: decimals)
-        }
-    }
-
-    static func formatSum(_ numbers: [Found]) -> String {
-        let total = numbers.reduce(0) { $0 + $1.value }
-        return format(total, decimals: min(6, numbers.map(\.decimals).max() ?? 0))
-    }
-
     /// With exactly `decimals` places, or up to `maxDecimals` when `decimals` is nil.
     public static func format(_ value: Double, decimals: Int? = nil, maxDecimals: Int = 10) -> String {
         let formatter = NumberFormatter()
@@ -379,48 +148,6 @@ public enum Numbers {
     }
 
     static func grouped(_ n: Int) -> String { format(Double(n), decimals: 0) }
-
-    /// From here up, or below `scientificBelow`, a math answer is shown in scientific notation.
-    static let scientificFrom = 1e15
-    static let scientificBelow = 1e-5
-
-    /// A math answer: written out in full, or as `1.2346 × 10^20` when it's so big or so small
-    /// that the full number would be a wall of zeros (or round to 0). Math can read either back.
-    static func formatAnswer(_ value: Double) -> String {
-        let magnitude = Swift.abs(value)
-        guard magnitude >= scientificFrom || (magnitude > 0 && magnitude < scientificBelow) else { return format(value) }
-        var exponent = Int(Foundation.floor(Foundation.log10(magnitude)))
-        var mantissa = value / Foundation.pow(10, Double(exponent))
-        // Rounding the mantissa can carry it to 10.
-        if Swift.abs((mantissa * 10_000).rounded() / 10_000) >= 10 {
-            mantissa /= 10
-            exponent += 1
-        }
-        return format(mantissa, maxDecimals: 4) + " × 10^" + String(exponent)
-    }
-
-    /// `value` as a fraction n/d in lowest terms, when it is one (to within rounding error)
-    /// with a denominator from 2 to `maxDenominator`. Whole numbers aren't fractions.
-    static func fraction(_ value: Double, maxDenominator: Int = 10_000) -> (Int, Int)? {
-        guard value.isFinite, Swift.abs(value) < 1e12, value != value.rounded() else { return nil }
-        // Continued fraction convergents of |value|.
-        let x = Swift.abs(value)
-        var (h0, h1) = (0, 1), (k0, k1) = (1, 0)
-        var rest = x
-        for _ in 0..<40 {
-            let a = Int(Foundation.floor(rest))
-            let (h2, k2) = (a * h1 + h0, a * k1 + k0)
-            guard k2 <= maxDenominator else { break }
-            (h0, h1, k0, k1) = (h1, h2, k1, k2)
-            if Swift.abs(Double(h1) / Double(k1) - x) <= 1e-9 * Swift.max(1, x) {
-                return k1 > 1 ? (value < 0 ? -h1 : h1, k1) : nil
-            }
-            let frac = rest - Double(a)
-            guard frac > 1e-12 else { break }
-            rest = 1 / frac
-        }
-        return nil
-    }
 }
 
 // MARK: - Math
@@ -512,110 +239,14 @@ public struct MathLine {
 }
 
 public enum MathArea {
-    struct Result {
-        public var answers: [WidgetEngine.Answer] = []
-        public var variables: [WidgetEngine.Variable] = []
-        public var terms: [WidgetEngine.Term] = []
-    }
-
     /// An empty slot in a math line, left by a chosen operation for a number to be typed in.
     public static let placeholder = "\u{25A1}"
     public static let placeholderCharacter: unichar = 0x25A1
-
-    /// Walks the lines a math widget can see, top to bottom. `name := expression` sets a
-    /// variable (`a, b := 1, 2` several), and a line ending in `=` gets its answer drawn after
-    /// it (`total := a + b =` does both). A line still holding an empty slot gets no answer yet.
-    /// A declaration whose values don't match its names one for one gets `err` after them.
-    static func evaluate(_ source: LineSource, range: NSRange, options: NoteWidget.MathOptions = .init()) -> Result {
-        let s = source.lineText
-        var result = Result()
-        var variables: [String: Double] = [:]
-        for para in s.paragraphs(in: range) {
-            let prefix = LineParser.parse(source, paragraphRange: para)
-            guard !prefix.isContentEmpty else { continue }
-            if options.ignoreHeadings, prefix.heading > 0 { continue }
-            let placeholders = placeholderRanges(s, in: prefix.contentRange)
-            result.terms += placeholders.map { WidgetEngine.Term(range: $0, isPlaceholder: true) }
-            let line = MathLine(s, prefix)
-            // What this line can use: the variables set before it.
-            let known = variables
-            func terms(in piece: NSRange) -> [WidgetEngine.Term] {
-                MathExpression.termRanges(in: s.substring(with: piece), variables: known).map {
-                    WidgetEngine.Term(range: NSRange(location: piece.location + $0.location, length: $0.length), isPlaceholder: false)
-                }
-            }
-            let answerAt = prefix.contentEnd - 1
-
-            if line.isDeclaration {
-                let names = line.names.map { MathExpression.variableName(s.substring(with: $0)) }
-                // The names being set, and the values' numbers and variables, are Tabbed to.
-                for (i, name) in line.names.enumerated() where names[i] != nil { result.terms.append(.init(range: name, isPlaceholder: false)) }
-                for value in line.values { result.terms += terms(in: value) }
-                let values = line.values.map { MathExpression.evaluate(s.substring(with: $0), variables: known) }
-                // Still being typed: a slot to fill, or a name or value not there yet.
-                let typing = !placeholders.isEmpty || line.values.isEmpty
-                    || (line.names + line.values).contains { $0.length == 0 }
-                guard line.values.count == line.names.count else {
-                    if !typing { result.answers.append(WidgetEngine.Answer(location: answerAt, text: "err")) }
-                    continue
-                }
-                for (i, name) in names.enumerated() {
-                    guard let name, let value = values[i] else { continue }
-                    variables[name] = value
-                    let spelled = s.substring(with: line.names[i]).split(whereSeparator: \.isWhitespace).joined(separator: " ")
-                    let first = result.variables.first { $0.key == name }?.name ?? spelled
-                    result.variables.append(WidgetEngine.Variable(name: first, value: value, line: para.location, area: range))
-                }
-                if line.asks, placeholders.isEmpty {
-                    let worked = values.compactMap { $0 }
-                    if worked.count == values.count, names.allSatisfy({ $0 != nil }) {
-                        let text = worked.map { answer($0, options: options) }.joined(separator: ", ")
-                        result.answers.append(WidgetEngine.Answer(location: answerAt, text: text, value: worked.count == 1 ? worked[0] : nil,
-                                                                  line: worked.count == 1 ? prefix.contentRange : NSRange(location: NSNotFound, length: 0)))
-                    } else {
-                        result.answers.append(WidgetEngine.Answer(location: answerAt, text: "err"))
-                    }
-                }
-                continue
-            }
-
-            // Any other line is worked out when it ends in `=`.
-            guard line.asks else { continue }
-            result.terms += terms(in: line.expression)
-            guard placeholders.isEmpty else { continue }
-            let value = MathExpression.evaluate(s.substring(with: line.expression), variables: known)
-            result.answers.append(WidgetEngine.Answer(location: answerAt, text: value.map { answer($0, options: options) } ?? "err",
-                                                      value: value, line: prefix.contentRange))
-        }
-        return result
-    }
-
-    /// Where the empty slots are in `range`.
-    static func placeholderRanges(_ s: NSString, in range: NSRange) -> [NSRange] {
-        var found: [NSRange] = []
-        var search = range
-        while search.length > 0 {
-            let hit = s.range(of: placeholder, options: .literal, range: search)
-            guard hit.location != NSNotFound else { break }
-            found.append(hit)
-            search = NSRange(location: NSMaxRange(hit), length: NSMaxRange(range) - NSMaxRange(hit))
-        }
-        return found
-    }
-
-    /// How an answer is shown: in full, in scientific notation when it's too big or too small
-    /// for that to say anything, and with its fraction after it when asked for and there is one:
-    /// `3.25 (3 + 1/4)` (`-2 - 1/3` below zero), or `3.25 (13/4)` as an improper fraction.
-    static func answer(_ value: Double, options: NoteWidget.MathOptions) -> String {
-        let decimal = Numbers.formatAnswer(value)
-        guard options.fractions, let (n, d) = Numbers.fraction(value) else { return decimal }
-        guard !options.improper, Swift.abs(n) > d else { return "\(decimal) (\(n)/\(d))" }
-        return "\(decimal) (\(n / d) \(n < 0 ? "-" : "+") \(Swift.abs(n % d))/\(d))"
-    }
 }
 
-/// Arithmetic: + − × ÷ (or * and /), ^, %, ! (factorial), parentheses, variables, a few functions
-/// (sqrt, abs, round, floor, ceil, ln, log, exp, sin, cos, tan) and pi.
+/// How math reads a line's terms, for editing math (Tab, renaming, `@` operations): its numbers, its variables' names,
+/// and where an operation needs parentheses. The core works math out (core/src/widgets.rs); these stay here with the
+/// editing rules until they move into the core too (specs/initiatives/rust-core.md, step 8).
 public enum MathExpression {
     enum Token: Equatable {
         case number(Double)
@@ -630,17 +261,6 @@ public enum MathExpression {
         "sin": { Foundation.sin($0) }, "cos": { Foundation.cos($0) }, "tan": { Foundation.tan($0) },
     ]
 
-    static let constants: [String: Double] = ["pi": .pi, "π": .pi]
-
-    /// n! for a whole number from 0 up (past 170! it's too big to hold, so nil).
-    static func factorial(_ n: Double) -> Double? {
-        guard n >= 0, n == n.rounded(), n <= 170 else { return nil }
-        var product = 1.0
-        var i = 2.0
-        while i <= n { product *= i; i += 1 }
-        return product
-    }
-
     /// A variable's name in its canonical form (lowercased, single spaces), if `text` is one:
     /// words of letters, digits and underscores, starting with a letter.
     public static func variableName(_ text: String) -> String? {
@@ -649,10 +269,6 @@ public enum MathExpression {
               words.allSatisfy({ $0.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" } }) else { return nil }
         let name = words.joined(separator: " ")
         return functions[name] == nil ? name : nil
-    }
-
-    static func tokenize(_ text: String) -> [Token]? {
-        scan(Array(text), lenient: false)?.map(\.token)
     }
 
     /// Where the numbers in `text` are, as math reads them (`1,200.5` is one number; the `2`
@@ -827,110 +443,5 @@ public enum MathExpression {
             i += 1
         }
         return tokens
-    }
-
-    public static func evaluate(_ text: String, variables: [String: Double] = [:]) -> Double? {
-        guard let tokens = tokenize(text), !tokens.isEmpty else { return nil }
-        var parser = Parser(tokens: tokens, variables: variables)
-        guard let value = parser.expression(), parser.index == tokens.count, value.isFinite else { return nil }
-        return value
-    }
-
-    private struct Parser {
-        let tokens: [Token]
-        public let variables: [String: Double]
-        var index = 0
-
-        var next: Token? { index < tokens.count ? tokens[index] : nil }
-
-        mutating func expression() -> Double? {
-            guard var value = term() else { return nil }
-            while case .op(let c)? = next, c == "+" || c == "-" {
-                index += 1
-                guard let rhs = term() else { return nil }
-                value = c == "+" ? value + rhs : value - rhs
-            }
-            return value
-        }
-
-        mutating func term() -> Double? {
-            guard var value = unary() else { return nil }
-            while case .op(let c)? = next, c == "*" || c == "/" {
-                index += 1
-                guard let rhs = unary() else { return nil }
-                value = c == "*" ? value * rhs : value / rhs
-            }
-            return value
-        }
-
-        mutating func unary() -> Double? {
-            if case .op(let c)? = next, c == "-" || c == "+" {
-                index += 1
-                guard let value = unary() else { return nil }
-                return c == "-" ? -value : value
-            }
-            return power()
-        }
-
-        mutating func power() -> Double? {
-            guard let base = postfix() else { return nil }
-            if case .op("^")? = next {
-                index += 1
-                guard let exponent = unary() else { return nil }
-                return Foundation.pow(base, exponent)
-            }
-            return base
-        }
-
-        mutating func postfix() -> Double? {
-            guard var value = primary() else { return nil }
-            while case .op(let c)? = next, c == "%" || c == "!" {
-                index += 1
-                if c == "%" {
-                    value /= 100
-                } else {
-                    guard let product = MathExpression.factorial(value) else { return nil }
-                    value = product
-                }
-            }
-            return value
-        }
-
-        mutating func primary() -> Double? {
-            switch next {
-            case .number(let value)?:
-                index += 1
-                return value
-            case .open?:
-                index += 1
-                guard let value = expression(), next == .close else { return nil }
-                index += 1
-                return value
-            case .word?:
-                return wordValue()
-            default:
-                return nil
-            }
-        }
-
-        /// The longest run of words that names a variable, else a function call or a constant.
-        mutating func wordValue() -> Double? {
-            var words: [String] = []
-            var j = index
-            while j < tokens.count, case .word(let w) = tokens[j] { words.append(w); j += 1 }
-            for count in stride(from: words.count, through: 1, by: -1) {
-                if let value = variables[words[0..<count].joined(separator: " ")] {
-                    index += count
-                    return value
-                }
-            }
-            let word = words[0]
-            index += 1
-            if let function = MathExpression.functions[word], next == .open {
-                guard let argument = primary() else { return nil }
-                return function(argument)
-            }
-            return MathExpression.constants[word]
-        }
     }
 }

@@ -214,6 +214,39 @@ pub struct WidgetResults {
     pub math_areas: Vec<TextSpan>,
 }
 
+/// What every widget shows in text read by `lines`: the core's records for `widgets::evaluate`'s results.
+fn widget_results(lines: &dyn widgets::Lines, widgets: Vec<WidgetInput>, tables: Vec<TableCells>, folded: Vec<TextSpan>) -> WidgetResults {
+    let found: Vec<widgets::Widget> = widgets.iter().map(|w| {
+        widgets::Widget::from_json(w.location as usize, &serde_json::from_str(&w.json).unwrap_or(serde_json::Value::Null))
+    }).collect();
+    let tables: std::collections::BTreeMap<usize, Vec<Vec<String>>> = tables.into_iter().map(|t| (t.location as usize, t.cells)).collect();
+    let folded: Vec<Span> = folded.iter().map(|f| Span::new(f.location as usize, f.length as usize)).collect();
+    let r = widgets::evaluate(lines, &found, &tables, &folded);
+    let sums = |v: &[usize]| v.iter().map(|x| *x as u32).collect::<Vec<u32>>();
+    WidgetResults {
+        values: r.values.iter().map(|(location, text)| WidgetValue { location: *location as u32, text: text.clone() }).collect(),
+        highlights: r.highlights.iter().map(|h| WidgetHighlight { range: h.range.into(), sums: sums(&h.sums) }).collect(),
+        table_highlights: r.table_highlights.iter().map(|(spot, s)| WidgetTableHighlight {
+            table: spot.table as u32, row: spot.row as u32, column: spot.column as u32, range: spot.range.into(), sums: sums(s),
+        }).collect(),
+        answers: r.answers.iter().map(|a| WidgetAnswer {
+            location: a.location as u32, text: a.text.clone(), value: a.value, line: a.line.map(Into::into),
+            sums: r.answer_sums.get(&a.location).map(|v| sums(v)).unwrap_or_default(),
+        }).collect(),
+        variables: r.variables.iter().map(|v| WidgetVariable { name: v.name.clone(), value: v.value, line: v.line as u32, area: v.area.into() }).collect(),
+        terms: r.terms.iter().map(|t| WidgetTerm { range: t.range.into(), placeholder: t.is_placeholder }).collect(),
+        math_areas: r.math_areas.iter().map(|a| (*a).into()).collect(),
+    }
+}
+
+/// What every widget shows in text in formatVersion 1's form, its styles in its characters (markers and heading marks):
+/// text as the Mac's checks write it, and as old files and table cells have it.
+#[uniffi::export]
+pub fn widgets_in_marked_text(text: String, widgets: Vec<WidgetInput>, tables: Vec<TableCells>, folded: Vec<TextSpan>) -> WidgetResults {
+    let text: Vec<u16> = text.encode_utf16().collect();
+    widget_results(&widgets::Marked(&text), widgets, tables, folded)
+}
+
 /// The open note's lines as the widgets read them: indentation left out, styles beside the text.
 struct NoteLines<'a> {
     text: &'a [u16],
@@ -444,27 +477,7 @@ impl OpenNote {
         let s = m.current();
         s.structure();
         let lines = NoteLines { text: &s.text, styles: &s.styles, paras: s.paras.as_ref().unwrap(), blocks: s.blocks.as_ref().unwrap() };
-        let found: Vec<widgets::Widget> = widgets.iter().map(|w| {
-            widgets::Widget::from_json(w.location as usize, &serde_json::from_str(&w.json).unwrap_or(serde_json::Value::Null))
-        }).collect();
-        let tables: std::collections::BTreeMap<usize, Vec<Vec<String>>> = tables.into_iter().map(|t| (t.location as usize, t.cells)).collect();
-        let folded: Vec<Span> = folded.iter().map(|f| Span::new(f.location as usize, f.length as usize)).collect();
-        let r = widgets::evaluate(&lines, &found, &tables, &folded);
-        let sums = |v: &[usize]| v.iter().map(|x| *x as u32).collect::<Vec<u32>>();
-        WidgetResults {
-            values: r.values.iter().map(|(location, text)| WidgetValue { location: *location as u32, text: text.clone() }).collect(),
-            highlights: r.highlights.iter().map(|h| WidgetHighlight { range: h.range.into(), sums: sums(&h.sums) }).collect(),
-            table_highlights: r.table_highlights.iter().map(|(spot, s)| WidgetTableHighlight {
-                table: spot.table as u32, row: spot.row as u32, column: spot.column as u32, range: spot.range.into(), sums: sums(s),
-            }).collect(),
-            answers: r.answers.iter().map(|a| WidgetAnswer {
-                location: a.location as u32, text: a.text.clone(), value: a.value, line: a.line.map(Into::into),
-                sums: r.answer_sums.get(&a.location).map(|v| sums(v)).unwrap_or_default(),
-            }).collect(),
-            variables: r.variables.iter().map(|v| WidgetVariable { name: v.name.clone(), value: v.value, line: v.line as u32, area: v.area.into() }).collect(),
-            terms: r.terms.iter().map(|t| WidgetTerm { range: t.range.into(), placeholder: t.is_placeholder }).collect(),
-            math_areas: r.math_areas.iter().map(|a| (*a).into()).collect(),
-        }
+        widget_results(&lines, widgets, tables, folded)
     }
 
     /// Each paragraph's style as the core has it (`style level`, `done`), for checking the mirror.
