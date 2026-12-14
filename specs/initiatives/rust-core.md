@@ -42,11 +42,23 @@ Extract, don't rewrite. Each step moves one piece into `core/`, replacing Androi
 | 3 | Note storage: the core owns the library, as Automerge documents on disk, behind a storage interface each platform supplies (files on desktops and phones, the server on the web). Done with step 2 if Android's sync needs it | Waits until after step 6 (decided 2026-12-13): sync didn't need it. To decide then: whether a note's Automerge documents or its JSON file is the library on disk |
 | 4 | Loading, normalising and writing notes: formatVersion conversion, and JSON byte-identical to today's (`AppleJson`) | Started 2026-12-13: note files on every platform ("Step 4: where it's got to") |
 | 5 | Parsers (line, code, quote, heading, fold, tag), titles, previews and search | Started 2026-12-13 ("Step 5: where it's got to") |
-| 6 | Widgets: evaluation, dependencies, the display model, actions | Not started |
+| 6 | Widgets: evaluation, dependencies, the display model, actions | Started 2026-12-13: evaluation done on every platform ("Step 6: where it's got to") |
 | 7 | **Windows**: the Qt front end ([windows.md](../apps/windows.md)) | Not started |
 | 8 | **iOS** ([ios.md](../apps/ios.md)), with the editing rules and undo moving into the core as an edit API, since iOS is the second native editor that needs them | Not started |
 | Later | The web client ([web.md](../apps/web.md)); Linux on the Windows front end | Not started |
 | Aspirational | [P2P sync](../features/p2p-sync.md) and [Stickler Monitor](../apps/monitor.md), if there's ever a team | — |
+
+### Step 6: where it's got to
+
+Branch `cross-platform/rust-core/changes-3`, started 2026-12-13 from `android/rust-core/changes` (not merged).
+
+**Done: evaluation.** `core/src/widgets.rs` is a port of the Mac's `WidgetEngine.swift` (sums, counts, math: numbers, expressions, `:=` lines, math areas, sightlines), reading lines through a `Lines` trait: the open note's text and styles (`OpenNote.widgets`), or text in formatVersion 1's form (`Marked`; `widgets_in_marked_text`, which the Mac's checks use). Its tests are the Mac's widget checks, as Android's `WidgetEngineTest` had them, with the same inputs and answers. Words and sentences are counted with `unicode-segmentation`; numbers and `:count`'s regular expressions use `fancy-regex` (look-around and back-references, as ICU has).
+- **Android:** `WidgetEngine` is a thin adapter over `OpenNote.widgets`; the Kotlin engine is gone. Completions use the core's `mathNeedsParentheses` and `formatNumber`.
+- **The Mac:** `WidgetEngine.evaluate` (SticklerKit, `WidgetEngine+Core.swift`) asks the editor's `OpenNote`, or one made for other text; Swift's evaluation is gone. `SticklerCore` keeps the result types, `Numbers.format`, `MathLine` and math's term and name helpers (`termRanges`, `variableName`, `needsParentheses`), which editing math uses (boxes, Tab, renaming, `@` operations) until the editing rules move into the core (step 8). 646 checks pass (the 7 that tested the Swift engine's internals are the core's tests now); `typing-perf` 4.9–5.7 ms a keystroke.
+
+**Next:** dependencies (redraw only the widgets an edit could change), the display model (each widget's kind, label, value and state, with colour roles, from the core), and actions (a widget's options changed, a tap), then the table of contents and `:paste` as far as they're the engine's.
+
+**Not checked:** the core's size with `fancy-regex` on each platform.
 
 ### Step 5: where it's got to
 
@@ -205,3 +217,4 @@ The questions it set out with:
 - 2026-12-13 — Step 5, Android stage 1: notes are formatVersion 2 in memory, and the editor keeps line styles beside its text, with the Mac's editing rules; tags are objects.
 - 2026-12-13 — Step 5, Android stage 2: the open note mirrored in the core, which gives the editor its code blocks, folds, quote runs and numbering; sync-thread aborts fixed.
 - 2026-12-13 — Step 5, Android stage 3: paste and export read and write line styles, with the export's structure from the core.
+- 2026-12-13 — Step 6 started: what widgets show is worked out by the core on every platform (`core/src/widgets.rs`); the Mac's and Android's engines are gone.
