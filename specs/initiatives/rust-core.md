@@ -2,7 +2,7 @@
 
 **Goal:** a note's logic is written once, in Rust, in `core/`, and every app is a front end on top of it. That logic is loading, normalising and converting notes, the parsers, widgets, folding and numbering, the editing rules, and the note ↔ Automerge mapping. Adding a platform then means writing its front end, not porting the model again. Today Android is a line-by-line port of the Mac's model (`Parsers.kt`, `WidgetEngine.kt`, `FormatV2`, `NoteSync.kt`), and the server keeps a third copy of the mapping (`apps/server/src/mapping.ts`).
 
-**State:** started 2026-12-13. Steps 1, 2 and 4 are done and released (0.6, 0.6.1). Step 5 is under way: the core holds the notes, and the open note is mirrored in the core with the Mac and Android on it (Android's stages 1–3); step 6's evaluation, display model and an action are done on both. All of it is in `main` and released in 0.7 (2026-12-14) ("Step 5: where it's got to", "Step 6: where it's got to", and [long/2026-12-13-open-note.md](../long/2026-12-13-open-note.md)). Step 3 waits until after step 6 (decided 2026-12-13): sync didn't need it, and what the library is on disk is easier to decide once the core owns the model. The order follows the roadmap in `specs/project.md` ("Roadmap"): steps 4–6 come before Windows, and step 8 is iOS. The initiative took over [markdown-characters](../old/markdown-characters.md)'s last steps (see "Taken over from Markdown characters").
+**State (2026-12-14):** steps 1, 2, 4 and 5 are done, all in `main` (1, 2 and parts of 5 released in 0.6–0.7; 4 and the rest of 5 merged, not yet released or pushed). **Step 6 is next**: evaluation, speed, the display model and one action are done; what's left is in "Step 6: where it's got to", "Next". Step 3 is decided (Automerge documents as the library with a JSON copy beside each, "Decided (2026-12-14)") and is built before step 8, not before Windows. Then Windows (step 7) and iOS (step 8), as the roadmap in `specs/project.md` orders them. The initiative took over [markdown-characters](../old/markdown-characters.md)'s last steps (see "Taken over from Markdown characters").
 
 ## The shape
 
@@ -62,7 +62,13 @@ Branch `cross-platform/rust-core/changes-3`, started 2026-12-13 from `android/ru
 
 **Done: an action.** `widget_with_option`: a widget's JSON with one option set, its group written whole as the apps' encoders write it, unknown keys kept, a count's old `characters` dropped, and a paste's rules applied. Android's options sheet uses it; the Mac's still sets its typed options (`NoteWidget`, whose `Codable` keeps unknown keys the same way).
 
-**Next:** the Mac on the display model and the action, when its widget options move off `NoteWidget`; the table of contents and `:paste` as far as they're the engine's; other actions (a tap) as front ends need them.
+**Next** (on a new branch off `main`, `cross-platform/rust-core/changes-5`), each leaving both apps working:
+1. **The table of contents from the core.** Its entries (each heading's level, text and location, and which one the caret is under) are worked out on the Mac in `NoteTextView+Widgets.swift` (`refreshWidgets`, the `tocs` part, into `WidgetBlock.toc` and `tocCurrent`); Android shows only a "Contents" chip (`Chips.kt`), and tapping a heading to go to it isn't built there (apps/android.md, "Table of contents"). The core would give them with the other results (`WidgetResults`), from the open note's headings and folds.
+2. **`:paste`'s placement in the core.** Watching the clipboard stays each platform's (the Mac's `ClipboardWatch` in `NoteTextView+Paste.swift`, `TablePaste.swift` in cells; Android's `NoteEditText.checkClipboard`). Where the copied text goes, by the widget's direction, `overwrite`, `backAndForth` and `crossed` (features/paste-widget.md), is the engine's: a core function giving the edit to make.
+3. **The Mac on the display model and the action.** Its chips draw from its own typed options (`WidgetBlock` in `NoteWidget.swift`, SticklerKit) and its options popover sets them on `NoteWidget`; Android's already use `WidgetResults.displays` and `widget_with_option` (`Chips.kt`, `WidgetOptions.kt`). Move the Mac onto both, checking each chip's label against the old one in a debug build as step 5 did.
+4. **Other actions** as front ends need them (a tap on a widget). Then the step is done: update this section, the table above, the app specs and their changes lists.
+
+Speed to keep: `core/tests/widget_speed.rs` (4.3 ms an edit), the Mac's `typing-perf` (8 ms budget), Android's `TypingPerf` (slow already, see apps/android.md).
 
 **Not checked:** the core's size with `fancy-regex` on each platform; the options sheet on a phone's screen (its change goes through the core, which its tests check).
 
