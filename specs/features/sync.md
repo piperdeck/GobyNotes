@@ -25,7 +25,7 @@ Notes sync between a person's devices through **Stickler Server**, a server they
 4. Before the first sync, Stickler says what will happen ("Upload 31 notes from this Mac and download 12 from the server?"), offers to replace this device's notes with the server's instead, and backs up the local library first.
 5. Every note and image either side doesn't have goes across. Notes are matched by id; one on both sides is merged, never duplicated.
 
-A device has one account on one server. **Encrypted connections only**, unless the server allows plain HTTP: then a device warns once, and connects only to private addresses. A self-signed certificate can be trusted once, with a warning if it ever changes. *Not built yet: finding servers on the local network, and trusting self-signed certificates.*
+A device has one account on one server. **Encrypted connections only**, unless the server allows plain HTTP: then a device warns once, and connects only to private addresses. A self-signed certificate can be trusted once, with a warning if it ever changes. *Not built yet: finding servers on the local network (the server already advertises itself as `_stickler._tcp` with Bonjour), and trusting self-signed certificates. Since the apps sync on the Rust core, a certificate the device already trusts works (the Keychain on the Mac, user certificates on Android). Trusting one in the app should pin the root of its chain (or its public key), not the server's own certificate: Caddy's local authority replaces that about every 12 hours, and its intermediate weekly.*
 
 ## While connected
 
@@ -72,3 +72,4 @@ The encryption would live in the Rust core ([initiatives/rust-core.md](../initia
 - 2026-12-12 — P2P and Markdown folders marked aspirational. End-to-end encryption's design and costs recorded under Later.
 - 2026-12-13 — Protocol 2 (sync mapping 2): every app syncs through the Rust core. The Mac and Android sync the synced settings, and images in a change from elsewhere arrive with it ([long/2026-12-13-sync-on-the-core.md](../long/2026-12-13-sync-on-the-core.md)).
 - 2026-12-13 — 0.6.1: a device that has a note rewrites it from mapping 1 even when unchanged, and makes again a document the server has nothing for; one unreadable note no longer stops a catch-up ([long/2026-12-13-sync-fixes-after-deploying.md](../long/2026-12-13-sync-fixes-after-deploying.md)).
+- 2026-12-14 — The server-sync initiative finished and moved to `old/`; what it left open (finding servers, self-signed certificates, with how to pin one) is in this spec.

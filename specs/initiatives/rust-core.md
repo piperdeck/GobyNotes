@@ -38,7 +38,7 @@ Extract, don't rewrite. Each step moves one piece into `core/`, replacing Androi
 | # | Step | State |
 | --- | --- | --- |
 | 1 | Spike: `core/` crate, UniFFI into both apps, a WebAssembly build, and how it fits each build (an XCFramework for SwiftPM, `cargo-ndk` for Gradle) | Done 2026-12-13 ([writeup](../long/2026-12-13-rust-core-spike.md)) |
-| 2 | The note ↔ Automerge mapping as **mapping version 2 (blocks)**, on the `automerge` crate directly: **used for Android's sync** ([server-sync](server-sync.md), step 5), by the Mac in place of `SticklerSync`'s mapping, and by the server through the WebAssembly build. Protocol 2 cuts older apps off (approved 2026-12-13). Sync moves into the core on `samod` | Done 2026-12-13 ([writeup](../long/2026-12-13-sync-on-the-core.md)) |
+| 2 | The note ↔ Automerge mapping as **mapping version 2 (blocks)**, on the `automerge` crate directly: **used for Android's sync** ([server-sync](../old/server-sync.md), step 5), by the Mac in place of `SticklerSync`'s mapping, and by the server through the WebAssembly build. Protocol 2 cuts older apps off (approved 2026-12-13). Sync moves into the core on `samod` | Done 2026-12-13 ([writeup](../long/2026-12-13-sync-on-the-core.md)) |
 | 3 | Note storage: the core owns the library, as Automerge documents on disk, behind a storage interface each platform supplies (files on desktops and phones, the server on the web). Done with step 2 if Android's sync needs it | Decided 2026-12-14 (see "Decided (2026-12-14)"): the Automerge documents become the library, with a JSON file written beside each for reading and recovery. Built before step 8, not before Windows |
 | 4 | Loading, normalising and writing notes: formatVersion conversion, and JSON byte-identical to today's (`AppleJson`) | Started 2026-12-13: note files on every platform ("Step 4: where it's got to") |
 | 5 | Parsers (line, code, quote, heading, fold, tag), titles, previews and search | Started 2026-12-13 ("Step 5: where it's got to") |
@@ -136,6 +136,8 @@ Branch `cross-platform/sync/changes-2`, started 2026-12-13.
 
 **Done 2026-12-13**, merged into `main` and released in 0.6. Next is step 4; step 3 waits until after step 6.
 
+**Not done:** testing the engine against a fake server that delays, drops and reorders messages and goes offline, as the Mac's `SyncEngineTests` did before sync moved into the core. `core/tests/server_sync.rs` runs it against a real server, with a connection cut mid-edit only in the server's own tests.
+
 **Choices made without asking**, confirmed by Piper 2026-12-13:
 - A line's anchor is a key of its block (`anchor`), beside `type`, `parents` and `attrs`, rather than an object placed by a mark.
 - An empty note's document is one block, and the first block holds no character of the note, so a mark on it is ignored.
@@ -163,7 +165,7 @@ Decided 2026-12-12: [markdown-characters](../old/markdown-characters.md) ends wi
 
 ### Why the mapping comes first
 
-- Android's sync is blocked on `automerge-java` 0.0.9, which can't give a change a commit message ([server-sync](server-sync.md), step 5), and it would like `utf16-indexing`. A core that uses the `automerge` crate directly avoids both, so step 2 replaces that initiative's Android work instead of patching `automerge-java` (decided 2026-12-12).
+- Android's sync is blocked on `automerge-java` 0.0.9, which can't give a change a commit message ([server-sync](../old/server-sync.md), step 5), and it would like `utf16-indexing`. A core that uses the `automerge` crate directly avoids both, so step 2 replaces that initiative's Android work instead of patching `automerge-java` (decided 2026-12-12).
 - The mapping is self-contained, already has fixtures, and exists three times today.
 
 ### Step 1: what the spike answered
@@ -232,3 +234,4 @@ The questions it set out with:
 - 2026-12-13 — Step 6: widgets cost a quarter of what they did in long notes (lines remembered by their text); the display model and an action for options, used by Android.
 - 2026-12-14 — Android's stages 1–3 of step 5 and step 6 so far merged into `main` and released in 0.7 (with Android's bug fixes in 0.7.1).
 - 2026-12-14 — Step 3 decided: Automerge documents as the library, with a JSON copy beside each, built before step 8; later, the apps watch their notes' JSON files and apply outside edits through the engine.
+- 2026-12-14 — The server-sync initiative moved to `old/`: what it left open is in features/sync.md, sharing.md and paste-widget.md, and here (a fake-server test for the engine).
