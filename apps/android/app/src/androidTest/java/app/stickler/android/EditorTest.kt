@@ -8,6 +8,9 @@ import app.stickler.android.editor.NoteEditText
 import app.stickler.android.format.Note
 import app.stickler.android.format.int
 import app.stickler.android.format.str
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -20,6 +23,19 @@ class EditorTest {
     private fun fixture(name: String) = Note.load(InstrumentationRegistry.getInstrumentation().context.assets.open(name).reader().readText())!!
 
     private fun editor(note: Note) = NoteEditText(context).also { Library.init(context); it.load(note) }
+
+    /** A note of `text`, with `styles` by line: `"h2"` a heading, else the style's name. */
+    private fun note(text: String, vararg styles: Pair<Int, String>) = Note.new().with(
+        "text" to JsonPrimitive(text),
+        "styles" to JsonArray(styles.map { (line, style) ->
+            JsonObject(mapOf("line" to JsonPrimitive(line)) + if (style.startsWith("h")) mapOf("style" to JsonPrimitive("heading"), "level" to JsonPrimitive(style.drop(1).toInt()))
+                else mapOf("style" to JsonPrimitive(style)))
+        }))
+
+    private fun styles(e: NoteEditText) = e.content(Note.new()).styles.map { (it.int("line") ?: -1) to (it.str("style") + (it.int("level") ?: "")) }
+
+    /** Backspace at the caret, as a keyboard sends it. */
+    private fun backspace(e: NoteEditText) { val at = e.selectionStart; e.text!!.delete(at - 1, at) }
 
     /** Types `text` at the caret, a character at a time. Call on the main thread. */
     private fun type(e: NoteEditText, text: String) {
@@ -81,15 +97,67 @@ class EditorTest {
             val note = Note.new()
             val e = editor(note)
             type(e, "- milk\nbread\n\n-[eggs")
-            assertEquals("• milk\n• bread\n[ ] eggs", e.text.toString())
+            assertEquals("milk\nbread\neggs", e.text.toString())
+            assertEquals(listOf(0 to "bullet", 1 to "bullet", 2 to "checklist"), styles(e))
+        }
+    }
+
+    /** Typed triggers set the style and are thrown away; undo straight after brings the characters back as text. */
+    @Test fun typedTriggersAreThrownAway() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val e = editor(Note.new())
+            type(e, "## Plan\n> said")
+            assertEquals("Plan\nsaid", e.text.toString())
+            assertEquals(listOf(0 to "heading2", 1 to "quote"), styles(e))
+            val e2 = editor(Note.new())
+            type(e2, "# ")
+            e2.undo()
+            assertEquals("# ", e2.text.toString())
+            assertEquals(emptyList<Pair<Int, String>>(), styles(e2))
+        }
+    }
+
+    /** Backspace at a styled line's start takes its style off; on a body line it joins it to the line above, which keeps its style. */
+    @Test fun backspaceAndJoiningLines() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val e = editor(note("one\ntwo\n\nthree", 0 to "bullet", 1 to "h1", 2 to "checklist"))
+            e.setSelection(4)
+            backspace(e)
+            assertEquals("one\ntwo\n\nthree", e.text.toString())
+            assertEquals(listOf(0 to "bullet", 2 to "checklist"), styles(e))
+            backspace(e)
+            assertEquals("onetwo\n\nthree", e.text.toString())
+            assertEquals(listOf(0 to "bullet", 1 to "checklist"), styles(e))
+            // An empty line joined to: it keeps its style.
+            e.setSelection(e.text.toString().indexOf("three"))
+            backspace(e)
+            assertEquals("onetwo\nthree", e.text.toString())
+            assertEquals(listOf(0 to "bullet", 1 to "checklist"), styles(e))
+        }
+    }
+
+    /** Return at a heading's start moves it down; on an empty item it ends the list; a heading retyped whole keeps its style. */
+    @Test fun returnAndRetyping() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val e = editor(note("Title\nitem\n", 0 to "h1", 1 to "bullet", 2 to "bullet"))
+            e.setSelection(0)
+            type(e, "\n")
+            assertEquals(listOf(1 to "heading1", 2 to "bullet", 3 to "bullet"), styles(e))
+            e.setSelection(e.text!!.length)
+            type(e, "\n")
+            assertEquals("\nTitle\nitem\n", e.text.toString())
+            assertEquals(listOf(1 to "heading1", 2 to "bullet"), styles(e))
+            e.setSelection(1, 6)
+            type(e, "New")
+            assertEquals(listOf(1 to "heading1", 2 to "bullet"), styles(e))
         }
     }
 
     /** A line has one text style, and code never mixes with formatting (specs/features/formatting.md). */
     @Test fun textStylesAndFormattingAroundCode() {
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            val text = "# Title\n```\ncode\n```\nsee `x` here"
-            val note = Note.new().let { it.with("text" to kotlinx.serialization.json.JsonPrimitive(text)) }
+            val text = "Title\n```\ncode\n```\nsee `x` here"
+            val note = note(text, 0 to "h1")
             val e = editor(note)
             // In a code block: no list markers, no headings, no formatting.
             e.setSelection(text.indexOf("code") + 1)
@@ -98,36 +166,36 @@ class EditorTest {
             assertTrue(!e.canFormat())
             e.toggle("bold")
             assertEquals(text, e.text.toString())
-            // A heading made a bullet loses its marks.
+            // A heading made a bullet stops being a heading.
             e.setSelection(2)
             e.toggleMarker(app.stickler.android.format.Marker.BULLET)
-            assertTrue(e.text.toString().startsWith("• Title\n"))
+            assertEquals(listOf(0 to "bullet"), styles(e))
             // Bold over inline code takes the code off and bolds it all.
             val see = e.text.toString().indexOf("see")
             e.setSelection(see, e.text!!.length)
             e.toggle("bold")
             assertEquals("see x here", e.text.toString().substring(see))
             assertEquals(listOf(app.stickler.android.format.Span(see, 10)), e.content(note).bold)
-            // Lines made into a code block lose their markers.
+            // Lines made into a code block lose their styles.
             e.setSelection(0, e.text.toString().indexOf("\n") + 1)
             e.toggleCode()
             assertTrue(e.text.toString().startsWith("```\nTitle\n```\n```\ncode"))
+            assertEquals(emptyList<Pair<Int, String>>(), styles(e))
         }
     }
 
     /** Headings stick under each other at the top while their section shows, and the next one pushes them up; a stuck heading folded stays put. */
     @Test fun stickyHeadings() {
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            val e = editor(Note.new())
             val body = (1..20).joinToString("\n") { "line $it" }
-            e.setText("# A\n$body\n## B\n$body\n# C\n$body")
+            val e = editor(note("A\n$body\nB\n$body\nC\n$body", 0 to "h1", 21 to "h2", 42 to "h1"))
             e.measure(android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY),
                 android.view.View.MeasureSpec.makeMeasureSpec(600, android.view.View.MeasureSpec.EXACTLY))
             e.layout(0, 0, 1080, 600)
             val s = e.text.toString()
             val l = e.layout!!
             fun top(i: Int) = l.getLineTop(l.getLineForOffset(i)) + e.totalPaddingTop
-            val b = s.indexOf("## B"); val c = s.indexOf("# C")
+            val b = s.indexOf("\nB\n") + 1; val c = s.indexOf("\nC\n") + 1
             fun stuck(y: Int): List<NoteEditText.Sticky> { e.scrollTo(0, y); return e.stickyHeadingsNow() }
 
             assertTrue(stuck(0).isEmpty())

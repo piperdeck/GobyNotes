@@ -38,33 +38,6 @@ fun retype(saved: String, typed: String, incoming: String): Retype? {
     return Retype(start, end, text)
 }
 
-/**
- * Offsets between a note's text as the editor keeps it (formatVersion 1: markers, heading marks and tags' names in it)
- * and its file's and the server's (formatVersion 2), whose offsets presence uses (format/SyncFormat.md, `/api/live`).
- * The second is the first less those characters, with a U+FFFC for each tag's `#`. A caret inside a marker goes to the
- * line's start, and a line's start to just after its marker.
- *
- * shortcut: matches the two texts character by character, so on a line whose text starts with what its marker ends
- * with (`# # x`) a caret can land a character or two off; goes when the editor keeps formatVersion 2 in memory
- * (specs/initiatives/rust-core.md, steps 4–5), when the two are the same text.
- */
-class FileOffsets(memory: String, file: String) {
-    private val toFile = IntArray(memory.length + 1)
-    private val toMemory = IntArray(file.length + 1) { memory.length }
-
-    init {
-        var j = 0
-        for (i in memory.indices) {
-            toFile[i] = j
-            if (j < file.length && (memory[i] == file[j] || memory[i] == '#' && file[j] == '￼')) toMemory[j++] = i
-        }
-        toFile[memory.length] = j
-    }
-
-    fun file(offset: Int) = toFile[offset.coerceIn(0, toFile.size - 1)]
-    fun memory(offset: Int) = toMemory[offset.coerceIn(0, toMemory.size - 1)]
-}
-
 /** Where an offset is after `start until start + before` was replaced by `count` characters (as `keptOffset`). */
 fun shiftedOffset(offset: Int, start: Int, before: Int, count: Int): Int = when {
     offset <= start -> offset

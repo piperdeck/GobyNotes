@@ -2,8 +2,9 @@ package app.stickler.android
 
 import app.stickler.android.format.Note
 import app.stickler.android.format.json
-import app.stickler.android.format.FileOffsets
-import app.stickler.android.format.FormatV2
+import app.stickler.android.format.LineParser
+import app.stickler.android.format.Marker
+import app.stickler.android.format.Markdown
 import app.stickler.android.format.keptOffset
 import app.stickler.android.format.retype
 import app.stickler.android.sync.LibraryHost
@@ -52,17 +53,17 @@ class SyncTest {
         assertEquals(5, keptOffset(old, "Hello", 8))
     }
 
-    @Test fun cursorsGoBetweenTheEditorsTextAndTheFiles() {
-        val note = Note.new().with("text" to json("# Title\n• milk #shop now\nend"))
-        val file = (FormatV2.write(note.json)["text"] as JsonPrimitive).content
-        assertEquals("Title\nmilk \uFFFC now\nend", file)
-        val o = FileOffsets(note.text, file)
-        // The editor's offsets after `# ` and `• ` are the file's line starts, and back; a caret in a marker goes to its line's start.
-        assertEquals(0, o.file(2)); assertEquals(2, o.memory(0))
-        assertEquals(6, o.file(10)); assertEquals(10, o.memory(6)); assertEquals(6, o.file(8))
-        // After the tag, and the text's end.
-        assertEquals(12, o.file(20)); assertEquals(20, o.memory(12))
-        assertEquals(file.length, o.file(note.text.length)); assertEquals(note.text.length, o.memory(file.length))
+    @Test fun aNoteInMemoryIsItsFilesText() {
+        // Cursors need no converting: the note in memory has the file's text, its lines' styles kept beside it.
+        val note = Note.load("""{"id":"6F1D2A4E-0B7C-4E39-9A51-2C8D3E4F5A6B","formatVersion":2,"text":"Title\nmilk \uFFFC now\nend",""" +
+            """"styles":[{"line":0,"style":"heading","level":1},{"line":1,"style":"bullet","future":true}],"tags":[{"location":11,"name":"shop"}]}""")!!
+        assertEquals("Title\nmilk \uFFFC now\nend", note.text)
+        assertEquals(1, LineParser.parse(note.lines, 0).heading)
+        assertEquals(Marker.BULLET, LineParser.parse(note.lines, 6).marker)
+        assertEquals(6, LineParser.parse(note.lines, 6).contentStart)
+        assertEquals("# Title\n- milk #shop now\nend\n", Markdown().export(note))
+        // A style's keys this version doesn't know are kept.
+        assertTrue(note.encode().contains("\"future\" : true"))
     }
 
     @Test fun removingStorageLeavesNoEmptyFolders() {

@@ -41,6 +41,8 @@ sealed class Obj {
     data class Stamp(override val json: JsonObject) : Obj()
     /** Smart checklists: a Done section's header, or a copy of an item. */
     data class Check(override val json: JsonObject) : Obj()
+    /** A tag: `{name}` (specs/features/tags.md). */
+    data class Tag(override val json: JsonObject) : Obj()
 }
 
 /** Text with per-character formatting and objects: just enough of NSAttributedString for the exports. */
@@ -101,6 +103,37 @@ class Styled(text: String) {
             note.stamps.forEach { s.attach(it.int("location"), Obj.Stamp(it)) }
             note.checklist.filter { it.str("kind") == "done" || (it.str("kind") == "copy" && it.str("id") != null) }
                 .forEach { s.attach(it.int("location"), Obj.Check(it)) }
+            note.tags.forEach { s.attach(it.int("location"), Obj.Tag(it)) }
+            return s
+        }
+
+        /**
+         * [of], with each line's style written into its text as formatVersion 1 had it (markers, heading marks, and a
+         * numbered item's `numlist` widget), for the exports, which were ported reading those.
+         */
+        fun marked(note: Note): Styled {
+            val s = of(note)
+            val starts = Note.lineStarts(note.text)
+            for (style in note.styles.sortedByDescending { it.int("line") ?: -1 }) {
+                val start = starts.getOrNull(style.int("line") ?: -1) ?: continue
+                var at = start
+                while (at < s.length && s.chars[at] == '\t') at++
+                val marker = when (style.str("style")) {
+                    "heading" -> "#".repeat((style.int("level") ?: 1).coerceIn(1, HeadingParser.MAX_LEVEL)) + " "
+                    "bullet" -> Marker.BULLET.text
+                    "checklist" -> (if (style.bool("checked") == true) Marker.CHECKED else Marker.UNCHECKED).text
+                    "quote" -> Marker.QUOTE.text
+                    "numbered" -> Marker.NUMBERED.text
+                    else -> continue
+                }
+                val attr = (s.attrs.getOrNull(at) ?: Attr()).copy(obj = null)
+                s.replace(at, 0, marker, attr)
+                if (marker == Marker.NUMBERED.text) {
+                    val options = JsonObject(style.filterKeys { it == "start" || it == "format" })
+                    s.attrs[at] = attr.copy(obj = Obj.Widget(JsonObject(mapOf("kind" to json("numlist")) +
+                        (if (options.isEmpty()) emptyMap() else mapOf("numlist" to options)))))
+                }
+            }
             return s
         }
     }
@@ -150,9 +183,10 @@ object Headings {
     }
 
     fun headings(note: Note, stampText: (JsonObject) -> String): List<NoteHeading> {
-        val s = note.text
+        val s = note.lines
+        val starts = Note.lineStarts(note.text)
         val anchors = HashMap<Int, String>()
-        note.anchors.forEach { a -> val loc = a.int("location"); val id = a.str("id"); if (loc != null && id != null) anchors.putIfAbsent(loc, id) }
+        note.anchors.forEach { a -> val loc = starts.getOrNull(a.int("line") ?: -1); val id = a.str("id"); if (loc != null && id != null) anchors.putIfAbsent(loc, id) }
         val texts = HashMap<Int, String>()
         note.links.forEach { l ->
             val title = l.str("title") ?: ""; val url = l.str("url") ?: ""
@@ -246,7 +280,9 @@ class Markdown(
     private fun linkTitle(link: JsonObject) = Links.displayTitle(link.str("title") ?: "", link.str("url") ?: "", noteTitle)
 
     fun export(note: Note): String {
-        val s = Styled.of(note)
+        val s = Styled.marked(note)
+        // Tags are their text, `#name`, formatted as the character they're on.
+        s.spellOut({ o -> if (o is Obj.Tag) "#" + (o.json.str("name") ?: "") else null })
         // Numbered items' numbers, worked out before anything moves.
         val numlists = s.objects().filter { (_, o) -> o is Obj.Widget && o.json.str("kind") == "numlist" }
             .associate { (loc, o) -> loc to (o.json.obj("numlist")?.str("start") ?: "auto") }

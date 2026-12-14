@@ -12,7 +12,8 @@ object NoteHtml {
     private fun escape(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 
     fun of(note: Note, markdown: Markdown): String {
-        val s = Styled.of(note)
+        val s = Styled.marked(note)
+        s.spellOut({ o -> if (o is Obj.Tag) "#" + (o.json.str("name") ?: "") else null })
         for ((loc, o) in s.objects().reversed()) if (o is Obj.Image) s.replace(loc, if (loc + 1 < s.length && s.chars[loc + 1] == '\n') 2 else 1, "")
         s.spellOut({ o -> if (o is Obj.Widget) (if (o.json.str("kind") == "numlist") "" else markdown.widgetText(o.json)) else null })
         s.spellOut({ o -> if (o is Obj.Table) markdown.table(o.json) else null }, plain = true)

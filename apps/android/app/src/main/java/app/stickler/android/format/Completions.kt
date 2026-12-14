@@ -92,7 +92,7 @@ sealed class Completion {
 }
 
 object Completions {
-    private fun inCode(s: String, prefix: LinePrefix) = CodeParser.codeTest(s)(prefix.start)
+    private fun inCode(s: CharSequence, prefix: LinePrefix) = CodeParser.codeTest(s)(prefix.start)
 
     private fun offered(m: Macro, query: String, aliases: Map<String, List<String>>): String? {
         val q = query.lowercase()
@@ -108,7 +108,7 @@ object Completions {
     }
 
     /** The widgets offered for a line holding only `:` and letters with the caret at its end, or the stamps for `:name` where a word starts mid-line. */
-    fun macros(s: String, caret: Int, aliases: Map<String, List<String>>): Completion.Macros? {
+    fun macros(s: CharSequence, caret: Int, aliases: Map<String, List<String>>): Completion.Macros? {
         stamps(s, caret, aliases)?.let { return it }
         val prefix = LineParser.parse(s, caret)
         if (prefix.marker != null || caret != prefix.contentEnd || prefix.isContentEmpty || inCode(s, prefix)) return null
@@ -121,7 +121,7 @@ object Completions {
         return Completion.Macros(Span(prefix.start, prefix.contentEnd - prefix.start), query, matches, matches.map { offered(it, query, aliases)!! })
     }
 
-    private fun stamps(s: String, caret: Int, aliases: Map<String, List<String>>): Completion.Macros? {
+    private fun stamps(s: CharSequence, caret: Int, aliases: Map<String, List<String>>): Completion.Macros? {
         if (caret <= 0) return null
         val prefix = LineParser.parse(s, caret)
         if (caret <= prefix.contentStart || caret > prefix.contentEnd || inCode(s, prefix)) return null
@@ -146,7 +146,7 @@ object Completions {
     fun mathArea(results: WidgetEngine.Results, location: Int) = results.mathAreas.firstOrNull { location >= it.location && location <= it.end }
 
     /** The operations offered for an `@` typed in a math area, narrowed by the letters after it. An `@` after a letter or digit is left alone (an email address). */
-    fun operations(s: String, caret: Int, results: WidgetEngine.Results): Completion.Operations? {
+    fun operations(s: CharSequence, caret: Int, results: WidgetEngine.Results): Completion.Operations? {
         val prefix = LineParser.parse(s, caret)
         if (caret <= prefix.contentStart || caret > prefix.contentEnd || inCode(s, prefix) || mathArea(results, caret) == null) return null
         val typed = s.substring(prefix.contentStart, caret)
@@ -163,7 +163,7 @@ object Completions {
     private fun isWordChar(c: Char) = c.isLetterOrDigit() || c == '_'
 
     /** The variables set above the caret's line in its math area, matching the name being typed (the longest typed run that matches). */
-    fun variables(s: String, caret: Int, results: WidgetEngine.Results): Completion.Variables? {
+    fun variables(s: CharSequence, caret: Int, results: WidgetEngine.Results): Completion.Variables? {
         if (results.variables.isEmpty()) return null
         val prefix = LineParser.parse(s, caret)
         if (caret <= prefix.contentStart || caret > prefix.contentEnd || inCode(s, prefix)) return null
@@ -198,7 +198,7 @@ object Completions {
      * or the caret after it. A number or name just before takes the first slot of `□ + □` and the like,
      * and an operation at the end of a line without an `=` gets ` =` so its answer shows.
      */
-    fun operationEdit(s: String, op: MathOperation, range: Span, wrapping: String? = null): Edit {
+    fun operationEdit(s: CharSequence, op: MathOperation, range: Span, wrapping: String? = null): Edit {
         val prefix = LineParser.parse(s, range.location)
         var r = range
         val before = s.substring(prefix.contentStart, range.location)

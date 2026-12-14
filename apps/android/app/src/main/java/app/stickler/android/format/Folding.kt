@@ -8,7 +8,7 @@ object Folding {
      * lines just before it. Any other paragraph hides the lines straight after it that are indented
      * deeper. `isDone` says whether a location holds a Done section's header.
      */
-    fun hidden(s: String, start: Int, isDone: (Int) -> Boolean = { false }): Span? {
+    fun hidden(s: CharSequence, start: Int, isDone: (Int) -> Boolean = { false }): Span? {
         if (start !in 0..s.length) return null
         val para = paragraphRange(s, start)
         val end = para.end
@@ -38,7 +38,7 @@ object Folding {
 
     private fun isDoneHeader(p: LinePrefix, isDone: (Int) -> Boolean) = p.marker == null && p.contentRange.length == 1 && isDone(p.contentStart)
 
-    private fun doneItems(s: String, header: Span, base: Int, code: (Int) -> Boolean, isDone: (Int) -> Boolean): Span? {
+    private fun doneItems(s: CharSequence, header: Span, base: Int, code: (Int) -> Boolean, isDone: (Int) -> Boolean): Span? {
         val end = header.end
         var loc = end
         while (loc < s.length) {
@@ -53,7 +53,7 @@ object Folding {
         return if (loc > end) Span(end, loc - end) else null
     }
 
-    fun isBlank(s: String, line: LinePrefix) = line.marker == null && s.substring(line.contentStart, maxOf(line.contentStart, line.contentEnd)).isBlank()
+    fun isBlank(s: CharSequence, line: LinePrefix) = line.marker == null && s.substring(line.contentStart, maxOf(line.contentStart, line.contentEnd)).isBlank()
 
     /** Ranges merged where they touch or overlap, in order. */
     fun merged(ranges: List<Span>): List<Span> {

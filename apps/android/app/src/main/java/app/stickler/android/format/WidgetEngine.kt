@@ -124,7 +124,7 @@ object WidgetEngine {
     }
 
     /** `tables` holds the text of each table's cells, by the table's location. `folded` is the text hidden in collapsed sections. */
-    fun evaluate(s: String, widgets: List<Widget>, tables: Map<Int, List<List<String>>> = emptyMap(), folded: List<Span> = emptyList()): Results {
+    fun evaluate(s: CharSequence, widgets: List<Widget>, tables: Map<Int, List<List<String>>> = emptyMap(), folded: List<Span> = emptyList()): Results {
         val results = Results()
         if (widgets.isEmpty()) return results
         val sorted = widgets.sortedBy { it.location }
@@ -209,7 +209,7 @@ object WidgetEngine {
     }
 
     /** The numbers a sum adds up in one line's text: all of them, or only the one that ends the line. */
-    fun sumNumbers(s: String, line: Span, options: SumOptions, endsWithNumber: Boolean = false): List<Numbers.Found> {
+    fun sumNumbers(s: CharSequence, line: Span, options: SumOptions, endsWithNumber: Boolean = false): List<Numbers.Found> {
         var found = Numbers.find(s, line)
         if (options.endOfLine) {
             if (endsWithNumber) return emptyList()
@@ -226,7 +226,7 @@ object WidgetEngine {
     }
 
     /** The stretches of `range` in double quotation marks, straight or curly, marks included. */
-    fun quotedSpans(s: String, range: Span): List<Span> {
+    fun quotedSpans(s: CharSequence, range: Span): List<Span> {
         val spans = ArrayList<Span>()
         var open: Int? = null
         var curly = false
@@ -245,7 +245,7 @@ object WidgetEngine {
     private fun vertical(direction: String) = if (direction == "up" || direction == "left") "up" else "down"
 
     /** The text a widget can see: whole paragraphs, from beside it to the end of the note or the nearest `:end` in its direction. */
-    fun sightline(widget: Widget, ends: List<Int>, s: String): Span {
+    fun sightline(widget: Widget, ends: List<Int>, s: CharSequence): Span {
         val own = paragraphRange(s, widget.location)
         if (widget.direction == "both") {
             return union(sightline(widget.copy(direction = "up"), ends, s), sightline(widget.copy(direction = "down"), ends, s))
@@ -284,7 +284,7 @@ object WidgetEngine {
     }
 
     /** What a `:count` counts in `range`; null for a regex that doesn't compile. */
-    fun count(s: String, range: Span, options: CountOptions, tables: Map<Int, List<List<String>>> = emptyMap(), folded: List<Span> = emptyList()): Int? {
+    fun count(s: CharSequence, range: Span, options: CountOptions, tables: Map<Int, List<List<String>>> = emptyMap(), folded: List<Span> = emptyList()): Int? {
         val lines = countedLines(s, range, options, tables, folded)
         // Widgets, images and links aren't words, sentences or matches, but they do part words.
         val text = lines.joinToString("\n").replace('￼', ' ')
@@ -333,7 +333,7 @@ object WidgetEngine {
      * line breaks and widgets, and headings, code, collapsed sections or tables as `options` says.
      * A table's cells follow its line, each line of a cell a line of its own.
      */
-    fun countedLines(s: String, range: Span, options: CountOptions, tables: Map<Int, List<List<String>>> = emptyMap(), folded: List<Span> = emptyList()): List<String> {
+    fun countedLines(s: CharSequence, range: Span, options: CountOptions, tables: Map<Int, List<List<String>>> = emptyMap(), folded: List<Span> = emptyList()): List<String> {
         if (range.length <= 0) return emptyList()
         val blocks = if (options.ignoreCode) CodeParser.fencedBlocks(s) else emptyList()
         val lines = ArrayList<String>()
@@ -342,7 +342,7 @@ object WidgetEngine {
             if (text.contains('￼') && text.all { it == '￼' || it.isWhitespace() }) return
             lines += text
         }
-        fun kept(t: String, content: Span) =
+        fun kept(t: CharSequence, content: Span) =
             (if (options.ignoreCode) CodeParser.outside(CodeParser.inlineSpans(t, content), content) else listOf(content))
                 .joinToString("") { t.substring(it.location, it.end) }.trim(::isNewline)
         for (para in paragraphs(s, range)) {
@@ -377,7 +377,7 @@ object Numbers {
      */
     private val pattern = Regex("""(?<![\p{L}\p{N}_.])(?:-(?=\.?\d))?(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)?(?:\.\d+)?(?<=\d)(?![\p{N}])""")
 
-    fun find(s: String, range: Span): List<Found> {
+    fun find(s: CharSequence, range: Span): List<Found> {
         if (range.length <= 0) return emptyList()
         // Opaque bounds, as NSRegularExpression's are: nothing outside `range` is looked at.
         val m = pattern.toPattern().matcher(s).region(range.location, range.end)
@@ -456,7 +456,7 @@ object Numbers {
  * A line of a math area, read by its `:=`: `names := values` declares variables, and any other
  * line ending in `=` asks for its answer. Ranges are in the note's text, each without the spaces around it.
  */
-class MathLine(s: String, prefix: LinePrefix) {
+class MathLine(s: CharSequence, prefix: LinePrefix) {
     var isDeclaration = false
     var names: List<Span> = emptyList()
     var assignment: Span? = null
@@ -500,7 +500,7 @@ class MathLine(s: String, prefix: LinePrefix) {
     companion object {
         fun isSpace(c: Char) = c == ' ' || c == '\t'
 
-        fun trimmed(s: String, range: Span): Span {
+        fun trimmed(s: CharSequence, range: Span): Span {
             var a = range.location
             var b = range.end
             while (a < b && isSpace(s[a])) a++
@@ -509,7 +509,7 @@ class MathLine(s: String, prefix: LinePrefix) {
         }
 
         /** `range` cut at its commas outside parentheses, each piece trimmed. With `digitGrouping`, a comma between two digits groups them instead. */
-        fun split(s: String, range: Span, digitGrouping: Boolean): List<Span> {
+        fun split(s: CharSequence, range: Span, digitGrouping: Boolean): List<Span> {
             fun isDigit(i: Int) = i >= range.location && i < range.end && s[i] in '0'..'9'
             val pieces = ArrayList<Span>()
             var pieceStart = range.location
@@ -545,7 +545,7 @@ object MathArea {
      * and a line ending in `=` gets its answer drawn after it. A line still holding an empty slot
      * gets no answer yet. A declaration whose values don't match its names gets `err`.
      */
-    fun evaluate(s: String, range: Span, options: MathOptions = MathOptions()): Result {
+    fun evaluate(s: CharSequence, range: Span, options: MathOptions = MathOptions()): Result {
         val result = Result()
         val variables = HashMap<String, Double>()
         for (para in paragraphs(s, range)) {
@@ -602,7 +602,7 @@ object MathArea {
         return result
     }
 
-    fun placeholderRanges(s: String, range: Span): List<Span> {
+    fun placeholderRanges(s: CharSequence, range: Span): List<Span> {
         val found = ArrayList<Span>()
         var i = s.indexOf(PLACEHOLDER, range.location)
         while (i >= 0 && i < range.end) { found += Span(i, 1); i = s.indexOf(PLACEHOLDER, i + 1) }

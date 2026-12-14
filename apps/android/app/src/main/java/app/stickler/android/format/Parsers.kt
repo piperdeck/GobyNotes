@@ -53,6 +53,8 @@ interface LineSource {
 class StyledLines(val text: String, private val styleAt: Map<Int, StoredStyle>) : CharSequence by text, LineSource {
     override fun storedStyle(paragraphStart: Int) = styleAt[paragraphStart] ?: StoredStyle()
     override fun toString() = text
+    /** The same styles over `text` changed after the last line the styles are about (or within a line, its length aside). */
+    fun withText(text: String) = StyledLines(text, styleAt)
 }
 
 fun isNewline(c: Char) = c == '\n' || c == '\r' || c == '\u2028' || c == '\u2029'
