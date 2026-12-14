@@ -151,6 +151,13 @@ struct BackAndForthTests {
         // The chip says so.
         let cell = WidgetCell(block: WidgetBlock(try require(table.widget(in: e.cell(0, 2), at: 0))))
         expect(cell.label(.systemFont(ofSize: 13)).string.hasSuffix("back and forth"))
+
+        // Inserting again, it stops going back and forth, forgets where it had got to, and saves no options.
+        next = .init()
+        e.event { table.showPasteOptions(in: e.cell(0, 2), at: 0, rect: r) }
+        widget = try require(table.widget(in: e.cell(0, 2), at: 0))
+        expect(widget.paste == nil && widget.direction == .right)
+        expect(e.undo.undoActionName == "Insert Cells")
     }
 
     func popoverShowsThePickerOrTheResetButton() throws {

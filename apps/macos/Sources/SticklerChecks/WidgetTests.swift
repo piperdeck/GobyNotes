@@ -14,7 +14,8 @@ extension Editor {
         (attribute(.attachment, at: index) as? WidgetAttachment)?.block
     }
 
-    var widgetValues: [String] { view.widgetAttachments.map(\.1.block.value) }
+    /// What each widget's chip shows after its name, as the core says: a `:paste`'s mode, the others' values.
+    var widgetValues: [String] { view.widgetAttachments.map { $0.1.block.kind == .paste ? $0.1.block.shown.detail : $0.1.block.shown.value } }
 }
 
 /// The widget engine on its own: sightlines, sums, word counts and math.
@@ -198,7 +199,7 @@ struct WidgetEditorTests {
         e.type(":sum 4")
         expect(e.widget(at: 6)?.kind == .sum)
         expect(e.text == "first\n\u{FFFC}\n4\nlast")
-        expect(e.widget(at: 6)?.value == "4")
+        expect(e.widget(at: 6)?.shown.value == "4")
     }
 
     func aliasesWorkLikeWidgetNames() {
@@ -216,7 +217,7 @@ struct WidgetEditorTests {
         expect(e.view.completionMenuContent?.rows.first?.title == ":total")
         e.type("tal 3")
         expect(e.widget(at: 0)?.kind == .sum)
-        expect(e.widget(at: 0)?.value == "3")
+        expect(e.widget(at: 0)?.shown.value == "3")
         // A real name is offered as itself.
         let f = Editor()
         f.type(":cou")
@@ -273,13 +274,13 @@ struct WidgetEditorTests {
         let e = Editor()
         // A new widget looks both ways, up to an `:end`.
         e.loadWithWidgets("1\n:end\n5\n:sum\n7")
-        expect(e.widget(at: 6)?.direction == .both && e.widget(at: 6)?.value == "12")
+        expect(e.widget(at: 6)?.direction == .both && e.widget(at: 6)?.shown.value == "12")
         e.event { e.view.setWidgetDirection(.up, at: 6) }
-        expect(e.widget(at: 6)?.direction == .up && e.widget(at: 6)?.value == "5")
+        expect(e.widget(at: 6)?.direction == .up && e.widget(at: 6)?.shown.value == "5")
         e.event { e.view.setWidgetDirection(.down, at: 6) }
-        expect(e.widget(at: 6)?.value == "7")
+        expect(e.widget(at: 6)?.shown.value == "7")
         e.undo.undo()
-        expect(e.widget(at: 6)?.direction == .up && e.widget(at: 6)?.value == "5")
+        expect(e.widget(at: 6)?.direction == .up && e.widget(at: 6)?.shown.value == "5")
         // Written out, only a direction other than the default shows.
         expect(NoteWidget(location: 0, kind: .sum).text == ":sum" && NoteWidget(location: 0, kind: .sum, direction: .down).text == ":sum ↓")
         expect(NoteWidget.parse(":count ↕")! == (.count, .both) && NoteWidget.parse(":paste ↕") == nil && NoteWidget.parse(":paste")! == (.paste, .down))

@@ -158,13 +158,18 @@ enum HeadingLinks {
     /// attachments and anchors).
     static func headings(in s: NSAttributedString, code: [NSRange]? = nil) -> [NoteHeading] {
         headings(s, code: code, anchor: { firstAnchor(in: $0, of: s) }, attachmentText: { i in
-            switch s.attribute(.attachment, at: i, effectiveRange: nil) {
-            case let tag as TagAttachment: return tag.text
-            case let stamp as StampAttachment: return stamp.block.displayText
-            case let link as LinkChipAttachment: return chipText(title: link.chip.title, url: link.chip.url)
-            default: return ""
-            }
+            objectText(s.attribute(.attachment, at: i, effectiveRange: nil)) ?? ""
         })
+    }
+
+    /// The text a heading holding `attachment` reads with: a tag's, a date stamp's or a link chip's; nil for the rest.
+    static func objectText(_ attachment: Any?) -> String? {
+        switch attachment {
+        case let tag as TagAttachment: return tag.text
+        case let stamp as StampAttachment: return stamp.block.displayText
+        case let link as LinkChipAttachment: return chipText(title: link.chip.title, url: link.chip.url)
+        default: return nil
+        }
     }
 
     /// The headings in a saved note.

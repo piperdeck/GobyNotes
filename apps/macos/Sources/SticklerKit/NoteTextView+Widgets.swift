@@ -93,32 +93,41 @@ extension NoteTextView {
         guard !found.isEmpty || hasWidgetDecorations else { return }
         if selectedAnswer != nil { selectedAnswer = nil }
         syncCore()
+        let tocs = found.filter { $0.1.block.kind == .toc }
+        // Tables of contents read the objects in headings by their text, which only the editor knows.
+        var objects: [Int: String] = [:]
+        if !tocs.isEmpty {
+            ownedStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: ownedStorage.length), options: []) { value, run, _ in
+                guard let text = HeadingLinks.objectText(value) else { return }
+                for i in run.location..<NSMaxRange(run) { objects[i] = text }
+            }
+        }
         let results = WidgetEngine.evaluate(coreNote, widgets: found.map {
             WidgetEngine.Widget(location: $0.0, kind: $0.1.block.kind, direction: $0.1.block.direction,
-                                count: $0.1.block.count, math: $0.1.block.math, sum: $0.1.block.sum)
+                                count: $0.1.block.count, math: $0.1.block.math, sum: $0.1.block.sum, json: $0.1.block.json)
         }, tables: Dictionary(tableAttachments.map { ($0.0, $0.1.block.content.cells) },
-                              uniquingKeysWith: { a, _ in a }), folded: foldedRanges)
+                              uniquingKeysWith: { a, _ in a }), folded: foldedRanges, objects: objects)
 
         var changed: [Int] = []
         for (location, attachment) in found {
-            let block = attachment.block
-            let value = block.kind == .paste ? pasteStatus(at: location, block: block) : results.values[location] ?? ""
-            if block.value != value {
-                block.value = value
+            let display = results.displays[location]
+            if attachment.block.display != display {
+                attachment.block.display = display
                 changed.append(location)
             }
         }
-        // Tables of contents list the headings, and know which one they're under. Only a change
-        // to the headings' text or levels changes a table's size; the rest just redraws it.
+        // Tables of contents list the headings, and know which one they're under (both the core's).
+        // Only a change to the headings' text or levels changes a table's size; the rest just redraws it.
         var redrawn: [Int] = []
-        let tocs = found.filter { $0.1.block.kind == .toc }
         if !tocs.isEmpty {
-            let entries = headings.map {
-                WidgetBlock.TOCEntry(level: $0.level, text: $0.text, location: $0.location)
-            }
+            let entries = results.headings
             for (location, attachment) in tocs {
                 let block = attachment.block
-                let current = entries.lastIndex { $0.location < location }
+                let current = results.tocCurrent[location]
+                #if DEBUG
+                assert(entries == headings.map { WidgetBlock.TOCEntry(level: $0.level, text: $0.text, location: $0.location) },
+                       "The core's headings differ from the editor's")
+                #endif
                 guard block.toc != entries || block.tocCurrent != current else { continue }
                 let resized = block.toc.count != entries.count
                     || zip(block.toc, entries).contains { $0.level != $1.level || $0.text != $1.text }
@@ -383,7 +392,7 @@ extension NoteTextView {
     func setSumOptions(_ options: NoteWidget.SumOptions, forWidgetAt index: Int) {
         replaceWidget(at: index, actionName: "Change Sum") { block in
             guard block.kind == .sum, block.sum != options else { return false }
-            block.sum = options
+            block.take(block.noteWidget(at: index).setting("sum", to: options))
             return true
         }
     }
@@ -399,7 +408,7 @@ extension NoteTextView {
     func setMathOptions(_ options: NoteWidget.MathOptions, forWidgetAt index: Int) {
         replaceWidget(at: index, actionName: "Change Math") { block in
             guard block.kind == .math, block.math != options else { return false }
-            block.math = options
+            block.take(block.noteWidget(at: index).setting("math", to: options))
             return true
         }
     }
@@ -424,7 +433,7 @@ extension NoteTextView {
     func setCountOptions(_ options: NoteWidget.CountOptions, forWidgetAt index: Int) {
         replaceWidget(at: index, actionName: "Change Count") { block in
             guard block.kind == .count, block.count != options else { return false }
-            block.count = options
+            block.take(block.noteWidget(at: index).setting("count", to: options))
             return true
         }
     }
@@ -433,14 +442,14 @@ extension NoteTextView {
     func toggleWidgetDirection(at index: Int) {
         guard index < ownedStorage.length,
               let old = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? WidgetAttachment else { return }
-        setWidgetDirection(old.block.direction.flipped, at: index)
+        setWidgetDirection(old.block.noteWidget(at: index).turned(inCell: false).direction, at: index)
     }
 
     /// Points the widget at `index` `direction`'s way, as one undoable step.
     func setWidgetDirection(_ direction: NoteWidget.Direction, at index: Int) {
         replaceWidget(at: index, actionName: "Look " + direction.title) { block in
             guard block.kind.hasDirection, block.direction != direction else { return false }
-            block.direction = direction
+            block.take(block.noteWidget(at: index).pointing(direction))
             return true
         }
     }

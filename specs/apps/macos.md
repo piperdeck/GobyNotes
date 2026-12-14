@@ -257,7 +257,7 @@ Hovering a chip shows its address as a tooltip, in tables' cells too.
 
 **Design.** The `:` list is a completion menu under the caret (↑/↓ and Return, or click). Widgets are chips with an arrow (↕, ↑, ↓); clicking anywhere on one opens its options popover, which has a direction menu. `:hr` is a hairline rule. Unknown widgets: a plain chip "Unknown Widget: <name>", no arrow, no popover.
 
-**Implementation.** `NoteWidget` (core model, `Kind` including `.unknown`, `Direction` with `.both`, `.left`, `.right`), `NoteWidget.swift` in Kit (`WidgetCell` drawing), `NoteTextView+Widgets` (`refreshWidgets`), `WidgetEngine` (Kit's `WidgetEngine+Core`: what widgets show is worked out by the Rust core, through the editor's `OpenNote` or one made for other text; `SticklerCore` keeps the result types, `Numbers.format`, `MathLine` and math's term and name helpers for editing math), `Popovers` (`showInPopover`), `CompletionMenu`. Aliases cleaned up in `Settings`.
+**Implementation.** `NoteWidget` (core model, `Kind` including `.unknown`, `Direction` with `.both`, `.left`, `.right`), `NoteWidget.swift` in Kit (`WidgetCell` drawing, from the core's display model: `WidgetBlock.display` from `WidgetResults.displays`, or `widget_display` for one not worked out; a debug build asserts it agrees with the typed options), options and direction set through the core's `widget_with_option` and `widget_turned` (`NoteWidget.setting(_:to:)`, `pointing`, `turned` in `WidgetEngine+Core`), `NoteTextView+Widgets` (`refreshWidgets`), `WidgetEngine` (Kit's `WidgetEngine+Core`: what widgets show is worked out by the Rust core, through the editor's `OpenNote` or one made for other text; `SticklerCore` keeps the result types, `Numbers.format`, `MathLine` and math's term and name helpers for editing math), `Popovers` (`showInPopover`), `CompletionMenu`. Aliases cleaned up in `Settings`.
 
 ### Sum ([features/sum.md](../features/sum.md))
 
@@ -281,11 +281,11 @@ Hovering a chip shows its address as a tooltip, in tables' cells too.
 
 **Design.** Popover: Insert Lines, Overwrite Lines (and in cells, Back and Forth with "Cells in a row" or Reset Position). A menu bar icon while any is watching.
 
-**Implementation.** `ClipboardWatch` (polls the pasteboard; retries images written late, as Chrome writes big PNGs after announcing them), `PasteMenuBar`, `TablePaste` (`pasteStep`, `overwriteStep`). The `device`/`user` keys for sync aren't built.
+**Implementation.** `ClipboardWatch` (polls the pasteboard; retries images written late, as Chrome writes big PNGs after announcing them), `PasteMenuBar`, `TablePaste` (`pasteStep` carries out the core's `cell_paste_step`). Where a copy goes in the text is the core's `OpenNote.paste_edit`, whose pieces `pasteEdit` (`NoteTextView+Paste`) assembles. The `device`/`user` keys for sync aren't built.
 
 ### Table of contents ([features/table-of-contents.md](../features/table-of-contents.md))
 
-**Implementation.** `WidgetCell` draws a multi-row chip sized to the headings (`WidgetBlock.toc`, `tocCurrent`, filled in `refreshWidgets` from `HeadingLinks.headings`); the current heading's row gets a faint highlight. `:t` offers table first. Laid out again only when a heading's text or level changes.
+**Implementation.** `WidgetCell` draws a multi-row chip sized to the headings (`WidgetBlock.toc`, `tocCurrent`, filled in `refreshWidgets` from the core's `WidgetResults.headings` and each display's `current`, given the text of tags, date stamps and link chips through `HeadingLinks.objectText`; a debug build asserts they match `HeadingLinks.headings`); the current heading's row gets a faint highlight. `:t` offers table first. Laid out again only when a heading's text or level changes.
 
 ### Export ([features/export.md](../features/export.md))
 

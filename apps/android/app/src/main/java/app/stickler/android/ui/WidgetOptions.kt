@@ -96,7 +96,7 @@ fun WidgetOptionsSheet(editor: NoteEditText, span: ObjectSpan, dismiss: () -> Un
             Text("Looks", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 24.dp, top = 8.dp, bottom = 8.dp))
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
                 directions.forEachIndexed { i, (key, name) ->
-                    SegmentedButton(widget.str("direction") == key, { change(widget.with("direction" to json(key))) },
+                    SegmentedButton(widget.str("direction") == key, { change(widgetWith(widget, "direction", json(key))) },
                         SegmentedButtonDefaults.itemShape(i, directions.size)) { Text(name) }
                 }
             }

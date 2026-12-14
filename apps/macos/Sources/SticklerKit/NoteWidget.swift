@@ -1,5 +1,6 @@
 import AppKit
 import SticklerCore
+import SticklerRust
 
 
 /// The colors a numbered list's background can be.
@@ -29,31 +30,29 @@ enum WidgetColors {
 /// The live state of one widget in the editor. What it shows is worked out after every edit.
 final class WidgetBlock: NSObject {
     let kind: NoteWidget.Kind
-    var direction: NoteWidget.Direction
+    var direction: NoteWidget.Direction { didSet { savedJSON = nil } }
     /// What a `:count` counts.
-    var count: NoteWidget.CountOptions
+    var count: NoteWidget.CountOptions { didSet { savedJSON = nil } }
     /// How a `:math` shows answers.
-    var math: NoteWidget.MathOptions
+    var math: NoteWidget.MathOptions { didSet { savedJSON = nil } }
     /// How a `:paste` writes.
-    var paste: NoteWidget.PasteOptions
+    var paste: NoteWidget.PasteOptions { didSet { savedJSON = nil } }
     /// What a `:sum` adds up.
-    var sum: NoteWidget.SumOptions = .init()
+    var sum: NoteWidget.SumOptions = .init() { didSet { savedJSON = nil } }
     /// Keys of the saved object this version doesn't know, saved back with it.
-    var extras = UnknownKeys()
-    /// What the chip shows: a sum or a word count.
-    var value: String = ""
+    var extras = UnknownKeys() { didSet { savedJSON = nil } }
+    /// `json`, kept until an option changes: it's asked for after every edit.
+    private var savedJSON: String?
+    /// What the chip shows, as the core worked it out with the rest of the note's widgets
+    /// (`WidgetResults.displays`); nil until then, and for one that isn't worked out.
+    var display: WidgetDisplay?
     /// What a `:toc` lists: the note's headings, worked out after every edit.
     var toc: [TOCEntry] = []
     /// Which of `toc` the `:toc` itself is under (the nearest heading above it), if any.
     var tocCurrent: Int?
 
     /// One line of a `:toc`.
-    struct TOCEntry: Equatable {
-        var level: Int
-        var text: String
-        /// Where the heading's paragraph starts.
-        var location: Int
-    }
+    typealias TOCEntry = WidgetEngine.Heading
 
     init(kind: NoteWidget.Kind, direction: NoteWidget.Direction? = nil,
          count: NoteWidget.CountOptions = .words, math: NoteWidget.MathOptions = .init(),
@@ -72,6 +71,19 @@ final class WidgetBlock: NSObject {
         extras = widget.extras
     }
 
+    /// The widget as its file has it, for the core, which reads where it is from beside it, not from this.
+    var json: String {
+        if let savedJSON { return savedJSON }
+        let made = (try? JSONEncoder().encode(noteWidget(at: 0))).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        savedJSON = made
+        return made
+    }
+
+    /// What the chip shows, as the core says (no pixels or colours: those are the cell's): from
+    /// the note's widgets worked out, or from its options alone for one that isn't (a `:paste` in
+    /// a table cell) or isn't yet (a copy with options just changed, until the next refresh).
+    var shown: WidgetDisplay { display ?? widgetDisplay(widget: WidgetInput(location: 0, json: json)) }
+
     func noteWidget(at location: Int) -> NoteWidget {
         var widget = NoteWidget(location: location, kind: kind, direction: direction,
                    count: kind == .count && count != .words ? count : nil,
@@ -88,7 +100,6 @@ final class WidgetBlock: NSObject {
     func duplicate() -> WidgetBlock {
         let copy = WidgetBlock(kind: kind, direction: direction, count: count, math: math, paste: paste)
         copy.sum = sum
-        copy.value = value
         copy.toc = toc
         copy.tocCurrent = tocCurrent
         copy.extras = extras
@@ -154,23 +165,35 @@ final class WidgetCell: NSTextAttachmentCell {
             .font: NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask), .foregroundColor: NSColor.labelColor,
         ]
         let s = NSMutableAttributedString()
+        // What it is and what it shows are the core's (its display model); the words around them are the Mac's.
+        let shown = block.shown
+        let value = shown.value.isEmpty ? "0" : shown.value
+        #if DEBUG
+        // The core's display says what the typed options say (rust-core step 6).
+        switch block.kind {
+        case .count: assert(shown.detail == block.count.unit, "count: \(shown.detail) / \(block.count.unit)")
+        case .paste: assert(shown.detail == (block.paste.backAndForth != nil ? "back and forth" : block.paste.overwrite ? "overwrite" : "insert"),
+                            "paste: \(shown.detail)")
+        case .unknown: assert(shown.kind == block.name, "unknown: \(shown.kind) / \(block.name)")
+        default: break
+        }
+        assert(shown.direction == nil || shown.direction == block.direction.rawValue, "direction: \(shown.direction ?? "") / \(block.direction)")
+        #endif
         switch block.kind {
         case .sum:
             s.append(NSAttributedString(string: "Σ  ", attributes: dim))
-            s.append(NSAttributedString(string: block.value.isEmpty ? "0" : block.value, attributes: strong))
+            s.append(NSAttributedString(string: value, attributes: strong))
         case .count:
             s.append(NSAttributedString(string: "Count  ", attributes: dim))
-            s.append(NSAttributedString(string: block.count.unit + "  ", attributes: [.font: font, .foregroundColor: NSColor.labelColor]))
-            s.append(NSAttributedString(string: block.value.isEmpty ? "0" : block.value, attributes: strong))
+            s.append(NSAttributedString(string: shown.detail + "  ", attributes: [.font: font, .foregroundColor: NSColor.labelColor]))
+            s.append(NSAttributedString(string: value, attributes: strong))
         case .math:
             s.append(NSAttributedString(string: "Math", attributes: dim))
         case .hr:
             break
         case .paste:
             s.append(NSAttributedString(string: "Paste  ", attributes: dim))
-            let mode = block.paste.backAndForth != nil ? "back and forth" : block.paste.overwrite ? "overwrite" : "insert"
-            s.append(NSAttributedString(string: block.value.isEmpty ? mode : block.value,
-                                        attributes: strong))
+            s.append(NSAttributedString(string: shown.detail, attributes: strong))
         case .numlist, .toc:
             break
         case .end:
@@ -179,7 +202,7 @@ final class WidgetCell: NSTextAttachmentCell {
             ]))
         case .unknown:
             s.append(NSAttributedString(string: "Unknown Widget: ", attributes: dim))
-            s.append(NSAttributedString(string: block.name, attributes: [.font: font, .foregroundColor: NSColor.labelColor]))
+            s.append(NSAttributedString(string: shown.kind, attributes: [.font: font, .foregroundColor: NSColor.labelColor]))
         }
         return s
     }
@@ -329,7 +352,7 @@ final class WidgetCell: NSTextAttachmentCell {
         text.draw(with: textRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
 
         if let arrowRect = arrowRect(inCell: rect, font: font) {
-            Self.drawArrow(block.direction, in: arrowRect)
+            Self.drawArrow(block.shown.direction.flatMap(NoteWidget.Direction.init(rawValue:)) ?? block.direction, in: arrowRect)
         }
     }
 

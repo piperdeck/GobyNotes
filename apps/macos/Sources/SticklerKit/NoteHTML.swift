@@ -543,7 +543,7 @@ enum NoteHTML {
                 // In a table cell, as it is on a line of its own.
                 return "<span class=\"widget paste\" data-direction=\"\(widget.block.direction.rawValue)\"><span class=\"label\">Paste</span></span>"
             case let widget as WidgetAttachment:
-                return "<span class=\"widget \(widget.block.kind.name)\">\(escape(widget.block.value))</span>"
+                return "<span class=\"widget \(widget.block.kind.name)\">\(escape(widget.block.shown.value))</span>"
             case let tag as TagAttachment:
                 return "<span class=\"tag\">\(escape(tag.text))</span>"
             case is DoneAttachment:

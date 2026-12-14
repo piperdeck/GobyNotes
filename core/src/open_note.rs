@@ -144,6 +144,23 @@ pub struct WidgetInput {
     pub json: String,
 }
 
+/// An object's text, where the U+FFFC standing for it is: a tag's, a date stamp's or a link chip's, as a heading
+/// that holds it reads in a table of contents.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ObjectText {
+    pub location: u32,
+    pub text: String,
+}
+
+/// A heading as a table of contents lists it: its level (1–6), its text (objects' text in place of theirs, trimmed),
+/// and where its paragraph starts.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct TocEntry {
+    pub level: u32,
+    pub text: String,
+    pub location: u32,
+}
+
 /// A table's cells' text, row by row, by where the table is: for sums and counts that look in tables.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct TableCells {
@@ -222,6 +239,37 @@ pub struct WidgetDisplay {
     /// Which way it looks (`down`, `up`, `both`, and `left` or `right` for a paste in a table's cell), for a widget that
     /// looks one way or another.
     pub direction: Option<String>,
+    /// For a table of contents, which of `WidgetResults.headings` it sits under (the nearest above it), if any.
+    pub current: Option<u32>,
+}
+
+/// What happens to the list markers on the first line of what a `:paste` writes (`NoteDocument.normalizeLists`): made
+/// the line's style, dropped (the line keeps its own), or left as they are.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
+pub enum FirstLine { Convert, Strip, Untouched }
+
+/// A piece of what a `:paste` writes in place of `PasteEdit.range`, in order.
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum PastePiece {
+    /// The note's own text, with its formatting and objects.
+    Existing { span: TextSpan },
+    /// A line break, formatted as the widget's line.
+    Break,
+    /// The new line's indentation, in tabs.
+    Indent { tabs: u32 },
+    /// What was copied, its lists made the note's as `first_line` says. With `style_of`, the line it's written into
+    /// keeps the line style of the paragraph that starts there.
+    Copied { first_line: FirstLine, style_of: Option<u32> },
+}
+
+/// Where a `:paste` writes what was copied, and what with (`OpenNote.paste_edit`).
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct PasteEdit {
+    pub range: TextSpan,
+    pub pieces: Vec<PastePiece>,
+    /// The widget inserts lines from now on (it's set to overwrite and is up against an `:end`): its options change,
+    /// in the same undo step.
+    pub then_insert: bool,
 }
 
 /// What every widget shows (`OpenNote.widgets`).
@@ -236,10 +284,13 @@ pub struct WidgetResults {
     pub variables: Vec<WidgetVariable>,
     pub terms: Vec<WidgetTerm>,
     pub math_areas: Vec<TextSpan>,
+    /// The note's headings, in order, not counting those in code or with no text: what tables of contents list. Empty
+    /// when no widget given is one.
+    pub headings: Vec<TocEntry>,
 }
 
 /// What every widget shows in text read by `lines`: the core's records for `widgets::evaluate`'s results.
-fn widget_results(lines: &dyn widgets::Lines, widgets: Vec<WidgetInput>, tables: Vec<TableCells>, folded: Vec<TextSpan>) -> WidgetResults {
+fn widget_results(lines: &dyn widgets::Lines, widgets: Vec<WidgetInput>, tables: Vec<TableCells>, folded: Vec<TextSpan>, objects: Vec<ObjectText>) -> WidgetResults {
     let jsons: Vec<serde_json::Value> = widgets.iter().map(|w| serde_json::from_str(&w.json).unwrap_or(serde_json::Value::Null)).collect();
     let found: Vec<widgets::Widget> = widgets.iter().map(|w| {
         widgets::Widget::from_json(w.location as usize, &serde_json::from_str(&w.json).unwrap_or(serde_json::Value::Null))
@@ -248,8 +299,9 @@ fn widget_results(lines: &dyn widgets::Lines, widgets: Vec<WidgetInput>, tables:
     let folded: Vec<Span> = folded.iter().map(|f| Span::new(f.location as usize, f.length as usize)).collect();
     let r = widgets::evaluate(lines, &found, &tables, &folded);
     let sums = |v: &[usize]| v.iter().map(|x| *x as u32).collect::<Vec<u32>>();
+    let headings = if found.iter().any(|w| w.kind == widgets::Kind::Toc) { headings(lines, &objects) } else { Vec::new() };
     WidgetResults {
-        displays: found.iter().zip(&jsons).map(|(w, json)| display(w, json, &r)).collect(),
+        displays: found.iter().zip(&jsons).map(|(w, json)| display(w, json, &r, &headings)).collect(),
         values: r.values.iter().map(|(location, text)| WidgetValue { location: *location as u32, text: text.clone() }).collect(),
         highlights: r.highlights.iter().map(|h| WidgetHighlight { range: h.range.into(), sums: sums(&h.sums) }).collect(),
         table_highlights: r.table_highlights.iter().map(|(spot, s)| WidgetTableHighlight {
@@ -262,11 +314,45 @@ fn widget_results(lines: &dyn widgets::Lines, widgets: Vec<WidgetInput>, tables:
         variables: r.variables.iter().map(|v| WidgetVariable { name: v.name.clone(), value: v.value, line: v.line as u32, area: v.area.into() }).collect(),
         terms: r.terms.iter().map(|t| WidgetTerm { range: t.range.into(), placeholder: t.is_placeholder }).collect(),
         math_areas: r.math_areas.iter().map(|a| (*a).into()).collect(),
+        headings,
     }
 }
 
+/// The headings tables of contents list (`HeadingLinks.headings`): outside code, each with some text once its objects'
+/// text is in place of them and spaces and tabs are trimmed.
+fn headings(lines: &dyn widgets::Lines, objects: &[ObjectText]) -> Vec<TocEntry> {
+    let text = lines.text();
+    let code = lines.fenced_blocks();
+    let mut objects: Vec<(usize, &str)> = objects.iter().map(|o| (o.location as usize, o.text.as_str())).collect();
+    objects.sort_unstable_by_key(|o| o.0);
+    // Swift's `.whitespaces`: tabs and spaces, not line breaks.
+    let space = |c: char| c == '\t' || (c.is_whitespace() && !matches!(c, '\n'..='\r' | '\u{85}' | '\u{2028}' | '\u{2029}'));
+    lines.paragraphs().into_iter().filter_map(|p| {
+        if code.iter().any(|b| b.contains(p.location)) { return None; }
+        let line = lines.line(p);
+        if line.heading == 0 { return None; }
+        let mut s = String::new();
+        let mut at = line.content.location;
+        for c in char::decode_utf16(text[line.content.location..line.content.end()].iter().copied()) {
+            let c = c.unwrap_or('\u{FFFD}');
+            if c == '\u{FFFC}' { s.push_str(objects.binary_search_by_key(&at, |o| o.0).map_or("", |k| objects[k].1)) } else { s.push(c) }
+            at += c.len_utf16();
+        }
+        let s = s.trim_matches(space);
+        (!s.is_empty()).then(|| TocEntry { level: line.heading as u32, text: s.to_string(), location: p.location as u32 })
+    }).collect()
+}
+
+/// A widget as the front ends draw it, from its JSON alone: one that isn't worked out (a `:paste` in a table cell), so
+/// with no value.
+#[uniffi::export]
+pub fn widget_display(widget: WidgetInput) -> WidgetDisplay {
+    let json: serde_json::Value = serde_json::from_str(&widget.json).unwrap_or(serde_json::Value::Null);
+    display(&widgets::Widget::from_json(widget.location as usize, &json), &json, &widgets::Results::default(), &[])
+}
+
 /// A widget as the front ends draw it (`WidgetDisplay`), from its JSON and what's been worked out.
-fn display(w: &widgets::Widget, json: &serde_json::Value, r: &widgets::Results) -> WidgetDisplay {
+fn display(w: &widgets::Widget, json: &serde_json::Value, r: &widgets::Results, headings: &[TocEntry]) -> WidgetDisplay {
     use widgets::{CountMode, Direction, Kind};
     let named = json.get("kind").and_then(serde_json::Value::as_str).unwrap_or("");
     let kind = match w.kind {
@@ -293,6 +379,7 @@ fn display(w: &widgets::Widget, json: &serde_json::Value, r: &widgets::Results) 
     WidgetDisplay {
         location: w.location as u32, kind: kind.to_string(), known: w.kind != Kind::Unknown, detail,
         error: w.kind == Kind::Count && value == "?", value, direction,
+        current: if w.kind == Kind::Toc { headings.iter().rposition(|h| (h.location as usize) < w.location).map(|i| i as u32) } else { None },
     }
 }
 
@@ -301,7 +388,7 @@ fn display(w: &widgets::Widget, json: &serde_json::Value, r: &widgets::Results) 
 #[uniffi::export]
 pub fn widgets_in_marked_text(text: String, widgets: Vec<WidgetInput>, tables: Vec<TableCells>, folded: Vec<TextSpan>) -> WidgetResults {
     let text: Vec<u16> = text.encode_utf16().collect();
-    widget_results(&widgets::Marked(&text), widgets, tables, folded)
+    widget_results(&widgets::Marked(&text), widgets, tables, folded, vec![])
 }
 
 /// The open note's lines as the widgets read them: indentation left out, styles beside the text.
@@ -324,6 +411,7 @@ impl widgets::Lines for NoteLines<'_> {
         widgets::Line { paragraph, content: Span::new(start, end - start), heading }
     }
     fn fenced_blocks(&self) -> Vec<Span> { self.blocks.to_vec() }
+    fn paragraphs(&self) -> Vec<Span> { self.paras.iter().filter(|p| p.next > p.start).map(|p| Span::new(p.start, p.next - p.start)).collect() }
 }
 
 #[derive(uniffi::Object, Default)]
@@ -528,13 +616,90 @@ impl OpenNote {
     /// What every widget shows (specs/features/widgets.md): sums' totals and counts' numbers, the numbers sums saw (in
     /// the text and in tables' cells), and math's answers, variables, terms and areas (`WidgetEngine.evaluate`).
     /// `widgets` are where each is and its JSON; `tables` the text of each table's cells, by its location; `folded`
-    /// the text collapsed sections hide.
-    pub fn widgets(&self, widgets: Vec<WidgetInput>, tables: Vec<TableCells>, folded: Vec<TextSpan>) -> WidgetResults {
+    /// the text collapsed sections hide; `objects` the text of the objects in headings, for tables of contents.
+    pub fn widgets(&self, widgets: Vec<WidgetInput>, tables: Vec<TableCells>, folded: Vec<TextSpan>, objects: Vec<ObjectText>) -> WidgetResults {
         let mut m = self.state.lock().unwrap();
         let s = m.current();
         s.structure();
         let lines = NoteLines { text: &s.text, styles: &s.styles, paras: s.paras.as_ref().unwrap(), blocks: s.blocks.as_ref().unwrap() };
-        widget_results(&lines, widgets, tables, folded)
+        widget_results(&lines, widgets, tables, folded, objects)
+    }
+
+    /// Where the `:paste` `widget` writes what was copied, and moves on past it (specs/features/paste-widget.md, "In
+    /// the text"). Inserting, a new line with the widget's indentation, above it pointing down, below it pointing up.
+    /// Overwriting, the next line its way in place of what's after its indentation (keeping its style), hopping over
+    /// lines holding only an image, table or widget (`blocks`, every one's location), the widget moving past it; at an
+    /// `:end` (`ends`) or past the end of the note, it inserts. `copied_blocks`: what was copied holds images or
+    /// tables, so it takes the whole line. None when `widget` isn't a `:paste`.
+    pub fn paste_edit(&self, widget: WidgetInput, blocks: Vec<u32>, ends: Vec<u32>, copied_blocks: bool) -> Option<PasteEdit> {
+        let json: serde_json::Value = serde_json::from_str(&widget.json).unwrap_or(serde_json::Value::Null);
+        let w = widgets::Widget::from_json(widget.location as usize, &json);
+        if w.kind != widgets::Kind::Paste { return None; }
+        let overwrite = json.get("paste").and_then(|p| p.get("overwrite")).and_then(serde_json::Value::as_bool) == Some(true);
+        let up = w.direction.vertical() == widgets::Direction::Up;
+        let mut m = self.state.lock().unwrap();
+        let s = m.current();
+        s.structure();
+        let (text, paras) = (&s.text, s.paras.as_ref().unwrap());
+        if w.location >= text.len() { return None; }
+        let own_k = paras.partition_point(|p| p.start <= w.location) - 1;
+        let own = paras[own_k];
+        // A line holding nothing but one of `set`.
+        let only = |p: &Para, set: &[u32]| { let start = p.start + indent(text, p); p.end == start + 1 && set.contains(&(start as u32)) };
+        enum Target { Insert, End, Overwrite(usize, Option<(usize, usize)>) }
+        // The line the widget overwrites next, from the paragraph `k` it's after (or before).
+        let target = |mut k: usize| {
+            let mut skipped: Option<(usize, usize)> = None;
+            loop {
+                if up {
+                    if k == 0 { return Target::Insert; }
+                    k -= 1;
+                } else {
+                    if paras[k].next >= text.len() { return Target::Insert; }
+                    k += 1;
+                }
+                if only(&paras[k], &ends) { return Target::End; }
+                if !only(&paras[k], &blocks) { return Target::Overwrite(k, skipped); }
+                skipped = Some(skipped.map_or((k, k), |(a, b)| (a.min(k), b.max(k))));
+            }
+        };
+        let span = |start: usize, end: usize| PastePiece::Existing { span: Span::new(start, end - start).into() };
+        let found = if overwrite { target(own_k) } else { Target::Insert };
+        let (range, pieces, then_insert) = match found {
+            Target::Insert | Target::End => {
+                let at_end = matches!(found, Target::End);
+                let line = [PastePiece::Indent { tabs: indent(text, &own) as u32 }, PastePiece::Copied { first_line: FirstLine::Convert, style_of: None }];
+                if up { (Span::new(own.end, 0), [vec![PastePiece::Break], line.to_vec()].concat(), at_end) }
+                else { (Span::new(own.start, 0), [line.to_vec(), vec![PastePiece::Break]].concat(), at_end) }
+            }
+            Target::Overwrite(k, skipped) => {
+                let t = paras[k];
+                let written = if copied_blocks {
+                    vec![PastePiece::Copied { first_line: FirstLine::Untouched, style_of: None }]
+                } else {
+                    let keep = t.start + indent(text, &t);
+                    let marker = s.styles.get(k).is_some_and(Style::has_marker);
+                    let copied = PastePiece::Copied { first_line: if marker { FirstLine::Strip } else { FirstLine::Convert }, style_of: Some(t.start as u32) };
+                    if keep > t.start { vec![span(t.start, keep), copied] } else { vec![copied] }
+                };
+                let between = skipped.map(|(a, b)| vec![span(paras[a].start, paras[b].end)]);
+                let own_line = vec![span(own.start, own.end)];
+                let (range, lines) = if up {
+                    (Span::new(t.start, own.next - t.start), [Some(own_line), Some(written), between].into_iter().flatten().collect::<Vec<_>>())
+                } else {
+                    (Span::new(own.start, t.next - own.start), [between, Some(written), Some(own_line)].into_iter().flatten().collect())
+                };
+                let mut pieces = Vec::new();
+                for (i, line) in lines.into_iter().enumerate() {
+                    if i > 0 { pieces.push(PastePiece::Break); }
+                    pieces.extend(line);
+                }
+                if range.end() > 0 && is_newline(text[range.end() - 1]) { pieces.push(PastePiece::Break); }
+                // Moved past the line it wrote, is the widget up against an `:end` now?
+                (range, pieces, matches!(target(k), Target::End))
+            }
+        };
+        Some(PasteEdit { range: range.into(), pieces, then_insert })
     }
 
     /// Each paragraph's style as the core has it (`style level`, `done`), for checking the mirror.
@@ -686,6 +851,58 @@ mod tests {
     fn style(location: u32, style: &str) -> ParagraphStyle { ParagraphStyle { location, style: style.into(), level: 0, done: false, numbering: None, ends_lists: false } }
 
     #[test]
+    fn paste_widgets_insert_or_overwrite() {
+        use PastePiece::*;
+        let paste = |location, json: &str| WidgetInput { location, json: json.into() };
+        let existing = |location, length| Existing { span: TextSpan { location, length } };
+        let copied = |first_line, style_of| Copied { first_line, style_of };
+        // Inserting going up: a line below the widget, at its indentation.
+        let n = OpenNote::new("top\n\t\u{FFFC}\nx".into(), vec![]);
+        let e = n.paste_edit(paste(5, r#"{"kind": "paste", "direction": "up"}"#), vec![5], vec![], false).unwrap();
+        assert_eq!((e.range, e.then_insert), (TextSpan { location: 6, length: 0 }, false));
+        assert_eq!(e.pieces, vec![Break, Indent { tabs: 1 }, copied(FirstLine::Convert, None)]);
+        // Overwriting going down: the next line's indentation and style kept, the widget moving below it.
+        let mut bullet = style(4, "bullet");
+        bullet.level = 0;
+        let n = OpenNote::new("a\n\u{FFFC}\n\tb\nc".into(), vec![bullet]);
+        let over = r#"{"kind": "paste", "direction": "down", "paste": {"overwrite": true}}"#;
+        let e = n.paste_edit(paste(2, over), vec![2], vec![], false).unwrap();
+        assert_eq!((e.range, e.then_insert), (TextSpan { location: 2, length: 5 }, false));
+        assert_eq!(e.pieces, vec![existing(4, 1), copied(FirstLine::Strip, Some(4)), Break, existing(2, 1), Break]);
+        // An image or table copied takes the whole line.
+        let e = n.paste_edit(paste(2, over), vec![2], vec![], true).unwrap();
+        assert_eq!(e.pieces, vec![copied(FirstLine::Untouched, None), Break, existing(2, 1), Break]);
+        // Hopping over a widget's line to the next, then up against an `:end`.
+        let n = OpenNote::new("\u{FFFC}\n\u{FFFC}\nX\n\u{FFFC}".into(), vec![]);
+        let e = n.paste_edit(paste(0, over), vec![0, 2, 6], vec![6], false).unwrap();
+        assert_eq!((e.range, e.then_insert), (TextSpan { location: 0, length: 6 }, true));
+        assert_eq!(e.pieces, vec![existing(2, 1), Break, copied(FirstLine::Convert, Some(4)), Break, existing(0, 1), Break]);
+        // Against an `:end` already, or at the end of the note, it inserts.
+        let e = n.paste_edit(paste(0, over), vec![0, 2, 6], vec![2], false).unwrap();
+        assert_eq!((e.range, e.then_insert), (TextSpan { location: 0, length: 0 }, true));
+        let e = n.paste_edit(paste(6, over), vec![0, 2, 6], vec![], false).unwrap();
+        assert_eq!((e.range, e.then_insert), (TextSpan { location: 6, length: 0 }, false));
+        assert!(n.paste_edit(paste(0, r#"{"kind": "sum"}"#), vec![], vec![], false).is_none());
+    }
+
+    #[test]
+    fn tables_of_contents_list_the_headings() {
+        // A heading with an emoji and a tag, ":toc", a heading in code, a heading of only an image, and one more.
+        let text = "\u{1F600} Plan \u{FFFC} \n\u{FFFC}\n```\nCode\n```\n\u{FFFC}\nLater";
+        let h = |location, level| ParagraphStyle { location, style: "heading".into(), level, done: false, numbering: None, ends_lists: false };
+        let n = OpenNote::new(text.into(), vec![h(0, 1), h(17, 2), h(26, 2), h(28, 3)]);
+        let toc = vec![WidgetInput { location: 11, json: r#"{"kind": "toc"}"#.into() }];
+        let r = n.widgets(toc, vec![], vec![], vec![ObjectText { location: 8, text: "#work".into() }]);
+        assert_eq!(r.headings, vec![
+            TocEntry { level: 1, text: "\u{1F600} Plan #work".into(), location: 0 },
+            TocEntry { level: 3, text: "Later".into(), location: 28 },
+        ]);
+        assert_eq!(r.displays[0].current, Some(0));
+        // No table of contents, no headings worked out.
+        assert!(n.widgets(vec![], vec![], vec![], vec![]).headings.is_empty());
+    }
+
+    #[test]
     fn widgets_read_the_open_notes_styles() {
         // ":math", a heading "5 + 5 =" (by its style, no marks in the text), "2 + 3 =" as a bullet, then ":sum ↑".
         let text = "\u{FFFC}\n5 + 5 =\n\t2 + 3 =\n\u{FFFC}";
@@ -696,7 +913,7 @@ mod tests {
             WidgetInput { location: 0, json: r#"{"kind": "math", "direction": "down"}"#.into() },
             WidgetInput { location: 19, json: r#"{"kind": "sum", "direction": "up", "sum": {"endOfLine": true}}"#.into() },
         ];
-        let r = n.widgets(widgets, vec![], vec![]);
+        let r = n.widgets(widgets, vec![], vec![], vec![]);
         // Math leaves headings out; the item's answer is drawn after its `=`, and the sum adds it up.
         assert_eq!(r.answers.iter().map(|a| (a.location, a.text.as_str())).collect::<Vec<_>>(), [(17, "5")]);
         assert_eq!(r.answers[0].sums, [19]);
@@ -715,7 +932,7 @@ mod tests {
             WidgetInput { location: 4, json: r#"{"kind": "graph", "series": [1, 2]}"#.into() },
             WidgetInput { location: 6, json: r#"{"kind": "end", "direction": "down"}"#.into() },
         ];
-        let d = n.widgets(widgets, vec![], vec![]).displays;
+        let d = n.widgets(widgets, vec![], vec![], vec![]).displays;
         assert_eq!((d[0].kind.as_str(), d[0].detail.as_str(), d[0].value.as_str(), d[0].error), ("count", "(", "?", true));
         assert_eq!((d[1].kind.as_str(), d[1].detail.as_str()), ("paste", "overwrite"));
         assert_eq!((d[2].kind.as_str(), d[2].known, d[2].direction.as_deref()), ("graph", false, None));

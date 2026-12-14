@@ -67,26 +67,6 @@ public struct NoteWidget: Codable, Equatable {
     public enum Direction: String, Codable {
         case down, up, left, right, both
 
-        /// Up or down, for a `:paste` in a note's text: left counts as up, right as down.
-        public var vertical: Direction {
-            switch self {
-            case .down, .right, .both: return .down
-            case .up, .left: return .up
-            }
-        }
-
-        public var flipped: Direction { vertical == .down ? .up : .down }
-
-        /// The next direction clockwise: down, left, up, right, and round again.
-        public var clockwise: Direction {
-            switch self {
-            case .down: return .left
-            case .left: return .up
-            case .up: return .right
-            case .right, .both: return .down
-            }
-        }
-
         /// As written after a widget's name for other apps (nothing for its kind's default), and as an arrow.
         public var arrow: String {
             switch self {

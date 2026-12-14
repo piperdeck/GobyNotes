@@ -7,6 +7,7 @@ Stickler for Android shares its version line with the other Stickler apps (see "
 ### Tweaks
 
 - A note whose tables, links or date stamps aren't quite as Stickler writes them is tidied as it's read, as on the Mac: a table's missing cells are filled in, and only the link, stamp or tag that can't be read is dropped rather than its whole list.
+- Where `:paste` writes, and a widget's direction in its options, are worked out by Stickler's shared core, the same as on the Mac. Nothing should look different.
 
 ## 0.7.1 - 2026-12-14
 

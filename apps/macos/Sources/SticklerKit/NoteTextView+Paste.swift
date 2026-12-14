@@ -1,5 +1,6 @@
 import AppKit
 import SticklerCore
+import SticklerRust
 
 /// Watches the clipboard for a note holding a `:paste`. It runs while the note is open (on
 /// screen or not: hidden with the app, say), and only looks at the clipboard's change count
@@ -33,18 +34,6 @@ final class ClipboardWatch {
         // The menu bar icon goes once nothing is left watching.
         DispatchQueue.main.async { MainActor.assumeIsolated { PasteMenuBar.shared.prune() } }
     }
-}
-
-/// Where a `:paste` in the note's text writes the next thing copied. (One in a table cell
-/// steps through cells instead: see `TableContent.pasteStep`.)
-enum PasteTarget: Equatable {
-    /// A new line goes on the widget's far side (before it, looking down; after it, looking up).
-    case insert
-    /// The text line at `line` (a paragraph range) is overwritten, after the widget hops over
-    /// the lines in `skipping` (images, tables and other widgets), which it leaves as they are.
-    case overwrite(line: NSRange, skipping: NSRange?)
-    /// Overwriting, the widget has reached an `:end`, so it turns into an insert widget.
-    case atEnd
 }
 
 extension NoteTextView {
@@ -245,53 +234,6 @@ extension NoteTextView {
         return (text, chips)
     }
 
-    /// Whether the line `para` holds nothing but an image, table or widget.
-    private func isBlockLine(_ para: NSRange) -> Bool {
-        let prefix = LineParser.parse(ownedStorage, paragraphRange: para)
-        guard prefix.contentEnd - prefix.contentStart == 1 else { return false }
-        return isLineBlock(at: prefix.contentStart)
-            || ownedStorage.attribute(.attachment, at: prefix.contentStart, effectiveRange: nil) is ImageAttachment
-    }
-
-    private func isEndLine(_ para: NSRange) -> Bool {
-        let prefix = LineParser.parse(ownedStorage, paragraphRange: para)
-        guard prefix.contentEnd - prefix.contentStart == 1,
-              let widget = ownedStorage.attribute(.attachment, at: prefix.contentStart, effectiveRange: nil) as? WidgetAttachment
-        else { return false }
-        return widget.block.kind == .end
-    }
-
-    /// Where the `:paste` at `location` writes next.
-    func pasteTarget(forWidgetAt location: Int, block: WidgetBlock) -> PasteTarget {
-        guard block.paste.overwrite else { return .insert }
-        let own = ns.paragraphRange(for: NSRange(location: location, length: 0))
-        var skipped: NSRange?
-        var para = own
-        while true {
-            switch block.direction.vertical {
-            case .down, .right, .both:
-                let next = NSMaxRange(para)
-                // Past the end of the note there's nothing left to overwrite, so a line is added.
-                guard next < ns.length else { return .insert }
-                para = ns.paragraphRange(for: NSRange(location: next, length: 0))
-            case .up, .left:
-                guard para.location > 0 else { return .insert }
-                para = ns.paragraphRange(for: NSRange(location: para.location - 1, length: 0))
-            }
-            if isEndLine(para) { return .atEnd }
-            if isBlockLine(para) {
-                skipped = skipped.map { NSUnionRange($0, para) } ?? para
-                continue
-            }
-            return .overwrite(line: para, skipping: skipped)
-        }
-    }
-
-    /// What a `:paste` chip shows after its name.
-    func pasteStatus(at location: Int, block: WidgetBlock) -> String {
-        block.paste.overwrite ? "overwrite" : "insert"
-    }
-
     /// Writes `entry` where the `:paste` at `location` points, and moves the widget on past
     /// it, as one undoable step. An overwriting widget that reaches an `:end` turns into an
     /// inserting one, in the same step. Returns whether anything was written.
@@ -302,13 +244,7 @@ extension NoteTextView {
               attachment.block.kind == .paste else { return false }
         var done = false
         asSeparateUndoStep {
-            // One set to overwrite while already up against an `:end` inserts from the start.
-            var widget = attachment
-            if pasteTarget(forWidgetAt: location, block: widget.block) == .atEnd {
-                guard let switched = switchToInsert(at: location) else { return }
-                widget = switched
-            }
-            guard let (range, replacement) = pasteEdit(entry, forWidgetAt: location, block: widget.block) else { return }
+            guard let (range, replacement, thenInsert) = pasteEdit(entry, forWidgetAt: location, block: attachment.block) else { return }
             let selection = selectedRange()
             guard shouldChangeText(in: range, replacementString: replacement.string) else { return }
             ownedStorage.replaceCharacters(in: range, with: replacement)
@@ -318,9 +254,8 @@ extension NoteTextView {
             let end = Self.map(NSMaxRange(selection), through: edit)
             setSelectedRange(NSRange(location: min(start, ns.length), length: max(0, min(end, ns.length) - min(start, ns.length))))
             // The write carries the widget along, so it's found again by its attachment.
-            if widget.block.paste.overwrite, let moved = widgetAttachments.first(where: { $0.1 === widget })?.0,
-               pasteTarget(forWidgetAt: moved, block: widget.block) == .atEnd {
-                switchToInsert(at: moved)
+            if thenInsert, let moved = widgetAttachments.first(where: { $0.1 === attachment })?.0 {
+                setPasteOptions(.init(overwrite: false), forWidgetAt: moved)
             }
             undoManager?.setActionName("Paste Copied Item")
             done = true
@@ -328,87 +263,55 @@ extension NoteTextView {
         return done
     }
 
-    /// Makes the `:paste` at `index` insert lines, and returns its new attachment.
-    @discardableResult
-    private func switchToInsert(at index: Int) -> WidgetAttachment? {
-        setPasteOptions(.init(overwrite: false), forWidgetAt: index)
-        return ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? WidgetAttachment
-    }
-
     /// The range to replace, and what with, to write `entry` where the `:paste` at `location`
-    /// points. Nil when there's nowhere to write.
+    /// points, as the core places it (`OpenNote.pasteEdit`); and whether the widget inserts
+    /// lines from then on. Nil when there's nowhere to write.
     private func pasteEdit(_ entry: NSMutableAttributedString, forWidgetAt location: Int,
-                           block: WidgetBlock) -> (NSRange, NSMutableAttributedString)? {
-        let own = LineParser.parse(ownedStorage, paragraphContaining: location)
+                           block: WidgetBlock) -> (NSRange, NSMutableAttributedString, Bool)? {
+        syncCore()
+        // Lines holding only one of these are hopped over; an `:end` stops overwriting.
+        var blocks: [UInt32] = [], ends: [UInt32] = []
+        ownedStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: ownedStorage.length), options: []) { value, run, _ in
+            let isEnd = (value as? WidgetAttachment)?.block.kind == .end
+            guard value is WidgetAttachment || value is TableAttachment || value is ImageAttachment else { return }
+            for i in run.location..<NSMaxRange(run) {
+                blocks.append(UInt32(i))
+                if isEnd { ends.append(UInt32(i)) }
+            }
+        }
+        guard let edit = coreNote.pasteEdit(widget: WidgetInput(location: UInt32(location), json: block.json), blocks: blocks,
+                                            ends: ends, copiedBlocks: entry.holdsLineObjects) else { return nil }
+
         var attrs = attributesForInsertion(at: NSRange(location: location, length: 1))
         attrs[.stBold] = nil
         attrs[.stItalic] = nil
         attrs[.attachment] = nil
-        let newline = NSAttributedString(string: "\n", attributes: attrs)
-        let hasBlocks = entry.holdsLineObjects
-
-        let range: NSRange
         let replacement = NSMutableAttributedString()
-        switch pasteTarget(forWidgetAt: location, block: block) {
-        case .atEnd:
-            return nil
-        case .insert:
-            // The new line keeps the widget's indentation.
-            NoteDocument.normalizeLists(entry, firstLine: .convert)
-            let line = NSMutableAttributedString(string: String(repeating: "\t", count: own.indent), attributes: attrs)
-            line.append(entry)
-            if block.direction.vertical == .down {
-                range = NSRange(location: own.start, length: 0)
-                replacement.append(line)
-                replacement.append(newline)
-            } else {
-                range = NSRange(location: own.contentEnd, length: 0)
-                replacement.append(newline)
-                replacement.append(line)
-            }
-        case .overwrite(let target, let skipping):
-            let ownLine = ownedStorage.attributedSubstring(from: NSRange(location: own.start, length: own.contentEnd - own.start))
-            let written = NSMutableAttributedString(attributedString: body(of: target))
-            let prefix = LineParser.parse(ownedStorage, paragraphRange: target)
-            if hasBlocks {
-                // An image goes on a line of its own, so it takes the whole line.
-                written.setAttributedString(entry)
-            } else {
-                // The line keeps its indentation, list marker and heading marks.
-                NoteDocument.normalizeLists(entry, firstLine: prefix.marker == nil ? .convert : .strip)
-                let keep = prefix.contentStart - prefix.start
-                written.replaceCharacters(in: NSRange(location: keep, length: written.length - keep), with: entry)
-                // Its style too, kept beside its text.
-                if written.length > 0, let style = ownedStorage.lineStyle(atParagraph: target.location) {
-                    written.addAttribute(.stLineStyle, value: style, range: NSRange(location: 0, length: written.length))
+        var lineStart = 0
+        for piece in edit.pieces {
+            switch piece {
+            case .existing(let span):
+                replacement.append(ownedStorage.attributedSubstring(from: NSRange(location: Int(span.location), length: Int(span.length))))
+            case .break:
+                replacement.append(NSAttributedString(string: "\n", attributes: attrs))
+                lineStart = replacement.length
+            case .indent(let tabs):
+                replacement.append(NSAttributedString(string: String(repeating: "\t", count: Int(tabs)), attributes: attrs))
+            case .copied(let firstLine, let styleOf):
+                switch firstLine {
+                case .convert: NoteDocument.normalizeLists(entry, firstLine: .convert)
+                case .strip: NoteDocument.normalizeLists(entry, firstLine: .strip)
+                case .untouched: break
                 }
-            }
-            var lines: [NSAttributedString]
-            let between = skipping.map { body(of: $0) }
-            if block.direction.vertical == .down {
-                range = NSUnionRange(own.paragraphRange, target)
-                lines = (between.map { [$0] } ?? []) + [written, ownLine]
-            } else {
-                range = NSUnionRange(target, own.paragraphRange)
-                lines = [ownLine, written] + (between.map { [$0] } ?? [])
-            }
-            for (i, line) in lines.enumerated() {
-                if i > 0 { replacement.append(newline) }
-                replacement.append(line)
-            }
-            if NSMaxRange(range) > 0, LineParser.isNewline(ns.character(at: NSMaxRange(range) - 1)) {
-                replacement.append(newline)
+                replacement.append(entry)
+                // The line written into keeps its style, kept beside its text.
+                if let styleOf, replacement.length > lineStart, let style = ownedStorage.lineStyle(atParagraph: Int(styleOf)) {
+                    replacement.addAttribute(.stLineStyle, value: style, range: NSRange(location: lineStart, length: replacement.length - lineStart))
+                }
             }
         }
         NoteDocument.fillLineStyles(replacement)
-        return (range, replacement)
-    }
-
-    /// The text of the lines in `para`, without the last line break.
-    private func body(of para: NSRange) -> NSAttributedString {
-        var length = para.length
-        if length > 0, LineParser.isNewline(ns.character(at: para.location + length - 1)) { length -= 1 }
-        return ownedStorage.attributedSubstring(from: NSRange(location: para.location, length: length))
+        return (NSRange(location: Int(edit.range.location), length: Int(edit.range.length)), replacement, edit.thenInsert)
     }
 
     // MARK: Insert or overwrite
@@ -432,7 +335,7 @@ extension NoteTextView {
     func setPasteOptions(_ options: NoteWidget.PasteOptions, forWidgetAt index: Int) {
         replaceWidget(at: index, actionName: options.overwrite ? "Overwrite Lines" : "Insert Lines") { block in
             guard block.kind == .paste, block.paste != options else { return false }
-            block.paste = options
+            block.take(block.noteWidget(at: index).setting("paste", to: options))
             return true
         }
     }
