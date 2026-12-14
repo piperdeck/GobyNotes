@@ -392,7 +392,7 @@ extension NoteTextView {
     func setSumOptions(_ options: NoteWidget.SumOptions, forWidgetAt index: Int) {
         replaceWidget(at: index, actionName: "Change Sum") { block in
             guard block.kind == .sum, block.sum != options else { return false }
-            block.sum = options
+            block.take(block.noteWidget(at: index).setting("sum", to: options))
             return true
         }
     }
@@ -408,7 +408,7 @@ extension NoteTextView {
     func setMathOptions(_ options: NoteWidget.MathOptions, forWidgetAt index: Int) {
         replaceWidget(at: index, actionName: "Change Math") { block in
             guard block.kind == .math, block.math != options else { return false }
-            block.math = options
+            block.take(block.noteWidget(at: index).setting("math", to: options))
             return true
         }
     }
@@ -433,7 +433,7 @@ extension NoteTextView {
     func setCountOptions(_ options: NoteWidget.CountOptions, forWidgetAt index: Int) {
         replaceWidget(at: index, actionName: "Change Count") { block in
             guard block.kind == .count, block.count != options else { return false }
-            block.count = options
+            block.take(block.noteWidget(at: index).setting("count", to: options))
             return true
         }
     }
@@ -449,7 +449,7 @@ extension NoteTextView {
     func setWidgetDirection(_ direction: NoteWidget.Direction, at index: Int) {
         replaceWidget(at: index, actionName: "Look " + direction.title) { block in
             guard block.kind.hasDirection, block.direction != direction else { return false }
-            block.direction = direction
+            block.take(block.noteWidget(at: index).pointing(direction))
             return true
         }
     }

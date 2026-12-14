@@ -144,7 +144,7 @@ extension TableView {
         guard let widget = widget(in: cell, at: index), widget.kind.hasDirection else { return }
         // Going back and forth, it only goes along the row: right or left.
         let next = widget.paste?.backAndForth != nil ? (widget.direction == .right ? .left : .right) : widget.direction.clockwise
-        changeWidget(in: cell, at: index, actionName: "Look " + next.title) { $0.direction = next }
+        changeWidget(in: cell, at: index, actionName: "Look " + next.title) { $0 = $0.pointing(next) }
     }
 
     /// Shows the date picker for the stamp at `index` in `cell`, drawn at `rect`.
@@ -178,8 +178,9 @@ extension TableView {
             actionName = options.overwrite ? "Overwrite Cells" : "Insert Cells"
         }
         changeWidget(in: cell, at: index, actionName: actionName) {
-            $0.paste = options == .init() ? nil : options
-            if options.backAndForth != nil, ![.left, .right].contains($0.direction) { $0.direction = .right }
+            $0 = $0.setting("paste", to: options)
+            if $0.paste == .init() { $0.paste = nil }
+            if options.backAndForth != nil, ![.left, .right].contains($0.direction) { $0 = $0.pointing(.right) }
         }
     }
 

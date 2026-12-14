@@ -335,7 +335,7 @@ extension NoteTextView {
     func setPasteOptions(_ options: NoteWidget.PasteOptions, forWidgetAt index: Int) {
         replaceWidget(at: index, actionName: options.overwrite ? "Overwrite Lines" : "Insert Lines") { block in
             guard block.kind == .paste, block.paste != options else { return false }
-            block.paste = options
+            block.take(block.noteWidget(at: index).setting("paste", to: options))
             return true
         }
     }
