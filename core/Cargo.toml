@@ -20,6 +20,9 @@ similar = "2"
 unicode-segmentation = "1"
 # Search ignores accents (src/display.rs).
 unicode-normalization = "0.1"
+# Widgets (src/widgets.rs): numbers as the Mac's pattern finds them, and `:count`'s regular expressions, which have
+# look-around and back-references as ICU's do.
+fancy-regex = "0.14"
 
 # Sync with Stickler Server (src/engine.rs, src/api.rs): not in the WebAssembly build, which only reads notes.
 # TLS is rustls with the standard root certificates everywhere (no OpenSSL on Android).
