@@ -220,7 +220,7 @@ As specified, with `@` operations and variable completion.
 
 ### Paste widget ([features/paste-widget.md](../features/paste-widget.md))
 
-Works only while its note is open in the foreground (Android doesn't let apps read the clipboard in the background), and says so. *Not built: in table cells.*
+Works only while its note is open in the foreground (Android doesn't let apps read the clipboard in the background), and says so. Where each copy goes is the core's `OpenNote.paste_edit`, assembled in `NoteEditText.pasteEntry` (`writeCopied` is the part tests call). *Not built: in table cells (the core's `cell_paste_step` is ready for it).*
 
 ### Table of contents ([features/table-of-contents.md](../features/table-of-contents.md))
 

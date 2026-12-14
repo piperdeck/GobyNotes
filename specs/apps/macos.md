@@ -281,7 +281,7 @@ Hovering a chip shows its address as a tooltip, in tables' cells too.
 
 **Design.** Popover: Insert Lines, Overwrite Lines (and in cells, Back and Forth with "Cells in a row" or Reset Position). A menu bar icon while any is watching.
 
-**Implementation.** `ClipboardWatch` (polls the pasteboard; retries images written late, as Chrome writes big PNGs after announcing them), `PasteMenuBar`, `TablePaste` (`pasteStep`, `overwriteStep`). The `device`/`user` keys for sync aren't built.
+**Implementation.** `ClipboardWatch` (polls the pasteboard; retries images written late, as Chrome writes big PNGs after announcing them), `PasteMenuBar`, `TablePaste` (`pasteStep` carries out the core's `cell_paste_step`). Where a copy goes in the text is the core's `OpenNote.paste_edit`, whose pieces `pasteEdit` (`NoteTextView+Paste`) assembles. The `device`/`user` keys for sync aren't built.
 
 ### Table of contents ([features/table-of-contents.md](../features/table-of-contents.md))
 
