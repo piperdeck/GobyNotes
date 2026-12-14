@@ -56,9 +56,15 @@ Branch `cross-platform/rust-core/changes-3`, started 2026-12-13 from `android/ru
 - **Android:** `WidgetEngine` is a thin adapter over `OpenNote.widgets`; the Kotlin engine is gone. Completions use the core's `mathNeedsParentheses` and `formatNumber`.
 - **The Mac:** `WidgetEngine.evaluate` (SticklerKit, `WidgetEngine+Core.swift`) asks the editor's `OpenNote`, or one made for other text; Swift's evaluation is gone. `SticklerCore` keeps the result types, `Numbers.format`, `MathLine` and math's term and name helpers (`termRanges`, `variableName`, `needsParentheses`), which editing math uses (boxes, Tab, renaming, `@` operations) until the editing rules move into the core (step 8). 646 checks pass (the 7 that tested the Swift engine's internals are the core's tests now); `typing-perf` 4.9–5.7 ms a keystroke.
 
-**Next:** dependencies (redraw only the widgets an edit could change), the display model (each widget's kind, label, value and state, with colour roles, from the core), and actions (a widget's options changed, a tap), then the table of contents and `:paste` as far as they're the engine's.
+**Done: speed.** Evaluating every widget cost 16.8 ms an edit in 44,000 characters with a sum, a count and math (`core/tests/widget_speed.rs`, ignored; `--release --ignored --nocapture`), more than the Mac's whole keystroke budget; now 4.3 ms, and 1.8 ms in a note of prose. A sum's numbers are found by hand, as the Mac's pattern finds them (checked against the regex over 20,000 strings: its look-behind made `fancy-regex` slow); the numbers in a line, and a line's words, sentences or characters, are remembered by a hash of the line's text, so a keystroke works out again only the lines it changed. This is the "dependencies" part of the step, done per line rather than per widget: front ends already redraw only the widgets whose values changed. Math is now the biggest part (about 2 ms there): its lines depend on the variables above them, so it isn't remembered.
 
-**Not checked:** the core's size with `fancy-regex` on each platform.
+**Done: the display model.** `WidgetResults.displays`: each widget as the front ends draw it, with no pixels or colours: its kind (an unknown one's own name kept), what it shows beside its name (a count's unit or regex, a paste's mode), its value, whether that's an error, and which way it looks. The words around them stay each platform's (the Mac's `Σ`, Android's "Sum"). Android's chips draw from it; the Mac's still read its own typed options (`WidgetBlock`), which say the same.
+
+**Done: an action.** `widget_with_option`: a widget's JSON with one option set, its group written whole as the apps' encoders write it, unknown keys kept, a count's old `characters` dropped, and a paste's rules applied. Android's options sheet uses it; the Mac's still sets its typed options (`NoteWidget`, whose `Codable` keeps unknown keys the same way).
+
+**Next:** the Mac on the display model and the action, when its widget options move off `NoteWidget`; the table of contents and `:paste` as far as they're the engine's; other actions (a tap) as front ends need them.
+
+**Not checked:** the core's size with `fancy-regex` on each platform; the options sheet on a phone's screen (its change goes through the core, which its tests check).
 
 ### Step 5: where it's got to
 
@@ -218,3 +224,4 @@ The questions it set out with:
 - 2026-12-13 — Step 5, Android stage 2: the open note mirrored in the core, which gives the editor its code blocks, folds, quote runs and numbering; sync-thread aborts fixed.
 - 2026-12-13 — Step 5, Android stage 3: paste and export read and write line styles, with the export's structure from the core.
 - 2026-12-13 — Step 6 started: what widgets show is worked out by the core on every platform (`core/src/widgets.rs`); the Mac's and Android's engines are gone.
+- 2026-12-13 — Step 6: widgets cost a quarter of what they did in long notes (lines remembered by their text); the display model and an action for options, used by Android.
