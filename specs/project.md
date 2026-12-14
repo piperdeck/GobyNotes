@@ -162,3 +162,4 @@ Merge only when Piper asks. Always `git merge --no-ff` (even when asked to fast-
 - 2026-12-12 — Worktrees go in the checkout's untracked `.worktrees/` folder, not in sibling folders.
 - 2026-12-13 — The Rust core started: `core/` in the repository, built by the Mac's and Android's builds and by `scripts/check-all.sh`.
 - 2026-12-13 — Roadmap step 1 done: Markdown characters finished, its initiative moved to `old/`.
+- 2026-12-14 — Windows code signing put off until paying customers are near.
