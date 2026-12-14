@@ -1,0 +1,61 @@
+# Initiative: updates that reach testers by themselves
+
+**Goal:** a release reaches every tester without them having to do anything. Each app updates through its platform's own channel, and an app the server has left behind says so and offers the update. This has to be done **before the first beta tester**: an updater only reaches people whose installed build already has one, so anyone who installs earlier has to reinstall by hand.
+
+**State (2026-12-14):** planned, nothing built. Step 1 is next. Most of its time is spent waiting on accounts, so start it first.
+
+## Where things stand
+
+- **Mac:** testers run `Update Stickler.command` (see [macos.md](../apps/macos.md), "Building, checks and distribution"), which installs the Command Line Tools, pulls `main` and builds from source. Builds are signed with an Apple Development certificate, "Stickler Dev" or ad hoc, without a hardened runtime or notarisation, so a downloaded copy would be stopped by Gatekeeper.
+- **Android:** no release signing (`app/build.gradle.kts` has no `signingConfig`) and no store listing. It installs only from a debug build.
+- **iOS, Windows:** not started ([ios.md](../apps/ios.md), [windows.md](../apps/windows.md)).
+- **Server:** Docker images for amd64 and arm64, tagged with the version, the release and `latest` ([server.md](../apps/server.md)). Piper updates it.
+- **Compatibility:** the core already notices when a device and server speak no protocol version in common, and returns `app_too_old` or `server_too_old` with a message (`core/src/api.rs`, `format/SyncFormat.md`, "Protocol"). The admin panel lists each device's app and protocol version and warns about devices that are too old. It hasn't been checked whether the apps show the person anything more than a sync error.
+
+## The shape
+
+One channel per platform, chosen because the platform already trusts it, instead of one updater of Stickler's own:
+
+| App | Channel | How an update arrives |
+| --- | --- | --- |
+| Mac | **Sparkle**, with Developer ID signing and notarisation | The app checks an appcast once a day, then downloads, installs and relaunches when the person agrees. There's also "Check for Updates…" in the Stickler menu. |
+| Android | Google Play's **internal testing** track | Play installs it, the same way as any other app update. |
+| iOS | **TestFlight** (later, with [rust-core](rust-core.md) step 8) | TestFlight installs it. Builds expire after 90 days. |
+| Windows | **Velopack** (later, with rust-core step 7) | The app downloads it in the background and applies it on the next launch. It ships in the first build a tester gets. |
+| Server | The Docker images as they are | `docker compose pull && docker compose up -d`. |
+
+- **Files live on GitHub Releases** (the repository is public): the Mac's notarised zip and its appcast, and later Velopack's feed. A release is named after the version, as the `*/v*` branches already name them.
+- **Testers get releases, not `main`.** This replaces "Beta testers only get what's on GitHub's `main`" (see `project.md`, "Working rules"), so pushing to `main` no longer ships anything.
+- **No downgrades.** An update may convert notes to a newer formatVersion or mapping version, so going back to an older build isn't supported.
+
+### Keeping apps and server compatible
+
+The apps won't update at the same time: a TestFlight build can wait for review while Play's arrives overnight, and testers ignore update prompts. So:
+
+1. **The server is released first**, then the apps. A new mapping version needs a server that reads it (server.md).
+2. **Once there are testers, the server speaks the previous protocol version as well as the new one**, and stops speaking the old one only when the admin panel shows no device still using it. This changes the "no promise while unreleased" rule in `format/SyncFormat.md` and server.md.
+3. **An app the server has left behind says "Stickler needs updating to sync", with an Update button**: Sparkle's update check on the Mac, the Play listing on Android, TestFlight on iOS. It doesn't just show a sync error. Its notes stay editable offline and sync once it's updated.
+
+## Steps
+
+| # | Step | State |
+| --- | --- | --- |
+| 1 | Accounts (these take calendar time): the **Apple Developer Program** ($99 a year, which TestFlight needs too) and a **Google Play Console** developer account ($25 once, with identity verification that can take days). Make the Developer ID Application certificate, an App Store Connect API key for notarisation, and Sparkle's EdDSA key pair. Keep the keys out of the repository | Not started: needs Piper |
+| 2 | **Mac, signed for distribution:** a `release` mode in `scripts/build.sh` that signs with Developer ID and a hardened runtime, notarises (`notarytool submit --wait`), staples, and zips the app. Check that the Keychain stops asking for the sync token's password between versions (it names the team now) | Not started |
+| 3 | **Mac, Sparkle:** the Swift package added to `Package.swift`, `Sparkle.framework` copied into the bundle by `build.sh`, `SUFeedURL` and `SUPublicEDKey` in `Info.plist`, "Check for Updates…" in the Stickler menu, and automatic daily checks. A `scripts/release-macos.sh` runs `generate_appcast` and uploads the zip and appcast to a GitHub release. To test it: install version N, release N+1, and watch N update itself | Not started |
+| 4 | **Android, on Play:** an upload key and a `release` `signingConfig` (read from a file outside the repository), `bundleRelease`, the app's Play listing (the minimum that internal testing needs), and the internal testing track with the testers' Google accounts. A `scripts/release-android.sh` builds the bundle, and Piper uploads it (or it goes up through the Play Developer API later). Production isn't needed: new personal accounts need 12 testers for 14 days on closed testing before production, but internal testing is exempt | Not started |
+| 5 | **Compatibility:** each app's "needs updating" message and Update button, built from the core's `app_too_old`. The server speaks two protocol versions when it moves to a new one (how a server handles an older protocol is designed when the first one comes up, since protocol 3 doesn't exist yet). Update the rules in `format/SyncFormat.md` and server.md. Write the release order (server, then apps) into the release scripts' output | Not started |
+| 6 | **Retire `Update Stickler.command`** for testers: the README points them to the latest release instead. Piper still installs from the checkout with `build.sh install` | Not started |
+| Later | TestFlight with iOS (rust-core step 8). Velopack with Windows (step 7), in its first tester build. Code signing for Windows when paying customers are near (`project.md`, "Getting it to testers"). A GitHub Actions job per platform that builds on a version tag, if releasing by hand gets tedious | — |
+
+Steps 2–3 and 4 don't depend on each other. Once step 1's accounts exist, either can go first.
+
+## Open questions
+
+- **Who are the first testers on?** If nobody's on Android yet, steps 2–3 come first.
+- **Does Sparkle install updates without asking?** It can install silently in the background. The plan is to ask, which is Sparkle's default.
+- **Is a debug-signed Android build still needed for Piper's own phone** alongside the Play one? They can't both be installed under the same application ID, so the debug build might need an `applicationIdSuffix`.
+
+## Changes
+
+- 2026-12-14 — Initiative written: Sparkle on the Mac, Play internal testing on Android, TestFlight and Velopack later, releases on GitHub, and the server speaking the previous protocol version once there are testers.
