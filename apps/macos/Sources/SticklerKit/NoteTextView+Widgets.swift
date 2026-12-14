@@ -104,16 +104,15 @@ extension NoteTextView {
         }
         let results = WidgetEngine.evaluate(coreNote, widgets: found.map {
             WidgetEngine.Widget(location: $0.0, kind: $0.1.block.kind, direction: $0.1.block.direction,
-                                count: $0.1.block.count, math: $0.1.block.math, sum: $0.1.block.sum)
+                                count: $0.1.block.count, math: $0.1.block.math, sum: $0.1.block.sum, json: $0.1.block.json)
         }, tables: Dictionary(tableAttachments.map { ($0.0, $0.1.block.content.cells) },
                               uniquingKeysWith: { a, _ in a }), folded: foldedRanges, objects: objects)
 
         var changed: [Int] = []
         for (location, attachment) in found {
-            let block = attachment.block
-            let value = block.kind == .paste ? pasteStatus(at: location, block: block) : results.values[location] ?? ""
-            if block.value != value {
-                block.value = value
+            let display = results.displays[location]
+            if attachment.block.display != display {
+                attachment.block.display = display
                 changed.append(location)
             }
         }

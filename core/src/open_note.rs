@@ -343,6 +343,14 @@ fn headings(lines: &dyn widgets::Lines, objects: &[ObjectText]) -> Vec<TocEntry>
     }).collect()
 }
 
+/// A widget as the front ends draw it, from its JSON alone: one that isn't worked out (a `:paste` in a table cell), so
+/// with no value.
+#[uniffi::export]
+pub fn widget_display(widget: WidgetInput) -> WidgetDisplay {
+    let json: serde_json::Value = serde_json::from_str(&widget.json).unwrap_or(serde_json::Value::Null);
+    display(&widgets::Widget::from_json(widget.location as usize, &json), &json, &widgets::Results::default(), &[])
+}
+
 /// A widget as the front ends draw it (`WidgetDisplay`), from its JSON and what's been worked out.
 fn display(w: &widgets::Widget, json: &serde_json::Value, r: &widgets::Results, headings: &[TocEntry]) -> WidgetDisplay {
     use widgets::{CountMode, Direction, Kind};

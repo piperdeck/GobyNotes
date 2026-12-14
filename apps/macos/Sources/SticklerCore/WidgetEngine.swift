@@ -12,9 +12,12 @@ public enum WidgetEngine {
         public var count: NoteWidget.CountOptions = .words
         public var math: NoteWidget.MathOptions = .init()
         public var sum: NoteWidget.SumOptions = .init()
+        /// Its JSON as its file has it, when there's more to it than the above (a `:paste`'s options, an unknown kind's name).
+        public var json: String?
 
         public init(location: Int, kind: NoteWidget.Kind, direction: NoteWidget.Direction, count: NoteWidget.CountOptions = .words,
-                    math: NoteWidget.MathOptions = .init(), sum: NoteWidget.SumOptions = .init()) {
+                    math: NoteWidget.MathOptions = .init(), sum: NoteWidget.SumOptions = .init(), json: String? = nil) {
+            self.json = json
             self.location = location
             self.kind = kind
             self.direction = direction
@@ -48,6 +51,8 @@ public enum WidgetEngine {
         public var headings: [Heading] = []
         /// Which of `headings` each table of contents sits under, by its location.
         public var tocCurrent: [Int: Int] = [:]
+        /// Each widget as the chips draw it (the core's display model), by its location.
+        public var displays: [Int: WidgetDisplay] = [:]
     }
 
     /// A heading as a table of contents lists it.
@@ -104,6 +109,7 @@ public enum WidgetEngine {
 extension WidgetEngine.Widget {
     /// The widget as a note file has it (format/NoteFormat.md, "Widget"), for the core.
     public var coreInput: WidgetInput {
+        if let json { return WidgetInput(location: UInt32(location), json: json) }
         var object: [String: Any] = ["kind": kind.rawValue, "direction": direction.rawValue]
         func add<T: Encodable>(_ key: String, _ value: T) {
             if let data = try? JSONEncoder().encode(value), let json = try? JSONSerialization.jsonObject(with: data) { object[key] = json }
@@ -136,6 +142,7 @@ extension WidgetEngine.Results {
         mathAreas = r.mathAreas.map(range)
         headings = r.headings.map { WidgetEngine.Heading(level: Int($0.level), text: $0.text, location: Int($0.location)) }
         for d in r.displays { if let current = d.current { tocCurrent[Int(d.location)] = Int(current) } }
+        displays = Dictionary(r.displays.map { (Int($0.location), $0) }, uniquingKeysWith: { a, _ in a })
     }
 }
 

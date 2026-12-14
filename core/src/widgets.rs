@@ -1257,7 +1257,7 @@ pub fn widget_with_option(widget: String, key: String, value: String) -> String 
             Some(n) => { options.insert("overwrite".into(), true.into()); options.insert("backAndForth".into(), n.max(1).into()); }
             None => { options.remove("backAndForth"); }
         }
-        if back.is_none() || options.get("crossed").and_then(Json::as_i64) == Some(0) { options.remove("crossed"); }
+        if back.is_none() || options.get("crossed").and_then(Json::as_i64).unwrap_or(0) == 0 { options.remove("crossed"); }
     }
     w.insert(group.to_string(), Json::Object(options));
     Json::Object(w).to_string()
@@ -1533,6 +1533,9 @@ mod tests {
         assert_eq!(p["paste"], serde_json::json!({"overwrite": true, "backAndForth": 1}));
         let p = set(r#"{"kind": "paste", "paste": {"overwrite": true, "backAndForth": 3, "crossed": 2}}"#, "paste.backAndForth", "null");
         assert_eq!(p["paste"], serde_json::json!({"overwrite": true}));
+        // Resetting its position (crossed none) leaves no `crossed` at all.
+        let p = set(r#"{"kind": "paste", "paste": {"overwrite": true, "backAndForth": 3, "crossed": 2}}"#, "paste.crossed", "null");
+        assert_eq!(p["paste"], serde_json::json!({"overwrite": true, "backAndForth": 3}));
         assert_eq!(widget_with_option("not json".into(), "direction".into(), "1".into()), "not json");
     }
 

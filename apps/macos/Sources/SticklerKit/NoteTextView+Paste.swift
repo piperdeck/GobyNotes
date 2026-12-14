@@ -234,11 +234,6 @@ extension NoteTextView {
         return (text, chips)
     }
 
-    /// What a `:paste` chip shows after its name.
-    func pasteStatus(at location: Int, block: WidgetBlock) -> String {
-        block.paste.overwrite ? "overwrite" : "insert"
-    }
-
     /// Writes `entry` where the `:paste` at `location` points, and moves the widget on past
     /// it, as one undoable step. An overwriting widget that reaches an `:end` turns into an
     /// inserting one, in the same step. Returns whether anything was written.
@@ -284,8 +279,7 @@ extension NoteTextView {
                 if isEnd { ends.append(UInt32(i)) }
             }
         }
-        let json = (try? JSONEncoder().encode(block.noteWidget(at: location))).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
-        guard let edit = coreNote.pasteEdit(widget: WidgetInput(location: UInt32(location), json: json), blocks: blocks,
+        guard let edit = coreNote.pasteEdit(widget: WidgetInput(location: UInt32(location), json: block.json), blocks: blocks,
                                             ends: ends, copiedBlocks: entry.holdsLineObjects) else { return nil }
 
         var attrs = attributesForInsertion(at: NSRange(location: location, length: 1))
