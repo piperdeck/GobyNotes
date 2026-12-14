@@ -90,6 +90,15 @@ class NoteEditText(context: Context) : EditText(context) {
     private var replaced: CharSequence = ""
     private var replacedFormats: List<Fmt> = emptyList()
     private var formatBefore = Fmt()
+    /**
+     * The note as the core keeps it (core/src/open_note.rs), which answers questions about its structure: every edit to
+     * the text goes to it as it's made ([TextWatcher.onTextChanged]), and the styles of the paragraphs a change touched
+     * after it ([syncCore]).
+     */
+    var core = uniffi.stickler_core.OpenNote("", emptyList())
+        private set
+    /** In a debug build, where the core's answers and the Kotlin parsers' differed ([checkCore]). */
+    val coreMismatches = ArrayList<String>()
     /** Line styles around an edit, as they were before it: see [settle]. */
     private var stylesBefore: Before? = null
 
@@ -120,6 +129,7 @@ class NoteEditText(context: Context) : EditText(context) {
                     val a = shiftedOffset(c.location, start, before, count)
                     c.copy(location = a, length = shiftedOffset(c.location + c.length, start, before, count) - a)
                 }
+                core.edit(start.toUInt(), before.toUInt(), s.subSequence(start, start + count).toString())
                 if (!applying) edit = Triple(start, before, count)
             }
             override fun afterTextChanged(e: Editable) {
@@ -142,6 +152,7 @@ class NoteEditText(context: Context) : EditText(context) {
         applying = true
         setText(NoteContent.editable(note, highlightColor), BufferType.EDITABLE)
         applying = false
+        reloadCore()
         restyle()
     }
 
@@ -166,6 +177,7 @@ class NoteEditText(context: Context) : EditText(context) {
         for (kind in noteSpans) for (span in e.getSpans(0, e.length, kind)) e.removeSpan(span)
         for (kind in noteSpans) for (span in fresh.getSpans(0, fresh.length, kind)) e.setSpan(span, fresh.getSpanStart(span), fresh.getSpanEnd(span), fresh.getSpanFlags(span))
         applying = false
+        syncCore()
         restyle()
         if (start >= 0) setSelection(keptOffset(old, new, start), keptOffset(old, new, end))
         scrollTo(scrollX, scroll)
@@ -211,6 +223,7 @@ class NoteEditText(context: Context) : EditText(context) {
         for (code in codeIn(e, 0, e.length)) for (kind in FORMATS) remove(kind, code.location, code.end)
         Styler.restyle(e, renderer, density, paint)
         applying = false
+        checkCore()
         // Spans changed size: lay the text out again.
         requestLayout(); invalidate()
     }
@@ -223,8 +236,49 @@ class NoteEditText(context: Context) : EditText(context) {
         try { change() } finally { applying = was }
         if (!was) {
             text?.let { applying = true; NoteContent.tidyStyles(it); NoteContent.tidyTrailer(it); applying = false }
-            dropStaleFolds(); restyle(); onChanged()
+            syncCore(); dropStaleFolds(); restyle(); onChanged()
         }
+    }
+
+    /** The core's note made afresh for the whole text (on loading it, or undoing). */
+    private fun reloadCore() {
+        val e = text ?: return
+        core.destroy()
+        core = NoteContent.coreNote(e)
+        (e as? NoteText)?.changed()
+    }
+
+    /** Tells the core the styles of the paragraphs that changed since it was last told. */
+    private fun syncCore() {
+        val e = text as? NoteText ?: return
+        val changed = e.changed() ?: return
+        core.setStyles(NoteContent.paragraphStyles(e, changed))
+    }
+
+    /**
+     * In a debug build, checks the core's answers against the Kotlin parsers they replace, as the Mac's
+     * `coreMismatches` does (specs/long/2026-12-13-open-note.md): the text, code blocks, what each paragraph folds,
+     * quote runs and numbering. Differences go in [coreMismatches], which the device tests fail on.
+     */
+    private fun checkCore() {
+        if (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) return
+        val e = text ?: return
+        val s = NoteContent.lines(e)
+        fun miss(what: String) { coreMismatches += what; android.util.Log.w("Stickler", "core mismatch: $what") }
+        if (core.text() != s.text) { miss("text: ${core.text().takeLast(20)} / ${s.text.takeLast(20)}"); return }
+        val blocks = core.fencedBlocks().map { Span(it.location.toInt(), it.length.toInt()) }
+        if (blocks != app.stickler.android.format.CodeParser.fencedBlocks(s)) miss("code blocks $blocks")
+        val isDone = { i: Int -> e.getSpans(i, i + 1, ObjectSpan::class.java).any { (it.obj as? Obj.Check)?.json?.str("kind") == "done" } }
+        for (para in paragraphs(s)) {
+            val mine = Folding.hidden(s, para.location, isDone)
+            val theirs = core.hiddenRange(para.location.toUInt())?.let { Span(it.location.toInt(), it.length.toInt()) }
+            if (mine != theirs) miss("fold at ${para.location}: $theirs, not $mine")
+        }
+        val quotes = core.quoteRuns(0u, s.length.toUInt()).map { r -> r.lines.map { it.paragraph.location.toInt() to it.indent.toInt() } to r.base.toInt() }
+        val mineQuotes = app.stickler.android.format.QuoteParser.runs(s, app.stickler.android.format.CodeParser.codeTest(s)).map { r -> r.lines.map { it.start to it.indent } to r.base }
+        if (quotes != mineQuotes) miss("quote runs $quotes, not $mineQuotes")
+        val labels = core.numbering(NoteContent.numberDefaults, emptyList()).associate { (it.location + it.indent).toInt() to it.label }
+        if (labels != renderer.numberLabels) miss("numbering $labels, not ${renderer.numberLabels}")
     }
 
     private var lines: app.stickler.android.format.StyledLines? = null
@@ -375,6 +429,7 @@ class NoteEditText(context: Context) : EditText(context) {
             }
         }, BufferType.EDITABLE)
         applying = false
+        reloadCore()
         setSelection(s.selStart.coerceIn(0, length()), s.selEnd.coerceIn(0, length()))
         typingStep = false
         restyle()

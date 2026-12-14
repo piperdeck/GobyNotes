@@ -16,6 +16,14 @@ import app.stickler.android.format.Marker
 import app.stickler.android.format.Note
 import app.stickler.android.format.StoredStyle
 import app.stickler.android.format.StyledLines
+import app.stickler.android.format.NumberedLists
+import app.stickler.android.format.Span
+import app.stickler.android.format.bool
+import app.stickler.android.format.isNewline
+import uniffi.stickler_core.NumberFormat
+import uniffi.stickler_core.NumberingOptions
+import uniffi.stickler_core.OpenNote
+import uniffi.stickler_core.ParagraphStyle
 import app.stickler.android.format.Obj
 import app.stickler.android.format.Styled
 import app.stickler.android.format.int
@@ -51,9 +59,51 @@ class LineStyleMark(val json: JsonObject) {
     val style: String? get() = json.str("style")
 }
 
-/** The editor's text: its lines' styles are [LineStyleMark]s, which the parsers read ([LineSource]). */
+/**
+ * The editor's text: its lines' styles are [LineStyleMark]s, which the parsers read ([LineSource]). It keeps the range
+ * whose paragraphs' styles, objects or text changed since the editor last told the core ([changed]), as the Mac's
+ * `NSTextStorage.editedRange`.
+ */
 class NoteText(source: CharSequence) : SpannableStringBuilder(source), LineSource {
     override fun storedStyle(paragraphStart: Int): StoredStyle = NoteContent.style(this, paragraphStart)?.stored ?: StoredStyle()
+
+    private var changedStart = -1
+    private var changedEnd = -1
+
+    /** The range changed since the last call, cleared, or null when nothing has. */
+    fun changed(): Span? {
+        if (changedStart < 0) return null
+        val a = changedStart.coerceIn(0, length)
+        val r = Span(a, changedEnd.coerceIn(a, length) - a)
+        changedStart = -1
+        return r
+    }
+
+    private fun change(a: Int, b: Int) {
+        if (changedStart < 0) { changedStart = a; changedEnd = b } else { changedStart = minOf(changedStart, a); changedEnd = maxOf(changedEnd, b) }
+    }
+
+    override fun replace(start: Int, end: Int, tb: CharSequence?, tbstart: Int, tbend: Int): SpannableStringBuilder {
+        val inserted = tbend - tbstart
+        if (changedStart >= 0) {
+            // What changed before moves along with the text.
+            val delta = inserted - (end - start)
+            if (changedStart >= end) changedStart += delta else if (changedStart > start) changedStart = start
+            if (changedEnd >= end) changedEnd += delta else if (changedEnd > start) changedEnd = start + inserted
+        }
+        change(start, start + inserted)
+        return super.replace(start, end, tb, tbstart, tbend)
+    }
+
+    override fun setSpan(what: Any?, start: Int, end: Int, flags: Int) {
+        super.setSpan(what, start, end, flags)
+        if (what is LineStyleMark || what is ObjectSpan) change(start, end)
+    }
+
+    override fun removeSpan(what: Any?) {
+        if (what is LineStyleMark || what is ObjectSpan) getSpanStart(what).takeIf { it >= 0 }?.let { change(it, getSpanEnd(what)) }
+        super.removeSpan(what)
+    }
 }
 
 object NoteContent {
@@ -123,6 +173,57 @@ object NoteContent {
             s.setSpan(m, start, end, FLAGS)
         }
     }
+
+    // MARK: The core's open note (core/src/open_note.rs)
+
+    /** The default format of each of the first three indents' numbered items. */
+    val numberDefaults = NumberedLists.levelDefaults.map { NumberFormat(it, "period", true, null) }
+
+    /** A numbered item's format as the core has it. */
+    fun numberFormat(f: JsonObject) = NumberFormat(f.str("style") ?: "numbers", f.str("punctuation") ?: "period",
+        f.bool("background") ?: true, f.int("backgroundColor"))
+
+    /**
+     * The paragraph `para` as the core keeps it: its style (one this version doesn't know goes as it is, and is body
+     * text there too), whether it's a Done header, a numbered item's options, and whether it holds an `:end` widget.
+     * Text without styles of its own (formatVersion 1's form) has the style its marker or heading marks spell.
+     */
+    fun paragraphStyle(s: Spanned, para: Span): ParagraphStyle {
+        val mark = style(s, para.location)
+        val p = LineParser.parse(s, para)
+        val (name, level) = when {
+            mark != null -> (mark.style ?: "body") to (mark.json.int("level") ?: 0)
+            s is LineSource -> "body" to 0
+            else -> (styleFor(p.marker, p.heading)?.str("style") ?: "body") to p.heading
+        }
+        val objects = s.getSpans(para.location, para.end, ObjectSpan::class.java).filter { s.getSpanStart(it) >= para.location }
+        val done = p.marker == null && p.contentEnd - p.contentStart == 1 &&
+            objects.any { s.getSpanStart(it) == p.contentStart && (it.obj as? Obj.Check)?.json?.str("kind") == "done" }
+        val ends = objects.any { (it.obj as? Obj.Widget)?.json?.str("kind") == "end" }
+        val numbering = if (name == "numbered") NumberingOptions(mark?.json?.str("start") ?: "auto", mark?.json?.obj("format")?.let(::numberFormat)) else null
+        return ParagraphStyle(para.location.toUInt(), name, level.coerceAtLeast(0).toUInt(), done, numbering, ends)
+    }
+
+    /** The styles of the paragraphs `range` touches, and of the one starting just past it (which a line break at a
+     * paragraph's end splits off). */
+    fun paragraphStyles(s: Spanned, range: Span): List<ParagraphStyle> {
+        val start = range.location.coerceIn(0, s.length)
+        val reach = minOf(range.end + 1, s.length)
+        val out = ArrayList<ParagraphStyle>()
+        var at = paragraphRange(s, start).location
+        while (at < reach) {
+            val para = paragraphRange(s, at)
+            out += paragraphStyle(s, para)
+            if (para.end <= at) break
+            at = para.end
+        }
+        // An empty last paragraph, which has no characters to be found by.
+        if (reach >= s.length && (s.isEmpty() || isNewline(s[s.length - 1]))) out += paragraphStyle(s, Span(s.length, 0))
+        return out
+    }
+
+    /** The note as the core sees it, made for `s`: the editor's text, or other text (pasted, say). */
+    fun coreNote(s: Spanned): OpenNote = OpenNote(s.toString(), paragraphStyles(s, Span(0, s.length)))
 
     /** The text with its lines' styles, read once: quicker to parse than asking the spans each time. */
     fun lines(s: Spanned): StyledLines {

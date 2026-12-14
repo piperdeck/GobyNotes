@@ -22,7 +22,13 @@ class EditorTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private fun fixture(name: String) = Note.load(InstrumentationRegistry.getInstrumentation().context.assets.open(name).reader().readText())!!
 
-    private fun editor(note: Note) = NoteEditText(context).also { Library.init(context); it.load(note) }
+    private val editors = ArrayList<NoteEditText>()
+    private fun editor(note: Note) = NoteEditText(context).also { Library.init(context); it.load(note); editors += it }
+
+    /** The core's answers matched the Kotlin parsers' after every change, in every editor the test made. */
+    @org.junit.After fun coreAgreed() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { for (e in editors) assertEquals(emptyList<String>(), e.coreMismatches) }
+    }
 
     /** A note of `text`, with `styles` by line: `"h2"` a heading, else the style's name. */
     private fun note(text: String, vararg styles: Pair<Int, String>) = Note.new().with(
@@ -241,6 +247,37 @@ class EditorTest {
             val bitmap = android.graphics.Bitmap.createBitmap(1080, 1400, android.graphics.Bitmap.Config.ARGB_8888)
             android.graphics.Canvas(bitmap).also { it.drawColor(0xFFFFF59D.toInt()); e.draw(it) }
             java.io.File(context.cacheDir, "render.png").outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
+
+    /** The core's note follows the editor's: its text, and the structure it answers with. */
+    @Test fun coreMirrorsTheEditor() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val e = editor(Note.new())
+            type(e, "1. one\ntwo\n\n```\ncode\n```\n> said\n# Head\nbody")
+            assertEquals(e.text.toString(), e.core.text())
+            assertEquals(1, e.core.fencedBlocks().size)
+            assertEquals(listOf("1.", "2."), e.core.numbering(NoteContent.numberDefaults, emptyList()).map { it.label })
+            assertEquals(1, e.core.quoteRuns(0u, e.text!!.length.toUInt()).size)
+            e.undo(); e.undo()
+            assertEquals(e.text.toString(), e.core.text())
+        }
+    }
+
+    /** Every fixture, edited here and there: the core agrees with the Kotlin parsers after each edit ([coreAgreed]). */
+    @Test fun coreAgreesOnEveryFixture() {
+        for (name in InstrumentationRegistry.getInstrumentation().context.assets.list("")!!.filter { it.endsWith(".json") && !it.endsWith(".saved.json") }) {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                val e = editor(fixture(name).with("collapsed" to null))
+                val n = e.text!!.length
+                for (at in listOf(0, n / 3, n / 2, 2 * n / 3).distinct()) {
+                    e.setSelection(at.coerceAtMost(e.text!!.length))
+                    type(e, "x\n")
+                    backspace(e)
+                    if (e.selectionStart > 0) backspace(e)
+                }
+                assertEquals(name, e.text.toString(), e.core.text())
+            }
         }
     }
 }
