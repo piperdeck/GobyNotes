@@ -5,6 +5,8 @@ import app.stickler.android.format.Paste
 import app.stickler.android.format.StampFormat
 import app.stickler.android.format.Styled
 import app.stickler.android.format.str
+import app.stickler.android.format.int
+import app.stickler.android.format.bool
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -47,14 +49,19 @@ class PasteTest {
         assertEquals("today", Paste.parseStamp("2026-01-02", StampFormat.ISO, ZoneOffset.UTC)!!.first)
     }
 
+    /** Each line's style, as its name (a heading's with its level, a checked item's with `x`), or null for body text. */
+    private fun styles(s: Styled) = app.stickler.android.format.Note.lineStarts(s.chars).map { at ->
+        s.lineStyle(at)?.let { it.str("style") + (it.int("level") ?: "") + (if (it.bool("checked") == true) "x" else "") }
+    }
+
     @Test fun listsAndQuotes() {
-        assertEquals("• one\n\t• two\n[ ] task\n[x] done\n> quote\n\t> deeper\n￼ step",
-            convert("- one\n  - two\n- [ ] task\n* [x] done\n> quote\n> > deeper\n1. step").toString())
+        val s = convert("- one\n  - two\n- [ ] task\n* [x] done\n> quote\n> > deeper\n1. step\n## Head")
+        assertEquals("one\n\ttwo\ntask\ndone\nquote\n\tdeeper\nstep\nHead", s.toString())
+        assertEquals(listOf("bullet", "bullet", "checklist", "checklistx", "quote", "quote", "numbered", "heading2"), styles(s))
         // The first line joins the line it's pasted into: converted, stripped or kept as it was.
-        assertEquals("one\n• two", convert("- one\n- two", Paste.FirstLine.STRIP).toString())
-        assertEquals("- one\n• two", convert("- one\n- two", Paste.FirstLine.KEEP).toString())
+        convert("- one\n- two", Paste.FirstLine.STRIP).let { assertEquals("one\ntwo", it.toString()); assertEquals(listOf(null, "bullet"), styles(it)) }
+        convert("- one\n- two", Paste.FirstLine.KEEP).let { assertEquals("- one\ntwo", it.toString()); assertEquals(listOf(null, "bullet"), styles(it)) }
         // Code stays as it is.
         assertEquals("```\n- x\n```", convert("```\n- x\n```").toString())
-        assertTrue(convert("1. a").objects().single().second is Obj.Widget)
     }
 }

@@ -9,7 +9,6 @@ import android.text.Spanned
 import android.text.style.BackgroundColorSpan
 import android.text.style.StrikethroughSpan
 import android.text.style.StyleSpan
-import app.stickler.android.format.CodeParser
 import app.stickler.android.format.LineParser
 import app.stickler.android.format.LineSource
 import app.stickler.android.format.Marker
@@ -20,7 +19,6 @@ import app.stickler.android.format.NumberedLists
 import app.stickler.android.format.Span
 import app.stickler.android.format.bool
 import app.stickler.android.format.isNewline
-import uniffi.stickler_core.NumberFormat
 import uniffi.stickler_core.NumberingOptions
 import uniffi.stickler_core.OpenNote
 import uniffi.stickler_core.ParagraphStyle
@@ -184,11 +182,7 @@ object NoteContent {
     // MARK: The core's open note (core/src/open_note.rs)
 
     /** The default format of each of the first three indents' numbered items. */
-    val numberDefaults = NumberedLists.levelDefaults.map { NumberFormat(it, "period", true, null) }
-
-    /** A numbered item's format as the core has it. */
-    fun numberFormat(f: JsonObject) = NumberFormat(f.str("style") ?: "numbers", f.str("punctuation") ?: "period",
-        f.bool("background") ?: true, f.int("backgroundColor"))
+    val numberDefaults get() = NumberedLists.coreDefaults
 
     /**
      * The paragraph `para` as the core keeps it: its style (one this version doesn't know goes as it is, and is body
@@ -207,7 +201,7 @@ object NoteContent {
         val done = p.marker == null && p.contentEnd - p.contentStart == 1 &&
             objects.any { s.getSpanStart(it) == p.contentStart && (it.obj as? Obj.Check)?.json?.str("kind") == "done" }
         val ends = objects.any { (it.obj as? Obj.Widget)?.json?.str("kind") == "end" }
-        val numbering = if (name == "numbered") NumberingOptions(mark?.json?.str("start") ?: "auto", mark?.json?.obj("format")?.let(::numberFormat)) else null
+        val numbering = if (name == "numbered") NumberingOptions(mark?.json?.str("start") ?: "auto", mark?.json?.obj("format")?.let(NumberedLists::coreFormat)) else null
         return ParagraphStyle(para.location.toUInt(), name, level.coerceAtLeast(0).toUInt(), done, numbering, ends)
     }
 
@@ -240,15 +234,8 @@ object NoteContent {
         return StyledLines(plain, styles)
     }
 
-    /** A line style's entry for a marker (formatVersion 1's characters), or a heading's level. */
-    fun styleFor(marker: Marker?, heading: Int = 0): JsonObject? = when {
-        marker == Marker.BULLET -> JsonObject(mapOf("style" to json("bullet")))
-        marker == Marker.UNCHECKED || marker == Marker.CHECKED -> JsonObject(mapOf("style" to json("checklist"), "checked" to json(marker == Marker.CHECKED)))
-        marker == Marker.QUOTE -> JsonObject(mapOf("style" to json("quote")))
-        marker == Marker.NUMBERED -> JsonObject(mapOf("style" to json("numbered")))
-        heading > 0 -> JsonObject(mapOf("style" to json("heading"), "level" to json(heading)))
-        else -> null
-    }
+    /** A line style's entry for a marker, or a heading's level ([Note.styleFor]). */
+    fun styleFor(marker: Marker?, heading: Int = 0): JsonObject? = Note.styleFor(marker, heading)
 
     /** Puts the [TRAILER] at the end where the last line is empty and has a style, and takes it away where it isn't. */
     fun tidyTrailer(s: Editable) {
@@ -362,31 +349,7 @@ object NoteContent {
             i = j
         }
         for ((loc, obj) in styled.objects()) s.setSpan(ObjectSpan(obj), loc, loc + 1, flags)
-        return lineStyled(s)
-    }
-
-    /**
-     * `s` with each line's marker or heading marks (formatVersion 1's form, as pasted Markdown has them) taken out of its
-     * text and made its style, as the Mac's `NoteDocument.styled`. A line that already has a style keeps it; code is left be.
-     */
-    fun lineStyled(s: SpannableStringBuilder): SpannableStringBuilder {
-        val plain = s.toString()
-        val code = CodeParser.fencedBlocks(plain)
-        for (start in Note.lineStarts(plain).reversed()) {
-            if (style(s, start) != null || code.any { start >= it.location && start < it.end }) continue
-            val p = LineParser.parse(plain, paragraphRange(plain, start))
-            val cut = p.markerRange ?: HeadingParser.marksRange(plain, p) ?: continue
-            var style = styleFor(p.marker, p.heading) ?: continue
-            if (p.marker == Marker.NUMBERED) {
-                // The options its `numlist` widget held, and any keys of it this version doesn't know.
-                val w = s.getSpans(p.markerLocation, p.markerLocation + 1, ObjectSpan::class.java).firstOrNull()?.obj?.json
-                w?.obj("numlist")?.let { style = JsonObject(style + it) }
-                w?.let { for ((k, v) in it) if (k !in setOf("location", "kind", "direction", "numlist") && k !in style) style = JsonObject(style + (k to v)) }
-            }
-            s.getSpans(cut.location, cut.end, ObjectSpan::class.java).forEach(s::removeSpan)
-            s.delete(cut.location, cut.end)
-            setStyle(s, start, style)
-        }
+        for (start in Note.lineStarts(s)) styled.lineStyle(start)?.let { setStyle(s, start, it) }
         return s
     }
 

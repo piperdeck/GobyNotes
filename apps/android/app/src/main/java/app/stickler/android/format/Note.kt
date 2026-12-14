@@ -9,6 +9,9 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
+import uniffi.stickler_core.NumberingOptions
+import uniffi.stickler_core.OpenNote
+import uniffi.stickler_core.ParagraphStyle
 import uniffi.stickler_core.normalizeNote
 import uniffi.stickler_core.readNoteFile
 import uniffi.stickler_core.writeNoteFile
@@ -98,6 +101,31 @@ class Note private constructor(val json: JsonObject) {
         Span(loc, len)
     }
 
+    /**
+     * The note as the core sees it (core/src/open_note.rs), for questions about its structure: code blocks, folds, quotes
+     * and numbering. Destroy it after.
+     */
+    fun coreNote(): OpenNote {
+        val text = text
+        val starts = lineStarts(text)
+        val lineAt = starts.withIndex().associate { (k, start) -> start to k }
+        val byLine = styles.associateBy { it.int("line") }
+        val ends = widgets.filter { it.str("kind") == "end" }.mapNotNull { it.int("location") }
+        val done = checklist.filter { it.str("kind") == "done" }.mapNotNull { it.int("location") }.toSet()
+        fun style(para: Span): ParagraphStyle {
+            val st = lineAt[para.location]?.let { byLine[it] }
+            val p = LineParser.parse(text, para)
+            val name = st?.str("style") ?: "body"
+            val isDone = p.contentEnd - p.contentStart == 1 && p.contentStart in done && text[p.contentStart] == '\uFFFC'
+            val numbering = if (name == "numbered") NumberingOptions(st?.str("start") ?: "auto", st?.obj("format")?.let(NumberedLists::coreFormat)) else null
+            return ParagraphStyle(para.location.toUInt(), name, (st?.int("level") ?: 0).coerceAtLeast(0).toUInt(), isDone, numbering,
+                ends.any { it >= para.location && it < para.end })
+        }
+        val all = paragraphs(text).map(::style).toMutableList()
+        if (text.isEmpty() || isNewline(text.last())) all += style(Span(text.length, 0))
+        return OpenNote(text, all)
+    }
+
     /** The file's text, as every Stickler app writes it (the core's `writeNoteFile`). */
     fun encode(): String = writeNoteFile(json.toString())
 
@@ -135,6 +163,16 @@ class Note private constructor(val json: JsonObject) {
             val starts = arrayListOf(0)
             for (i in text.indices) if (text[i] == '\n') starts += i + 1
             return starts
+        }
+
+        /** A line style's entry for a marker (formatVersion 1's characters, or Markdown's), or a heading's level; null for body text. */
+        fun styleFor(marker: Marker?, heading: Int = 0): JsonObject? = when {
+            marker == Marker.BULLET -> JsonObject(mapOf("style" to json("bullet")))
+            marker == Marker.UNCHECKED || marker == Marker.CHECKED -> JsonObject(mapOf("style" to json("checklist"), "checked" to json(marker == Marker.CHECKED)))
+            marker == Marker.QUOTE -> JsonObject(mapOf("style" to json("quote")))
+            marker == Marker.NUMBERED -> JsonObject(mapOf("style" to json("numbered")))
+            heading > 0 -> JsonObject(mapOf("style" to json("heading"), "level" to json(heading)))
+            else -> null
         }
 
         /** What a line's `styles` entry means to the parsers. A style this version doesn't know is body text. */

@@ -270,9 +270,8 @@ class NoteEditText(context: Context) : EditText(context) {
 
     /**
      * In a debug build, checks the core's answers against the Kotlin parsers still used elsewhere, as the Mac's
-     * `coreMismatches` does (specs/long/2026-12-13-open-note.md): the text, code blocks (the widget engine's, until
-     * step 6) and quote runs (the export's, until stage 3). Differences go in [coreMismatches], which the device tests
-     * fail on.
+     * `coreMismatches` does (specs/long/2026-12-13-open-note.md): the text, and code blocks (the widget engine's and
+     * paste's, until step 6). Differences go in [coreMismatches], which the device tests fail on.
      */
     private fun checkCore() {
         if (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) return
@@ -282,9 +281,6 @@ class NoteEditText(context: Context) : EditText(context) {
         if (core.text() != s.text) { miss("text: ${core.text().takeLast(20)} / ${s.text.takeLast(20)}"); return }
         val blocks = core.fencedBlocks().map { Span(it.location.toInt(), it.length.toInt()) }
         if (blocks != app.stickler.android.format.CodeParser.fencedBlocks(s)) miss("code blocks $blocks")
-        val quotes = core.quoteRuns(0u, s.length.toUInt()).map { r -> r.lines.map { it.paragraph.location.toInt() to it.indent.toInt() } to r.base.toInt() }
-        val mineQuotes = app.stickler.android.format.QuoteParser.runs(s, app.stickler.android.format.CodeParser.codeTest(s)).map { r -> r.lines.map { it.start to it.indent } to r.base }
-        if (quotes != mineQuotes) miss("quote runs $quotes, not $mineQuotes")
     }
 
     private var lines: app.stickler.android.format.StyledLines? = null
@@ -1238,14 +1234,18 @@ class NoteEditText(context: Context) : EditText(context) {
             links += Paste.convert(styled, mode, inCode, stampFormat) { a -> aliases.entries.firstOrNull { a in it.value }?.key }
             incoming = NoteContent.spannable(styled, highlightColor)
         }
-        changing {
-            val b = capture(e, start, end - start, incoming.length)
-            e.replace(start, end, incoming)
-            settle(e, start, end - start, incoming.length, b)
-            setSelection((start + incoming.length).coerceAtMost(e.length))
-        }
+        insertPasted(incoming, start, end)
         // Pasted addresses get their pages' titles and icons.
         for (span in e.getSpans(start, start + incoming.length, ObjectSpan::class.java)) if (links.any { it === span.obj }) onPasteURL(span)
+    }
+
+    /** Puts pasted text (with its lines' styles) in place of `start until end`, as typing would ([settle]). */
+    internal fun insertPasted(incoming: CharSequence, start: Int = selectionStart, end: Int = selectionEnd) = changing {
+        val e = text!!
+        val b = capture(e, start, end - start, incoming.length)
+        e.replace(start, end, incoming)
+        settle(e, start, end - start, incoming.length, b)
+        setSelection((start + incoming.length).coerceAtMost(e.length))
     }
 
     /** Rich text from another app: its characters, with bold, italic and strikethrough. */

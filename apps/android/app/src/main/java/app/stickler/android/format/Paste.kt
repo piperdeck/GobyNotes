@@ -202,31 +202,30 @@ object Paste {
     private val bulletPattern = Regex("""^([ \t]*)[-*+•◦▪‣⁃][ \t]+""")
     private val orderedPattern = Regex("""^([ \t]*)\d{1,9}[.)][ \t]+""")
     private val quotePattern = Regex("""^([ \t]*)((?:>[ \t]?)+)""")
+    private val headingPattern = Regex("""^#{1,6} +""")
 
     /**
-     * Markdown-ish list lines ("- item", "- [ ] task", "1. step") become the note's markers, leading spaces
-     * becoming indentation, and Markdown quotes become quote lines, each `>` after the first a level deeper.
-     * Fenced code is left alone. A numbered item gets its widget on the marker's U+FFFC.
+     * Markdown-ish list lines ("- item", "- [ ] task", "1. step"), quotes and headings become the note's line styles,
+     * their characters going: leading spaces become indentation, and each `>` after a quote's first is a level deeper.
+     * Fenced code is left alone.
      */
     fun normalizeLists(s: Styled, firstLine: FirstLine) {
         val text = s.toString()
-        data class Match(val range: Span, val whitespace: String, val marker: Marker, val line: Int, val nesting: Int = 0)
+        data class Match(val range: Span, val whitespace: String, val style: JsonObject, val line: Int, val nesting: Int = 0)
         val matches = ArrayList<Match>()
         val isCode = CodeParser.codeTest(text)
         paragraphs(text).forEachIndexed { lineNumber, para ->
             if (isCode(para.location)) return@forEachIndexed
             val p = LineParser.parse(text, para)
             val line = text.substring(para.location, p.contentEnd)
-            quotePattern.find(line)?.let { m ->
-                matches += Match(Span(para.location, m.value.length), m.groupValues[1], Marker.QUOTE, lineNumber, m.groupValues[2].count { it == '>' } - 1)
-                return@forEachIndexed
+            fun add(m: MatchResult, marker: Marker?, whitespace: String = m.groupValues[1], nesting: Int = 0, heading: Int = 0) {
+                matches += Match(Span(para.location, m.value.length), whitespace, Note.styleFor(marker, heading)!!, lineNumber, nesting)
             }
-            checkboxPattern.find(line)?.let { m ->
-                matches += Match(Span(para.location, m.value.length), m.groupValues[1], if (m.groupValues[2] == " ") Marker.UNCHECKED else Marker.CHECKED, lineNumber)
-                return@forEachIndexed
-            }
-            bulletPattern.find(line)?.let { m -> matches += Match(Span(para.location, m.value.length), m.groupValues[1], Marker.BULLET, lineNumber); return@forEachIndexed }
-            orderedPattern.find(line)?.let { m -> matches += Match(Span(para.location, m.value.length), m.groupValues[1], Marker.NUMBERED, lineNumber) }
+            quotePattern.find(line)?.let { m -> add(m, Marker.QUOTE, nesting = m.groupValues[2].count { it == '>' } - 1); return@forEachIndexed }
+            headingPattern.find(line)?.let { m -> add(m, null, "", heading = m.value.trimEnd(' ').length); return@forEachIndexed }
+            checkboxPattern.find(line)?.let { m -> add(m, if (m.groupValues[2] == " ") Marker.UNCHECKED else Marker.CHECKED); return@forEachIndexed }
+            bulletPattern.find(line)?.let { m -> add(m, Marker.BULLET); return@forEachIndexed }
+            orderedPattern.find(line)?.let { m -> add(m, Marker.NUMBERED) }
         }
         if (matches.isEmpty()) return
         val unit = (matches.map { m -> m.whitespace.count { it == ' ' } }.filter { it > 0 }.minOrNull() ?: 4).coerceIn(2, 4)
@@ -235,8 +234,8 @@ object Paste {
             val attr = (s.attrs.getOrNull(m.range.location) ?: Styled.Attr()).copy(obj = null)
             if (m.line == 0 && firstLine == FirstLine.STRIP) { s.replace(m.range.location, m.range.length, "", attr); continue }
             val level = minOf(LineParser.MAX_INDENT, m.whitespace.count { it == '\t' } + m.whitespace.count { it == ' ' } / unit + m.nesting)
-            s.replace(m.range.location, m.range.length, "\t".repeat(level) + m.marker.text, attr)
-            if (m.marker == Marker.NUMBERED) s.attrs[m.range.location + level] = attr.copy(obj = Obj.Widget(JsonObject(mapOf("kind" to json("numlist"), "direction" to json("down")))))
+            s.replace(m.range.location, m.range.length, "\t".repeat(level), attr)
+            s.setLineStyle(m.range.location, m.style)
         }
     }
 }

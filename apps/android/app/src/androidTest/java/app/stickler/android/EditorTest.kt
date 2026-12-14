@@ -280,4 +280,18 @@ class EditorTest {
             }
         }
     }
+
+    /** Pasted Markdown becomes styled lines, whole lines going above the line pasted at; copied, they're Markdown again. */
+    @Test fun pasteAndCopyKeepStyles() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val e = editor(note("x", 0 to "h2"))
+            e.setSelection(0)
+            val pasted = app.stickler.android.format.Styled(app.stickler.android.format.Paste.sanitize("- a\n1. b\n> c\n"))
+            app.stickler.android.format.Paste.convert(pasted, app.stickler.android.format.Paste.FirstLine.CONVERT, false, app.stickler.android.format.StampFormat.ISO)
+            e.insertPasted(NoteContent.spannable(pasted) { 0 })
+            assertEquals("a\nb\nc\nx", e.text.toString())
+            assertEquals(listOf(0 to "bullet", 1 to "numbered", 2 to "quote", 3 to "heading2"), styles(e))
+            assertEquals("- a\n1. b\n> c\n## x\n", app.stickler.android.format.Markdown().export(e.content(Note.new())))
+        }
+    }
 }

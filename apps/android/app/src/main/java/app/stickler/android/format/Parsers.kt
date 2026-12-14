@@ -1,6 +1,6 @@
 package app.stickler.android.format
 
-// Ports of the Mac's LineParser, CodeParser, HeadingParser, QuoteParser and TagParser
+// Ports of the Mac's LineParser, CodeParser, HeadingParser and TagParser
 // (apps/macos/Sources/SticklerCore), with the same names, so the two can be read side by side.
 // Ranges are Spans: UTF-16 location and length.
 
@@ -192,26 +192,6 @@ object HeadingParser {
         prefix.heading.takeIf { it > 0 }?.let { Span(prefix.contentStart, prefix.headingMarks) }
 
     fun stripped(line: String): String = level(line, 0, line.length).let { if (it > 0) line.substring(it + 1) else line }
-}
-
-object QuoteParser {
-    data class Run(val lines: List<LinePrefix>, val base: Int)
-
-    /** Every run of consecutive quote lines in `s`. */
-    fun runs(s: CharSequence, isCode: (Int) -> Boolean): List<Run> {
-        val runs = ArrayList<Run>()
-        var current = ArrayList<LinePrefix>()
-        fun finish() {
-            if (current.isNotEmpty()) runs += Run(current, current.minOf { it.indent })
-            current = ArrayList()
-        }
-        for (para in paragraphs(s)) {
-            val line = LineParser.parse(s, para)
-            if (line.isQuote && !isCode(line.start)) current += line else finish()
-        }
-        finish()
-        return runs
-    }
 }
 
 object TagParser {

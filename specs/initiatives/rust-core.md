@@ -73,10 +73,12 @@ Started 2026-12-13. The detail, what was learned, and the plan for Android: [lon
 - **Typing speed** (`TypingPerf`, a device test, 42,000 characters, debug build): 1.1 s a keystroke, from 6.3 s on `main`. Nearly all of it is the `Styler` removing and setting every display span on each keystroke, which Android lays out again span by span: it should set only the spans that differ. Not fixed yet.
 - **Sync-thread aborts fixed:** callbacks from the core's threads that call back into the core (`LibraryHost.saveNote` → `NoteLibrary.save` → `NoteFiles.write`) keep the thread attached (`Native.detach(false)`); JNA detached it as the inner callback returned and Android aborted the app.
 
+**Android, stage 3 done** on the same branch (2026-12-13): `Styled` (the exports' and paste's text) keeps each line's style on its characters, and an empty last line's in `trailingStyle`, as the Mac's `.stLineStyle` and `trailingLineStyle`. Paste's Markdown (lists, quotes, and now headings) sets styles instead of writing markers, so `NoteContent.lineStyled` is gone. The Markdown export writes markers from styles, with numbering, quote nesting and code blocks from an `OpenNote` made for the note (`Note.coreNote()`); `QuoteParser` and `NumberedLists.evaluate` are gone. Completions already read styles through the editor's `LineSource`. Left: `CodeParser` (the widget engine, paste, and the debug check) until step 6, and `Styled.marked`, which writes `•` and `[ ]` into the rich-text copy (`NoteHtml`), as before.
+
 **Next: Android**, in four stages, each leaving it working (detail in the write-up):
 1. ~~Styles beside the text~~ (done, above): formatVersion 2 in memory (`FormatV2.kt` and `LINE_DATA` go), with the editor (`NoteEditText`, `Styler`, `NoteContent`) drawing line styles from spans, and the Mac's editing rules.
 2. ~~The structure from an `OpenNote`~~ (done, above) mirrored from the editor; `Folding.kt` and the parser ports go once checked against the core.
-3. Export, paste and completions read styles, with an `OpenNote` where they need structure.
+3. ~~Export, paste and completions~~ (done, above) read styles, with an `OpenNote` where they need structure.
 4. The widget engine waits for step 6.
 
 **Left on the Mac:**
@@ -202,3 +204,4 @@ The questions it set out with:
 - 2026-12-13 — Step 5: the Mac on the open note; the plan for Android written down for the next session ([long/2026-12-13-open-note.md](../long/2026-12-13-open-note.md)).
 - 2026-12-13 — Step 5, Android stage 1: notes are formatVersion 2 in memory, and the editor keeps line styles beside its text, with the Mac's editing rules; tags are objects.
 - 2026-12-13 — Step 5, Android stage 2: the open note mirrored in the core, which gives the editor its code blocks, folds, quote runs and numbering; sync-thread aborts fixed.
+- 2026-12-13 — Step 5, Android stage 3: paste and export read and write line styles, with the export's structure from the core.
