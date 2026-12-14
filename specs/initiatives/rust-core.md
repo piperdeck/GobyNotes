@@ -60,8 +60,18 @@ Started 2026-12-13. The detail, what was learned, and the plan for Android: [lon
 - **In `main`:** `core/src/display.rs` (titles, previews, tags, search: a port of the Mac's `Note+Display.swift`), and Android's `Library` on `NoteLibrary`.
 - **Merged into `main`** (from `cross-platform/rust-core/changes-2`, 2026-12-13): `OpenNote` (fenced code blocks, folds, quote runs, numbering). The Mac's editor mirrors every edit to it (`NoteTextView+Core.swift`), and every Mac caller asks it: other text gets one made for it. The Mac's Swift `QuoteParser`, `FoldParser` folds and `NumberedLists.evaluate` are gone. All 653 checks pass. `TypingPerf`: 5.4–6.1 ms a keystroke, from 5.1–5.8.
 
+**Android, stage 1 done** on `android/rust-core/changes` (2026-12-13, not merged): a `Note` in memory is formatVersion 2's (`FormatV2.kt` and `FileOffsets` gone); the parsers read styles kept beside the text through a `LineSource`, as the Mac's do (`LinePrefix.heading`, `markerLength`); the editor keeps each line's style as a `LineStyleMark` span (its `styles` entry, unknown keys kept) over the line, `INCLUSIVE_EXCLUSIVE`, in a `NoteText` (its `Editable`, a `LineSource`); `NoteEditText.settle` gives the lines an edit touched their styles; the `Styler` draws bullets, checkboxes and numbers in the leading margin (`LineMarker`); tags are objects, made by choosing from the list (with a `Create` row); exports write markers back (`Styled.marked`). Unit tests and the device tests (`EditorTest`, with new ones for the rules and `rendersLineStyles`, which draws every style to `cache/render.png`) pass on the Pixel.
+
+**Choices made without asking** (stage 1), to confirm:
+- An empty last line with a style holds one U+200B in the editor only (`NoteContent.TRAILER`), since Android lays out an empty last line without its paragraph's spans. Never saved; the caret is kept before it.
+- Backspace at a styled line's text start (after its tabs) takes the style off; any other deletion of one line break joins, the upper line keeping its style. Deleting whole lines from a line's start leaves the line after them its own style.
+- Return at the start of an item's or heading's text moves it down a line (before, an indented item's ended the list).
+- List items' tabs take no room of their own: the indent is the item's leading margin, so a wrapped item's lines line up after its marker.
+- A chosen tag gets a space after it, as Android's suggestions did before.
+- Typed numbered labels (`1. `) still don't start a list on Android (they didn't before either).
+
 **Next: Android**, in four stages, each leaving it working (detail in the write-up):
-1. Styles beside the text: formatVersion 2 in memory (`FormatV2.kt` and `LINE_DATA` go), with the editor (`NoteEditText`, `Styler`, `NoteContent`) drawing line styles from spans, and the Mac's editing rules.
+1. ~~Styles beside the text~~ (done, above): formatVersion 2 in memory (`FormatV2.kt` and `LINE_DATA` go), with the editor (`NoteEditText`, `Styler`, `NoteContent`) drawing line styles from spans, and the Mac's editing rules.
 2. The structure from an `OpenNote` mirrored from the editor; `Folding.kt` and the parser ports go once checked against the core.
 3. Export, paste and completions read styles, with an `OpenNote` where they need structure.
 4. The widget engine waits for step 6.
@@ -187,3 +197,4 @@ The questions it set out with:
 - 2026-12-13 — Step 5: quote runs and numbering come from the core's open note on the Mac too.
 - 2026-12-13 — Step 5: the Mac's Swift parsers for quotes, folds and numbering are gone; every caller asks the core.
 - 2026-12-13 — Step 5: the Mac on the open note; the plan for Android written down for the next session ([long/2026-12-13-open-note.md](../long/2026-12-13-open-note.md)).
+- 2026-12-13 — Step 5, Android stage 1: notes are formatVersion 2 in memory, and the editor keeps line styles beside its text, with the Mac's editing rules; tags are objects.
