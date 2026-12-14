@@ -194,7 +194,7 @@ Bold, Italic and Highlight are disabled in a code block.
 
 **Design.** Shown inline by a `ReplacementSpan` at the note's width. Tapping a cell opens the full-screen **table editor** (`TableEditor`), confirmed as fine for now: editable cells, the formatting toolbar, add, delete, move, freeze and size rows and columns, tab-separated paste. A table wider than the note narrows its columns to fit, its cells' text wrapping. *Gaps: a table with too many columns to fit is clipped, not scrolled; frozen rows and columns are tinted but scroll with the rest.*
 
-**Implementation.** `TableModel.kt` keeps tables as raw JSON (no normalising yet), `Chips.kt` draws them.
+**Implementation.** `TableModel.kt` keeps tables as JSON, normalised by the core when the note is read (rectangular cells, objects only in cells that exist); `Chips.kt` draws them.
 
 ### Table cells ([features/table-cells.md](../features/table-cells.md))
 
@@ -273,3 +273,4 @@ A home screen widget (Glance) showing one chosen note, read-only, tapping to ope
 - 2026-12-13 — The Android initiative moved to `old/` (`old/android-app-initiative.md`): its phases are done or tracked here. The All Notes title gap recorded under All Notes.
 - 2026-12-14 — Rust-core step 5's stages 1–3 and step 6 merged (Android 0.7): notes are formatVersion 2 in memory with line styles beside the text (`LineStyleMark`), the open note is mirrored in the core (`OpenNote`), whose code blocks, folds, quotes, numbering and widgets the editor uses (`FormatV2`, `FileOffsets`, `Folding.kt` and the Kotlin widget engine are gone), tags are objects, and typed first labels start numbered lists. See [initiatives/rust-core.md](../initiatives/rust-core.md).
 - 2026-12-14 — Android 0.7.1 (`android/various/bugs-2`): smart checklists built; scrolling is a `ScrollView`'s (`NoteScroller`) rather than the editor's own; the caret is brought above the keyboard only when it covers it; changes from elsewhere merge in what was typed meanwhile before the diff; wide tables narrow to fit; list margins re-wrap their lines (`UpdateLayout`), which had let indented items run past the right edge after an edit.
+- 2026-12-14 — Tables, links, stamps, tags and checklist marks are normalised by the core as notes are read (rust-core step 4).

@@ -40,7 +40,7 @@ Extract, don't rewrite. Each step moves one piece into `core/`, replacing Androi
 | 1 | Spike: `core/` crate, UniFFI into both apps, a WebAssembly build, and how it fits each build (an XCFramework for SwiftPM, `cargo-ndk` for Gradle) | Done 2026-12-13 ([writeup](../long/2026-12-13-rust-core-spike.md)) |
 | 2 | The note ↔ Automerge mapping as **mapping version 2 (blocks)**, on the `automerge` crate directly: **used for Android's sync** ([server-sync](server-sync.md), step 5), by the Mac in place of `SticklerSync`'s mapping, and by the server through the WebAssembly build. Protocol 2 cuts older apps off (approved 2026-12-13). Sync moves into the core on `samod` | Done 2026-12-13 ([writeup](../long/2026-12-13-sync-on-the-core.md)) |
 | 3 | Note storage: the core owns the library, as Automerge documents on disk, behind a storage interface each platform supplies (files on desktops and phones, the server on the web). Done with step 2 if Android's sync needs it | Decided 2026-12-14 (see "Decided (2026-12-14)"): the Automerge documents become the library, with a JSON file written beside each for reading and recovery. Built before step 8, not before Windows |
-| 4 | Loading, normalising and writing notes: formatVersion conversion, and JSON byte-identical to today's (`AppleJson`) | Started 2026-12-13: note files on every platform ("Step 4: where it's got to") |
+| 4 | Loading, normalising and writing notes: formatVersion conversion, and JSON byte-identical to today's (`AppleJson`) | Done 2026-12-14 ("Step 4: where it's got to") |
 | 5 | Parsers (line, code, quote, heading, fold, tag), titles, previews and search | Started 2026-12-13 ("Step 5: where it's got to") |
 | 6 | Widgets: evaluation, dependencies, the display model, actions | Started 2026-12-13: evaluation done on every platform ("Step 6: where it's got to") |
 | 7 | **Windows**: the Qt front end ([windows.md](../apps/windows.md)) | Not started |
@@ -112,10 +112,10 @@ Branch `cross-platform/rust-core/changes`, started 2026-12-13.
 - **The server** writes exported notes with the core's WebAssembly build; `appleJson.ts` is gone.
 - **The Mac:** `NoteStore` reads and writes files through the core.
 
-**Left:**
-- The Mac's `Note(version1:)` (the welcome note and many checks build notes from text with markers) is still Swift's own formatVersion 1 conversion, and `Note`'s `Codable` still reads formatVersion 1 for paste fragments. They go when the model moves into the core (steps 5–6).
-- Android keeps notes in memory in formatVersion 1's form (`FormatV2`'s `shortcut:`), until its editor keeps styles beside the text.
-- Tables, links, stamps, tags and checklist marks aren't normalised as the Mac's decoder does them (`shortcut:` in `note.rs`); files Stickler writes are already so.
+**Done 2026-12-14** on `cross-platform/rust-core/changes-4`:
+- **The Mac converts formatVersion 1 through the core.** `Note(version1:)` (the welcome note, and the checks that build notes from text with markers) writes the note as a formatVersion 1 file for `readNoteFile` and takes the converted text, spans, objects and lines' data from it; `Note`'s decoder does the same for formatVersion 1 JSON (paste fragments). Swift's conversion is gone; the way back to formatVersion 1 (`Note.version1`) is the checks' own (`SticklerChecks/Version1.swift`), since nothing in the app writes formatVersion 1 now.
+- **Android** keeps notes in memory in formatVersion 2's form (step 5, stage 1).
+- **Every object is normalised as the Mac's decoder reads it** (`note.rs`): a table's cells rectangular, its formatting cut to its cells' text, its images, links, `:paste` widgets and stamps only in cells that exist and on a U+FFFC of their cell, one to a character, its sizes and frozen rows fitted to it; links, stamps (dates in UTC), tags and checklist marks checked. One the Mac's decoder can't read is dropped on its own, where the Mac's drops its whole list: the core is the better reader, and the Mac reads through it. `FormatConformanceTests.messyObjectsAreReadAsTheMacReadsThem` writes a messy note through Swift's decoder and through the core and gets the same bytes. Against the Mac's 111 real notes the core writes exactly what it did before (`core/tests/real_notes.rs`, opt-in, `STICKLER_NOTES=<folder>`).
 
 ### Step 2: where it's got to
 
@@ -232,3 +232,4 @@ The questions it set out with:
 - 2026-12-13 — Step 6: widgets cost a quarter of what they did in long notes (lines remembered by their text); the display model and an action for options, used by Android.
 - 2026-12-14 — Android's stages 1–3 of step 5 and step 6 so far merged into `main` and released in 0.7 (with Android's bug fixes in 0.7.1).
 - 2026-12-14 — Step 3 decided: Automerge documents as the library, with a JSON copy beside each, built before step 8; later, the apps watch their notes' JSON files and apply outside edits through the engine.
+- 2026-12-14 — Step 4 done: the Mac's formatVersion 1 conversion is the core's, and the core normalises tables, links, stamps, tags and checklist marks as the Mac's decoder reads them.

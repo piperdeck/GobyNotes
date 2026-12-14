@@ -337,3 +337,4 @@ Hovering a chip shows its address as a tooltip, in tables' cells too.
 - 2026-12-13 — Note files are read and written by the Rust core (`NoteStore`); `SticklerCore` depends on `SticklerRust`.
 - 2026-12-13 — A note's structure (code blocks, folds, quote runs, numbering) comes from the Rust core's `OpenNote`: the editor mirrors every edit to it (`NoteTextView+Core`), and other text gets one made for it. `QuoteParser`, `FoldParser`'s folds and `NumberedLists.evaluate` are gone.
 - 2026-12-14 — 0.7: what widgets show is worked out by the Rust core (rust-core step 6); Swift's widget evaluation is gone, and the checks that tested its internals are the core's tests.
+- 2026-12-14 — formatVersion 1 notes (the welcome note, paste fragments, the checks' notes written with markers) are converted by the Rust core (`Note(version1:)` through `readNoteFile`); Swift's conversion is gone, and `Note.version1` is the checks' own.
