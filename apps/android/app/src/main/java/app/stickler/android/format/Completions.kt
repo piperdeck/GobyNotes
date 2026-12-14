@@ -39,7 +39,7 @@ data class Macro(val name: String, val summary: String) {
 /** Something math can do, pasted in with an empty slot (`□`) for each number it needs. */
 data class MathOperation(val template: String, val name: String, val keywords: List<String>) {
     /** Whether the template's first slot can be filled by a number or name already typed before it. */
-    val takesOperandBefore get() = template.startsWith(MathArea.PLACEHOLDER)
+    val takesOperandBefore get() = template.startsWith(MATH_PLACEHOLDER)
 
     companion object {
         val all = listOf(
@@ -87,7 +87,7 @@ sealed class Completion {
         override val rows get() = matches.map { it.template to it.name }
     }
     data class Variables(override val range: Span, val query: String, val matches: List<WidgetEngine.Variable>) : Completion() {
-        override val rows get() = matches.map { it.name to "= " + Numbers.format(it.value) }
+        override val rows get() = matches.map { it.name to "= " + uniffi.stickler_core.formatNumber(it.value) }
     }
 }
 
@@ -205,7 +205,7 @@ object Completions {
         val after = s.substring(range.end, maxOf(range.end, prefix.contentEnd))
         var text = op.template
         if (!wrapping.isNullOrEmpty()) {
-            val slot = text.indexOf(MathArea.PLACEHOLDER)
+            val slot = text.indexOf(MATH_PLACEHOLDER)
             text = if (slot >= 0) text.replaceRange(slot, slot + 1, wrapping) else "$wrapping × $text"
         } else {
             val trimmed = before.trim(' ', '\t')
@@ -229,11 +229,11 @@ object Completions {
         if (first != null && first !in "+−×÷^!%") {
             val left = before.lastIndexOf('=').let { if (it >= 0) before.substring(it + 1) else before }
             val right = after.indexOf('=').let { if (it >= 0) after.substring(0, it) else after }
-            if (MathExpression.needsParentheses(text, left, right)) text = "($text)"
+            if (uniffi.stickler_core.mathNeedsParentheses(text, left, right)) text = "($text)"
         }
         val body = text.length
         if (after.isBlank() && !(before + after).contains('=')) text += " ="
-        val slot = text.indexOf(MathArea.PLACEHOLDER)
+        val slot = text.indexOf(MATH_PLACEHOLDER)
         val selection = if (slot >= 0) Span(r.location + slot, 1) else Span(r.location + body, 0)
         return Edit(r, text, selection)
     }

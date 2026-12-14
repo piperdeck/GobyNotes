@@ -1115,6 +1115,17 @@ pub mod expression {
     }
 }
 
+/// Whether `inserted`, put between `before` and `after` in a math line, needs parentheses to be worked out as one piece
+/// (math's `@` operations: specs/features/math.md, "Editing math").
+#[uniffi::export]
+pub fn math_needs_parentheses(inserted: String, before: String, after: String) -> bool {
+    expression::needs_parentheses(&inserted, &before, &after)
+}
+
+/// A number as math writes it: grouped with commas, with up to 10 decimals (a variable's value in the list of them).
+#[uniffi::export]
+pub fn format_number(value: f64) -> String { numbers::format(value, None, 10) }
+
 #[cfg(test)]
 mod tests {
     //! The Mac's widget engine checks (WidgetEngineTests, the engine parts of WidgetEditorTests and MathHelperTests, and

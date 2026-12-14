@@ -294,4 +294,19 @@ class EditorTest {
             assertEquals("- a\n1. b\n> c\n## x\n", app.stickler.android.format.Markdown().export(e.content(Note.new())))
         }
     }
+
+    /** Widgets show what the core works out, and follow edits. */
+    @Test fun widgetsShowTheCoresAnswers() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            fun widget(at: Int, kind: String) = JsonObject(mapOf("location" to JsonPrimitive(at), "kind" to JsonPrimitive(kind), "direction" to JsonPrimitive("down")))
+            val e = editor(Note.new().with("text" to JsonPrimitive("\uFFFC\n\uFFFC\n2 + 3 =\n4"),
+                "widgets" to JsonArray(listOf(widget(0, "sum"), widget(2, "math")))))
+            assertEquals("5", e.widgetResults.answers.single().text)
+            // A sum adds every number in a line it sees, a math answer too: 2 + 3 + 5 + 4.
+            assertEquals("14", e.widgetResults.values[0])
+            e.setSelection(e.text!!.length)
+            type(e, "0")
+            assertEquals("50", e.widgetResults.values[0])
+        }
+    }
 }
