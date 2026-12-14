@@ -1,4 +1,4 @@
-> **Old spec (moved here 2026-12-04).** Superseded by [features/sync.md](../features/sync.md), [features/sharing.md](../features/sharing.md), [features/live-editing.md](../features/live-editing.md), [apps/server.md](../apps/server.md) and [initiatives/server-sync.md](../initiatives/server-sync.md).
+> **Old spec (moved here 2026-12-04).** Superseded by [features/sync.md](../features/sync.md), [features/sharing.md](../features/sharing.md), [features/live-editing.md](../features/live-editing.md), [apps/server.md](../apps/server.md) and [old/server-sync.md](server-sync.md) (itself finished).
 
 #spec #stickler
 
