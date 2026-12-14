@@ -210,6 +210,7 @@ Notices are `{"type": "notice", "kind": …}`:
 
 | `kind` | Fields | When |
 | --- | --- | --- |
+| `created` | `note` | Another of this account's devices made a note, and its shared document is on the server: catch up to fetch it |
 | `shared` | `note`, `by` (a profile, `null` when the admin assigned it), `role`, `title` | A note was shared with this account |
 | `role` | `note`, `role` | Its role in a note changed |
 | `removed` | `note` | It was taken off a note, or left it from another of its devices |
@@ -221,7 +222,7 @@ Notices are `{"type": "notice", "kind": …}`:
 | `signedOut` | | This device was signed out; the socket closes next |
 | `locked` | `until` | This account was locked; the socket closes next |
 
-A device that was offline doesn't get the notices it missed: on reconnecting, it catches up from `GET /api/notes` and `GET /api/settings`.
+A device catches up on a notice of a kind it doesn't know. A device that was offline doesn't get the notices it missed: on reconnecting, it catches up from `GET /api/notes` and `GET /api/settings`.
 
 ## Fixtures
 

@@ -93,3 +93,4 @@ A web app served by the server (keep the API free of native-client assumptions),
 - 2026-12-13 — 0.6.1: documents are no longer dropped from memory when idle; doing so emptied small ones in storage ([long/2026-12-13-sync-fixes-after-deploying.md](../long/2026-12-13-sync-fixes-after-deploying.md)).
 - 2026-12-13 — Known bugs listed: export can fail on an upgraded note's folds.
 - 2026-12-13 — Exported notes are written by the Rust core's WebAssembly build; `appleJson.ts` is gone.
+- 2026-12-14 — The `created` notice: a note a device registers is announced to its owner's other devices once its shared document has arrived (`Server.announcing`), so they fetch it at once; before, they only found it at their next catch-up, which on the Mac meant relaunching.

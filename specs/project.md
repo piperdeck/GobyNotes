@@ -79,7 +79,7 @@ Started early, since they take calendar time rather than coding time:
 
 - [ ] **Server:** hosted with a real certificate (Caddy gets one by itself), so devices never need to trust a self-signed one.
 - [ ] **Android:** an APK to sideload, or Google Play's internal testing track for automatic updates.
-- [ ] **Windows:** code signing (Azure Trusted Signing, or a certificate), or SmartScreen warns people away from the installer. Verification can take days to weeks.
+- [ ] **Windows:** code signing (Azure Trusted Signing, or a certificate), or SmartScreen warns people away from the installer, Smart App Control blocks it outright, and antivirus is quicker to flag a self-updating app. Verification can take days to weeks. *Put off (Piper, 2026-12-14) until paying customers are near: testers can click through SmartScreen once, and an updater of Stickler's own doesn't trigger it.*
 - [ ] **iOS:** the Apple Developer Program ($99 a year) and TestFlight. Inviting testers by email needs Apple's review of the first build.
 
 ## Working rules
@@ -162,3 +162,4 @@ Merge only when Piper asks. Always `git merge --no-ff` (even when asked to fast-
 - 2026-12-12 — Worktrees go in the checkout's untracked `.worktrees/` folder, not in sibling folders.
 - 2026-12-13 — The Rust core started: `core/` in the repository, built by the Mac's and Android's builds and by `scripts/check-all.sh`.
 - 2026-12-13 — Roadmap step 1 done: Markdown characters finished, its initiative moved to `old/`.
+- 2026-12-14 — Windows code signing put off until paying customers are near.

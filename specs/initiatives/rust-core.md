@@ -39,7 +39,7 @@ Extract, don't rewrite. Each step moves one piece into `core/`, replacing Androi
 | --- | --- | --- |
 | 1 | Spike: `core/` crate, UniFFI into both apps, a WebAssembly build, and how it fits each build (an XCFramework for SwiftPM, `cargo-ndk` for Gradle) | Done 2026-12-13 ([writeup](../long/2026-12-13-rust-core-spike.md)) |
 | 2 | The note ↔ Automerge mapping as **mapping version 2 (blocks)**, on the `automerge` crate directly: **used for Android's sync** ([server-sync](server-sync.md), step 5), by the Mac in place of `SticklerSync`'s mapping, and by the server through the WebAssembly build. Protocol 2 cuts older apps off (approved 2026-12-13). Sync moves into the core on `samod` | Done 2026-12-13 ([writeup](../long/2026-12-13-sync-on-the-core.md)) |
-| 3 | Note storage: the core owns the library, as Automerge documents on disk, behind a storage interface each platform supplies (files on desktops and phones, the server on the web). Done with step 2 if Android's sync needs it | Waits until after step 6 (decided 2026-12-13): sync didn't need it. To decide then: whether a note's Automerge documents or its JSON file is the library on disk |
+| 3 | Note storage: the core owns the library, as Automerge documents on disk, behind a storage interface each platform supplies (files on desktops and phones, the server on the web). Done with step 2 if Android's sync needs it | Decided 2026-12-14 (see "Decided (2026-12-14)"): the Automerge documents become the library, with a JSON file written beside each for reading and recovery. Built before step 8, not before Windows |
 | 4 | Loading, normalising and writing notes: formatVersion conversion, and JSON byte-identical to today's (`AppleJson`) | Started 2026-12-13: note files on every platform ("Step 4: where it's got to") |
 | 5 | Parsers (line, code, quote, heading, fold, tag), titles, previews and search | Started 2026-12-13 ("Step 5: where it's got to") |
 | 6 | Widgets: evaluation, dependencies, the display model, actions | Started 2026-12-13: evaluation done on every platform ("Step 6: where it's got to") |
@@ -158,7 +158,7 @@ Decided 2026-12-12: [markdown-characters](../old/markdown-characters.md) ends wi
 
 ### Storage
 
-- The core owns storage, so every app reads and writes notes through it. **No app watches files:** a file changed by something else is [Stickler Monitor](../apps/monitor.md)'s business, and Monitor works only on Markdown folders (Mac, Windows, Linux). Android and iOS don't watch files at all.
+- The core owns storage, so every app reads and writes notes through it. Markdown folders are [Stickler Monitor](../apps/monitor.md)'s business (Mac, Windows, Linux). **Later, the apps watch their own notes' JSON files** (decided 2026-12-14, "Decided (2026-12-14)"): an edit made to one outside Stickler goes into the note through the engine, so it reaches everyone in the note. Not built yet.
 - Storage is an interface, not file access inside Rust: Android reaches folders outside the app through Kotlin, and the web has no files.
 
 ### Why the mapping comes first
@@ -194,6 +194,11 @@ The questions it set out with:
 3. **The core trusts what the device trusts** (`rustls-platform-verifier`): the Keychain on Apple platforms, the system and user certificates on Android. A self-hosted server with its own certificate keeps working when an app moves onto the core.
 4. **Android ships 64-bit only** (arm64-v8a, and x86_64 for the emulator). Google Play requires 64-bit, and 32-bit-only phones are rare and old.
 
+## Decided (2026-12-14)
+
+1. **Step 3: Automerge documents are the library, with a JSON copy beside each** (option C of three: the JSON files as the library with Automerge only sync's record; Automerge only; or Automerge with a JSON copy). Each note's Automerge documents are the note, for every user, synced or not, and keep its history. After each save the core also writes the note's JSON file as today's, byte for byte, so notes stay readable and recoverable with ordinary tools; it's never read back except to recover a note or (below) to take in an edit made to it. One copy is the truth, so the two can't disagree as the JSON file and the sync documents can today. The benefit comes with step 8's edit API, when each edit becomes an Automerge change rather than a diff of the whole note, so it's **built before step 8**, not before Windows: Windows uses the core's library through its storage interface either way. Existing libraries are migrated once (synced ones already have their documents).
+2. **The apps watch their notes' JSON files** (later, with or after step 3): when one changes on disk from outside Stickler, the core reads it, diffs it against the note and applies the difference through the engine as an edit, so it shows up in live editing on every device. People can edit notes by editing the JSON files. With the platform's file watcher (inotify on Linux, FSEvents on the Mac, the Windows equivalent: Rust's `notify` crate, as Monitor's). The core must tell its own writes from others' so it doesn't take in what it just wrote. *To decide when built: whether the phones watch too (an Android app's files are private to it, so only on rooted or debug devices).*
+
 ## Changes
 
 - 2026-12-11 — Proposed: a Rust core with native front ends, the engine/front-end boundary, and the steps.
@@ -226,3 +231,4 @@ The questions it set out with:
 - 2026-12-13 — Step 6 started: what widgets show is worked out by the core on every platform (`core/src/widgets.rs`); the Mac's and Android's engines are gone.
 - 2026-12-13 — Step 6: widgets cost a quarter of what they did in long notes (lines remembered by their text); the display model and an action for options, used by Android.
 - 2026-12-14 — Android's stages 1–3 of step 5 and step 6 so far merged into `main` and released in 0.7 (with Android's bug fixes in 0.7.1).
+- 2026-12-14 — Step 3 decided: Automerge documents as the library, with a JSON copy beside each, built before step 8; later, the apps watch their notes' JSON files and apply outside edits through the engine.

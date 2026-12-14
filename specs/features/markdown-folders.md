@@ -16,7 +16,7 @@ A folder of Markdown files, such as an Obsidian vault, kept in step with Stickle
 - **Round trips are stable:** Stickler → Markdown → Stickler leaves a note unchanged, and Markdown → Stickler → Markdown leaves a file unchanged once Monitor has written it once. Without this, Monitor and Stickler would keep rewriting each other's work. Every fixture checks it.
 - Changes reach the person's other devices through whichever [sync](sync.md) they use. Monitor is a device of its own: signed in to Stickler Server, or a [P2P](p2p-sync.md) peer.
 - **One Monitor per folder.** A folder that's itself synced (Dropbox, iCloud Drive, Obsidian Sync) and watched by Monitor on two computers would apply every edit twice. Monitor marks the folder as its own, and refuses a folder another Monitor already has.
-- On Mac, Windows and Linux. Not on Android or iOS, and no Stickler app watches files itself.
+- On Mac, Windows and Linux. Not on Android or iOS. Stickler apps watch only their own notes' JSON files (planned: [rust-core](../initiatives/rust-core.md), "Decided (2026-12-14)"), never Markdown folders.
 
 ## Questions to settle
 
@@ -29,3 +29,4 @@ A folder of Markdown files, such as an Obsidian vault, kept in step with Stickle
 - 2026-12-12 — Planned: Stickler Monitor keeps a Markdown folder in step with Stickler, both ways.
 - 2026-12-12 — Deleting a file archives its note by default, with an option to trash it instead.
 - 2026-12-12 — Set aside as aspirational, until there's a team.
+- 2026-12-14 — Stickler apps will watch their own notes' JSON files (rust-core, decided 2026-12-14); Markdown folders stay Monitor's.

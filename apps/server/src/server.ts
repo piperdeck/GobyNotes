@@ -226,11 +226,21 @@ export class Server {
   }
 
   /** A note's shared document changed: index the images it uses, and tell everyone when the owner trashes it. */
+  /** Notes just registered, by the device that registered them: their owner's other devices are told once the note's
+   * shared document has arrived, so they fetch it whole rather than wait for their next catch-up. */
+  readonly announcing = new Map<string, string>()
+
   private noteChanged(docId: string) {
     if (!this.db.isOpen) return
     const note = this.store.noteByDoc(docId)
     const doc = note && this.document(docId)
     if (!note || !doc) return
+    const registeredBy = this.announcing.get(note.id)
+    const maker = registeredBy !== undefined && this.store.owner(note.id)
+    if (maker) {
+      this.announcing.delete(note.id)
+      this.live.notice(this.deviceIds([maker.user_id]).filter((d) => d !== registeredBy), { kind: "created", note: note.id })
+    }
     const images = new Set<string>()
     for (const [key, value] of Object.entries((doc?.objects ?? {}) as Record<string, any>)) {
       const o = plain(value) as any
