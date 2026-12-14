@@ -250,7 +250,8 @@ public struct Note: Codable, Identifiable, Equatable {
 
     /// The format version this app writes.
     public static let formatVersion = 2
-    /// Set to 1 in an encoder's `userInfo` to write formatVersion 1, as sync mapping version 1 expects.
+    /// Set to 1 in an encoder's `userInfo` to write a note that's in formatVersion 1's form as it is, as a formatVersion 1
+    /// file, for the Rust core to convert (`Note(version1:)`).
     public static let formatVersionKey = CodingUserInfoKey(rawValue: "app.stickler.formatVersion")!
 
     enum CodingKeys: String, CodingKey, CaseIterable {
@@ -262,7 +263,7 @@ public struct Note: Codable, Identifiable, Equatable {
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         let version1 = encoder.userInfo[Note.formatVersionKey] as? Int == 1
-        let v2 = version1 ? FormatV2(rawVersion1: self.version1) : FormatV2(self)
+        let v2 = version1 ? FormatV2(rawVersion1: self) : FormatV2(self)
         if !version1 { try c.encode(Note.formatVersion, forKey: .formatVersion) }
         try c.encode(id, forKey: .id)
         try c.encode(v2.text, forKey: .text)
@@ -279,10 +280,9 @@ public struct Note: Codable, Identifiable, Equatable {
         // Always, even empty: a note without it was saved when tags were text.
         try c.encode(v2.tags, forKey: .tagObjects)
         if version1 {
-            let v1 = self.version1
-            if !v1.collapsed.isEmpty { try c.encode(v1.collapsed, forKey: .collapsed) }
-            if !v1.anchors.isEmpty { try c.encode(v1.anchors, forKey: .anchors) }
-            if !v1.checklist.isEmpty { try c.encode(v1.checklist, forKey: .checklist) }
+            if !collapsed.isEmpty { try c.encode(collapsed, forKey: .collapsed) }
+            if !anchors.isEmpty { try c.encode(anchors, forKey: .anchors) }
+            if !checklist.isEmpty { try c.encode(checklist, forKey: .checklist) }
         } else {
             if !v2.collapsed.isEmpty { try c.encode(v2.collapsed, forKey: .collapsed) }
             if !v2.anchors.isEmpty { try c.encode(v2.anchors, forKey: .anchors) }
