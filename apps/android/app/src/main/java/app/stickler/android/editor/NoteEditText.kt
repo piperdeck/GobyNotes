@@ -14,7 +14,6 @@ import android.text.Spanned
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.MotionEvent
-import android.view.VelocityTracker
 import android.widget.EditText
 import app.stickler.android.format.CodeParser
 import app.stickler.android.format.Completions
@@ -173,7 +172,7 @@ class NoteEditText(context: Context) : EditText(context) {
         trace("from elsewhere: ${old.length} → ${fresh.length} characters, typed again ${typed?.let { "${it.text.length} at ${it.start}" } ?: "none"}, composing ${composing(e)}")
         val new = fresh.toString()
         val (start, end) = selectionStart to selectionEnd
-        val scroll = scrollY
+        val scroll = shownTop
         val prefix = old.commonPrefixWith(new).length
         var suffix = 0
         while (suffix < minOf(old.length, new.length) - prefix && old[old.length - 1 - suffix] == new[new.length - 1 - suffix]) suffix++
@@ -186,7 +185,7 @@ class NoteEditText(context: Context) : EditText(context) {
         syncCore()
         restyle()
         if (start >= 0) setSelection(keptOffset(old, new, start), keptOffset(old, new, end))
-        scrollTo(scrollX, scroll)
+        scrollNoteTo(scroll)
     }
 
     private val noteSpans = listOf(BoldMark::class.java, ItalicMark::class.java, StrikeMark::class.java, HighlightMark::class.java,
@@ -1291,7 +1290,6 @@ class NoteEditText(context: Context) : EditText(context) {
     override fun onTouchEvent(event: MotionEvent): Boolean {
         lastTouchX = event.x; lastTouchY = event.y
         if (resize(event)) return true
-        if (scrolling(event)) return true
         if (event.action == MotionEvent.ACTION_DOWN) downAt = event.eventTime
         // A stuck heading's chevron folds it, leaving it where it is on screen.
         stuckChevronAt(event.x, event.y)?.let { h ->
@@ -1308,6 +1306,12 @@ class NoteEditText(context: Context) : EditText(context) {
             val span = objectAt(event.x, event.y)
             val obj = span?.obj
             if (obj is Obj.Link) { obj.json.str("url")?.let(onLinkTap); return true }
+            // A Done section's label opens or closes it, as its chevron does.
+            if (obj is Obj.Check && obj.json.str("kind") == "done") {
+                text?.let { toggleFold(paragraphRange(it, it.getSpanStart(span)).location) }
+                cancelLongPress()
+                return true
+            }
             if (obj is Obj.Stamp && !readOnly) { onStampTap(span); return true }
             if (obj is Obj.Table && !readOnly) { onTableTap(span); return true }
             if (obj is Obj.Widget && !readOnly && obj.json.str("kind") in listOf("sum", "count", "math", "paste")) { onWidgetTap(span); return true }
@@ -1324,9 +1328,9 @@ class NoteEditText(context: Context) : EditText(context) {
         // Compose doesn't clip the editor's view to its bounds, so what's drawn here would show over the app bar and
         // toolbar: everything stays in the view, and what goes with lines of text stays where the text is shown.
         canvas.save()
-        canvas.clipRect(scrollX, scrollY, scrollX + width, scrollY + height)
+        canvas.clipRect(0, shownTop, width, shownTop + shownHeight)
         canvas.save()
-        canvas.clipRect(scrollX, scrollY + extendedPaddingTop, scrollX + width, scrollY + height - extendedPaddingBottom)
+        canvas.clipRect(0, maxOf(shownTop, scrollY + extendedPaddingTop), width, minOf(shownTop + shownHeight, scrollY + height - extendedPaddingBottom))
         if (remoteCursors.isNotEmpty()) drawRemoteCursors(canvas, l)
         val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             color = renderer.colors.muted; style = android.graphics.Paint.Style.STROKE; strokeWidth = density * 2
@@ -1438,99 +1442,18 @@ class NoteEditText(context: Context) : EditText(context) {
 
     // MARK: Scrolling
 
-    /**
-     * A drag up or down scrolls the note, and flings it on with what speed it had (a text view neither flings nor
-     * keeps from putting the caret where a drag began). A drag that starts before a long press is the note's: the text
-     * view's own gesture is cancelled, so no caret is dropped and nothing is selected. A touch that stops a fling is
-     * only that. Returns whether it took the event.
-     */
-    private fun scrolling(event: MotionEvent): Boolean {
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                stoppingFling = !scroller.isFinished
-                scroller.forceFinished(true)
-                dragging = false
-                downY = event.y; lastY = event.y
-                velocity?.recycle(); velocity = VelocityTracker.obtain().apply { addMovement(event) }
-                return stoppingFling
-            }
-            MotionEvent.ACTION_MOVE -> {
-                velocity?.addMovement(event)
-                if (stoppingFling) return true
-                if (!dragging && kotlin.math.abs(event.y - downY) > touchSlop && event.eventTime - event.downTime < longPressTimeout) {
-                    dragging = true
-                    cancelLongPress()
-                    super.onTouchEvent(MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL })
-                    parent?.requestDisallowInterceptTouchEvent(true)
-                }
-                if (!dragging) return false
-                scrollTo(0, (scrollY + (lastY - event.y)).toInt().coerceIn(0, maxScroll()))
-                lastY = event.y
-                return true
-            }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                val was = dragging || stoppingFling
-                if (dragging && event.actionMasked == MotionEvent.ACTION_UP) {
-                    velocity?.addMovement(event)
-                    velocity?.computeCurrentVelocity(1000, maxFling.toFloat())
-                    val vy = velocity?.yVelocity?.toInt() ?: 0
-                    if (kotlin.math.abs(vy) > minFling) {
-                        scroller.fling(0, scrollY, 0, -vy, 0, 0, 0, maxScroll())
-                        postInvalidateOnAnimation()
-                    }
-                }
-                dragging = false; stoppingFling = false
-                velocity?.recycle(); velocity = null
-                return was
-            }
-        }
-        return dragging || stoppingFling
-    }
+    /** The note scrolls in Android's own ScrollView ([NoteScroller]), which drags, flings and keeps the caret in view,
+     * the editor as tall as its text. On its own (in tests), the editor scrolls itself. */
+    private val host get() = parent as? android.widget.ScrollView
+    /** The top of what's on screen, in the editor's coordinates. */
+    val shownTop get() = host?.scrollY ?: scrollY
+    private val shownHeight get() = host?.height ?: height
+    /** Scrolls the note so `y` (the editor's coordinates) is at the top of the screen. */
+    private fun scrollNoteTo(y: Int) { host?.scrollTo(0, y) ?: scrollTo(0, y) }
 
-    private val scroller = android.widget.OverScroller(context)
-    /** Whether the note is still moving from a fling. */
-    val isFlinging get() = !scroller.isFinished
-    private var velocity: android.view.VelocityTracker? = null
-    private var dragging = false
-    private var stoppingFling = false
-    private var downY = 0f
-    private var lastY = 0f
-    private val touchSlop = android.view.ViewConfiguration.get(context).scaledTouchSlop
-    private val minFling = android.view.ViewConfiguration.get(context).scaledMinimumFlingVelocity
-    private val maxFling = android.view.ViewConfiguration.get(context).scaledMaximumFlingVelocity
-    private val longPressTimeout = android.view.ViewConfiguration.getLongPressTimeout()
-
-    /** Room kept below the caret, and past the note's last line. */
-    private val comfort get() = (density * 48).toInt()
-
-    /** How far the note scrolls: to its last line, and a little past it. */
-    private fun maxScroll() = maxOf(0, (layout?.height ?: 0) + totalPaddingTop + totalPaddingBottom + comfort - height)
-
-    override fun computeScroll() {
-        if (scroller.computeScrollOffset()) {
-            scrollTo(0, scroller.currY)
-            postInvalidateOnAnimation()
-        } else super.computeScroll()
-    }
-
-    /** Never sideways: the text wraps, so anything wider than the note (a long chip) is cut off rather than slid to. */
-    override fun scrollTo(x: Int, y: Int) = super.scrollTo(0, y)
-
-    /** The caret kept some room above the bottom, as typing near it scrolls (features/editing.md, "Room past the end"). */
-    override fun bringPointIntoView(offset: Int): Boolean {
-        val moved = super.bringPointIntoView(offset)
-        val l = layout ?: return moved
-        val bottom = l.getLineBottom(l.getLineForOffset(offset)) + totalPaddingTop + comfort
-        val visible = scrollY + height - totalPaddingBottom
-        if (bottom > visible && scroller.isFinished) { scrollTo(0, minOf(scrollY + bottom - visible, maxScroll())); return true }
-        return moved
-    }
-
-    /** Smaller (the keyboard came up): the caret is brought back into view, where it would otherwise be under the keyboard. */
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        if (h < oldh && hasFocus() && selectionEnd >= 0) post { bringPointIntoView(selectionEnd) }
-    }
+    /** Never sideways: the text wraps, so anything wider than the note (a long chip) is cut off rather than slid to.
+     * In a ScrollView, never itself: the ScrollView scrolls it. */
+    override fun scrollTo(x: Int, y: Int) = super.scrollTo(0, if (host != null) 0 else y)
 
     // MARK: Resizing images
 
@@ -1624,10 +1547,10 @@ class NoteEditText(context: Context) : EditText(context) {
         fun shown(i: Int) = folded.none { i >= it.location && i < it.end }
         fun level(p: Span) = if (p.length <= 0 || code(p.location)) 0 else HeadingParser.level(s, LineParser.parse(s, p))
         val pad = totalPaddingTop.toFloat()
-        val top = scrollY.toFloat()
+        val top = shownTop.toFloat()
         fun lineTop(i: Int) = l.getLineTop(l.getLineForOffset(i)) + pad
         fun lineBottom(i: Int) = l.getLineBottom(l.getLineForOffset(i)) + pad
-        val first = paragraphRange(s, l.getLineStart(l.getLineForVertical(maxOf(0, scrollY - totalPaddingTop))))
+        val first = paragraphRange(s, l.getLineStart(l.getLineForVertical(maxOf(0, shownTop - totalPaddingTop))))
 
         // The headings the top line is inside, from the outermost.
         val ancestors = ArrayList<Span>()
@@ -1686,10 +1609,10 @@ class NoteEditText(context: Context) : EditText(context) {
 
     /** Folds or unfolds a stuck heading, scrolling so it stays where it is on screen. */
     private fun toggleStuckFold(h: Sticky) {
-        val fromTop = h.top - scrollY
+        val fromTop = h.top - shownTop
         toggleFold(h.start)
         val l = layout ?: return
-        scrollTo(0, maxOf(0, (l.getLineTop(l.getLineForOffset(h.start)) + totalPaddingTop - fromTop).toInt()))
+        scrollNoteTo(maxOf(0, (l.getLineTop(l.getLineForOffset(h.start)) + totalPaddingTop - fromTop).toInt()))
         invalidate()
     }
 

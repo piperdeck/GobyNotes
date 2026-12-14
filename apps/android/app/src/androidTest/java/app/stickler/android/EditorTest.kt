@@ -336,24 +336,35 @@ class EditorTest {
         }
     }
 
-    /** A drag scrolls the note without moving the caret, and a quick one flings on; the note never scrolls sideways. */
+    /** In its ScrollView, a drag scrolls the note without moving the caret, a quick one flings on, and a touch that
+     * catches the fling drags on from there; the note never scrolls sideways. */
     @Test fun scrollingNeverMovesTheCaret() {
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             val e = editor(Note.new().with("text" to JsonPrimitive((1..200).joinToString("\n") { "line $it" })))
-            e.layoutParams = android.view.ViewGroup.LayoutParams(1080, 1200)
-            e.measure(android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY),
+            val v = app.stickler.android.editor.NoteScroller(context, e)
+            v.measure(android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY),
                 android.view.View.MeasureSpec.makeMeasureSpec(1200, android.view.View.MeasureSpec.EXACTLY))
-            e.layout(0, 0, 1080, 1200)
+            v.layout(0, 0, 1080, 1200)
             e.setSelection(3)
-            fun touch(action: Int, y: Float, t: Long) = android.view.MotionEvent.obtain(0, t, action, 500f, y, 0).also { e.onTouchEvent(it); it.recycle() }
-            touch(android.view.MotionEvent.ACTION_DOWN, 1000f, 0)
-            for (k in 1..10) touch(android.view.MotionEvent.ACTION_MOVE, 1000f - k * 80, k * 8L)
-            touch(android.view.MotionEvent.ACTION_UP, 200f, 88)
+            var t = 0L
+            fun touch(action: Int, y: Float) = android.view.MotionEvent.obtain(0, t, action, 500f, y, 0).also { v.dispatchTouchEvent(it); it.recycle() }
+            fun drag(from: Float) {
+                touch(android.view.MotionEvent.ACTION_DOWN, from)
+                for (k in 1..10) { t += 8; touch(android.view.MotionEvent.ACTION_MOVE, from - k * 60) }
+                t += 8; touch(android.view.MotionEvent.ACTION_UP, from - 600)
+                t += 100
+            }
+            drag(1000f)
             assertEquals(3, e.selectionStart)
-            assertTrue("scrolled ${e.scrollY}", e.scrollY >= 700)
-            assertTrue(e.isFlinging)
-            e.scrollTo(200, e.scrollY)
+            val first = v.scrollY
+            assertTrue("scrolled $first", first >= 500)
+            // The fling is under way (no frames run here): the next drag catches it and goes on.
+            drag(1000f)
+            assertEquals(3, e.selectionStart)
+            assertTrue("scrolled on ${v.scrollY} from $first", v.scrollY >= first + 500)
+            e.scrollTo(200, 300)
             assertEquals(0, e.scrollX)
+            assertEquals(0, e.scrollY)
         }
     }
 
@@ -416,9 +427,33 @@ class EditorTest {
             // Checking the copy checks its item, which takes the copy's place.
             e.toggleChecked(e.text.toString().indexOf("\uFFFC", e.text.toString().indexOf("\uFFFC") + 1).let { NoteContent.lineStart(e.text!!, it) })
             assertEquals(listOf("Groceries", "[ ] milk", "[ ] eggs", "[Done]", "[x] bread", "\t[x] brown"), shown(e))
+            // A tap on the Done label closes its section and opens it again, and puts no caret there.
+            e.layoutParams = android.view.ViewGroup.LayoutParams(1080, 1200)
+            e.measure(android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec(1200, android.view.View.MeasureSpec.EXACTLY))
+            e.layout(0, 0, 1080, 1200)
+            e.setSelection(2)
+            fun tapDone() {
+                val at = e.text.toString().indexOf("\uFFFC")
+                val l = e.layout!!
+                val x = l.getPrimaryHorizontal(at) + e.totalPaddingLeft + 20
+                val y = (l.getLineTop(l.getLineForOffset(at)) + l.getLineBottom(l.getLineForOffset(at))) / 2f + e.totalPaddingTop
+                for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP))
+                    android.view.MotionEvent.obtain(0, 50, action, x, y, 0).also { e.onTouchEvent(it); it.recycle() }
+            }
+            tapDone()
+            assertEquals(listOf(3), e.content(Note.new()).collapsed)
+            assertEquals(2, e.selectionStart)
+            tapDone()
+            assertEquals(emptyList<Int>(), e.content(Note.new()).collapsed)
+            // Typing a new item keeps the caret where it's typing.
+            e.setSelection(e.text.toString().indexOf("eggs") + 4)
+            type(e, "\nbutter")
+            assertEquals(e.text.toString().indexOf("butter") + 6, e.selectionStart)
+            assertEquals(listOf("Groceries", "[ ] milk", "[ ] eggs", "[ ] butter", "[Done]", "[x] bread", "\t[x] brown"), shown(e))
             // Off: everything goes back where it was.
             e.smartChecklists = false
-            assertEquals(listOf("Groceries", "[ ] milk", "[ ] eggs", "[x] bread", "\t[x] brown"), shown(e))
+            assertEquals(listOf("Groceries", "[ ] milk", "[ ] eggs", "[ ] butter", "[x] bread", "\t[x] brown"), shown(e))
         }
     }
 }

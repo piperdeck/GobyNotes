@@ -385,12 +385,22 @@ object SmartChecklists {
         return true
     }
 
-    /** `range` of `e` replaced by `rebuilt`, the note's spans in it going with the old text. */
+    /** `range` of `e` replaced by `rebuilt`, the note's spans in it going with the old text. Only the text that differs
+     * is replaced: the caret, and the keyboard's word in progress, anywhere else in the group stay where they are
+     * (replaced text takes them to its start, the group's first item). */
     private fun put(e: Editable, range: Span, rebuilt: SpannableStringBuilder) {
         for (kind in kinds) for (span in e.getSpans(range.location, range.end, kind)) {
             if (e.getSpanStart(span) >= range.location && e.getSpanEnd(span) <= range.end) e.removeSpan(span)
         }
-        e.replace(range.location, range.end, rebuilt)
+        val old = e.subSequence(range.location, range.end).toString()
+        val new = rebuilt.toString()
+        val prefix = old.commonPrefixWith(new).length
+        var suffix = 0
+        while (suffix < minOf(old.length, new.length) - prefix && old[old.length - 1 - suffix] == new[new.length - 1 - suffix]) suffix++
+        e.replace(range.location + prefix, range.end - suffix, new, prefix, new.length - suffix)
+        for (kind in kinds) for (span in rebuilt.getSpans(0, rebuilt.length, kind)) {
+            e.setSpan(span, range.location + rebuilt.getSpanStart(span), range.location + rebuilt.getSpanEnd(span), rebuilt.getSpanFlags(span))
+        }
     }
 
     /** Each line of a group, with a line break at its end. */

@@ -118,6 +118,7 @@ import app.stickler.android.Prefs
 import app.stickler.android.editor.EditorColors
 import app.stickler.android.editor.NoteContent
 import app.stickler.android.editor.NoteEditText
+import app.stickler.android.editor.NoteScroller
 import app.stickler.android.editor.ObjectSpan
 import app.stickler.android.format.Macro
 import app.stickler.android.format.keptOffset
@@ -185,6 +186,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
             markClipboardSeen()
         }
     }
+    val scroller = remember { NoteScroller(context, editor) }
 
     /** Takes the editor's text into the note and saves it, if anything changed. */
     fun save(change: (Note) -> Note = { it }) {
@@ -420,7 +422,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
                 }
             },
         )
-        AndroidView({ editor }, Modifier.weight(1f).fillMaxWidth().padding(end = 8.dp))
+        AndroidView({ scroller }, Modifier.weight(1f).fillMaxWidth().padding(end = 8.dp))
         if (!readOnly) {
             Suggestions(editor, selection) { TagSuggestions(editor, selection) }
             Toolbar(editor, selection, linkDialog = { dialog = "link" }, image = {
