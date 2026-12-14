@@ -21,4 +21,8 @@
 
 Before you finish a piece of work that involved changes, build and reinstall each app you changed, as its own CLAUDE.md (or, for Android, README) describes (apps/macos/CLAUDE.md for the Mac). If it won't install because it's running, quit it cleanly and relaunch it afterwards. If you changed `format/`, run `scripts/check-all.sh`.
 
+## Android tests run on the emulator
+
+Android's device tests run on the `stickler` emulator, never on Piper's Pixel. Start the emulator at the start of any Android work, and shut it down as part of the cleanup once the work is merged. Only the tests move: the updated build is still installed on the Pixel when the work is done (as "Building" above says), with `ANDROID_SERIAL` set to the Pixel's serial, since both are connected while the emulator runs. The commands are in `specs/apps/android.md` ("Building and testing").
+
 Ignore the above if you've been asked to work in a separate worktree (always created in `.worktrees/<name>`, which Git ignores). In that case, only build and install if specifically instructed to at runtime.
