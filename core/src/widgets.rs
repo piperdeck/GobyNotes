@@ -298,7 +298,8 @@ pub fn evaluate(source: &dyn Lines, widgets: &[Widget], tables: &BTreeMap<usize,
     }
     // Two math areas can see the same line.
     let mut answers_seen = HashSet::new();
-    let answered: Vec<Answer> = results.answers.iter().filter(|a| a.value.is_some() && answers_seen.insert(a.location)).cloned().collect();
+    let mut answered: Vec<Answer> = results.answers.iter().filter(|a| a.value.is_some() && answers_seen.insert(a.location)).cloned().collect();
+    answered.sort_by_key(|a| a.location);
 
     let code_blocks = if sorted.iter().any(|w| w.kind == Kind::Sum) { source.fenced_blocks() } else { Vec::new() };
     let mut seen: HashMap<Span, Vec<usize>> = HashMap::new();
@@ -315,7 +316,8 @@ pub fn evaluate(source: &dyn Lines, widgets: &[Widget], tables: &BTreeMap<usize,
                     let line = source.line(para);
                     if options.ignore_headings && line.heading > 0 { continue; }
                     // A math answer is a number at the end of its line, like any other.
-                    let answer = answered.iter().find(|a| para.contains(a.location));
+                    let first = answered.partition_point(|a| a.location < para.location);
+                    let answer = answered.get(first).filter(|a| para.contains(a.location));
                     let mut found = sum_numbers(s, line.content, options, answer.is_some());
                     for n in &found { seen.entry(n.range).or_default().push(widget.location); }
                     if let Some(answer) = answer {
@@ -375,7 +377,14 @@ pub fn evaluate(source: &dyn Lines, widgets: &[Widget], tables: &BTreeMap<usize,
 /// any in backticks or quotation marks as `options` say. `ends_with_number` says something after the text (a math
 /// answer) ends the line instead.
 pub fn sum_numbers(s: &[u16], line: Span, options: &SumOptions, ends_with_number: bool) -> Vec<numbers::Found> {
-    let mut found = numbers::find(s, line);
+    // The numbers in a line depend on nothing but its text, so they're remembered by it (`LINE_NUMBERS`).
+    let text = &s[line.location..line.end().min(s.len())];
+    let mut found: Vec<numbers::Found> = LINE_NUMBERS.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if cache.len() > 100_000 { cache.clear(); }
+        cache.entry(line_key(0, text)).or_insert_with(|| numbers::find(text, Span::new(0, text.len()))).iter()
+            .map(|n| numbers::Found { range: Span::new(line.location + n.range.location, n.range.length), ..n.clone() }).collect()
+    });
     if options.end_of_line {
         if ends_with_number { return Vec::new(); }
         // Only a number with nothing after it but spaces or closing punctuation.
@@ -448,29 +457,55 @@ pub fn sightline(widget: &Widget, ends: &[usize], s: &[u16]) -> Span {
 /// What a `:count` counts in `range`; none for a regex that doesn't compile.
 pub fn count(source: &dyn Lines, range: Span, options: &CountOptions, tables: &BTreeMap<usize, Vec<Vec<String>>>, folded: &[Span]) -> Option<usize> {
     let lines = counted_lines(source, range, options, tables, folded);
-    // Widgets, images and links aren't words, sentences or matches, but they do part words.
-    let text = lines.join("\n").replace(OBJECT_CHAR, " ");
     let has_alphanumeric = |p: &str| p.chars().any(char::is_alphanumeric);
+    // Words, sentences and characters, line by line: a line break ends a word and a sentence, so the line's own count is
+    // its part of the whole, which depends on nothing but its text, and is remembered (`LINE_COUNTS`).
+    let per_line = |count: &dyn Fn(&str) -> usize| -> usize {
+        let mode = match options.mode { CountMode::Words => 0, CountMode::Sentences => 1, _ => 2 + options.whitespace as u8 * 2 + options.punctuation as u8 };
+        LINE_COUNTS.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            if cache.len() > 100_000 { cache.clear(); }
+            lines.iter().map(|line| *cache.entry(line_key(mode, line)).or_insert_with(|| count(line))).sum()
+        })
+    };
     Some(match options.mode {
-        CountMode::Words => text.split_word_bounds().filter(|p| has_alphanumeric(p)).count(),
-        // A line break ends a sentence.
-        CountMode::Sentences => text.split('\n').map(|line| line.split_sentence_bounds().filter(|p| has_alphanumeric(p)).count()).sum(),
+        // Widgets, images and links aren't words or sentences, but they do part words.
+        CountMode::Words => per_line(&|line| line.replace(OBJECT_CHAR, " ").split_word_bounds().filter(|p| has_alphanumeric(p)).count()),
+        CountMode::Sentences => per_line(&|line| line.replace(OBJECT_CHAR, " ").split_sentence_bounds().filter(|p| has_alphanumeric(p)).count()),
         CountMode::Lines => lines.iter().filter(|l| options.blank_lines || !l.chars().all(char::is_whitespace)).count(),
-        CountMode::Characters => lines.concat().graphemes(true).filter(|g| {
+        CountMode::Characters => per_line(&|line| line.graphemes(true).filter(|g| {
             let c = g.chars().next().unwrap_or(' ');
             if is_newline_char(c) || c == OBJECT_CHAR { return false; }
             if c.is_whitespace() { return options.whitespace; }
             // Punctuation and symbols: whatever isn't a letter, a digit, whitespace or a control character.
             if !c.is_alphanumeric() && !c.is_control() { return options.punctuation; }
             true
-        }).count(),
+        }).count()),
         CountMode::Regex => {
+            // Widgets, images and links aren't matches. A pattern can span lines, so it reads them all at once.
+            let text = lines.join("\n").replace(OBJECT_CHAR, " ");
             if options.pattern.is_empty() { return None; }
             let regex = Regex::new(&format!("(?m{}){}", if options.ignore_case { "i" } else { "" }, options.pattern)).ok()?;
             // Empty matches (`a*` between letters) aren't anything to count.
             regex.find_iter(&text).map_while(Result::ok).filter(|m| m.end() > m.start()).count()
         }
     })
+}
+
+thread_local! {
+    /// What `count` has counted in a line, by its mode (and for characters, its options) and the line's text.
+    static LINE_COUNTS: std::cell::RefCell<HashMap<u64, usize>> = std::cell::RefCell::new(HashMap::new());
+    /// The numbers in a line's text, where they are counted from its start (`numbers::find`), by its text.
+    static LINE_NUMBERS: std::cell::RefCell<HashMap<u64, Vec<numbers::Found>>> = std::cell::RefCell::new(HashMap::new());
+}
+
+/// A line's text (and what it's counted for) as a cache's key: a 64-bit hash, so the caches keep no copies of the text.
+fn line_key<T: std::hash::Hash + ?Sized>(kind: u8, text: &T) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    kind.hash(&mut h);
+    text.hash(&mut h);
+    h.finish()
 }
 
 fn is_newline_char(c: char) -> bool { matches!(c, '\n' | '\r' | '\u{0B}' | '\u{0C}' | '\u{85}' | '\u{2028}' | '\u{2029}') }
@@ -528,23 +563,84 @@ pub mod numbers {
     }
 
     /// A number standing on its own: not part of a word ("H2O", "v2") or another number. A minus sign counts when nothing
-    /// is right before it ("-5", but "10-5" is 10 and 5). Thousands may be grouped with commas.
-    fn pattern() -> &'static Regex {
-        static PATTERN: OnceLock<Regex> = OnceLock::new();
-        PATTERN.get_or_init(|| Regex::new(r"(?<![\p{L}\p{N}_.])(?:-(?=\.?\d))?(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)?(?:\.\d+)?(?<=\d)(?![\p{N}])").unwrap())
+    /// is right before it ("-5", but "10-5" is 10 and 5). Thousands may be grouped with commas. The Mac's pattern:
+    pub const PATTERN: &str = r"(?<![\p{L}\p{N}_.])(?:-(?=\.?\d))?(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)?(?:\.\d+)?(?<=\d)(?![\p{N}])";
+
+    /// The numbers in `range`, as `PATTERN` finds them, by hand: the regex's look-around made a sum cost milliseconds per
+    /// line. Tried at each place in turn, each part the pattern's way: longest first, backing off in its order.
+    /// Lines with no ASCII digit are skipped: a number in other digits wouldn't read as one (Rust's parse, like Swift's
+    /// `Double`, takes ASCII digits only).
+    pub fn find(s: &[u16], range: Span) -> Vec<Found> {
+        let end = range.end().min(s.len());
+        if range.length == 0 || !s[range.location..end].iter().any(|c| (0x30..=0x39).contains(c)) { return Vec::new(); }
+        let chars: Vec<(usize, char)> = char_indices(&s[range.location..end]);
+        let digit = |k: usize| chars.get(k).is_some_and(|(_, c)| is_decimal_digit(*c));
+        let at = |k: usize| chars.get(k).map(|(_, c)| *c);
+        let mut out = Vec::new();
+        let mut k = 0;
+        while k < chars.len() {
+            let before_ok = k == 0 || !at(k - 1).is_some_and(|c| c.is_alphabetic() || c.is_numeric() || c == '_' || c == '.');
+            let matched = if before_ok { match_at(k, &digit, &at) } else { None };
+            let Some(stop) = matched else { k += 1; continue };
+            let offset = |k: usize| if k < chars.len() { chars[k].0 } else { end - range.location };
+            let written: String = chars[k..stop].iter().map(|(_, c)| *c).collect();
+            if let Ok(value) = written.replace(',', "").parse::<f64>() {
+                let decimals = written.find('.').map_or(0, |i| written.len() - i - 1);
+                out.push(Found { range: Span::new(range.location + offset(k), offset(stop) - offset(k)), value, decimals });
+            }
+            k = stop;
+        }
+        out
     }
 
-    pub fn find(s: &[u16], range: Span) -> Vec<Found> {
-        if range.length == 0 { return Vec::new(); }
-        let text = sub(s, range);
-        let offsets = utf16_offsets(&text);
-        pattern().find_iter(&text).map_while(Result::ok).filter_map(|m| {
-            let written = m.as_str();
-            let value: f64 = written.replace(',', "").parse().ok()?;
-            let decimals = written.find('.').map_or(0, |i| written.len() - i - 1);
-            let (a, b) = (offsets[m.start()], offsets[m.end()]);
-            Some(Found { range: Span::new(range.location + a, b - a), value, decimals })
-        }).collect()
+    /// Where `PATTERN`'s match starting at `k` ends, if one does (its look-behind already holds).
+    fn match_at(k: usize, digit: &dyn Fn(usize) -> bool, at: &dyn Fn(usize) -> Option<char>) -> Option<usize> {
+        let digits_from = |i: usize| { let mut j = i; while digit(j) { j += 1; } j - i };
+        // The sign, when a digit follows it (straight away, or after a point).
+        let signed = at(k) == Some('-') && (digit(k + 1) || (at(k + 1) == Some('.') && digit(k + 2)));
+        let start = if signed { k + 1 } else { k };
+        // The whole part's choices, in the order the pattern tries them: grouped thousands (most groups first, each
+        // with 3, 2 or 1 leading digits), then plain digits (most first), then none.
+        let mut wholes: Vec<usize> = Vec::new();
+        for lead in (1..=3).rev() {
+            if digits_from(start) < lead { continue; }
+            let mut groups = Vec::new();
+            let mut j = start + lead;
+            while at(j) == Some(',') && (1..=3).all(|d| digit(j + d)) { j += 4; groups.push(j); }
+            // Each number of groups, most first, that no digit follows.
+            for end in groups.iter().rev() { if !digit(*end) { wholes.push(*end); } }
+        }
+        for n in (1..=digits_from(start)).rev() { wholes.push(start + n); }
+        wholes.push(start);
+        for whole in wholes {
+            // The decimals: as many digits as there are, then fewer, then none.
+            let mut ends: Vec<usize> = Vec::new();
+            if at(whole) == Some('.') { for n in (1..=digits_from(whole + 1)).rev() { ends.push(whole + 1 + n); } }
+            ends.push(whole);
+            for stop in ends {
+                // It ends in a digit, and no number follows it.
+                if stop > k && digit(stop - 1) && !at(stop).is_some_and(char::is_numeric) { return Some(stop); }
+            }
+        }
+        None
+    }
+
+    /// `\d`: a decimal digit, in any script, as the pattern's is.
+    fn is_decimal_digit(c: char) -> bool {
+        static DIGIT: OnceLock<Regex> = OnceLock::new();
+        c.is_ascii_digit() || (!c.is_ascii() && c.is_numeric() && DIGIT.get_or_init(|| Regex::new(r"^\d$").unwrap()).is_match(c.encode_utf8(&mut [0; 4])).unwrap_or(false))
+    }
+
+    /// Each character of UTF-16 `s` with its offset.
+    fn char_indices(s: &[u16]) -> Vec<(usize, char)> {
+        let mut out = Vec::with_capacity(s.len());
+        let mut i = 0;
+        for c in char::decode_utf16(s.iter().copied()) {
+            let c = c.unwrap_or('\u{FFFD}');
+            out.push((i, c));
+            i += c.len_utf16();
+        }
+        out
     }
 
     pub fn format_sum(numbers: &[Found]) -> String {
@@ -735,6 +831,8 @@ pub mod math_area {
         let s = source.text();
         let mut result = Result::default();
         let mut variables: HashMap<String, f64> = HashMap::new();
+        // Each variable's name as it was first typed, by its key.
+        let mut spellings: HashMap<String, String> = HashMap::new();
         for para in paragraphs_in(s, range) {
             let prefix = source.line(para);
             let content = prefix.content;
@@ -743,6 +841,8 @@ pub mod math_area {
             let placeholders = placeholder_ranges(s, content);
             result.terms.extend(placeholders.iter().map(|r| Term { range: *r, is_placeholder: true }));
             let line = MathLine::new(s, content);
+            // A line that neither sets nor asks is text: nothing more to read in it.
+            if !line.is_declaration && !line.asks { continue; }
             // What this line can use: the variables set before it.
             let known = variables.clone();
             let terms = |piece: Span| -> Vec<Term> {
@@ -769,7 +869,7 @@ pub mod math_area {
                     let (Some(name), Some(value)) = (name, values[i]) else { continue };
                     variables.insert(name.clone(), value);
                     let spelled = sub(s, line.names[i]).split_whitespace().collect::<Vec<_>>().join(" ");
-                    let first = result.variables.iter().find(|v| v.key() == *name).map_or(spelled, |v| v.name.clone());
+                    let first = spellings.entry(name.clone()).or_insert(spelled).clone();
                     result.variables.push(Variable { name: first, value, line: para.location, area: range });
                 }
                 if line.asks && placeholders.is_empty() {
@@ -1177,6 +1277,30 @@ mod tests {
         let s = u("rent 1,200.50 and 10-5, H2O v2 -3 .5 3kg");
         let values: Vec<f64> = numbers::find(&s, all(&s)).iter().map(|f| f.value).collect();
         assert_eq!(values, vec![1200.5, 10.0, 5.0, -3.0, 0.5, 3.0]);
+    }
+
+    #[test]
+    fn numbers_are_found_as_the_pattern_finds_them() {
+        let pattern = Regex::new(numbers::PATTERN).unwrap();
+        let pieces = ["1", "23", "456", "7890", ",", ",123", ".", ".5", "-", "-3", " ", "a", "x2", "_", "½", "١", "H2O", "1,234,567", "12,34", ")", "kg", "−"];
+        // Every string of up to four pieces drawn in order from a stream, the regex the reference.
+        let mut seed: u64 = 7;
+        for _ in 0..20_000 {
+            let mut text = String::new();
+            let count = 1 + (seed % 4) as usize;
+            for _ in 0..count {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                text.push_str(pieces[(seed >> 33) as usize % pieces.len()]);
+            }
+            let s = u(&text);
+            let offsets = utf16_offsets(&text);
+            let expected: Vec<(Span, f64)> = pattern.find_iter(&text).map_while(Result::ok).filter_map(|m| {
+                let value: f64 = m.as_str().replace(',', "").parse().ok()?;
+                Some((Span::new(offsets[m.start()], offsets[m.end()] - offsets[m.start()]), value))
+            }).collect();
+            let found: Vec<(Span, f64)> = numbers::find(&s, all(&s)).into_iter().map(|f| (f.range, f.value)).collect();
+            assert_eq!(found, expected, "{text:?}");
+        }
     }
 
     #[test]
