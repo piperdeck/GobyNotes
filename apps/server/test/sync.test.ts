@@ -53,6 +53,28 @@ test("a note goes up from one device and down to another of the same account, an
   }
 })
 
+test("a new note is announced to its owner's other devices once its document has arrived", async () => {
+  const mac = await user(t, "cr-a")
+  const phone = await call(t, "POST", "/api/sessions", null, { username: "cr-a", password: mac.password, deviceName: "cr-a's Pixel", platform: "Android" })
+  const [macLive, phoneLive] = [await live(t, mac.token), await live(t, phone.json.token)]
+  const id = "6A1E5B2C-0000-4000-8000-000000000001"
+  let arrivedFirst = false
+  const watching = until(() => {
+    const told = phoneLive.messages.some((m) => m.kind === "created" && m.note === id)
+    if (told) arrivedFirst = t.server.document(noteDocId(id))?.text?.length > 0
+    return told
+  }, 5000, "the created notice")
+  const { c } = await upload(mac.token, id)
+  try {
+    await watching
+    assert.ok(arrivedFirst, "the document was on the server when the notice went")
+    await sleep(200)
+    assert.ok(!macLive.messages.some((m) => m.kind === "created"), "the device that made it isn't told")
+  } finally {
+    c.close()
+  }
+})
+
 test("POST /api/notes is idempotent for its owner and refused to anyone else", async () => {
   const sam = await user(t, "sam")
   const id = "11111111-1111-4111-8111-111111111111"

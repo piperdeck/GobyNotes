@@ -117,7 +117,7 @@ async fn devices_sync_through_the_server() {
     until("the phone to take the account's settings", async || phone.last_settings() == Some(json!({ "defaultColor": "blue" }))).await;
     let mac_engine = mac_session.engine();
 
-    // A note made on the Mac goes up, and comes down on the phone.
+    // A note made on the Mac goes up, and comes down on the phone by itself (the server's `created` notice).
     let fixture = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../format/fixtures/notes/styles.json")).unwrap();
     let id = serde_json::from_str::<Json>(&fixture).unwrap()["id"].as_str().unwrap().to_string();
     mac.save_note(fixture.clone());
@@ -130,10 +130,7 @@ async fn devices_sync_through_the_server() {
     // The shared document goes up as one change, so it arrives whole; the personal one (color, text size) can follow a
     // moment later.
     let parse = |j: String| serde_json::from_str::<Json>(&j).unwrap();
-    until("the note on the phone, as it went up", async || {
-        phone_session.sync_now().await;
-        phone.note(id.clone()).map(parse) == Some(want.clone())
-    }).await;
+    until("the note on the phone, as it went up", async || phone.note(id.clone()).map(parse) == Some(want.clone())).await;
 
     // An edit on the phone comes down on the Mac, by itself.
     edit(&phone, &phone_session, &id, format!("Edited on the phone. {}", phone.text(&id))).await;

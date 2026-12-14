@@ -220,7 +220,7 @@ export function apiRoutes(s: Server): Router<ApiCtx> {
   })
 
   r.on("POST", "/api/notes", async (c) => {
-    const { user } = auth(c)
+    const { user, device } = auth(c)
     const b = await jsonBody(c.req)
     const id = str(b.id, "id", 36).toUpperCase()
     if (!isUuid(id)) throw new HttpError(400, "bad_request", "A note's ID is a UUID.")
@@ -235,6 +235,7 @@ export function apiRoutes(s: Server): Router<ApiCtx> {
       if (s.store.member(id, user.id)) return json(c.res, 200, noteJson(s.store.member(id, user.id)!))
       throw s.store.note(id) ? new HttpError(409, "note_taken", "Another account has a note with this ID.") : e
     }
+    s.announcing.set(id, device.id)
     s.repo.shareConfigChanged()
     json(c.res, 201, noteJson(s.store.member(id, user.id)!))
   })
