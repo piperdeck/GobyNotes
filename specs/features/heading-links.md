@@ -15,6 +15,7 @@ A [link chip](links.md) can go to another note, or to a heading in this note or 
 - The link keeps finding the heading however its text changes, even all of it retyped, as long as its line keeps its style and the heading isn't deleted whole (or moved to another note). Then the chip is greyed out with an ✕ for its icon, and says Missing Heading unless it has its own title; likewise for a deleted note. It can be pointed somewhere else.
 - A copied heading doesn't take its anchor with it.
 - In a shared note, a link to a note the reader can't see says "Note not shared with you" and does nothing.
+- The notes that link to a note are listed with it: see [linked-from](linked-from.md) (planned).
 - [Exported](export.md), a link to a heading in the same note is `[title](#heading-name)`; one to another note keeps its `stickler://` address.
 
 ## Data
