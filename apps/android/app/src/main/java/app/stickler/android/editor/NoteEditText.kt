@@ -23,7 +23,6 @@ import app.stickler.android.format.Paste
 import app.stickler.android.format.StampFormat
 import app.stickler.android.format.Styled
 import app.stickler.android.Library
-import app.stickler.android.format.Folding
 import app.stickler.android.format.Macro
 import app.stickler.android.format.Span
 import app.stickler.android.format.WidgetText
@@ -221,7 +220,7 @@ class NoteEditText(context: Context) : EditText(context) {
         lines = null
         // Code never carries formatting, so none comes back when its backticks go (as on the Mac).
         for (code in codeIn(e, 0, e.length)) for (kind in FORMATS) remove(kind, code.location, code.end)
-        Styler.restyle(e, renderer, density, paint)
+        Styler.restyle(e, renderer, density, structure(), paint)
         applying = false
         checkCore()
         // Spans changed size: lay the text out again.
@@ -240,6 +239,20 @@ class NoteEditText(context: Context) : EditText(context) {
         }
     }
 
+    /** The core's note, told the styles of what's changed so far: for questions about the text as it is now. */
+    private fun structure(): uniffi.stickler_core.OpenNote { syncCore(); return core }
+
+    private fun span(t: uniffi.stickler_core.TextSpan) = Span(t.location.toInt(), t.length.toInt())
+
+    /** Whether the paragraph starting at a location is in a fenced code block. */
+    private fun codeTest(): (Int) -> Boolean {
+        val blocks = structure().fencedBlocks().map(::span)
+        return { loc -> blocks.any { loc >= it.location && loc < it.end } }
+    }
+
+    /** What folding the paragraph starting at `start` hides, or null when nothing's under it. */
+    private fun hidden(start: Int): Span? = structure().hiddenRange(start.toUInt())?.let(::span)
+
     /** The core's note made afresh for the whole text (on loading it, or undoing). */
     private fun reloadCore() {
         val e = text ?: return
@@ -256,9 +269,10 @@ class NoteEditText(context: Context) : EditText(context) {
     }
 
     /**
-     * In a debug build, checks the core's answers against the Kotlin parsers they replace, as the Mac's
-     * `coreMismatches` does (specs/long/2026-12-13-open-note.md): the text, code blocks, what each paragraph folds,
-     * quote runs and numbering. Differences go in [coreMismatches], which the device tests fail on.
+     * In a debug build, checks the core's answers against the Kotlin parsers still used elsewhere, as the Mac's
+     * `coreMismatches` does (specs/long/2026-12-13-open-note.md): the text, code blocks (the widget engine's, until
+     * step 6) and quote runs (the export's, until stage 3). Differences go in [coreMismatches], which the device tests
+     * fail on.
      */
     private fun checkCore() {
         if (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) return
@@ -268,17 +282,9 @@ class NoteEditText(context: Context) : EditText(context) {
         if (core.text() != s.text) { miss("text: ${core.text().takeLast(20)} / ${s.text.takeLast(20)}"); return }
         val blocks = core.fencedBlocks().map { Span(it.location.toInt(), it.length.toInt()) }
         if (blocks != app.stickler.android.format.CodeParser.fencedBlocks(s)) miss("code blocks $blocks")
-        val isDone = { i: Int -> e.getSpans(i, i + 1, ObjectSpan::class.java).any { (it.obj as? Obj.Check)?.json?.str("kind") == "done" } }
-        for (para in paragraphs(s)) {
-            val mine = Folding.hidden(s, para.location, isDone)
-            val theirs = core.hiddenRange(para.location.toUInt())?.let { Span(it.location.toInt(), it.length.toInt()) }
-            if (mine != theirs) miss("fold at ${para.location}: $theirs, not $mine")
-        }
         val quotes = core.quoteRuns(0u, s.length.toUInt()).map { r -> r.lines.map { it.paragraph.location.toInt() to it.indent.toInt() } to r.base.toInt() }
         val mineQuotes = app.stickler.android.format.QuoteParser.runs(s, app.stickler.android.format.CodeParser.codeTest(s)).map { r -> r.lines.map { it.start to it.indent } to r.base }
         if (quotes != mineQuotes) miss("quote runs $quotes, not $mineQuotes")
-        val labels = core.numbering(NoteContent.numberDefaults, emptyList()).associate { (it.location + it.indent).toInt() to it.label }
-        if (labels != renderer.numberLabels) miss("numbering $labels, not ${renderer.numberLabels}")
     }
 
     private var lines: app.stickler.android.format.StyledLines? = null
@@ -445,8 +451,7 @@ class NoteEditText(context: Context) : EditText(context) {
     /** A collapsed paragraph left with nothing under it isn't collapsed any more (after an edit, never just on opening). */
     private fun dropStaleFolds() {
         val e = text ?: return
-        val s = NoteContent.lines(e)
-        for (m in e.getSpans(0, e.length, PlaceMark::class.java)) if (m.key == "collapsed" && Folding.hidden(s, e.getSpanStart(m)) == null) e.removeSpan(m)
+        for (m in e.getSpans(0, e.length, PlaceMark::class.java)) if (m.key == "collapsed" && hidden(e.getSpanStart(m)) == null) e.removeSpan(m)
     }
 
     /** Collapses or expands the paragraph starting at `start`; a caret it would hide goes to the end of that paragraph. */
@@ -498,7 +503,7 @@ class NoteEditText(context: Context) : EditText(context) {
 
     /** Code blocks and inline code overlapping start..end. */
     private fun codeIn(e: CharSequence, start: Int, end: Int): List<Span> {
-        val blocks = CodeParser.fencedBlocks(e)
+        val blocks = structure().fencedBlocks().map(::span)
         val inline = paragraphs(e).filter { p -> p.location <= end && p.end >= start && blocks.none { p.location >= it.location && p.location < it.end } }
             .flatMap { CodeParser.inlineSpans(e, LineParser.parse(e, it).contentRange) }
         return (blocks + inline).filter { it.location < maxOf(end, start + 1) && it.end > start }.sortedBy { it.location }
@@ -506,13 +511,13 @@ class NoteEditText(context: Context) : EditText(context) {
 
     /** The code a caret at `at` types into: its code block, or the inline code it's between the backticks of. */
     private fun codeAt(e: CharSequence, at: Int): Span? = codeIn(e, at, at).firstOrNull {
-        CodeParser.codeTest(e)(paragraphRange(e, at).location) || (at > it.location && at < it.end)
+        codeTest()(paragraphRange(e, at).location) || (at > it.location && at < it.end)
     }
 
     /** Whether formatting can apply here: some of the selected lines are outside code blocks. */
     fun canFormat(): Boolean {
         val e = text ?: return false
-        val inBlock = CodeParser.codeTest(e)
+        val inBlock = codeTest()
         return selectedParagraphs().any { !inBlock(it) }
     }
 
@@ -602,7 +607,7 @@ class NoteEditText(context: Context) : EditText(context) {
             val on = coveredOutsideCode(e, start, end, cls, match)
             if (!on) {
                 // Turning formatting on takes code off: inline code in the selection loses its backticks (the selection follows).
-                val inBlock = CodeParser.codeTest(e)
+                val inBlock = codeTest()
                 for (code in codeIn(e, start, end).filter { !inBlock(paragraphRange(e, it.location).location) }.reversed()) {
                     val n = ticks(e, code.location)
                     e.delete(code.end - n, code.end); e.delete(code.location, code.location + n)
@@ -650,7 +655,7 @@ class NoteEditText(context: Context) : EditText(context) {
         if (count != 1) return
         val ch = inserted[0]
         val p = LineParser.parse(e, paragraphRange(e, start))
-        val inCode = CodeParser.codeTest(e)(p.start)
+        val inCode = codeTest()(p.start)
         if (before == 0 && ch != '\n') {
             // Typing right after a widget starts a new line first; typing right before one pushes it down a line.
             if (start > 0 && isLineBlock(start - 1) && (start + 1 == e.length || e[start + 1] == '\n')) {
@@ -716,7 +721,7 @@ class NoteEditText(context: Context) : EditText(context) {
         val tabs = "\t".repeat(p.indent)
         val fences = paragraphs(e).filter { it.location < at && CodeParser.isFence(e, LineParser.parse(e, it)) }
         val opening = CodeParser.isFence(e, p) && fences.size % 2 == 1 && paragraphs(e).none { it.location > at && CodeParser.isFence(e, LineParser.parse(e, it)) }
-        val inCode = CodeParser.codeTest(e)(p.start)
+        val inCode = codeTest()(p.start)
         when {
             opening -> { e.insert(at + 1, "$tabs\n$tabs```"); setSelection(at + 1 + tabs.length) }
             inCode -> { e.insert(at + 1, tabs); setSelection(at + 1 + tabs.length) }
@@ -943,7 +948,7 @@ class NoteEditText(context: Context) : EditText(context) {
     /** The selected lines outside code blocks: a code block is its lines' text style, so others don't apply there. */
     private fun styledParagraphs(): List<Int> {
         val e = text ?: return emptyList()
-        val inBlock = CodeParser.codeTest(e)
+        val inBlock = codeTest()
         return selectedParagraphs().filterNot(inBlock)
     }
 
@@ -1202,7 +1207,7 @@ class NoteEditText(context: Context) : EditText(context) {
         val e = text!!
         val start = selectionStart.coerceAtLeast(0); val end = selectionEnd.coerceAtLeast(start)
         val p = LineParser.parse(e, paragraphRange(e, start))
-        val inCode = CodeParser.codeTest(e)(p.start) || CodeParser.inlineSpans(e, p.contentRange).any { start > it.location && start < it.end }
+        val inCode = codeTest()(p.start) || CodeParser.inlineSpans(e, p.contentRange).any { start > it.location && start < it.end }
         // Copied from Stickler: everything as it was.
         val fragment = if (plain) null else clip.description.extras?.getString(FRAGMENT)?.let(Note::load)
         val incoming: SpannableStringBuilder
@@ -1455,7 +1460,7 @@ class NoteEditText(context: Context) : EditText(context) {
         val l = layout ?: return emptyList()
         if (!stickyHeadings || e.isEmpty()) return emptyList()
         val s = lines()
-        val code = CodeParser.codeTest(s)
+        val code = codeTest()
         val folded = renderer.folded
         fun shown(i: Int) = folded.none { i >= it.location && i < it.end }
         fun level(p: Span) = if (p.length <= 0 || code(p.location)) 0 else HeadingParser.level(s, LineParser.parse(s, p))
@@ -1483,7 +1488,7 @@ class NoteEditText(context: Context) : EditText(context) {
         fun consider(p: Span): Boolean {
             val lv = level(p)
             if (lv == 0 || p.location !in renderer.foldable || p.location in renderer.collapsed) return true
-            val section = Folding.hidden(s, p.location) ?: return true
+            val section = hidden(p.location) ?: return true
             val kept = stack.filter { it.level < lv }
             val natural = lineTop(p.location)
             if (natural >= top + height(kept)) return false

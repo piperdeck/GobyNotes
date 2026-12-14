@@ -69,9 +69,13 @@ Started 2026-12-13. The detail, what was learned, and the plan for Android: [lon
 - List items' tabs take no room of their own: the indent is the item's leading margin, so a wrapped item's lines line up after its marker.
 - Decided by Piper (2026-12-13): a chosen tag has no space after it, and typed first labels (`1. `, `a) `, `(i) `…) start a numbered list, as on the Mac (`NumberedLists.typedStart`).
 
+**Android, stage 2 done** on the same branch (2026-12-13): each editor keeps an `OpenNote` (`NoteEditText.core`). `NoteText` records the range its text, line styles and objects changed in (as `NSTextStorage.editedRange`); every text edit goes to the core from the `TextWatcher` as it's made, and the touched paragraphs' styles (`NoteContent.paragraphStyle`: style, Done header, numbering options, `:end`) after each change, or before any question asked mid-change (`structure()`), so Android needs no preview. Code blocks, folds, quote runs, numbering and sticky headings come from the core; `Folding.kt` is gone. A debug build compares the core's code blocks and quote runs with the Kotlin parsers still used elsewhere (`CodeParser` for the widget engine, paste and export; `QuoteParser` and `NumberedLists.evaluate` for export, until stage 3) after every change, and the device tests fail on a difference (`coreAgreesOnEveryFixture` edits every fixture). Folds and numbering were checked the same way before their ports went.
+- **Typing speed** (`TypingPerf`, a device test, 42,000 characters, debug build): 1.1 s a keystroke, from 6.3 s on `main`. Nearly all of it is the `Styler` removing and setting every display span on each keystroke, which Android lays out again span by span: it should set only the spans that differ. Not fixed yet.
+- **Sync-thread aborts fixed:** callbacks from the core's threads that call back into the core (`LibraryHost.saveNote` → `NoteLibrary.save` → `NoteFiles.write`) keep the thread attached (`Native.detach(false)`); JNA detached it as the inner callback returned and Android aborted the app.
+
 **Next: Android**, in four stages, each leaving it working (detail in the write-up):
 1. ~~Styles beside the text~~ (done, above): formatVersion 2 in memory (`FormatV2.kt` and `LINE_DATA` go), with the editor (`NoteEditText`, `Styler`, `NoteContent`) drawing line styles from spans, and the Mac's editing rules.
-2. The structure from an `OpenNote` mirrored from the editor; `Folding.kt` and the parser ports go once checked against the core.
+2. ~~The structure from an `OpenNote`~~ (done, above) mirrored from the editor; `Folding.kt` and the parser ports go once checked against the core.
 3. Export, paste and completions read styles, with an `OpenNote` where they need structure.
 4. The widget engine waits for step 6.
 
@@ -197,3 +201,4 @@ The questions it set out with:
 - 2026-12-13 — Step 5: the Mac's Swift parsers for quotes, folds and numbering are gone; every caller asks the core.
 - 2026-12-13 — Step 5: the Mac on the open note; the plan for Android written down for the next session ([long/2026-12-13-open-note.md](../long/2026-12-13-open-note.md)).
 - 2026-12-13 — Step 5, Android stage 1: notes are formatVersion 2 in memory, and the editor keeps line styles beside its text, with the Mac's editing rules; tags are objects.
+- 2026-12-13 — Step 5, Android stage 2: the open note mirrored in the core, which gives the editor its code blocks, folds, quote runs and numbering; sync-thread aborts fixed.

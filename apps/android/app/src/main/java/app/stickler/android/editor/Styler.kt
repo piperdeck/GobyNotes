@@ -16,16 +16,15 @@ import android.text.style.TabStopSpan
 import android.text.style.TypefaceSpan
 import android.graphics.Typeface
 import app.stickler.android.format.CodeParser
-import app.stickler.android.format.Folding
 import app.stickler.android.format.HeadingParser
 import app.stickler.android.format.LineParser
 import app.stickler.android.format.Marker
 import app.stickler.android.format.Note
-import app.stickler.android.format.NumberedLists
 import app.stickler.android.format.Obj
-import app.stickler.android.format.QuoteParser
 import app.stickler.android.format.LineSource
 import app.stickler.android.format.WidgetEngine
+import uniffi.stickler_core.OpenNote
+import uniffi.stickler_core.TextSpan
 import app.stickler.android.format.array
 import app.stickler.android.format.obj
 import app.stickler.android.format.paragraphs
@@ -157,8 +156,9 @@ private class Placeholder(private val color: Int, private val density: Float) : 
 
 /** How the note's text looks, worked out again from the text after every change. */
 object Styler {
-    /** `textPaint` measures numbered items' labels, for the room they need. */
-    fun restyle(s: Spannable, renderer: ObjectRenderer, density: Float, textPaint: Paint? = null) {
+    /** `core` answers about the text's structure (its code blocks, folds, quotes and numbering); `textPaint` measures
+     * numbered items' labels, for the room they need. */
+    fun restyle(s: Spannable, renderer: ObjectRenderer, density: Float, core: OpenNote, textPaint: Paint? = null) {
         for (span in s.getSpans(0, s.length, Display::class.java)) s.removeSpan(span)
         val colors = renderer.colors
         val plain = s.toString()
@@ -170,30 +170,14 @@ object Styler {
         val withObject = objects.map { s.getSpanStart(it) }.toSet()
         text.forEachIndexed { i, ch -> if (ch == '\uFFFC' && i !in withObject) add(Placeholder(colors.outline, density), i, i + 1) }
 
-        val ends = objects.filter { (it.obj as? Obj.Widget)?.json?.str("kind") == "end" }.map { s.getSpanStart(it) }
-        // Numbered items' labels, by where their marker would be: each looks like the first of its succession, with its
-        // own format or the default for its indentation.
-        val items = HashMap<Int, String>()
-        val formats = HashMap<Int, Pair<String, String>>()
-        for (para in paragraphs(text)) {
-            val p = LineParser.parse(text, para)
-            if (p.marker != Marker.NUMBERED) continue
-            val style = NoteContent.style(s, para.location)?.json
-            items[p.markerLocation] = style?.str("start") ?: "auto"
-            style?.obj("format")?.let { f -> formats[p.markerLocation] = (f.str("style") ?: "numbers") to (f.str("punctuation") ?: "period") }
-        }
-        val levels = listOf("numbers", "lowerLetters", "lowerRoman")
-        renderer.numberLabels = NumberedLists.evaluate(text, items, ends).mapValues { (_, item) ->
-            val (style, punctuation) = formats[item.head] ?: (levels[LineParser.parse(text, item.head).indent % 3] to "period")
-            numberLabel(item.number, style, punctuation)
-        }
+        // Numbered items' labels, by where their text starts.
+        renderer.numberLabels = core.numbering(NoteContent.numberDefaults, emptyList()).associate { (it.location + it.indent).toInt() to it.label }
 
         // What the widgets show, and math's answers.
         val widgets = objects.mapNotNull { o -> (o.obj as? Obj.Widget)?.json?.let { WidgetEngine.Widget.of(it, s.getSpanStart(o)) } }
         val tables = objects.mapNotNull { o -> (o.obj as? Obj.Table)?.json?.let { s.getSpanStart(o) to cells(it) } }.toMap()
-        val isDone = { i: Int -> s.getSpans(i, i + 1, ObjectSpan::class.java).any { (it.obj as? Obj.Check)?.json?.str("kind") == "done" } }
-        val folded = Folding.merged(s.getSpans(0, s.length, PlaceMark::class.java).filter { it.key == "collapsed" }
-            .mapNotNull { Folding.hidden(text, s.getSpanStart(it), isDone) })
+        val collapsedStarts = s.getSpans(0, s.length, PlaceMark::class.java).filter { it.key == "collapsed" }.map { s.getSpanStart(it) }.toSet()
+        val folded = merged(core.foldSections(collapsedStarts.sorted().map { it.toUInt() }).map { span(it.hidden) })
         val results = WidgetEngine.evaluate(text, widgets, tables, folded)
         // A chip whose value changed is measured and drawn again: Android only lays out and redraws text whose spans change.
         val before = renderer.results.values
@@ -204,8 +188,9 @@ object Styler {
         }
         for (a in results.answers) if (a.location in text.indices && text[a.location] != '\uFFFC') add(Answer(a.text) { renderer.colors.onNote }, a.location, a.location + 1)
 
-        val inCode = CodeParser.codeTest(text)
-        for (block in CodeParser.fencedBlocks(text)) {
+        val blocks = core.fencedBlocks().map(::span)
+        val inCode = { loc: Int -> blocks.any { loc >= it.location && loc < it.end } }
+        for (block in blocks) {
             add(CodePanel(colors.code, density * 8, block.location, block.end), block.location, block.end)
             add(Mono(), block.location, block.end)
         }
@@ -242,17 +227,15 @@ object Styler {
             val inline = CodeParser.inlineSpans(text, p.contentRange)
             for (c in inline) add(InlineCode(colors.code, density * 4), c.location, c.end)
         }
-        for (run in QuoteParser.runs(text, inCode)) for (line in run.lines) {
-            add(QuoteBar(line.indent - run.base + 1, colors.accent, (density * 16).toInt(), density * 4), line.start, line.paragraphRange.end)
+        for (run in core.quoteRuns(0u, text.length.toUInt())) for (line in run.lines) {
+            val para = span(line.paragraph)
+            add(QuoteBar((line.indent - run.base).toInt() + 1, colors.accent, (density * 16).toInt(), density * 4), para.location, para.end)
         }
 
         // Folding: a chevron beside every paragraph with something under it, and collapsed sections' lines hidden.
         // Added last, so a hidden line's own replacement (a chip or an image) gives way to Hidden.
-        val collapsedStarts = s.getSpans(0, s.length, PlaceMark::class.java).filter { it.key == "collapsed" }.map { s.getSpanStart(it) }.toSet()
         val foldable = HashSet<Int>()
-        for (para in paragraphs(text)) if (Folding.hidden(text, para.location, isDone) != null) {
-            foldable += para.location
-        }
+        for (para in paragraphs(text)) if (core.hiddenRange(para.location.toUInt()) != null) foldable += para.location
         renderer.foldable = foldable
         renderer.collapsed = collapsedStarts
         renderer.folded = folded
@@ -261,6 +244,19 @@ object Styler {
             add(ZeroHeight(), para.location, para.end)
             add(Hidden(), para.location, para.end - if (para.end > para.location && text[para.end - 1] == '\n') 1 else 0)
         }
+    }
+
+    private fun span(t: TextSpan) = Span(t.location.toInt(), t.length.toInt())
+
+    /** Ranges merged where they touch or overlap, in order. */
+    private fun merged(ranges: List<Span>): List<Span> {
+        val out = ArrayList<Span>()
+        for (r in ranges.sortedBy { it.location }) {
+            val last = out.lastOrNull()
+            if (last != null && r.location <= last.end) out[out.size - 1] = Span(last.location, maxOf(last.end, r.end) - last.location)
+            else out += r
+        }
+        return out
     }
 
     /** A table's cells' text, row by row. */

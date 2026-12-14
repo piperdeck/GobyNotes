@@ -159,10 +159,17 @@ object NoteContent {
      * above, which keeps its own) goes; a line with two keeps the one at its start.
      */
     fun tidyStyles(s: Editable) {
-        val marks = s.getSpans(0, s.length, LineStyleMark::class.java).sortedBy { s.getSpanStart(it) }
+        val marks = s.getSpans(0, s.length, LineStyleMark::class.java)
+        // Most are right already, and are left be: changing a span costs the layout and the core's mirror a reflow.
         val seen = HashSet<Int>()
-        // Ones already at their line's start first, so they win over ones moved there.
-        for (m in marks.sortedBy { if (lineStart(s, s.getSpanStart(it)) == s.getSpanStart(it)) 0 else 1 }) {
+        val wrong = ArrayList<LineStyleMark>()
+        for (m in marks) {
+            val at = s.getSpanStart(m)
+            if (at == lineStart(s, at) && s.getSpanEnd(m) == lineEnd(s, at) && s.getSpanEnd(m) > at && seen.add(at)) continue
+            wrong += m
+        }
+        // Ones at their line's start win over ones moved there.
+        for (m in wrong.sortedBy { if (lineStart(s, s.getSpanStart(it)) == s.getSpanStart(it)) 0 else 1 }) {
             val at = s.getSpanStart(m)
             val start = lineStart(s, at)
             val onlyTabs = (start until at).all { s[it] == '\t' }
