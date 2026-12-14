@@ -4,6 +4,10 @@ Stickler Server shares its version line with the Stickler apps (`specs/project.m
 
 ## Unreleased
 
+## 0.7 - 2026-12-14
+
+No changes of its own: released with Stickler 0.7.
+
 ## 0.6.1 - 2026-12-13
 
 ### Bugs

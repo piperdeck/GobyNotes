@@ -4,6 +4,8 @@ Stickler for Android shares its version line with the other Stickler apps (see "
 
 ## Unreleased
 
+## 0.7 - 2026-12-14
+
 ### Features
 
 - Typing a list's first label and a space (`1. `, `a) `, `(i) `, `I–`) starts a numbered list of that kind.
