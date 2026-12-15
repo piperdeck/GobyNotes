@@ -25,4 +25,8 @@ Before you finish a piece of work that involved changes, build and reinstall eac
 
 Android's device tests run on the `stickler` emulator, never on Piper's Pixel. Start the emulator at the start of any Android work, and shut it down as part of the cleanup once the work is merged. Only the tests move: the updated build is still installed on the Pixel when the work is done (as "Building" above says), with `ANDROID_SERIAL` set to the Pixel's serial, since both are connected while the emulator runs. The commands are in `specs/apps/android.md` ("Building and testing").
 
+## Windows builds from the Mac's checkout
+
+Code is written on the Mac. The Windows VM pulls it from the Mac's checkout through Parallels' shared folder (not from GitHub) and builds it. Never push from Windows unless there's no other way, and then to a branch of its own, merged on the Mac. Details in `specs/apps/windows.md` ("Building and testing").
+
 Ignore the above if you've been asked to work in a separate worktree (always created in `.worktrees/<name>`, which Git ignores). In that case, only build and install if specifically instructed to at runtime.
