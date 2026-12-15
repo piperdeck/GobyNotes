@@ -67,6 +67,9 @@ struct State {
     last_synced: Option<i64>,
     last_error: Option<String>,
     peers: HashMap<String, Vec<Peer>>,
+    /// Each peer's cursors as it sent them, by note and device: the version of the note they're measured in (empty
+    /// from a device that doesn't say) and the ranges, placed again when the note changes here.
+    sent: HashMap<(String, String), (Vec<String>, Vec<TextRange>)>,
     /// The notes open here, with where this device's cursors are in each.
     here: HashMap<String, Vec<TextRange>>,
     presence_to_send: HashSet<String>,
@@ -149,6 +152,14 @@ impl Session {
                 }
             }
         });
+        let mut rendered = engine.rendered();
+        let weak = Arc::downgrade(&session.0);
+        tokio::spawn(async move {
+            while let Ok(note) = rendered.recv().await {
+                let Some(session) = upgrade(&weak) else { return };
+                session.place_peers(&note).await;
+            }
+        });
         Ok(session)
     }
 
@@ -206,9 +217,17 @@ impl Session {
                 let Some(note) = note else { return };
                 let (Ok(user), Some(device)) = (serde_json::from_value::<Profile>(m["user"].clone()), m["device"]["id"].as_str()) else { return };
                 if !self.0.state.lock().unwrap().here.contains_key(&note) || self.0.engine.paused().await.contains(&note) { return; }
-                let ranges = m["ranges"].as_array().into_iter().flatten().filter_map(|r| {
+                let ranges: Vec<TextRange> = m["ranges"].as_array().into_iter().flatten().filter_map(|r| {
                     Some(TextRange { location: r.get(0)?.as_u64()? as u32, length: r.get(1)?.as_u64()? as u32 })
                 }).collect();
+                let version: Vec<String> = m["version"].as_array().into_iter().flatten().filter_map(|h| h.as_str().map(String::from)).collect();
+                self.0.state.lock().unwrap().sent.insert((note.clone(), device.to_string()), (version.clone(), ranges.clone()));
+                // Until the change they're measured in arrives, they stay where they were (or as sent, the first time).
+                let ranges = match self.place(&note, &version, &ranges).await {
+                    Some(r) => r,
+                    None => self.0.state.lock().unwrap().peers.get(&note).and_then(|l| l.iter().find(|p| p.device == device))
+                        .map_or(ranges, |p| p.ranges.clone()),
+                };
                 let peer = Peer { device: device.into(), device_name: m["device"]["name"].as_str().unwrap_or_default().into(),
                                   is_mine: user.username == self.0.username, user, ranges };
                 let peers = {
@@ -223,6 +242,7 @@ impl Session {
                 let (Some(note), Some(device)) = (note, m["device"].as_str()) else { return };
                 let peers = {
                     let mut s = self.0.state.lock().unwrap();
+                    s.sent.remove(&(note.clone(), device.to_string()));
                     let Some(list) = s.peers.get_mut(&note) else { return };
                     list.retain(|p| p.device != device);
                     let peers = list.clone();
@@ -272,6 +292,7 @@ impl Session {
             let mut s = self.0.state.lock().unwrap();
             if s.here.remove(&note).is_none() { return; }
             s.peers.remove(&note);
+            s.sent.retain(|(n, _), _| n != &note);
         }
         self.send_leave(&note).await;
     }
@@ -280,7 +301,40 @@ impl Session {
         // A note the server doesn't have yet has nobody else in it; a paused one is left.
         if self.0.engine.role(note).await.is_none() || self.0.engine.paused().await.contains(note) { return; }
         let ranges: Vec<_> = ranges.iter().take(100).map(|r| [r.location, r.length]).collect();
-        self.send(json!({ "type": "presence", "note": note, "ranges": ranges }));
+        // shortcut: the version is the one last written or read, so a save not yet written in when this goes (it goes
+        // 50 ms after the cursor moves) measures it against the version before; send the version from the app if that shows.
+        let version = self.0.engine.version(note).await.unwrap_or_default();
+        self.send(json!({ "type": "presence", "note": note, "ranges": ranges, "version": version }));
+    }
+
+    /// `ranges`, measured in the note as at `version` on another device, where they are in the note as the app has it.
+    /// As they are from a device that doesn't say its version; None while this device doesn't have that version.
+    async fn place(&self, note: &str, version: &[String], ranges: &[TextRange]) -> Option<Vec<TextRange>> {
+        if version.is_empty() { return Some(ranges.to_vec()); }
+        let ends: Vec<u32> = ranges.iter().flat_map(|r| [r.location, r.location + r.length]).collect();
+        let placed = self.0.engine.place(note, version, &ends).await?;
+        Some(placed.chunks(2).map(|e| TextRange { location: e[0], length: e[1].saturating_sub(e[0]) }).collect())
+    }
+
+    /// Places others' cursors in `note` again, now that a change from elsewhere is in it here.
+    async fn place_peers(&self, note: &str) {
+        let sent: Vec<_> = self.0.state.lock().unwrap().sent.iter().filter(|((n, _), _)| n == note)
+            .map(|((_, d), v)| (d.clone(), v.clone())).collect();
+        let mut placed = Vec::new();
+        for (device, (version, ranges)) in sent {
+            if let Some(r) = self.place(note, &version, &ranges).await { placed.push((device, r)); }
+        }
+        let peers = {
+            let mut s = self.0.state.lock().unwrap();
+            let Some(list) = s.peers.get_mut(note) else { return };
+            let mut changed = false;
+            for (device, r) in placed {
+                if let Some(p) = list.iter_mut().find(|p| p.device == device) { if p.ranges != r { p.ranges = r; changed = true; } }
+            }
+            if !changed { return; }
+            list.clone()
+        };
+        self.0.host.event(SyncEvent::Peers { note: note.to_string(), peers });
     }
 
     async fn send_leave(&self, note: &str) {
@@ -293,7 +347,7 @@ impl Session {
     }
 
     fn clear_peers(&self) {
-        let notes: Vec<String> = self.0.state.lock().unwrap().peers.drain().map(|(k, _)| k).collect();
+        let notes: Vec<String> = { let mut s = self.0.state.lock().unwrap(); s.sent.clear(); s.peers.drain().map(|(k, _)| k).collect() };
         for note in notes { self.0.host.event(SyncEvent::Peers { note, peers: vec![] }); }
     }
 

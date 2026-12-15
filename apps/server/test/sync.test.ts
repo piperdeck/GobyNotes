@@ -212,11 +212,13 @@ test("presence reaches the others in the note, and only them", async () => {
   la.send({ type: "presence", note: id, ranges: [[3, 0]] })
   lx.send({ type: "presence", note: id, ranges: [[1, 0]] }) // can't see it: ignored
   await sleep(100)
-  lb.send({ type: "presence", note: id.toLowerCase(), ranges: [[5, 2]] })
+  lb.send({ type: "presence", note: id.toLowerCase(), ranges: [[5, 2]], version: ["ab".repeat(32), "not a hash"] })
   await until(() => la.messages.some((m) => m.type === "presence" && m.user.username === "pr-b"), 2000, "b's presence at a")
   // b, arriving, is told a is there.
   await until(() => lb.messages.some((m) => m.type === "presence" && m.user.username === "pr-a" && m.ranges[0][0] === 3), 2000, "a's presence at b")
   assert.equal(la.messages.find((m) => m.type === "presence").device.name, "pr-b's Mac")
+  // The version the ranges are measured in goes along, hashes only.
+  assert.deepEqual(la.messages.find((m) => m.type === "presence").version, ["ab".repeat(32)])
   assert.ok(!la.messages.some((m) => m.type === "presence" && m.user.username === "pr-x"))
   assert.ok(!lx.messages.some((m) => m.type === "presence"))
   lb.close()

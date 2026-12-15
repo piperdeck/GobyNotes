@@ -4,6 +4,11 @@ Stickler for Android shares its version line with the other Stickler apps (see "
 
 ## Unreleased
 
+### Bugs
+
+- Typing on another device in a note open here no longer comes out with pieces doubled.
+- Others' cursors stay where they're typing, rather than jumping ahead or behind until they stop.
+
 ### Tweaks
 
 - A note whose tables, links or date stamps aren't quite as Stickler writes them is tidied as it's read, as on the Mac: a table's missing cells are filled in, and only the link, stamp or tag that can't be read is dropped rather than its whole list.

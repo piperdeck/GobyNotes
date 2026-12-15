@@ -120,6 +120,8 @@ struct Inner {
     /// Everything the engine does happens under this lock, one thing at a time.
     live: Mutex<Live>,
     stopped: std::sync::atomic::AtomicBool,
+    /// Each note handed to the app (`save_note`), so others' cursors in it can be placed again ([`Engine::place`]).
+    rendered: tokio::sync::broadcast::Sender<String>,
 }
 
 #[derive(Clone)]
@@ -135,6 +137,7 @@ impl Engine {
             host, api, repo, message,
             live: Mutex::new(Live { state, docs: HashMap::new(), seen: HashMap::new(), forks: HashMap::new(), connected: false }),
             stopped: Default::default(),
+            rendered: tokio::sync::broadcast::channel(64).0,
         }));
         let mut live = engine.0.live.lock().await;
         for (id, entry) in live.state.entries.clone() {
@@ -456,9 +459,13 @@ impl Engine {
         self.0.host.flush_edits(id.into());
         if self.note(id).is_some() { self.write(live, id)?; }
         let Some((shared, personal)) = live.docs.get(id) else { return Ok(()) };
-        let now = heads(shared, personal);
         let device = self.note(id);
-        let mut note = shared.with_document(|s| personal.with_document(|p| sync::read(s, Some(p), device.as_ref())))?;
+        // Read under the same locks as the heads: a change arriving between the two would be in the note but not in
+        // `seen`, and the next `write` would put it in again as this device's (typing doubled on the other device).
+        let (now, note) = shared.with_document(|s| personal.with_document(|p| {
+            ((s.get_heads(), p.get_heads()), sync::read(s, Some(p), device.as_ref()))
+        }));
+        let mut note = note?;
         // A document still arriving may not have its props yet: the note is still this one.
         note.insert("id".into(), id.into());
         let role = live.state.entries.get(id).map(|e| e.role.as_str());
@@ -471,7 +478,29 @@ impl Engine {
         }
         live.seen.insert(id.to_string(), now);
         if device.as_ref() != Some(&note) { self.0.host.save_note(serde_json::Value::Object(note).to_string()); }
+        let _ = self.0.rendered.send(id.to_string());
         Ok(())
+    }
+
+    // Cursors (format/SyncFormat.md, "`/api/live`")
+
+    /// Told the ID of each note after a change from elsewhere was handed to the app.
+    pub fn rendered(&self) -> tokio::sync::broadcast::Receiver<String> { self.0.rendered.subscribe() }
+
+    /// The version of the note the app's copy was last written from or read into, which its cursors are measured in:
+    /// the shared document's heads, in hex.
+    pub async fn version(&self, id: &str) -> Option<Vec<String>> {
+        self.0.live.lock().await.seen.get(&key(id)).map(|(s, _)| s.iter().map(|h| h.to_string()).collect())
+    }
+
+    /// Moves `offsets` (UTF-16, in the note's text as at `version`, another device's) to the text as the app's copy has
+    /// it. A caret stays after the character it followed. None until this device has every change in `version`.
+    pub async fn place(&self, id: &str, version: &[String], offsets: &[u32]) -> Option<Vec<u32>> {
+        let version: Vec<ChangeHash> = version.iter().map(|h| h.parse().ok()).collect::<Option<_>>()?;
+        let live = self.0.live.lock().await;
+        let (shared, _) = live.docs.get(&key(id))?;
+        let seen = live.seen.get(&key(id))?.0.clone();
+        shared.with_document(|d: &mut Automerge| sync::place(d, &version, &seen, offsets))
     }
 
     // Images

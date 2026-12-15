@@ -7,6 +7,15 @@ import AppKit
 enum LiveEditTests {
     static func content(_ text: String) -> NSAttributedString { NoteDocument.attributedString(Note(version1: Note(text: text))) }
 
+    /// The cursor others see is placed in the saved text, which doesn't have typing not yet sent.
+    static func cursorsAreSentInTheSavedText() {
+        let k = { (now: String, saved: String, at: Int) in NoteWindowController.keptOffset(now as NSString, saved as NSString, at) }
+        expect(k("I'm typing more", "I'm typ", 15) == 7)   // after typing not yet sent: at the end of what was sent
+        expect(k("ab typed cd", "ab cd", 10) == 4)         // after it: moved back by it
+        expect(k("ab typed cd", "ab cd", 1) == 1)          // before it: unchanged
+        expect(k("same", "same", 2) == 2)
+    }
+
     static func aChangeBelowKeepsUndoAndTheCaret() {
         let e = Editor()
         e.view.setContent(content("one\ntwo"))
@@ -68,6 +77,7 @@ enum LiveEditTests {
 
 @MainActor
 let liveEditChecks: [(String, () throws -> Void)] = [
+    ("LiveEditTests.cursorsAreSentInTheSavedText", { LiveEditTests.cursorsAreSentInTheSavedText() }),
     ("LiveEditTests.aChangeBelowKeepsUndoAndTheCaret", { LiveEditTests.aChangeBelowKeepsUndoAndTheCaret() }),
     ("LiveEditTests.aChangeAboveMovesTheCaretAndClearsUndo", { LiveEditTests.aChangeAboveMovesTheCaretAndClearsUndo() }),
     ("LiveEditTests.aChangeInsideTheSelectionKeepsItsEnds", { LiveEditTests.aChangeInsideTheSelectionKeepsItsEnds() }),

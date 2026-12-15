@@ -704,3 +704,16 @@ pub fn read<S: ReadDoc, P: ReadDoc>(shared: &S, personal: Option<&P>, device: Op
     }
     Ok(note)
 }
+
+/// Moves `offsets` (UTF-16) in the shared document's text as at `version` to where they are in it as at `at`: a caret
+/// stays after the character it followed. None when the document doesn't have every change in `version`.
+pub fn place(doc: &automerge::Automerge, version: &[automerge::ChangeHash], at: &[automerge::ChangeHash], offsets: &[u32]) -> Option<Vec<u32>> {
+    if version.iter().any(|h| doc.get_change_by_hash(h).is_none()) { return None; }
+    let (_, text) = doc.get(ROOT, "text").ok()??;
+    let length = doc.text_at(&text, at).ok()?.encode_utf16().count() as u32;
+    offsets.iter().map(|&o| {
+        if o == 0 { return Some(0); }
+        let c = doc.get_cursor_moving(&text, o as usize - 1, Some(version), automerge::MoveCursor::Before).ok()?;
+        Some((doc.get_cursor_position(&text, &c, Some(at)).ok()? as u32 + 1).min(length))
+    }).collect()
+}

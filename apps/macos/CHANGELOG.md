@@ -9,6 +9,11 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 ## Unreleased
 
+### Bugs
+
+- Typing in a note open on another device no longer comes out with pieces doubled or lost.
+- Others in a note see your cursor where you're typing, rather than ahead of it until you stop.
+
 ### Tweaks
 
 - A note with a link, date stamp, tag or checklist mark that can't be read loses only that one rather than all of its kind. Old notes (from before line styles were kept beside the text) are converted by Stickler's shared core.
