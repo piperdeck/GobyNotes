@@ -8,7 +8,7 @@
 
 - **`core/`**, one Rust crate (or a few), with bindings:
   - **UniFFI** for Swift (Mac, iOS) and Kotlin (Android).
-  - **`cxx-qt`** or a plain C interface for Qt (Windows, Linux), since UniFFI doesn't generate C++.
+  - **`cxx`** for Qt (Windows, Linux), since UniFFI doesn't generate C++ (decided 2026-12-14, [windows.md](../apps/windows.md), decision 3).
   - **wasm-bindgen** for the browser ([web](../apps/web.md)) and for the server, which runs on Node.
 - **Native front ends** on the Mac (AppKit), iOS (UIKit) and Android (the custom `EditText`), because the editor is the product. Text input, keyboards, accessibility and the platform's look are where cross-platform toolkits fall short, and worst on phones.
 - **Windows and Linux** share one Qt front end ([Windows](../apps/windows.md), [Linux](../apps/linux.md)). Qt isn't used on the Mac, phones or the web.
@@ -259,3 +259,4 @@ The questions it set out with:
 - 2026-12-14 — Step 6 done: tables of contents, `:paste`'s placement (in the text and in table cells), the Mac's chips on the display model, its options through `widget_with_option`, and a tap on a widget's arrow (`widget_turned`) are the core's. Windows (step 7) is next.
 - 2026-12-14 — Step 7: Windows' spec written, proposing that the editing rules and undo move into the core at the start of step 7 rather than with iOS (to decide).
 - 2026-12-14 — Decided: the editing rules and undo move into the core at the start of step 7, with Windows as the edit API's first user, rather than at step 8 with iOS.
+- 2026-12-14 — Decided: Qt reaches the core through `cxx`.
