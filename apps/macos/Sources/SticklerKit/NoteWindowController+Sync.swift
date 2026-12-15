@@ -6,11 +6,27 @@ import SticklerSync
 /// A note window and Stickler Server: where this Mac's cursors are, others' cursors, and the sync
 /// indicator (spec, "The sync indicator in a note" and "Live editing").
 extension NoteWindowController {
-    /// Tells the others in the note where this Mac's cursor and selection are (as offsets in the saved text).
+    /// Tells the others in the note where this Mac's cursor and selection are, as offsets in the saved text, which is
+    /// what they have: typing that hasn't gone up yet is left out (as Android does). Sent again after each save.
     func reportPresence() {
-        let ranges = textView.selectedRanges.map(\.rangeValue)
+        let now = textView.string as NSString, saved = note.text as NSString
+        let ranges = textView.selectedRanges.map(\.rangeValue).map { r in
+            let a = Self.keptOffset(now, saved, r.location)
+            return NSRange(location: a, length: max(0, Self.keptOffset(now, saved, NSMaxRange(r)) - a))
+        }
         let id = note.id
         MainActor.assumeIsolated { SyncSession.shared.present(in: id, ranges: ranges) }
+    }
+
+    /// Where `offset` in `old` is in `new`: it stays after the character it followed; one inside the part that
+    /// changed goes to its start (Android's `keptOffset`).
+    static func keptOffset(_ old: NSString, _ new: NSString, _ offset: Int) -> Int {
+        var prefix = 0, suffix = 0
+        while prefix < min(old.length, new.length), old.character(at: prefix) == new.character(at: prefix) { prefix += 1 }
+        while suffix < min(old.length, new.length) - prefix,
+              old.character(at: old.length - 1 - suffix) == new.character(at: new.length - 1 - suffix) { suffix += 1 }
+        let at = offset <= prefix ? offset : offset >= old.length - suffix ? offset + new.length - old.length : prefix
+        return min(max(at, 0), new.length)
     }
 
     func leaveNote() {

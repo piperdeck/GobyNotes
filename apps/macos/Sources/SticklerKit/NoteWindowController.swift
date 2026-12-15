@@ -224,6 +224,9 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
             syncNote()
             if store.save(note) { isDirty = false }
         }
+        // Cursors are sent against the saved text, which now holds the typing; not once the window has closed
+        // (a save still waiting then would put this Mac back in the note).
+        if window?.isVisible == true { reportPresence() }
     }
 
     /// The note changed on another device (or someone else's): shows it as it now is, with the change put
@@ -256,6 +259,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         refreshBar()
         applySettings()
         showPeers(peers)
+        reportPresence()
     }
 
     /// Share…: who the note is shared with, through Stickler Server.
