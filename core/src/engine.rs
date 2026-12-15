@@ -456,9 +456,13 @@ impl Engine {
         self.0.host.flush_edits(id.into());
         if self.note(id).is_some() { self.write(live, id)?; }
         let Some((shared, personal)) = live.docs.get(id) else { return Ok(()) };
-        let now = heads(shared, personal);
         let device = self.note(id);
-        let mut note = shared.with_document(|s| personal.with_document(|p| sync::read(s, Some(p), device.as_ref())))?;
+        // Read under the same locks as the heads: a change arriving between the two would be in the note but not in
+        // `seen`, and the next `write` would put it in again as this device's (typing doubled on the other device).
+        let (now, note) = shared.with_document(|s| personal.with_document(|p| {
+            ((s.get_heads(), p.get_heads()), sync::read(s, Some(p), device.as_ref()))
+        }));
+        let mut note = note?;
         // A document still arriving may not have its props yet: the note is still this one.
         note.insert("id".into(), id.into());
         let role = live.state.entries.get(id).map(|e| e.role.as_str());
