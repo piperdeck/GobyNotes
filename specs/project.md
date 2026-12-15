@@ -68,8 +68,8 @@ Decided 2026-12-12. The goal is **four people using Stickler every day**, who be
 
 1. ~~**Finish [Markdown characters](old/markdown-characters.md) on the Mac**, and merge it.~~ Done 2026-12-13. Android's editor and sync mapping 2 wait for the Rust core (decided 2026-12-12: Android isn't usable yet, and the core's mapping replaces the Swift and Kotlin ones).
 2. ~~**Android with sync**~~ Done 2026-12-13, on the Rust core (with the Mac moved onto it too). For Piper and their best friend: the [Rust core](initiatives/rust-core.md)'s spike, mapping version 2 and storage (steps 1–3), then Android's sync on them ([server-sync](old/server-sync.md), step 5).
-3. **Windows**: the core's model (steps 4–6, done 2026-12-14), tried on Android first, then a Qt front end (step 7).
-4. **iOS**: on the core (step 8), with the editing rules and undo moving into it.
+3. **Windows**: the core's model (steps 4–6, done 2026-12-14), tried on Android first, then the editing rules and undo in the core and a Qt front end on them (step 7).
+4. **iOS**: on the core (step 8), using the editing rules and undo Windows moved into it.
 
 Each step leaves every app building and shippable. Not on the roadmap: the web app, hosted Stickler Sync and end-to-end encryption (needed before hosting), Linux. **Aspirational, if there's ever a team:** [P2P sync](features/p2p-sync.md) and [Markdown folders](features/markdown-folders.md) through [Stickler Monitor](apps/monitor.md).
 
@@ -102,7 +102,7 @@ These are also in the root `CLAUDE.md`, which every session reads.
 - **Push only when asked.** The GitHub remote is named `GitHub`, not `origin`. Beta testers only get what's on GitHub's `main`.
 - **Say what's ready.** At the end of a session, tell Piper what's ready to review, what wasn't checked, and any choices made without asking. Record those choices in the app spec (or the initiative), so they can be confirmed later.
 - **Android tests run on the emulator.** Android's device tests run on the `stickler` emulator, not on Piper's Pixel: start it at the start of Android work, and shut it down as part of the cleanup when the work is merged. The updated build is still installed on the Pixel ([apps/android.md](apps/android.md), "Building and testing").
-- **Windows builds from the Mac's checkout.** Code is written on the Mac, in Piper's checkout. The Windows VM pulls it straight from that checkout through Parallels' shared folder (not from GitHub), and builds it. Nothing is pushed from Windows unless there's no other way: fixes found on Windows are made on the Mac and pulled again ([apps/windows.md](apps/windows.md), "Building and testing").
+- **Windows builds from the Mac's checkout.** Code is written on the Mac, in Piper's checkout. The Windows VM pulls it straight from that checkout over SSH (not from GitHub), and builds it. Nothing is pushed from Windows unless there's no other way: fixes found on Windows are made on the Mac and pulled again ([apps/windows.md](apps/windows.md), "Building and testing").
 - **"From now on" means here too.** When Piper says something like "from now on, we do things this way", record it in this file's working rules (as well as in Claude's memory, and in `CLAUDE.md` where it's a rule for every session).
 
 ## The repository
@@ -172,3 +172,4 @@ Merge only when Piper asks. Always `git merge --no-ff` (even when asked to fast-
 - 2026-12-14 — Android's device tests run on the `stickler` emulator instead of Piper's Pixel, started at the start of Android work and shut down when it's merged; the updated build is still installed on the Pixel.
 - 2026-12-14 — Roadmap step 3: the core's model for Windows (rust-core steps 4–6) done; the Qt front end (step 7) is next.
 - 2026-12-14 — Windows builds pull from the Mac's checkout through Parallels' shared folder rather than GitHub, and code is written on the Mac, never pushed from Windows unless there's no other way.
+- 2026-12-14 — The editing rules and undo move into the core with Windows (step 7) rather than with iOS; the Windows VM pulls from the Mac's checkout over SSH.

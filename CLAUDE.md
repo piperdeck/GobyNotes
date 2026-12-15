@@ -27,6 +27,6 @@ Android's device tests run on the `stickler` emulator, never on Piper's Pixel. S
 
 ## Windows builds from the Mac's checkout
 
-Code is written on the Mac. The Windows VM pulls it from the Mac's checkout through Parallels' shared folder (not from GitHub) and builds it. Never push from Windows unless there's no other way, and then to a branch of its own, merged on the Mac. Details in `specs/apps/windows.md` ("Building and testing").
+Code is written on the Mac. The Windows VM (`ssh wvm`) pulls it from the Mac's checkout over SSH (not from GitHub) and builds it. Never push from Windows unless there's no other way, and then to a branch of its own, merged on the Mac. Details in `specs/apps/windows.md` ("Building and testing").
 
 Ignore the above if you've been asked to work in a separate worktree (always created in `.worktrees/<name>`, which Git ignores). In that case, only build and install if specifically instructed to at runtime.
