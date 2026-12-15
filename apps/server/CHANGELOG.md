@@ -4,6 +4,8 @@ Stickler Server shares its version line with the Stickler apps (`specs/project.m
 
 ## Unreleased
 
+## 0.7.2 - 2026-12-15
+
 ### Bugs
 
 - Cursors in a note carry the version of the note they were measured in, so devices place them where the person is typing.

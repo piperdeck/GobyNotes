@@ -4,6 +4,8 @@ Stickler for Android shares its version line with the other Stickler apps (see "
 
 ## Unreleased
 
+## 0.7.2 - 2026-12-15
+
 ### Bugs
 
 - Typing on another device in a note open here no longer comes out with pieces doubled.

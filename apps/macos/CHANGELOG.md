@@ -9,6 +9,8 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 ## Unreleased
 
+## 0.7.1 - 2026-12-15
+
 ### Bugs
 
 - Typing in a note open on another device no longer comes out with pieces doubled or lost.
