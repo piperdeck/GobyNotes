@@ -1,6 +1,6 @@
 # Stickler for Windows
 
-**Not started.** This spec is the design to build from: what's decided, what Piper still has to decide ("Decisions to make"), and a section per feature. It's [rust-core](../initiatives/rust-core.md)'s step 7, the roadmap's step 3 (`specs/project.md`). What this spec proposes, the shortcuts included, is Claude's suggestion until Piper confirms it.
+**Not started.** This spec is the design to build from: what's decided, what Piper still has to decide ("Decisions"), and a section per feature. It's [rust-core](../initiatives/rust-core.md)'s step 7, the roadmap's step 3 (`specs/project.md`). What this spec proposes, the shortcuts included, is Claude's suggestion until Piper confirms it.
 
 Notes are windows, as on the Mac, with All Notes as the home window. Notes **behave** exactly as the features describe (they hold the same things, compute the same answers, and round-trip byte for byte), and **look and handle** like a Windows 11 app. Wherever the Mac follows a macOS convention, Windows follows Windows'.
 
@@ -12,26 +12,26 @@ The front end is Qt, on the Rust core, and is shared with [Linux](linux.md): thi
 2. **Meaning comes from the specs and the core, look from Windows.** What a note means and computes is the core's (`core/`): the model, parsers, widgets, sync. The front end draws and reports what the person did; it never changes a note's data except through the core ([rust-core.md](../initiatives/rust-core.md), "Where the engine ends and the front end begins"). Never copy a Mac look just because the Mac has it.
 3. **Ask the core, don't port.** C++ calls into Rust at almost no cost, unlike Swift and Kotlin, so the Windows app uses the core even for the one-line answers the Mac and Android keep native (a line's prefix, inline code and tag spans). The core exports them as functions of a text and its styles.
 
-## Decisions to make
+## Decisions
 
-Grouped by when they're needed. Each has a recommendation. Once Piper decides one, move it into the section it belongs to and add an entry to the changes list.
+Grouped by when they're needed, and numbered so the sections below can refer to them. A decided one says **Decided** with its date; an open one has a recommendation. When Piper decides one, mark it here, update the sections that refer to it, and add an entry to the changes list.
 
 ### Before any code
 
-1. **The editing rules and undo: into the core before the Windows editor, or after?** The plan puts them in the core at step 8, with iOS. Built in that order, the Windows editor would port Enter in lists, Tab, auto-pairing, break-out, the smart checklists' tidy, paste and undo to C++, only for the port to be thrown away a step later. *Recommended: swap the order and build the core's edit API first, as the start of step 7, so Windows is its first user and iOS its second.* Step 7 gets longer, but nothing is written twice.
-2. **Qt Widgets or QML (Qt Quick).** Widgets' `QTextDocument` takes inline objects on U+FFFC (`QTextObjectInterface`), can hide whole paragraphs (for folding), and has mature text editing and input-method support. QML's `TextEdit` is weaker at all three. *Recommended: Widgets*, with custom-drawn note windows.
+1. **The editing rules and undo move into the core as part of the Windows work. Decided 2026-12-14.** The plan had them move at step 8, with iOS. Built in that order, the Windows editor would have ported Enter in lists, Tab, auto-pairing, break-out, the smart checklists' tidy, paste and undo to C++, only for the port to be thrown away a step later. Instead the core's edit API is built at the start of step 7, so Windows is its first user and iOS its second ([rust-core.md](../initiatives/rust-core.md)).
+2. **Qt Widgets. Decided 2026-12-14.** Widgets' `QTextDocument` takes inline objects on U+FFFC (`QTextObjectInterface`), can hide whole paragraphs (for folding), and has mature text editing and input-method support; QML's `TextEdit` is weaker at all three. Note windows are custom-drawn.
 3. **How C++ calls the core.** UniFFI doesn't generate C++. The options:
    - `cxx`: a typed bridge, with a small hand-written C++ facade over the core's API;
    - `cxx-qt`: Qt objects defined in Rust, which is heavier;
    - a plain C interface, with the most hand-written glue;
    - the third-party `uniffi-bindgen-cpp`, which reuses the UniFFI definitions as they are but is less mature.
 
-   The core's async calls and its foreign traits (`SyncHost`) are where the options differ most. *Recommended: a one-day spike of `uniffi-bindgen-cpp` against the sync API, falling back to `cxx`.*
-4. **Qt's licence and version.** *Recommended: the LGPL, with Qt linked dynamically (its DLLs shipped beside the app, which the LGPL allows), on the current Qt 6 LTS.* A commercial licence is only needed for static linking or Qt's commercial-only modules, and Stickler needs neither.
-5. **The folder shared with Linux.** *Recommended: `apps/desktop/`*, with `windows.md` and `linux.md` as its specs and its own `CLAUDE.md` for building. Branches stay `windows/…`.
-6. **The name: Stickler or Dottts.** The rename ([initiatives/rename-to-dottts.md](../initiatives/rename-to-dottts.md)) hasn't started. On Windows several identifiers are hard to change once testers have installed the app: the app ID that groups its taskbar buttons, the install and data folders, the Velopack package ID, the `stickler://` protocol registration and the Credential Manager entry. *Recommended: decide when the rename happens before the first Windows tester build, and if it's soon, build Windows under the new name from the start.*
-7. **Processor types.** The VM runs Windows on ARM64; most testers' PCs are x64. *Recommended: ship both.* x64 is cross-compiled in the VM and smoke-tested there under emulation, and tried once on a real x64 PC before the first tester gets it.
-8. **The oldest Windows to support.** Windows 10 left Microsoft's support in October 2025. *Recommended: Windows 11 only, unless one of the four people is still on Windows 10*, in which case Windows 10 22H2 too. Qt 6 runs on both, but Windows 11's look (rounded corners, Mica, Snap Layouts) needs workarounds on 10.
+   The core's async calls and its foreign traits (`SyncHost`) are where the options differ most. *Recommended: try `uniffi-bindgen-cpp` against the core's sync API first, for no more than a day, and fall back to `cxx` if it can't carry the async calls and `SyncHost`.* The day is a limit, not an estimate: if it works, it saves writing and maintaining a facade by hand, and if it doesn't, a day is enough to show it.
+4. **The LGPL, with Qt linked dynamically, on the current Qt 6 LTS. Decided 2026-12-14.** Qt's DLLs ship beside the app, which the LGPL allows. A commercial licence would only be needed for static linking or Qt's commercial-only modules, and Stickler needs neither.
+5. **The app's folder is `apps/desktop/`, shared with Linux. Decided 2026-12-14.** `windows.md` and `linux.md` are its specs, and it has its own `CLAUDE.md` for building. Branches stay `windows/…`.
+6. **The name: Stickler or Dottts.** The rename ([initiatives/rename-to-dottts.md](../initiatives/rename-to-dottts.md)) hasn't started. On Windows several identifiers are hard to change once testers have installed the app: the app ID that groups its taskbar buttons, the install and data folders, the Velopack package ID, the `stickler://` protocol registration and the Credential Manager entry. *Piper (2026-12-14): not decided yet. Piper will decide, and do the rename, before any tester installs the Windows app*, so testers' PCs only ever get the final values. Until then they say Stickler.
+7. **Both ARM64 and x64. Decided 2026-12-14.** The VM runs Windows on ARM64; most testers' PCs are x64. x64 is cross-compiled in the VM and smoke-tested there under emulation, and tried once on a real x64 PC before the first tester gets it.
+8. **Windows 11 only. Decided 2026-12-14.** Windows 10 left Microsoft's support in October 2025, and Windows 11's look (rounded corners, Mica, Snap Layouts) needs no workarounds there.
 
 ### How it sits in Windows
 
@@ -62,9 +62,9 @@ Grouped by when they're needed. Each has a recommendation. Once Piper decides on
 
 ## Technology
 
-*Proposed, pending decisions 1–8.*
+*Decided, except the bridge to the core (decision 3).*
 
-- **C++20 and Qt 6 Widgets** (the current LTS), built with CMake and Ninja and the MSVC toolchain (Visual Studio Build Tools 2022), for `aarch64-pc-windows-msvc` and `x86_64-pc-windows-msvc`.
+- **C++20 and Qt 6 Widgets** (the current LTS, linked dynamically under the LGPL), built with CMake and Ninja and the MSVC toolchain (Visual Studio Build Tools 2022, the compiler Qt's Windows packages are built with), for `aarch64-pc-windows-msvc` and `x86_64-pc-windows-msvc`, on Windows 11 only. Code in `apps/desktop/`.
 - **The editor is a `QTextEdit` subclass** over a `QTextDocument`, its objects (tags, links, stamps, images, widgets, tables) drawn by `QTextObjectInterface` handlers on U+FFFC. Folded text is hidden paragraphs (`QTextBlock::setVisible`). Tables are drawn as objects and edited through a cell editor laid over them, as the Mac's `TableView` sits in its text view. `QTextEdit` has one cursor, so several cursors are the editor's own, as on the Mac.
 - **The Rust core** as a static library, built by Cargo from CMake (`corrosion`), through the bridge decision 3 picks. The core owns the library (`NoteLibrary`, through the app's `NoteFiles`), the open note (`OpenNote`), widgets with their display model and actions, sync (`SyncHost`, `SyncClient`), and certificate checks (`rustls-platform-verifier`, which on Windows trusts Windows' certificate store, so a self-hosted server's certificate works once Windows trusts it).
 - **The sync token** in Windows Credential Manager (`CredWrite`, `CredRead`), per user.
@@ -84,7 +84,8 @@ Grouped by when they're needed. Each has a recommendation. Once Piper decides on
 Code is written on the Mac; Windows only pulls and builds. Never commit or push from Windows unless there's no other way, and then only to a branch of its own (`git push origin HEAD:windows/<something>`), never to the branch checked out on the Mac, then merge it on the Mac.
 
 - **The VM:** Windows 11 on ARM64 (build 26300), in Parallels, on Shared networking, at `10.211.55.18`. Log in from the Mac with `ssh wvm`, which needs no password. OpenSSH Server runs in it, with an inbound firewall rule for port 22 on every profile. The account (`piperdeck`) is an administrator with no password, so SSH only works by key: the Mac's `~/.ssh/id_ed25519.pub` is in `C:\ProgramData\ssh\administrators_authorized_keys` (ASCII, permissions for Administrators and SYSTEM only). SSH's shell is `cmd`.
-- **The code:** cloned from the Mac's checkout through Parallels' shared folder, as `\\Mac\Home\Documents\stickler`, marked as a `safe.directory` in the VM's Git config, so `origin` in the VM is the Mac's checkout, not GitHub. Use the `\\Mac\` path rather than a mapped drive letter, which doesn't exist in SSH sessions. To build a branch: `git fetch`, then `git switch <branch>` (or `git pull`), in the VM's clone. *Not working yet (2026-12-14): `\\Mac\Home\Documents` isn't reachable from an SSH session. Check that the home folder is shared (Parallels ▸ Configure ▸ Options ▸ Sharing) and whether shares show in SSH sessions at all; if they don't, the VM can pull from the Mac over SSH instead, with Remote Login turned on on the Mac.*
+- **The code:** the VM's clone pulls from the Mac's checkout over SSH, so `origin` in the VM is `piperdeck@10.211.55.2:/Users/piperdeck/Documents/stickler` (the Mac on Parallels' network), not GitHub. Parallels' shared folder works in File Explorer but can't be reached from SSH sessions, where builds run. The Mac's Remote Login is on, and the VM's own key (`C:\Users\piperdeck\.ssh\id_ed25519`, no passphrase, comment `wvm-git`) is in the Mac's `~/.ssh/authorized_keys`, limited to Git: `command="/usr/bin/git-shell -c \"$SSH_ORIGINAL_COMMAND\""`, with no forwarding and no terminal. So the VM can fetch (and push, if it ever must) but can't open a shell on the Mac. To build a branch: `git fetch`, then `git switch <branch>` (or `git pull`), in the VM's clone.
+- **Parallels pauses the VM** when no Windows app is active ("Pause idle"), and SSH sessions don't count, so a long install or build over SSH stops halfway. Turn it off in the VM's Configure ▸ Options ▸ Optimization. `prlctl resume` needs Parallels' Pro edition, so a paused VM is resumed from its window.
 - **Tools still to install in the VM:** Git for Windows; Visual Studio Build Tools 2022 (C++ for ARM64 and x64, and the Windows SDK); Rust (`rustup`, with the `aarch64-pc-windows-msvc` and `x86_64-pc-windows-msvc` targets); CMake and Ninja; Qt for both processor types through `aqtinstall`, which needs no Qt account. A script in the app's folder installs them, so the setup can be repeated.
 - **The app on the desktop:** a program started over SSH runs in a session with no desktop, so builds and tests run over SSH (`QT_QPA_PLATFORM=offscreen` for tests and snapshots) but nothing shows on screen. To install and relaunch the app where Piper sees it, the build script quits it cleanly, installs, and starts it through a scheduled task that runs in Piper's signed-in session (`schtasks /create /it …` once, then `schtasks /run`).
 - **Checks:** the core's own tests (`cargo test`); the format fixtures loaded and saved byte for byte; Qt Test checks of the editor through real windows, offscreen. Typing speed measured as on the Mac (a 44,000-character note, 8 ms a keystroke).
@@ -129,7 +130,7 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 
 **Design.** Shift+Enter inserts U+2028. The text style button names the line's style and picks another. Undo Ctrl+Z, redo Ctrl+Y or Ctrl+Shift+Z. Ctrl+Shift+K deletes a line with everything nested under it (as VS Code deletes a line). Find: Ctrl+F opens a find bar at the top of the note, F3 and Shift+F3 for next and previous. Dragging a selection moves it, holding Ctrl when dropping copies, as Windows does. Notes scroll past their last line, as on the Mac.
 
-**Implementation.** The editing rules and undo are the core's if decision 1 brings them forward; otherwise a C++ port of the Mac's.
+**Implementation.** The editing rules and undo are the core's edit API (decision 1): the editor sends what was typed or pressed and applies the edit the core gives back. Text being composed in an input method stays the editor's until it's finished ([rust-core.md](../initiatives/rust-core.md), "Decided (2026-12-11)").
 
 ### Formatting ([features/formatting.md](../features/formatting.md))
 
@@ -189,7 +190,7 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 
 **Design.** Ctrl+C and Ctrl+V; Plain Copy on Ctrl+Shift+C and Plain Paste on Ctrl+Shift+V (as browsers paste without formatting), both also in the right-click menu.
 
-**Implementation.** Out: Markdown as plain text, HTML (Windows' `HTML Format`) and Stickler's own format. In: Stickler's own format, HTML, Markdown and plain text, read as the Mac's paste reads them (in the core with decision 1).
+**Implementation.** Out: Markdown as plain text, HTML (Windows' `HTML Format`) and Stickler's own format. In: Stickler's own format, HTML, Markdown and plain text, read as the Mac's paste reads them (in the core, with decision 1).
 
 ### Break out to a new note ([features/break-out.md](../features/break-out.md))
 
@@ -282,3 +283,4 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 - 2026-12-11 — Plan changed: Qt on the Rust core, shared with Linux ([initiatives/rust-core.md](../initiatives/rust-core.md)).
 - 2026-12-14 — The Windows VM for building: SSH by key, and the code pulled from the Mac's checkout through Parallels' shared folder, never pushed from Windows unless there's no other way.
 - 2026-12-14 — The spec written out: ground rules, 22 decisions for Piper (with recommendations), technology, storage, building in the VM, and a design for every feature with proposed shortcuts. Nothing decided or built yet. The VM turned out to be ARM64, and its shared folder isn't reachable over SSH yet.
+- 2026-12-14 — Decided: the editing rules and undo move into the core as part of the Windows work; Qt Widgets; the LGPL with Qt linked dynamically; `apps/desktop/`; ARM64 and x64; Windows 11 only. The name waits for Piper, before any tester installs the app. The VM pulls from the Mac over SSH (Git only) rather than through the shared folder.

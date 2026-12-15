@@ -43,8 +43,8 @@ Extract, don't rewrite. Each step moves one piece into `core/`, replacing Androi
 | 4 | Loading, normalising and writing notes: formatVersion conversion, and JSON byte-identical to today's (`AppleJson`) | Done 2026-12-14 ("Step 4: where it's got to") |
 | 5 | Parsers (line, code, quote, heading, fold, tag), titles, previews and search | Done 2026-12-14 ("Step 5: where it's got to") |
 | 6 | Widgets: evaluation, dependencies, the display model, actions | Done 2026-12-14 ("Step 6: where it's got to") |
-| 7 | **Windows**: the Qt front end ([windows.md](../apps/windows.md)) | Not started. Spec written 2026-12-14, with decisions open; decision 1 there proposes building step 8's edit API first, so the Windows editor doesn't port the editing rules to C++ |
-| 8 | **iOS** ([ios.md](../apps/ios.md)), with the editing rules and undo moving into the core as an edit API, since iOS is the second native editor that needs them | Not started |
+| 7 | **Windows**: the editing rules and undo move into the core as an edit API (decided 2026-12-14, so the Windows editor doesn't port them to C++), then the Qt front end on it ([windows.md](../apps/windows.md)) | Not started. Spec written 2026-12-14 |
+| 8 | **iOS** ([ios.md](../apps/ios.md)), the edit API's second user | Not started |
 | Later | The web client ([web.md](../apps/web.md)); Linux on the Windows front end | Not started |
 | Aspirational | [P2P sync](../features/p2p-sync.md) and [Stickler Monitor](../apps/monitor.md), if there's ever a team | — |
 
@@ -200,7 +200,7 @@ The questions it set out with:
 
 1. **Every app uses the core, the Mac and iOS included.** The point is one backend, not two. The Mac's `SticklerCore` and `SticklerSync` are replaced step by step (each step tried on Android first). iOS doesn't start on `SticklerCore`: it starts once the core covers the model and widgets (step 6), after Windows.
 2. **Windows and Linux share one Qt front end.** Compose for Desktop's advantage was reusing Android's Kotlin model, which the core makes moot. Qt's text documents take inline objects (`QTextObjectInterface`) on U+FFFC, as Stickler does. Still to settle in the Windows and Linux specs: Qt Widgets or QML (Widgets' text editing is more mature), and linking Qt dynamically to stay within the LGPL. Qt can't keep a window above others on Wayland: that's the compositor's call.
-3. **The editing rules move into the core (step 8, with iOS)**, so Enter, Tab, auto-pairing, break-out and the rest behave the same everywhere. With them:
+3. **The editing rules move into the core** (with Windows at step 7, decided 2026-12-14; first planned for step 8, with iOS), so Enter, Tab, auto-pairing, break-out and the rest behave the same everywhere. With them:
    - **Undo is the core's**, since it makes the edits. A text view's own undo (Android's snapshot stack included) goes.
    - **Text being composed stays native:** while someone composes a character (an input method, or a long-press accent), the text view handles it alone and only the finished text goes to the core. Each front end's adapter does this, and phones are where it's tested hardest.
 
@@ -258,3 +258,4 @@ The questions it set out with:
 - 2026-12-14 — Step 3 includes the links table for [Linked from](../features/linked-from.md).
 - 2026-12-14 — Step 6 done: tables of contents, `:paste`'s placement (in the text and in table cells), the Mac's chips on the display model, its options through `widget_with_option`, and a tap on a widget's arrow (`widget_turned`) are the core's. Windows (step 7) is next.
 - 2026-12-14 — Step 7: Windows' spec written, proposing that the editing rules and undo move into the core at the start of step 7 rather than with iOS (to decide).
+- 2026-12-14 — Decided: the editing rules and undo move into the core at the start of step 7, with Windows as the edit API's first user, rather than at step 8 with iOS.
