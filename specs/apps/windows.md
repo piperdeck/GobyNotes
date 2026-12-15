@@ -1,23 +1,279 @@
 # Stickler for Windows
 
-**Not started.** This is a placeholder, so the plan has a home; give it a real spec (structure, design, and a section per feature) before starting.
+**Not started.** This spec is the design to build from: what's decided, what Piper still has to decide ("Decisions to make"), and a section per feature. It's [rust-core](../initiatives/rust-core.md)'s step 7, the roadmap's step 3 (`specs/project.md`). What this spec proposes, the shortcuts included, is Claude's suggestion until Piper confirms it.
 
-## Plan
+Notes are windows, as on the Mac, with All Notes as the home window. Notes **behave** exactly as the features describe (they hold the same things, compute the same answers, and round-trip byte for byte), and **look and handle** like a Windows 11 app. Wherever the Mac follows a macOS convention, Windows follows Windows'.
 
-- A Qt front end on the Rust core ([initiatives/rust-core.md](../initiatives/rust-core.md)), shared with [Linux](linux.md), in a folder both use. To settle: Qt Widgets or QML, and linking Qt dynamically (LGPL).
-- Notes are windows, as on the Mac, so [pinning](../features/pinning.md) and [collapsed notes](../features/collapsed-notes.md) apply; whether `frame` and `pinned` are shared with the Mac or kept per platform needs deciding.
-- Follows Windows conventions for look and interaction.
+The front end is Qt, on the Rust core, and is shared with [Linux](linux.md): this spec covers both until Linux has work of its own, and `linux.md` keeps only what differs.
+
+## Ground rules
+
+1. **Never lose data.** Anything in a note the app doesn't understand or can't show (unknown keys, unknown widget kinds, image formats it can't decode, the Mac's `frame`) is kept exactly and written back unchanged. This outranks everything else.
+2. **Meaning comes from the specs and the core, look from Windows.** What a note means and computes is the core's (`core/`): the model, parsers, widgets, sync. The front end draws and reports what the person did; it never changes a note's data except through the core ([rust-core.md](../initiatives/rust-core.md), "Where the engine ends and the front end begins"). Never copy a Mac look just because the Mac has it.
+3. **Ask the core, don't port.** C++ calls into Rust at almost no cost, unlike Swift and Kotlin, so the Windows app uses the core even for the one-line answers the Mac and Android keep native (a line's prefix, inline code and tag spans). The core exports them as functions of a text and its styles.
+
+## Decisions to make
+
+Grouped by when they're needed. Each has a recommendation. Once Piper decides one, move it into the section it belongs to and add an entry to the changes list.
+
+### Before any code
+
+1. **The editing rules and undo: into the core before the Windows editor, or after?** The plan puts them in the core at step 8, with iOS. Built in that order, the Windows editor would port Enter in lists, Tab, auto-pairing, break-out, the smart checklists' tidy, paste and undo to C++, only for the port to be thrown away a step later. *Recommended: swap the order and build the core's edit API first, as the start of step 7, so Windows is its first user and iOS its second.* Step 7 gets longer, but nothing is written twice.
+2. **Qt Widgets or QML (Qt Quick).** Widgets' `QTextDocument` takes inline objects on U+FFFC (`QTextObjectInterface`), can hide whole paragraphs (for folding), and has mature text editing and input-method support. QML's `TextEdit` is weaker at all three. *Recommended: Widgets*, with custom-drawn note windows.
+3. **How C++ calls the core.** UniFFI doesn't generate C++. The options:
+   - `cxx`: a typed bridge, with a small hand-written C++ facade over the core's API;
+   - `cxx-qt`: Qt objects defined in Rust, which is heavier;
+   - a plain C interface, with the most hand-written glue;
+   - the third-party `uniffi-bindgen-cpp`, which reuses the UniFFI definitions as they are but is less mature.
+
+   The core's async calls and its foreign traits (`SyncHost`) are where the options differ most. *Recommended: a one-day spike of `uniffi-bindgen-cpp` against the sync API, falling back to `cxx`.*
+4. **Qt's licence and version.** *Recommended: the LGPL, with Qt linked dynamically (its DLLs shipped beside the app, which the LGPL allows), on the current Qt 6 LTS.* A commercial licence is only needed for static linking or Qt's commercial-only modules, and Stickler needs neither.
+5. **The folder shared with Linux.** *Recommended: `apps/desktop/`*, with `windows.md` and `linux.md` as its specs and its own `CLAUDE.md` for building. Branches stay `windows/…`.
+6. **The name: Stickler or Dottts.** The rename ([initiatives/rename-to-dottts.md](../initiatives/rename-to-dottts.md)) hasn't started. On Windows several identifiers are hard to change once testers have installed the app: the app ID that groups its taskbar buttons, the install and data folders, the Velopack package ID, the `stickler://` protocol registration and the Credential Manager entry. *Recommended: decide when the rename happens before the first Windows tester build, and if it's soon, build Windows under the new name from the start.*
+7. **Processor types.** The VM runs Windows on ARM64; most testers' PCs are x64. *Recommended: ship both.* x64 is cross-compiled in the VM and smoke-tested there under emulation, and tried once on a real x64 PC before the first tester gets it.
+8. **The oldest Windows to support.** Windows 10 left Microsoft's support in October 2025. *Recommended: Windows 11 only, unless one of the four people is still on Windows 10*, in which case Windows 10 22H2 too. Qt 6 runs on both, but Windows 11's look (rounded corners, Mica, Snap Layouts) needs workarounds on 10.
+
+### How it sits in Windows
+
+9. **Taskbar, Alt+Tab and the tray.** Either every note is a window of its own on the taskbar, grouped under one Stickler icon (as Windows groups any app's windows); or only All Notes is on the taskbar, with notes as tool windows that Alt+Tab skips (bad for the keyboard); or there's only a tray icon. And separately: does Stickler keep running once every window is closed, as on the Mac? *Recommended: grouped taskbar buttons, plus a tray icon* that keeps Stickler running (for sync and `:paste`), opens All Notes, and has New Note and Quit in its menu; with a setting to start Stickler at sign-in.
+10. **Note windows' frame.** Frameless windows with Stickler's own self-hiding title bar (as on the Mac), or Windows' standard title bar. *Recommended: frameless with Stickler's bar*, keeping what Windows gives every window: resize borders, the shadow, rounded corners, Aero Snap, and Snap Layouts when hovering the maximise area. That takes some native code (`WM_NCHITTEST`, DWM attributes), which Qt doesn't do for frameless windows by itself.
+11. **Menus.** The Mac's menu bar holds every command; small note windows have no room for one. *Recommended: no menu bars.* Each note's ⋯ menu and right-click menu hold its commands, with their shortcuts shown, and All Notes has a ⋯ menu with New Note, Settings and Quit.
+12. **Shortcuts.** Ctrl takes ⌘'s place. Ctrl+Alt is never used, since Windows reads Ctrl+Alt as AltGr, which European keyboards type @, € and { with; and shortcuts on shifted punctuation are avoided, since they differ between keyboard layouts. So the Mac's ⌥⌘ and ⌃⌘ shortcuts need new keys. *Proposed in each feature's section below; confirm them as a whole.*
+13. **Modifier clicks.** On the Mac ⌘-click adds a cursor and ⌥-click acts on everything nested (checklists, folds). *Recommended: Alt+click adds a cursor (as in VS Code and Visual Studio), and Shift+click acts on everything nested.*
+14. **The look.** *Recommended:* Qt's `windows11` style for controls, Mica behind All Notes and Settings, Segoe UI Variable for the interface, and note colours from the Mac's values (both are desktop sticky notes; Android needed a Material palette of its own). Default fonts: Segoe UI Variable (sans), Georgia (serif), Cascadia Mono (mono and code).
+15. **`frame` and `pinned` across platforms**, left open on the Mac. A screen position means nothing on another computer, and the Mac's `frame` is in the Mac's coordinates. *Recommended: per device.* Windows keeps its windows' places and its pins in its own settings, by note ID, and leaves the file's `frame` and `pinned` as they are. Whether a pin should follow you to other computers is then a question for [features/pinning.md](../features/pinning.md); today it doesn't on the Mac either.
+
+### Pieces the Mac gets from macOS
+
+16. **PDF and HTML export.** The Mac prints HTML with its stylesheet through WebKit. The options: Qt WebEngine (Chromium; about 150 MB more, but the same on Linux), WebView2 (Windows' own Edge engine; next to nothing to ship, but Windows only), or Qt's `QPdfWriter` (small, but it ignores most CSS, so export stylesheets wouldn't work). *Recommended: WebView2*, with Linux choosing its own later.
+17. **Code colouring.** The Mac runs highlight.js in JavaScriptCore. *Recommended: highlight.js in Qt's `QJSEngine`*, so the colours match the Mac's. A Rust highlighter in the core would only pay off if the Mac moved to it too.
+18. **Link chips' titles and icons.** The Mac uses LinkPresentation, Android its own `LinkFetcher`. *Recommended: fetch them in the core*, so Windows, Linux and iOS share it and Android can move to it.
+19. **Spelling and smart quotes.** Qt has no spell checker. *Recommended: Windows' own (`ISpellChecker`)*, underlining as Windows' apps do, with suggestions at the top of the right-click menu. Windows has no system-wide smart quotes, so *recommended:* a Stickler setting under Settings ▸ General, off to start with; auto-pairing pairs curly quotes when it's on, as on the Mac.
+20. **Image formats.** Qt reads PNG, JPEG, GIF, WebP and SVG (with `qtimageformats` and `qtsvg`), but not HEIC (photos from iPhones and Macs) or PDF images. *Recommended:* fall back to Windows' own decoders (WIC) for what Qt can't read, which covers HEIC where Windows' HEIF extension is installed. An image that still can't be read shows a placeholder with its file name and is kept unchanged (ground rule 1). PDF images through QtPdf can wait.
+21. **Distribution.** Velopack is decided ([initiatives/ota-updates.md](../initiatives/ota-updates.md)): a per-user install in `%LOCALAPPDATA%`, updated in the background. The Microsoft Store is an alternative that signs the app for free, which would also keep SmartScreen quiet. *Recommended: Velopack now; look at the Store again when code signing comes due* (`project.md`, "Getting it to testers").
+
+### What the first tester build includes
+
+22. *Recommended:* everything four daily users need to read, write and sync notes without losing anything:
+    - **First:** notes and their states, All Notes, pinning, collapsed notes, settings, every text feature except several cursors, tags, links (to notes and headings too), images (shown, pasted, dropped and sized), date stamps, tables, every widget, Markdown and plain-text export, sync, sharing and live editing.
+    - **Afterwards:** several cursors, image cropping, reader layout, PDF and HTML export, and break-out.
+
+    From the first build, every note opens, shows and saves byte for byte, including what the later features made: a crop made elsewhere is shown, and kept.
+
+## Technology
+
+*Proposed, pending decisions 1–8.*
+
+- **C++20 and Qt 6 Widgets** (the current LTS), built with CMake and Ninja and the MSVC toolchain (Visual Studio Build Tools 2022), for `aarch64-pc-windows-msvc` and `x86_64-pc-windows-msvc`.
+- **The editor is a `QTextEdit` subclass** over a `QTextDocument`, its objects (tags, links, stamps, images, widgets, tables) drawn by `QTextObjectInterface` handlers on U+FFFC. Folded text is hidden paragraphs (`QTextBlock::setVisible`). Tables are drawn as objects and edited through a cell editor laid over them, as the Mac's `TableView` sits in its text view. `QTextEdit` has one cursor, so several cursors are the editor's own, as on the Mac.
+- **The Rust core** as a static library, built by Cargo from CMake (`corrosion`), through the bridge decision 3 picks. The core owns the library (`NoteLibrary`, through the app's `NoteFiles`), the open note (`OpenNote`), widgets with their display model and actions, sync (`SyncHost`, `SyncClient`), and certificate checks (`rustls-platform-verifier`, which on Windows trusts Windows' certificate store, so a self-hosted server's certificate works once Windows trusts it).
+- **The sync token** in Windows Credential Manager (`CredWrite`, `CredRead`), per user.
+- **Settings** in `QSettings` (the registry, `HKCU\Software\Stickler`), with the synced ones mapped to `format/Settings.md`'s keys as the Mac's `SyncedSettings` does.
+- **The clipboard** for `:paste` is watched by event (`AddClipboardFormatListener`), not polled.
+- **Accessibility** through Qt's UI Automation bridge, with an accessible name for every object: a chip's display text, an image's file name, a checkbox's state.
+
+## Storage
+
+- Notes in `%LOCALAPPDATA%\Stickler\Notes\<UUID>.json`, images in `Notes\Images\`, the core's sync documents and state in `Notes\sync\`, laid out as on the Mac. Local rather than Roaming: a roaming profile would copy the sync documents between PCs behind the core's back.
+- Files are read and written by the core (`readNoteFile`, `writeNoteFile`) and replaced atomically (a temporary file, then `ReplaceFileW`).
+- `STICKLER_NOTES_DIR` points the app elsewhere, for tests, as on the Mac.
+- Window places and pins are kept per device in `QSettings`, by note ID (decision 15).
 
 ## Building and testing
 
 Code is written on the Mac; Windows only pulls and builds. Never commit or push from Windows unless there's no other way, and then only to a branch of its own (`git push origin HEAD:windows/<something>`), never to the branch checked out on the Mac, then merge it on the Mac.
 
-- **The VM:** Windows 11 in Parallels, on Shared networking, at `10.211.55.18`. Log in from the Mac with `ssh wvm`, which needs no password. OpenSSH Server runs in it, with an inbound firewall rule for port 22 on every profile. The account is an administrator with no password, so SSH only works by key: the Mac's `~/.ssh/id_ed25519.pub` is in `C:\ProgramData\ssh\administrators_authorized_keys` (ASCII, permissions for Administrators and SYSTEM only).
-- **The code:** the Mac's checkout is shared into the VM by Parallels as `\\Mac\Home\Documents\stickler`, marked as a `safe.directory` in the VM's Git config, and cloned from there, so `origin` in the VM is the Mac's checkout, not GitHub. Use the `\\Mac\` path rather than a mapped drive letter, which doesn't exist in SSH sessions. To build a branch: `git fetch` then `git switch <branch>` (or `git pull`) in the VM's clone.
+- **The VM:** Windows 11 on ARM64 (build 26300), in Parallels, on Shared networking, at `10.211.55.18`. Log in from the Mac with `ssh wvm`, which needs no password. OpenSSH Server runs in it, with an inbound firewall rule for port 22 on every profile. The account (`piperdeck`) is an administrator with no password, so SSH only works by key: the Mac's `~/.ssh/id_ed25519.pub` is in `C:\ProgramData\ssh\administrators_authorized_keys` (ASCII, permissions for Administrators and SYSTEM only). SSH's shell is `cmd`.
+- **The code:** cloned from the Mac's checkout through Parallels' shared folder, as `\\Mac\Home\Documents\stickler`, marked as a `safe.directory` in the VM's Git config, so `origin` in the VM is the Mac's checkout, not GitHub. Use the `\\Mac\` path rather than a mapped drive letter, which doesn't exist in SSH sessions. To build a branch: `git fetch`, then `git switch <branch>` (or `git pull`), in the VM's clone. *Not working yet (2026-12-14): `\\Mac\Home\Documents` isn't reachable from an SSH session. Check that the home folder is shared (Parallels ▸ Configure ▸ Options ▸ Sharing) and whether shares show in SSH sessions at all; if they don't, the VM can pull from the Mac over SSH instead, with Remote Login turned on on the Mac.*
+- **Tools still to install in the VM:** Git for Windows; Visual Studio Build Tools 2022 (C++ for ARM64 and x64, and the Windows SDK); Rust (`rustup`, with the `aarch64-pc-windows-msvc` and `x86_64-pc-windows-msvc` targets); CMake and Ninja; Qt for both processor types through `aqtinstall`, which needs no Qt account. A script in the app's folder installs them, so the setup can be repeated.
+- **The app on the desktop:** a program started over SSH runs in a session with no desktop, so builds and tests run over SSH (`QT_QPA_PLATFORM=offscreen` for tests and snapshots) but nothing shows on screen. To install and relaunch the app where Piper sees it, the build script quits it cleanly, installs, and starts it through a scheduled task that runs in Piper's signed-in session (`schtasks /create /it …` once, then `schtasks /run`).
+- **Checks:** the core's own tests (`cargo test`); the format fixtures loaded and saved byte for byte; Qt Test checks of the editor through real windows, offscreen. Typing speed measured as on the Mac (a 44,000-character note, 8 ms a keystroke).
 
 ## Features
 
-None built.
+How Windows designs each feature, with the proposed shortcuts (decision 12), and how it implements it where that's settled. What the feature does is its feature spec's, unchanged.
+
+### Notes ([features/notes.md](../features/notes.md))
+
+**Design.** Each open note is a frameless window in its colour (decision 10), with Windows' shadow and rounded corners. Ctrl+N makes one, sized from settings and cascaded, never bigger than its screen. The title bar appears when the pointer reaches the top edge (unless auto-hide is off): the pin and the collapse chevron on the left; then bold, italic, strikethrough, code, highlight, the text style button, font and colour; the archive box; a ⋯ menu (Set Title…, Copy Link to This Note, Smart Checklists, Share…, Export…, Show in File Explorer, Archive, Move to Trash); and ✕ at the right, where Windows puts it. Buttons move into the ⋯ menu as the note narrows. Double-click the bar or press F2 to set the title. Text size: Ctrl+= / Ctrl+− / Ctrl+0, and Ctrl+wheel. Ctrl+Tab / Ctrl+Shift+Tab go through Stickler's windows in order of use.
+
+**Implementation.** Proposed: `NoteWindow` (the frame, the bar, sizing) and `NotesController` (every note and its window), with titles from the core (`NoteSummary`).
+
+### Note states ([features/note-states.md](../features/note-states.md))
+
+**Design.** Ctrl+W closes a note, keeping it active. Archive: the archive box, ⋯ ▸ Archive or Ctrl+Shift+A. Trash: ⋯ ▸ Move to Trash (no shortcut in a note, where Ctrl+Delete deletes a word). Star: Ctrl+Shift+S, in a note or All Notes. An archived note opens without being unarchived, its archive box lit, as on the Mac.
+
+### All Notes ([features/all-notes.md](../features/all-notes.md))
+
+**Design.** An ordinary window, opened by the tray icon and the taskbar's Stickler icon (decision 9), with Mica behind it. The sidebar holds Active Notes, Archive and Trash, then Tags (right-click to rename, delete or colour), and Settings at its foot. The toolbar holds grid or list, sort, search (Ctrl+F) and New Note. Click selects (Ctrl- and Shift-click for several); double-click or Enter opens; Delete moves to the trash (in the trash, deletes for good after asking). Right-click for star, archive, trash, Add Tag…, Colour, Share… and Export. Notes drag onto the sidebar.
+
+### Pinning ([features/pinning.md](../features/pinning.md))
+
+**Design.** The pin in the title bar, or Ctrl+Shift+P. A pinned note stays above other apps' windows and keeps a faint pin in its corner while the bar is hidden. While Stickler is in use, the window being used comes in front of pinned notes, as the feature says: pinned notes drop below Stickler's active window and go back on top when Stickler loses focus.
+
+**Implementation.** `Qt::WindowStaysOnTopHint` (`HWND_TOPMOST`), kept per device (decision 15).
+
+### Collapsed notes ([features/collapsed-notes.md](../features/collapsed-notes.md))
+
+**Design.** The chevron beside the pin, ⋯ ▸ Collapse, or Ctrl+Shift+M. The strip shows the title; clicking it opens the note again.
+
+### Reader layout ([features/reader-layout.md](../features/reader-layout.md))
+
+**Design.** As on the Mac: Settings ▸ Appearance ▸ Reader Layout, a maximum line length, and the contents list in the margin. Not in the first build (decision 22).
+
+### Settings ([features/settings.md](../features/settings.md))
+
+**Design.** A window with its sections listed down the left, as in Windows 11's Settings: General (auto-hide title bars, auto-pairing per pair, spelling, smart quotes, smart checklists, code line numbers, sticky headings, start at sign-in), Indenting, Appearance (theme: light, dark or the system's; fonts; new notes' font, text size, colour and size), Widgets, Export, Sync. Opened from All Notes or the tray icon's menu.
+
+### Editing ([features/editing.md](../features/editing.md))
+
+**Design.** Shift+Enter inserts U+2028. The text style button names the line's style and picks another. Undo Ctrl+Z, redo Ctrl+Y or Ctrl+Shift+Z. Ctrl+Shift+K deletes a line with everything nested under it (as VS Code deletes a line). Find: Ctrl+F opens a find bar at the top of the note, F3 and Shift+F3 for next and previous. Dragging a selection moves it, holding Ctrl when dropping copies, as Windows does. Notes scroll past their last line, as on the Mac.
+
+**Implementation.** The editing rules and undo are the core's if decision 1 brings them forward; otherwise a C++ port of the Mac's.
+
+### Formatting ([features/formatting.md](../features/formatting.md))
+
+**Design.** Ctrl+B, Ctrl+I, Ctrl+Shift+X (strikethrough), Ctrl+\ (Clear Formatting); the title bar's buttons; right-click ▸ Format, each item ticked when it applies.
+
+### Highlights ([features/highlights.md](../features/highlights.md))
+
+**Design.** Ctrl+Shift+H or the highlighter (right-click it for its colour). Right-clicking inside a highlight recolours or removes all of it.
+
+### Headings ([features/headings.md](../features/headings.md))
+
+**Design.** Ctrl+1 to Ctrl+6 for H1–H6, Ctrl+Shift+N for Body (Word's shortcut for its Normal style), or the text style button. Sizes and sticky headings as on the Mac.
+
+### Lists ([features/lists.md](../features/lists.md))
+
+**Design.** Bullets drawn as •, thread lines joining an item to its nested lines, chevrons on them. Ctrl+Shift+L makes bullets (as in Word).
+
+### Checklists ([features/checklists.md](../features/checklists.md))
+
+**Design.** Circles for boxes, as on the Mac (Windows has no convention of its own). Click a circle or press Ctrl+Enter; Shift+click or Ctrl+Shift+Enter sets nested items the same way (decision 13).
+
+### Smart checklists ([features/smart-checklists.md](../features/smart-checklists.md))
+
+**Design.** As on the Mac: "Done (n)" with its chevron and ⋯, a ✕ beside each checked item, and ⋯ ▸ Smart Checklists (Use Setting, On, Off).
+
+### Numbered lists ([features/numbered-lists.md](../features/numbered-lists.md))
+
+**Design.** Ctrl+Shift+O (for "ordered"). Click a number for a flyout with Sequence (Continue, Start Over) and Style, each choice drawn as it will look.
+
+### Quotes ([features/quotes.md](../features/quotes.md))
+
+**Design.** Ctrl+Shift+Q, or the text style button.
+
+### Code ([features/code.md](../features/code.md))
+
+**Design.** Ctrl+Shift+E. Code blocks on a rounded panel with line numbers, coloured by highlight.js (decision 17).
+
+### Indentation ([features/indentation.md](../features/indentation.md))
+
+**Design.** Tab and Shift+Tab, or, with the Tab setting changed, Ctrl+] and Ctrl+[. Alt+↑ and Alt+↓ move lines, as on the Mac.
+
+### Folding ([features/folding.md](../features/folding.md))
+
+**Design.** A chevron in the margin beside a foldable line (Shift+click for everything inside, decision 13); the ⋯ after a folded line opens it.
+
+**Implementation.** What each fold hides is the core's (`hiddenRange`, `foldSections`); hidden paragraphs are invisible `QTextBlock`s.
+
+### Auto-pairing ([features/auto-pairing.md](../features/auto-pairing.md))
+
+**Design.** Settings ▸ General, a checkbox per pair; curly quotes when Stickler's smart quotes are on (decision 19). Table cells never auto-pair.
+
+### Several cursors ([features/multi-cursor.md](../features/multi-cursor.md))
+
+**Design.** Alt+click adds a cursor, Alt+drag a selection (decision 13); Escape or a plain click goes back to one. Not in the first build (decision 22).
+
+### Copy and paste ([features/copy-and-paste.md](../features/copy-and-paste.md))
+
+**Design.** Ctrl+C and Ctrl+V; Plain Copy on Ctrl+Shift+C and Plain Paste on Ctrl+Shift+V (as browsers paste without formatting), both also in the right-click menu.
+
+**Implementation.** Out: Markdown as plain text, HTML (Windows' `HTML Format`) and Stickler's own format. In: Stickler's own format, HTML, Markdown and plain text, read as the Mac's paste reads them (in the core with decision 1).
+
+### Break out to a new note ([features/break-out.md](../features/break-out.md))
+
+**Design.** At the top of the right-click menu when there's a selection; no shortcut. The new note opens beside the one it came from. Not in the first build (decision 22).
+
+### Tags ([features/tags.md](../features/tags.md))
+
+**Design.** Typing `#` opens a list under the caret with `Create "name"` on top: ↑ and ↓, Enter or Tab, Escape. Click a tag to colour it.
+
+### Links ([features/links.md](../features/links.md))
+
+**Design.** Ctrl+K inserts or edits a link; right-click a chip to edit its title, address or icon. Hovering a chip shows its address; clicking opens it (the browser, or the note). Titles and icons come from the core (decision 18).
+
+### Links to notes and headings ([features/heading-links.md](../features/heading-links.md))
+
+**Design.** Suggestions under the link editor's address field; right-click a heading ▸ Copy Link to This Heading; ⋯ ▸ Copy Link to This Note. `stickler://` links from other apps open the note: the installer registers the protocol for the current user (`HKCU\Software\Classes\stickler`).
+
+### Images ([features/images.md](../features/images.md))
+
+**Design.** Paste, or drag from File Explorer or a browser. Drag an edge or corner to set the maximum width; double-click to fill the width. Click selects (Delete removes, Ctrl+C copies). Right-click: maximum width, fill width, crop, alignment, background, Copy Image, Save Image As…. Formats: decision 20.
+
+**Implementation.** Decoded images in a size-limited cache, drawn from copies decoded at about the size they're shown, as the Mac learned to ([macos.md](macos.md), "Images"). Animated GIF and WebP through `QMovie`.
+
+### Image cropping ([features/image-cropping.md](../features/image-cropping.md))
+
+**Design.** Right-click ▸ Crop; Enter keeps, Escape cancels; Shift keeps the shape. Not in the first build, which shows crops made elsewhere and keeps them.
+
+### Date stamps ([features/date-stamps.md](../features/date-stamps.md))
+
+**Design.** Click a stamp for Windows' calendar flyout (with a time for `:now`), Now or Today, and its kind; right-click to switch kinds, set it to now, or copy it as text. Shown in the person's Windows regional format.
+
+### Tables ([features/tables.md](../features/tables.md))
+
+**Design.** Tab, Shift+Tab and Enter move between cells; Ctrl and an arrow go to the next cell. Alt+Enter adds a row and Alt+Shift+Enter a column. Ctrl+Shift+Enter leaves the table below it, and Ctrl+↑ in the top row leaves above. Escape selects the table. Alt+Shift and an arrow move rows and columns (as Alt+↑ and Alt+↓ move lines); sizes are dragged. Delete empties cells; Ctrl+Shift+Delete deletes rows, columns or the table.
+
+### Table cells ([features/table-cells.md](../features/table-cells.md))
+
+**Design.** Formatting shortcuts as in the note; Shift+Enter breaks a line.
+
+### Widgets ([features/widgets.md](../features/widgets.md))
+
+**Design.** Typing `:` opens the widget list under the caret. Widgets are chips with an arrow; clicking one opens its options in a flyout with a direction menu. `:hr` is a hairline. An unknown widget is a plain chip, "Unknown Widget: <name>", with no options.
+
+**Implementation.** Chips draw from the core's display model (`WidgetResults.displays`, `widget_display`); options and arrows go through `widget_with_option` and `widget_turned`. The words around them are Windows' own, as the Mac's `Σ` and Android's "Sum" are theirs.
+
+### Sum ([features/sum.md](../features/sum.md))
+
+**Design.** A chip with the total; the numbers it adds are highlighted while the pointer is on it. Options: Everything or End of line, direction, what to ignore.
+
+### Count ([features/count.md](../features/count.md))
+
+**Design.** A chip "Count words N". Options: the mode, its options, what to ignore, and a regular expression field applied on Enter or on leaving it.
+
+### Math ([features/math.md](../features/math.md))
+
+**Design.** Answers in the accent colour; terms faintly outlined. `@` or Ctrl+. for the operation list. Variable completion under the caret. Options: Show fractions, Show as improper fraction, Ignore headings, direction.
+
+### Paste widget ([features/paste-widget.md](../features/paste-widget.md))
+
+**Design.** Options: Insert Lines, Overwrite Lines, and in cells Back and Forth. While any `:paste` is watching, the tray icon shows it, as the Mac's menu bar icon does.
+
+**Implementation.** Where a copy goes is the core's (`paste_edit`, `cell_paste_step`); the clipboard is watched with `AddClipboardFormatListener`.
+
+### Table of contents ([features/table-of-contents.md](../features/table-of-contents.md))
+
+**Design.** A chip listing the headings, the current one faintly highlighted; clicking an entry goes to its heading. From the core's `WidgetResults.headings`.
+
+### Export ([features/export.md](../features/export.md))
+
+**Design.** Ctrl+E or ⋯ ▸ Export…: Windows' save dialog, with Markdown and Plain Text as its types, and PDF and HTML once decision 16 is built. ⋯ ▸ Show in File Explorer selects the note's file.
+
+### Sync ([features/sync.md](../features/sync.md))
+
+**Design.** Settings ▸ Sync, holding what the Mac's does: address, sign in or invite code, the first-sync question, profile, this PC's name, state, storage, Devices…, Change Password…, Sync Now, Sign Out. The indicator: a faint icon at the bottom right of the front note; click pauses or resumes.
+
+**Implementation.** The core's (`SyncHost` over the library, `SyncClient`), with the token in Credential Manager.
+
+### Sharing ([features/sharing.md](../features/sharing.md))
+
+**Design.** Share… in the ⋯ menu and All Notes' right-click menu. A viewer's notes are read-only.
+
+### Live editing ([features/live-editing.md](../features/live-editing.md))
+
+**Design.** Others' carets and selections in their colours with name flags; their badges in the sync indicator; click it for who's there and Pause Syncing for This Note.
 
 ## Changes
 
@@ -25,3 +281,4 @@ None built.
 - 2026-12-04 — Placeholder spec written in the specs reorganisation.
 - 2026-12-11 — Plan changed: Qt on the Rust core, shared with Linux ([initiatives/rust-core.md](../initiatives/rust-core.md)).
 - 2026-12-14 — The Windows VM for building: SSH by key, and the code pulled from the Mac's checkout through Parallels' shared folder, never pushed from Windows unless there's no other way.
+- 2026-12-14 — The spec written out: ground rules, 22 decisions for Piper (with recommendations), technology, storage, building in the VM, and a design for every feature with proposed shortcuts. Nothing decided or built yet. The VM turned out to be ARM64, and its shared folder isn't reachable over SSH yet.

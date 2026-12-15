@@ -43,7 +43,7 @@ Extract, don't rewrite. Each step moves one piece into `core/`, replacing Androi
 | 4 | Loading, normalising and writing notes: formatVersion conversion, and JSON byte-identical to today's (`AppleJson`) | Done 2026-12-14 ("Step 4: where it's got to") |
 | 5 | Parsers (line, code, quote, heading, fold, tag), titles, previews and search | Done 2026-12-14 ("Step 5: where it's got to") |
 | 6 | Widgets: evaluation, dependencies, the display model, actions | Done 2026-12-14 ("Step 6: where it's got to") |
-| 7 | **Windows**: the Qt front end ([windows.md](../apps/windows.md)) | Not started |
+| 7 | **Windows**: the Qt front end ([windows.md](../apps/windows.md)) | Not started. Spec written 2026-12-14, with decisions open; decision 1 there proposes building step 8's edit API first, so the Windows editor doesn't port the editing rules to C++ |
 | 8 | **iOS** ([ios.md](../apps/ios.md)), with the editing rules and undo moving into the core as an edit API, since iOS is the second native editor that needs them | Not started |
 | Later | The web client ([web.md](../apps/web.md)); Linux on the Windows front end | Not started |
 | Aspirational | [P2P sync](../features/p2p-sync.md) and [Stickler Monitor](../apps/monitor.md), if there's ever a team | — |
@@ -257,3 +257,4 @@ The questions it set out with:
 - 2026-12-14 — Step 5 done: fenced code blocks are the core's on every platform; what's answered about one line stays native on purpose, with Windows to call the core's.
 - 2026-12-14 — Step 3 includes the links table for [Linked from](../features/linked-from.md).
 - 2026-12-14 — Step 6 done: tables of contents, `:paste`'s placement (in the text and in table cells), the Mac's chips on the display model, its options through `widget_with_option`, and a tap on a widget's arrow (`widget_turned`) are the core's. Windows (step 7) is next.
+- 2026-12-14 — Step 7: Windows' spec written, proposing that the editing rules and undo move into the core at the start of step 7 rather than with iOS (to decide).
