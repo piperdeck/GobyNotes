@@ -57,7 +57,7 @@ HTTP for everything but note editing; the full protocol is in `format/SyncFormat
 - `PUT`/`GET /api/images/<name>` (the hash must match the name; any image a note you can see uses is downloadable).
 - `GET/PUT/DELETE /api/notes/<id>/shares`, `GET /api/users?query=`, `GET/PATCH /api/me`, `GET/PATCH/DELETE /api/devices`, `GET/PUT /api/settings` (PUT merges keys; `null` removes one), `POST /api/password`.
 - **`GET /api/ws`**: `automerge-repo`'s protocol, for the shared and personal documents. The token is checked when it opens (as a header, or `?token=` for clients that can't set headers), and the share policy checks every document asked for or sent: a note's shared document for everyone it's shared with (read-only for viewers), a personal document only for its person.
-- **`GET /api/live`**: our own WebSocket for presence and notices, as small JSON messages. Presence for a note goes only to devices that can see it; positions are UTF-16 offsets.
+- **`GET /api/live`**: our own WebSocket for presence and notices, as small JSON messages. Presence for a note goes only to devices that can see it; positions are UTF-16 offsets, with the note's `version` they're measured in relayed as sent (hex hashes only).
 - The **protocol version** decides whether a device and server can sync. While Stickler is unreleased, a server needn't keep speaking older ones.
 
 ## Keeping notes safe
@@ -94,3 +94,4 @@ A web app served by the server (keep the API free of native-client assumptions),
 - 2026-12-13 — Known bugs listed: export can fail on an upgraded note's folds.
 - 2026-12-13 — Exported notes are written by the Rust core's WebAssembly build; `appleJson.ts` is gone.
 - 2026-12-14 — The `created` notice: a note a device registers is announced to its owner's other devices once its shared document has arrived (`Server.announcing`), so they fetch it at once; before, they only found it at their next catch-up, which on the Mac meant relaunching.
+- 2026-12-15 — `/api/live` relays presence's `version` (the shared document's heads its ranges are measured in) ([long/2026-12-15-live-editing-typing-and-cursors.md](../long/2026-12-15-live-editing-typing-and-cursors.md)).
