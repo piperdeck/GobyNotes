@@ -7,7 +7,7 @@ import type { Device } from "./store.ts"
  * to the other devices in that note that can see it.
  */
 type Socket = WebSocket & { device?: Device }
-type Presence = { note: string; ranges: [number, number][]; payload: string }
+type Presence = { note: string; ranges: [number, number][]; version: string[]; payload: string }
 
 export class Live {
   private sockets = new Map<string, Set<Socket>>()
@@ -53,11 +53,15 @@ export class Live {
       .filter((r: any) => Array.isArray(r) && Number.isInteger(r[0]) && Number.isInteger(r[1]) && r[0] >= 0 && r[1] >= 0)
       .slice(0, 100)
       .map((r: number[]) => [r[0], r[1]] as [number, number])
+    // The note's version the ranges are measured in: its shared document's heads, in hex.
+    const version = (Array.isArray(m.version) ? m.version : [])
+      .filter((h: any) => typeof h === "string" && /^[0-9a-f]{64}$/.test(h))
+      .slice(0, 64) as string[]
     const mine = this.presence.get(device.id) ?? new Map<string, Presence>()
     this.presence.set(device.id, mine)
     const joining = !mine.has(note)
-    const payload = JSON.stringify({ type: "presence", note, ranges, ...this.who(device) })
-    mine.set(note, { note, ranges, payload })
+    const payload = JSON.stringify({ type: "presence", note, ranges, version, ...this.who(device) })
+    mine.set(note, { note, ranges, version, payload })
     for (const [other, notes] of this.presence) {
       if (other === device.id) continue
       const theirs = notes.get(note)

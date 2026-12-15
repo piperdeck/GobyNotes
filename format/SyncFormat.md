@@ -201,7 +201,7 @@ A second WebSocket, of small JSON messages. On opening, the server sends `{"type
 
 A device sends:
 
-- `{"type": "presence", "note": <id>, "ranges": [[location, length], …]}`: where its cursors and selections are in the note, as UTF-16 ranges of `text` (a caret has length 0). It sends one when it opens the note and whenever they move. Up to 100 ranges.
+- `{"type": "presence", "note": <id>, "ranges": [[location, length], …], "version": [<hash>, …]}`: where its cursors and selections are in the note, as UTF-16 ranges of `text` (a caret has length 0). It sends one when it opens the note and whenever they move. Up to 100 ranges. `version` is the shared document's heads (hex) that the ranges are measured in: the note as the device last saved or received it. Presence and the document's changes travel separately, so a device receiving it moves the ranges from that version to the note as it has it (a caret stays after the character it followed), and waits for changes it doesn't have yet before placing them. Without `version` (older devices), the ranges are taken as they are.
 - `{"type": "leave", "note": <id>}`, when it closes the note. Closing the socket leaves every note.
 
 The server sends each presence message, with the sender's `user` and `device` added, to the other devices in that note that can see it. A device arriving in a note is sent everyone already there. `{"type": "left", note, device}` says a device left.
