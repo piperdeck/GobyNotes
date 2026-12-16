@@ -37,8 +37,12 @@ private slots:
         e.show();
         QTest::keyClicks(&e, "# Title");
         QVERIFY(e.lineStyle(0).contains("heading"));
+        // The typing after the trigger first, then the trigger, giving back what was typed.
         QTest::keyClick(&e, Qt::Key_Z, Qt::ControlModifier);
-        QCOMPARE(e.documentText(), QString("# Title"));
+        QCOMPARE(e.documentText(), QString());
+        QVERIFY(e.lineStyle(0).contains("heading"));
+        QTest::keyClick(&e, Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(e.documentText(), QString("# "));
         QVERIFY(e.lineStyle(0).isEmpty());
         agree(e);
         while (e.core().can_undo()) e.undo();
