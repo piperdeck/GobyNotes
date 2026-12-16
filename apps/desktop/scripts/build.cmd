@@ -17,7 +17,8 @@ if "%ARCH%"=="arm64" (
     set TARGET=x86_64-pc-windows-msvc
 )
 call "%VS%" %VCARCH% >nul || exit /b 1
-set PATH=%QT%\bin;%USERPROFILE%\.cargo\bin;C:\Program Files\LLVM\bin;%PATH%
-cmake -S "%HERE%" -B "%HERE%\build\%ARCH%" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_PREFIX_PATH="%QT%" -DRust_CARGO_TARGET=%TARGET% || exit /b 1
+rem clang is only for `ring`'s ARM64 assembly, so it goes last, and CMake is told to use MSVC.
+set PATH=%QT%\bin;%USERPROFILE%\.cargo\bin;%PATH%;C:\Program Files\LLVM\bin
+cmake -S "%HERE%" -B "%HERE%\build\%ARCH%" -G Ninja -DCMAKE_CXX_COMPILER=cl -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_PREFIX_PATH="%QT%" -DRust_CARGO_TARGET=%TARGET% || exit /b 1
 cmake --build "%HERE%\build\%ARCH%" || exit /b 1
 if "%ARCH%"=="arm64" ctest --test-dir "%HERE%\build\%ARCH%" --output-on-failure || exit /b 1

@@ -2,7 +2,7 @@
 
 **Goal:** what an edit does to a note is decided once, in the core, for every app. The editing rules are the core's: Enter in a list, Tab, auto-pairing, typing triggers, joining lines and the rest. So are undo and redo. A front end draws the note, reads the keyboard and the input method, and applies the changes the core gives back. It's the first part of the [Rust core](rust-core.md)'s step 7, so the Windows editor ([windows.md](../apps/windows.md), decision 1) is built on it instead of porting the rules to C++. iOS (step 8) is its second user, and Android and the Mac move onto it after Windows.
 
-**State (2026-12-16):** architecture decided; **phase 1 done** ("Phase 1: where it's got to"). Branch `cross-platform/rust-core/changes-6` (worktree `.worktrees/edit-api`), which stays unmerged until Android and the Mac are on the editor (decision 4). **Next:** phase 2, the `cxx` bridge and Qt's first editor window.
+**State (2026-12-16):** architecture decided; **phases 1 and 2 done** ("Phase 1: where it's got to", "Phase 2: where it's got to"). Branch `cross-platform/rust-core/changes-6` (worktree `.worktrees/edit-api`), which stays unmerged until Android and the Mac are on the editor (decision 4). **Next:** phase 3, the rest of the rules.
 
 Today the rules exist twice: in the Mac's `NoteTextView` and its extensions (about 9,000 lines of Swift, the reference for behaviour), and Android's port in `NoteEditText`. Undo is `NSUndoManager` on the Mac and a stack of note snapshots on Android. The core's `OpenNote` mirrors each editor's text and line styles to answer questions about structure (code blocks, folds, numbering, widgets), but it decides nothing.
 
@@ -107,11 +107,28 @@ A keystroke's cost mustn't grow with the note ([editing](../features/editing.md)
 Each phase leaves every app building. Windows' editor waits for phase 2, and the apps on their own rules don't change until phase 5. All five happen on this initiative's branch, which is merged once phase 5 is done (decision 4).
 
 1. **The model and the basics** (done 2026-12-16): `NoteEditor` (content, changes and their inverses, undo with grouping), the notation and its tests, and the rules for typing, Return, line breaks, Backspace and Delete, triggers, lists, indentation, moving lines and pairing. Exported through UniFFI, with `edit_speed.rs`.
-2. **Qt on it:** the `cxx` bridge, and `apps/desktop/`'s first editor window: a `QTextDocument` that applies changes, sends input, and composes with the input method. Built and tried on the Windows VM.
+2. **Qt on it** (done 2026-12-16): the `cxx` bridge, and `apps/desktop/`'s first editor window: a `QTextDocument` that applies changes, sends input, and composes with the input method. Built and tried on the Windows VM.
 3. **The rest of the rules:** formatting, several cursors, objects, checklists and smart checklists, folding, math, paste, and tables. Windows grows with them.
    - **The widget character becomes `;`** (Piper, 2026-12-16), in place of `:`, with a setting to choose another character ([widgets](../features/widgets.md), "Planned"). The rules that start widgets, tables, numbered lists and date stamps read it from `Settings`. To settle with Piper when it's built: whether `:now`, `:today` and `:table` move with it (presumably, since they're in the same list); that math's `:=` stays as it is; what Markdown exports and pasted Markdown use (`:toc` written out, a pasted `:sum` line read back); which characters the setting allows (not a letter, digit, space or `#`, nor a character another trigger uses); and whether the setting syncs (`format/Settings.md`).
 4. **Changes from elsewhere:** live editing and sync through the editor, with undo moved through others' changes.
 5. **Android, then the Mac, move onto it:** their rules and undo go, and so does `OpenNote`'s mirroring. Android goes first, since its rules are the port. Then iOS starts on it (step 8).
+
+### Phase 2: where it's got to
+
+Done 2026-12-16 on this branch, built and checked in the Windows VM (ARM64, and x64 cross-compiled).
+
+- **`core/cxx/`** (`stickler-core-cxx`, a workspace member the apps' builds don't build): the `cxx` bridge, `NoteEditor` with the phase 1 API (`open_editor`, `input`, `undo`, `redo`, `file`, `whole`, `text`) and its records flattened for `cxx` (an empty string for none; `Input` a kind and its fields). Its `build.rs` copies the generated header and `rust/cxx.h` to `STICKLER_CXX_INCLUDE` (CMake's `build/<arch>/cxxbridge`), as `stickler/core.h`. A Rust test drives it as C++ would.
+- **`apps/desktop/`:** CMake with corrosion (fetched at configure time, `v0.5.2`), the bridge's static library linked into `stickler_editor`, the editor (`src/NoteEdit`, a `QTextEdit`) and the app (`src/main.cpp`: one note's window, opening a file given or `%LOCALAPPDATA%\Stickler\scratch.json`, saving each edit with `QSaveFile`). `scripts/build.cmd [arm64|x64]` builds in a Visual Studio environment and runs the checks on ARM64. Its own `CLAUDE.md` says how.
+- **`NoteEdit`** sends keys (Return, ⇧Return, Tab, ⇧Tab, Backspace, Delete, Alt+↑/↓, Ctrl+Shift+K, Ctrl+]/[, typed text with AltGr, Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z, cut, paste as plain text) to the core and applies the changes it gives back: the text in runs of the same formatting (each character's kinds kept on it, drawn: bold, italic, strikethrough, highlights), and each line's data on its block (headings sized, a margin and a drawn marker for bullets, checklist circles and quote bars). An input method's text being composed stays in the view; the finished text goes to the core as typing. Anything that changes the document otherwise (a Qt default not caught) makes it reload from the core. The document's own undo is off.
+- **Checks** (`tests/EditorChecks.cpp`, 10, offscreen): typing through the core, undo and redo, pairs, Return, Tab and line breaks, moving lines, composing with an input method, formatting from the note and typed into it, stray changes taken back, pasting.
+- **Found on the way:** `ring` (the core's TLS) needs clang to build for ARM64 Windows, and Visual Studio's LLVM folder held only DLLs: `setup-windows.ps1` now installs `LLVM.LLVM` (clang 23), and `build.cmd` puts it on the path.
+
+**Choices made without asking**, to confirm:
+- Numbered items show `#` in place of their labels, and objects (U+FFFC) draw nothing, until phase 3 gives the editor the core's numbering and objects; the core keeps them all the same.
+- Ctrl+Backspace, Ctrl+Delete and Ctrl+Enter do nothing yet (deleting by word and checking items are phase 3).
+- The text is Segoe UI Variable Text at 11 points, whatever the note's font and size, until the note window is built.
+
+**Not done:** typing speed in Qt hasn't been measured (the core's part is 0.03 ms); the app hasn't been run on the VM's desktop, only offscreen; the x64 build hasn't run anywhere (the VM's emulation is for the first tester build, decision 7).
 
 ### Phase 1: where it's got to
 
@@ -146,3 +163,4 @@ Done 2026-12-16 on this branch. Nothing in the apps uses it yet.
 - 2026-12-16 — Decided: each table cell has an editor of its own over exactly one line, which can be body, a heading, a checklist item or a quote.
 - 2026-12-16 — Phase 1 done: `NoteEditor` in the core, with its content, undo, the basic rules ported from the Mac with its checks, and a UniFFI API; 0.03 ms a keystroke.
 - 2026-12-16 — Planned for phase 3: the widget character becomes `;`, with a setting to choose another.
+- 2026-12-16 — Phase 2 done: the `cxx` bridge (`core/cxx`) and Qt's first editor on it (`apps/desktop`), built and checked in the Windows VM.
