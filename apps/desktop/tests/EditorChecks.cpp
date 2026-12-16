@@ -342,6 +342,63 @@ private slots:
         QCOMPARE(middle(0), e.palette().color(QPalette::Base));
         QVERIFY(middle(2) != e.palette().color(QPalette::Base));
     }
+
+    // Where a caret at `at` is, to click at.
+    static QPoint spot(NoteEdit& e, int at) {
+        QTextCursor c(e.document());
+        c.setPosition(at);
+        return e.cursorRect(c).center();
+    }
+
+    void severalCursors() {
+        using Ranges = QVector<QPair<int, int>>;
+        NoteEdit e(note("one two\\nthree\\nfour"));
+        e.resize(420, 520);
+        e.show();
+        auto click = [&](int at, Qt::KeyboardModifiers m = Qt::AltModifier) { QTest::mouseClick(e.viewport(), Qt::LeftButton, m, spot(e, at)); };
+        click(3, {});
+        click(13);
+        click(18);
+        QCOMPARE(e.cursorRanges(), (Ranges{{3, 0}, {13, 0}, {18, 0}}));
+        QTest::keyClicks(&e, "ab");
+        QCOMPARE(e.documentText(), QString("oneab two\nthreeab\nfourab"));
+        agree(e);
+        // Moving and extending every cursor, and one undo for the typing.
+        QTest::keyClick(&e, Qt::Key_Left, Qt::ShiftModifier);
+        QTest::keyClick(&e, Qt::Key_Left, Qt::ShiftModifier);
+        QCOMPARE(e.cursorRanges(), (Ranges{{3, 2}, {15, 2}, {22, 2}}));
+        QTest::keyClick(&e, Qt::Key_B, Qt::ControlModifier);
+        QVERIFY(e.hasKind(3, "bold") && e.hasKind(15, "bold") && e.hasKind(22, "bold") && !e.hasKind(5, "bold"));
+        QTest::keyClick(&e, Qt::Key_C, Qt::ControlModifier);
+        QCOMPARE(QApplication::clipboard()->text(), QString("**ab**\n**ab**\n**ab**"));
+        e.undo();
+        e.undo();
+        QCOMPARE(e.documentText(), QString("one two\nthree\nfour"));
+        QCOMPARE(e.cursorRanges(), (Ranges{{3, 0}, {13, 0}, {18, 0}}));
+        agree(e);
+        // A click on one takes it away, and Escape leaves the main one.
+        click(13);
+        QCOMPARE(e.cursorRanges(), (Ranges{{3, 0}, {18, 0}}));
+        QTest::keyClick(&e, Qt::Key_Escape);
+        QCOMPARE(e.cursorRanges(), (Ranges{{18, 0}}));
+        // Dragged, double-clicked, and a plain click going back to one.
+        QTest::mousePress(e.viewport(), Qt::LeftButton, Qt::AltModifier, spot(e, 8));
+        QMouseEvent move(QEvent::MouseMove, spot(e, 11), e.viewport()->mapToGlobal(spot(e, 11)), Qt::LeftButton, Qt::LeftButton, Qt::AltModifier);
+        QApplication::sendEvent(e.viewport(), &move);
+        QTest::mouseRelease(e.viewport(), Qt::LeftButton, Qt::AltModifier, spot(e, 11));
+        QCOMPARE(e.cursorRanges(), (Ranges{{8, 3}, {18, 0}}));
+        QTest::mouseDClick(e.viewport(), Qt::LeftButton, Qt::AltModifier, spot(e, 5));
+        QCOMPARE(e.cursorRanges(), (Ranges{{4, 3}, {8, 3}, {18, 0}}));
+        // Cut takes the selections, pasted back a line each.
+        QTest::keyClick(&e, Qt::Key_X, Qt::ControlModifier);
+        QCOMPARE(e.documentText(), QString("one \nee\nfour"));
+        QCOMPARE(QApplication::clipboard()->text(), QString("two\nthr"));
+        agree(e);
+        QTest::keyClick(&e, Qt::Key_V, Qt::ControlModifier);
+        QCOMPARE(e.documentText(), QString("one two\nthree\nfour"));
+        click(1, {});
+        QCOMPARE(e.cursorRanges(), (Ranges{{1, 0}}));
+    }
 };
 
 QTEST_MAIN(EditorChecks)

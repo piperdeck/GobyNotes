@@ -75,6 +75,15 @@ stickler::EditSettings settings() {
                                   QDateTime::currentDateTime().offsetFromUtc() / 60, false};
 }
 
+rust::Slice<const stickler::Span> slice(const std::vector<stickler::Span>& s) { return {s.data(), s.size()}; }
+
+// The keys that move the caret or extend its selection.
+bool isMove(const QKeyEvent* e) {
+    for (int key = QKeySequence::MoveToNextChar; key <= QKeySequence::SelectEndOfDocument; ++key)
+        if (e->matches(QKeySequence::StandardKey(key))) return true;
+    return false;
+}
+
 } // namespace
 
 NoteEdit::NoteEdit(const QString& file, QWidget* parent)
@@ -100,7 +109,7 @@ NoteEdit::NoteEdit(const QString& file, QWidget* parent)
     m_blink.setInterval(flash > 0 ? flash / 2 : 500);
     connect(&m_blink, &QTimer::timeout, this, [this] {
         m_caretOn = !m_caretOn;
-        viewport()->update(cursorRect().adjusted(-2, 0, 2, 0));
+        if (m_extra.isEmpty()) viewport()->update(cursorRect().adjusted(-2, 0, 2, 0)); else viewport()->update();
     });
     connect(this, &QTextEdit::cursorPositionChanged, this, &NoteEdit::wakeCaret);
     connect(this, &QTextEdit::selectionChanged, this, &NoteEdit::wakeCaret);
@@ -131,6 +140,76 @@ stickler::Span NoteEdit::selection() const {
     return stickler::Span{uint32_t(c.selectionStart()), uint32_t(c.selectionEnd() - c.selectionStart())};
 }
 
+std::vector<stickler::Span> NoteEdit::selections() const {
+    std::vector<stickler::Span> out;
+    for (const QTextCursor& c : cursors())
+        out.push_back({uint32_t(c.selectionStart()), uint32_t(c.selectionEnd() - c.selectionStart())});
+    return out;
+}
+
+bool NoteEdit::hasSelections() const {
+    const auto all = cursors();
+    return std::any_of(all.begin(), all.end(), [](const QTextCursor& c) { return c.hasSelection(); });
+}
+
+QVector<QPair<int, int>> NoteEdit::cursorRanges() const {
+    QVector<QPair<int, int>> out;
+    for (const auto& s : selections()) out.append({int(s.location), int(s.length)});
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+void NoteEdit::setCursors(const QVector<QTextCursor>& cursors) {
+    std::vector<stickler::Span> spans;
+    for (const QTextCursor& c : cursors) spans.push_back({uint32_t(c.selectionStart()), uint32_t(c.selectionEnd() - c.selectionStart())});
+    QVector<QTextCursor> next;
+    for (const auto& span : stickler::merge_cursors(slice(spans))) {
+        const int start = int(span.location), end = start + int(span.length);
+        // The cursor this was, as it is (which way it goes, the column it keeps to), stretched over any that met it.
+        QTextCursor c = *std::find_if(cursors.begin(), cursors.end(), [&](const QTextCursor& c) { return c.selectionStart() >= start && c.selectionEnd() <= end; });
+        if (c.selectionStart() != start || c.selectionEnd() != end) {
+            const bool backwards = c.position() < c.anchor();
+            c.setPosition(backwards ? end : start);
+            c.setPosition(backwards ? start : end, QTextCursor::KeepAnchor);
+        }
+        next.append(c);
+    }
+    if (next.isEmpty()) return;
+    setTextCursor(next.takeFirst());
+    m_extra = next;
+    showExtraSelections();
+}
+
+void NoteEdit::showExtraSelections() {
+    QList<ExtraSelection> shown;
+    for (const QTextCursor& c : m_extra) {
+        if (!c.hasSelection()) continue;
+        ExtraSelection s;
+        s.cursor = c;
+        s.format.setBackground(palette().brush(QPalette::Highlight));
+        s.format.setForeground(palette().brush(QPalette::HighlightedText));
+        shown.append(s);
+    }
+    setExtraSelections(shown);
+    viewport()->update();
+}
+
+void NoteEdit::moveCursors(QKeyEvent* e) {
+    QVector<QTextCursor> all = cursors();
+    for (QTextCursor& c : all) {
+        const int from = c.position();
+        setTextCursor(c);
+        QTextEdit::keyPressEvent(e);
+        skipHidden(from);
+        keepOffDone(from);
+        c = textCursor();
+    }
+    setCursors(all);
+    ensureCursorVisible();
+}
+
+void NoteEdit::setSmartChoice(stickler::SmartChoice choice) { apply(m_core->set_smart_choice(choice, slice(selections()))); }
+
 void NoteEdit::select(const stickler::Span& span) {
     QTextCursor c(document());
     const int end = std::min(int(span.location + span.length), document()->characterCount() - 1);
@@ -140,18 +219,18 @@ void NoteEdit::select(const stickler::Span& span) {
 }
 
 bool NoteEdit::send(stickler::InputKind kind, const QString& text, const stickler::Span* at) {
-    const stickler::Span sel = at ? *at : selection();
+    const auto sel = at ? std::vector<stickler::Span>{*at} : selections();
     const stickler::Input input{kind, rstr(text), rust::Vec<rust::String>(), false, rust::String(), -1};
-    const auto result = m_core->input(input, rust::Slice<const stickler::Span>(&sel, 1));
+    const auto result = m_core->input(input, slice(sel));
     if (result.changes.empty() && result.selection.empty() && !result.beep) return false;
     apply(result);
     return true;
 }
 
 void NoteEdit::sendAt(stickler::InputKind kind, int at) {
-    const stickler::Span sel = selection();
+    const auto sel = selections();
     const stickler::Input input{kind, rust::String(), rust::Vec<rust::String>(), false, rust::String(), at};
-    apply(m_core->input(input, rust::Slice<const stickler::Span>(&sel, 1)));
+    apply(m_core->input(input, slice(sel)));
 }
 
 void NoteEdit::undo() { apply(m_core->undo()); }
@@ -164,8 +243,13 @@ void NoteEdit::keyPressEvent(QKeyEvent* e) {
     if (e == QKeySequence::Undo) return undo();
     if (e == QKeySequence::Redo || (ctrl && shift && e->key() == Qt::Key_Z)) return redo();
     if (e == QKeySequence::Cut) {
-        if (textCursor().hasSelection()) { copy(); send(K::Backspace); }
+        cutSelections();
         return;
+    }
+    if (e == QKeySequence::Copy) return copySelections();
+    if (!m_extra.isEmpty() && (e->key() == Qt::Key_Escape || e == QKeySequence::SelectAll)) {
+        setCursors({textCursor()});
+        if (e->key() == Qt::Key_Escape) return;
     }
     // While the list is up, it takes the arrows, Return, Tab and Escape.
     if (m_list->isVisible() && !ctrl && !alt) {
@@ -249,6 +333,7 @@ void NoteEdit::keyPressEvent(QKeyEvent* e) {
         return;
     }
     // Moving the caret, selecting, copying: the view's own, kept out of folded lines.
+    if (!m_extra.isEmpty() && isMove(e)) return moveCursors(e);
     const int from = textCursor().position();
     QTextEdit::keyPressEvent(e);
     skipHidden(from);
@@ -273,11 +358,11 @@ const QString FragmentType = "application/x-stickler-note";
 
 void NoteEdit::insertFromMimeData(const QMimeData* source) {
     // shortcut: images aren't pasted yet (they need the note's Images folder, which comes with All Notes).
-    const stickler::Span sel = selection();
+    const auto sel = selections();
     if (source->hasFormat(FragmentType)) {
         const stickler::Input input{stickler::InputKind::PasteNote, rust::String(), rust::Vec<rust::String>(), false,
                                     rstr(QString::fromUtf8(source->data(FragmentType))), -1};
-        apply(m_core->input(input, rust::Slice<const stickler::Span>(&sel, 1)));
+        apply(m_core->input(input, slice(sel)));
     } else if (source->hasText()) {
         send(stickler::InputKind::Paste, source->text());
     }
@@ -285,15 +370,25 @@ void NoteEdit::insertFromMimeData(const QMimeData* source) {
 
 QMimeData* NoteEdit::createMimeDataFromSelection() const {
     auto* data = new QMimeData;
-    const auto copied = m_core->copy(selection());
+    const auto copied = m_core->copy(slice(selections()));
     data->setData(FragmentType, QByteArray(copied.note.data(), qsizetype(copied.note.size())));
     data->setText(qstr(copied.markdown));
     return data;
 }
 
+void NoteEdit::copySelections() {
+    if (hasSelections()) QApplication::clipboard()->setMimeData(createMimeDataFromSelection());
+}
+
+void NoteEdit::cutSelections() {
+    if (!hasSelections()) return;
+    copySelections();
+    send(stickler::InputKind::DeleteSelection);
+}
+
 void NoteEdit::plainCopy() {
-    if (!textCursor().hasSelection()) { QApplication::beep(); return; }
-    QApplication::clipboard()->setText(qstr(m_core->copy(selection()).plain));
+    if (!hasSelections()) { QApplication::beep(); return; }
+    QApplication::clipboard()->setText(qstr(m_core->copy(slice(selections())).plain));
 }
 
 void NoteEdit::plainPaste() {
@@ -306,9 +401,9 @@ void NoteEdit::contextMenuEvent(QContextMenuEvent* e) {
     menu.addAction(tr("Undo"), QKeySequence::Undo, this, &NoteEdit::undo)->setEnabled(m_core->can_undo());
     menu.addAction(tr("Redo"), QKeySequence::Redo, this, &NoteEdit::redo)->setEnabled(m_core->can_redo());
     menu.addSeparator();
-    const bool selected = textCursor().hasSelection();
-    menu.addAction(tr("Cut"), QKeySequence::Cut, this, [this] { copy(); send(stickler::InputKind::Backspace); })->setEnabled(selected);
-    menu.addAction(tr("Copy"), QKeySequence::Copy, this, &QTextEdit::copy)->setEnabled(selected);
+    const bool selected = hasSelections();
+    menu.addAction(tr("Cut"), QKeySequence::Cut, this, &NoteEdit::cutSelections)->setEnabled(selected);
+    menu.addAction(tr("Copy"), QKeySequence::Copy, this, &NoteEdit::copySelections)->setEnabled(selected);
     menu.addAction(tr("Paste"), QKeySequence::Paste, this, &QTextEdit::paste)->setEnabled(canPaste());
     menu.addSeparator();
     // This note's own choice (shortcut: here until the note window's ⋯ menu exists).
@@ -320,7 +415,7 @@ void NoteEdit::contextMenuEvent(QContextMenuEvent* e) {
         action->setChecked(m_core->smart_choice() == choice);
     }
     menu.addSeparator();
-    menu.addAction(tr("Select All"), QKeySequence::SelectAll, this, &QTextEdit::selectAll);
+    menu.addAction(tr("Select All"), QKeySequence::SelectAll, this, [this] { setCursors({textCursor()}); selectAll(); });
     menu.exec(e->globalPos());
 }
 
@@ -330,7 +425,11 @@ void NoteEdit::apply(const stickler::EditResult& result) {
     m_applying = true;
     for (const auto& change : result.changes) applyChange(change);
     m_applying = false;
-    if (!result.selection.empty()) select(result.selection[0]);
+    if (!result.selection.empty()) {
+        QVector<QTextCursor> next;
+        for (const auto& span : result.selection) { select(span); next.append(textCursor()); }
+        setCursors(next);
+    }
     if (result.beep) QApplication::beep();
     if (!result.changes.empty()) { refreshStructure(); emit edited(); }
     updateList();
@@ -424,6 +523,7 @@ void NoteEdit::reload() {
     applyChange(m_core->whole());
     m_applying = false;
     select(sel);
+    setCursors({textCursor()});
     refreshStructure();
     viewport()->update();
 }
@@ -486,10 +586,11 @@ void NoteEdit::paintEvent(QPaintEvent* e) {
         p.drawLine(x.topLeft(), x.bottomRight());
         p.drawLine(x.topRight(), x.bottomLeft());
     }
-    if (hasFocus() && m_caretOn && !textCursor().hasSelection() && !onDoneItem(textCursor().position())) {
-        QRectF caret = cursorRect();
+    for (const QTextCursor& cursor : cursors()) {
+        if (!hasFocus() || !m_caretOn || cursor.hasSelection() || onDoneItem(cursor.position())) continue;
+        QRectF caret = cursorRect(cursor);
         // Past a folded line's ⋯: drawn after it.
-        const int section = sectionHiding(textCursor().position());
+        const int section = sectionHiding(cursor.position());
         if (section >= 0) {
             const QTextBlock owner = document()->findBlock(m_folded[section].first);
             QTextCursor c(document());
@@ -538,6 +639,7 @@ QRectF NoteEdit::markerBox(const QTextBlock& block) const {
 
 void NoteEdit::toggleFold(const QTextBlock& block, bool recursive) {
     const stickler::Span caret = selection();
+    const QVector<QTextCursor> extra = m_extra;
     const stickler::Span line{uint32_t(block.position()), 0};
     send(recursive ? stickler::InputKind::ToggleFoldRecursive : stickler::InputKind::ToggleFold, {}, &line);
     // The caret stays where it was, unless that's hidden now: then it's at the end of the folded line.
@@ -546,6 +648,10 @@ void NoteEdit::toggleFold(const QTextBlock& block, bool recursive) {
     } else {
         select(caret);
     }
+    // So do the others, less any it hides.
+    QVector<QTextCursor> all{textCursor()};
+    for (const QTextCursor& c : extra) if (sectionHiding(c.position()) < 0 && sectionHiding(c.anchor()) < 0) all.append(c);
+    setCursors(all);
 }
 
 // MARK: Folds
@@ -650,7 +756,57 @@ void NoteEdit::keepOffDone(int from) {
     setTextCursor(c);
 }
 
+// MARK: Several cursors
+
+bool NoteEdit::addCursorPress(QMouseEvent* e) {
+    if (e->button() != Qt::LeftButton || !(e->modifiers() & Qt::AltModifier)) return false;
+    QTextCursor added = cursorForPosition(e->position().toPoint());
+    const int at = added.position();
+    m_adding = true;
+    if (onDoneItem(at) || sectionHiding(at) >= 0) return true;
+    const bool twice = e->type() == QEvent::MouseButtonDblClick;
+    if (twice || (m_sinceDoubleClick.isValid() && m_sinceDoubleClick.elapsed() < QApplication::doubleClickInterval())) {
+        // A double-click adds the word, and a triple-click the paragraph, in place of the caret the first click added.
+        if (twice) { added.select(QTextCursor::WordUnderCursor); m_sinceDoubleClick.start(); }
+        else {
+            m_sinceDoubleClick.invalidate();
+            added.setPosition(added.block().position());
+            added.setPosition(std::min(added.block().position() + added.block().length(), document()->characterCount() - 1), QTextCursor::KeepAnchor);
+        }
+        setCursors(QVector<QTextCursor>{added} + cursors());
+        return true;
+    }
+    // A click in a selection puts a caret there in its place.
+    m_before = cursors();
+    m_before.removeIf([&](const QTextCursor& c) { return c.hasSelection() && at >= c.selectionStart() && at <= c.selectionEnd(); });
+    m_addedAt = at;
+    m_addDragged = false;
+    setCursors(QVector<QTextCursor>{added} + m_before);
+    return true;
+}
+
+void NoteEdit::mouseDoubleClickEvent(QMouseEvent* e) {
+    if (addCursorPress(e)) return;
+    setCursors({textCursor()});
+    QTextEdit::mouseDoubleClickEvent(e);
+}
+
+void NoteEdit::dropEvent(QDropEvent* e) {
+    setCursors({textCursor()});
+    QTextEdit::dropEvent(e);
+}
+
 void NoteEdit::mouseMoveEvent(QMouseEvent* e) {
+    if (m_adding) {
+        if (m_addedAt < 0) return;
+        QTextCursor added(document());
+        const int head = cursorForPosition(e->position().toPoint()).position();
+        m_addDragged = m_addDragged || head != m_addedAt;
+        added.setPosition(m_addedAt);
+        added.setPosition(head, QTextCursor::KeepAnchor);
+        setCursors(QVector<QTextCursor>{added} + m_before);
+        return;
+    }
     QTextEdit::mouseMoveEvent(e);
     const QTextBlock block = document()->findBlock(cursorForPosition(e->position().toPoint()).position());
     // A copy (its text an object) is unchecked, so it has no ✕.
@@ -662,6 +818,19 @@ void NoteEdit::mouseMoveEvent(QMouseEvent* e) {
 void NoteEdit::leaveEvent(QEvent* e) { QTextEdit::leaveEvent(e); setHovered(-1); }
 
 void NoteEdit::mouseReleaseEvent(QMouseEvent* e) {
+    if (m_adding) {
+        // A click on a caret that was already there, when there are others, takes it away.
+        const auto was = std::find_if(m_before.begin(), m_before.end(), [&](const QTextCursor& c) { return !c.hasSelection() && c.position() == m_addedAt; });
+        if (m_addedAt >= 0 && !m_addDragged && m_before.size() > 1 && was != m_before.end()) {
+            if (was == m_before.begin()) m_before.prepend(m_before.takeLast());
+            m_before.removeIf([&](const QTextCursor& c) { return !c.hasSelection() && c.position() == m_addedAt; });
+            setCursors(m_before);
+        }
+        m_adding = false;
+        m_addedAt = -1;
+        m_before.clear();
+        return;
+    }
     QTextEdit::mouseReleaseEvent(e);
     // A click on a Done section's item leaves the caret where it was; its text can still be selected.
     QTextCursor c = textCursor();
@@ -671,6 +840,7 @@ void NoteEdit::mouseReleaseEvent(QMouseEvent* e) {
 }
 
 void NoteEdit::mousePressEvent(QMouseEvent* e) {
+    if (addCursorPress(e)) return;
     m_caretBeforeClick = textCursor().position();
     // A checklist item's circle checks it (Shift: with the items nested under it), leaving the caret where it was.
     if (e->button() == Qt::LeftButton) {
@@ -700,6 +870,7 @@ void NoteEdit::mousePressEvent(QMouseEvent* e) {
             sendAt(e->modifiers() & Qt::ShiftModifier ? stickler::InputKind::ToggleCheckedNested : stickler::InputKind::ToggleChecked, block.position());
             return;
         }
+        setCursors({textCursor()});
     }
     QTextEdit::mousePressEvent(e);
 }
@@ -759,7 +930,7 @@ void NoteEdit::updateList() {
     const auto info = m_core->completion(uint32_t(cursor.position()));
     const QString kind = qstr(info.kind);
     const QString key = QString("%1:%2").arg(info.range.location).arg(qstr(info.query));
-    if (cursor.hasSelection() || kind.isEmpty() || key == m_dismissed) { m_list->hide(); return; }
+    if (!m_extra.isEmpty() || cursor.hasSelection() || kind.isEmpty() || key == m_dismissed) { m_list->hide(); return; }
     m_dismissed.clear();
     const QString query = qstr(info.query);
     QStringList rows;
@@ -805,12 +976,12 @@ void NoteEdit::chooseFromList() {
 void NoteEdit::insertLink() {
     // shortcut: an address only, its title the address, until link chips' titles and icons are fetched (decision 18)
     // and chips are edited in a flyout of their own.
-    const stickler::Span sel = selection();
+    const auto sel = selections();
     bool ok = false;
     const QString url = QInputDialog::getText(this, tr("Insert Link"), tr("Address:"), QLineEdit::Normal, {}, &ok).trimmed();
     if (!ok || url.isEmpty()) return;
     QJsonObject json{{"url", url}, {"title", url}};
     const stickler::Input input{stickler::InputKind::InsertObject, rstr("links"), rust::Vec<rust::String>(), false,
                                 rstr(QString::fromUtf8(QJsonDocument(json).toJson(QJsonDocument::Compact))), -1};
-    apply(m_core->input(input, rust::Slice<const stickler::Span>(&sel, 1)));
+    apply(m_core->input(input, slice(sel)));
 }

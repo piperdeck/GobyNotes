@@ -4,12 +4,14 @@
 // Text being composed in an input method stays the view's until it's committed.
 #pragma once
 
+#include <QElapsedTimer>
 #include <QHash>
 #include <QSet>
 #include <QTextBlock>
 #include <QVector>
 #include <QTimer>
 #include <QTextEdit>
+#include <vector>
 #include "Bridge.h"
 #include "Objects.h"
 
@@ -48,7 +50,9 @@ public:
     // Unchecks, or deletes, everything in the Done section whose header line holds `position`.
     void uncheckDone(int position) { sendAt(stickler::InputKind::UncheckDone, position); }
     void deleteDone(int position) { sendAt(stickler::InputKind::DeleteDone, position); }
-    void setSmartChoice(stickler::SmartChoice choice) { apply(m_core->set_smart_choice(choice, selection())); }
+    void setSmartChoice(stickler::SmartChoice choice);
+    // Every cursor's range (where it starts, how long it is), in the text's order.
+    QVector<QPair<int, int>> cursorRanges() const;
     // Whether the line holding `position` is shown (not hidden by a fold).
     bool isShown(int position) const { return document()->findBlock(position).isVisible(); }
 
@@ -68,6 +72,8 @@ protected:
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
     void leaveEvent(QEvent* event) override;
+    void mouseDoubleClickEvent(QMouseEvent* event) override;
+    void dropEvent(QDropEvent* event) override;
     void focusInEvent(QFocusEvent* event) override;
     void focusOutEvent(QFocusEvent* event) override;
 
@@ -117,6 +123,19 @@ private:
     void styleLine(QTextBlock block, const stickler::Line& line);
     void reload();
     stickler::Span selection() const;
+    // Several cursors: the view's own is the main one, and m_extra the others. All of them, the main one first.
+    QVector<QTextCursor> cursors() const { return QVector<QTextCursor>{textCursor()} + m_extra; }
+    std::vector<stickler::Span> selections() const;
+    bool hasSelections() const;
+    // Makes these the cursors (the main one first), those that meet made one.
+    void setCursors(const QVector<QTextCursor>& cursors);
+    void showExtraSelections();
+    // Moves every cursor as `event` moves one.
+    void moveCursors(QKeyEvent* event);
+    // Alt+click and Alt+drag, from the click to the release. True when the event was theirs.
+    bool addCursorPress(QMouseEvent* event);
+    void copySelections();
+    void cutSelections();
     void select(const stickler::Span& span);
 
     rust::Box<stickler::NoteEditor> m_core;
@@ -139,6 +158,13 @@ private:
     QListWidget* m_list = nullptr;
     QStringList m_listNames;
     QString m_dismissed;
+    QVector<QTextCursor> m_extra;
+    // While a cursor's being added with the mouse: where from, the cursors there were, and whether it's a selection.
+    bool m_adding = false;
+    int m_addedAt = -1;
+    bool m_addDragged = false;
+    QVector<QTextCursor> m_before;
+    QElapsedTimer m_sinceDoubleClick;
     QTimer m_blink;
     bool m_caretOn = true;
 };
