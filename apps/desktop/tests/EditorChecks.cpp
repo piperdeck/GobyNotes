@@ -240,7 +240,7 @@ private slots:
         agree(e);
         // Escape puts the list away until what's typed changes.
         QTest::keyClicks(&e, " #p");
-        QCOMPARE(e.listRows(), QStringList{"#pl"});
+        QCOMPARE(e.listRows(), (QStringList{QString::fromUtf8("Create \u201Cp\u201D"), "#pl"}));
         QTest::keyClick(&e, Qt::Key_Escape);
         QVERIFY(e.listRows().isEmpty());
         QTest::keyClicks(&e, "l");
