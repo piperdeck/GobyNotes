@@ -4,7 +4,7 @@
 //! positions are UTF-16, as everywhere in Stickler. Kept in step with the core by hand, as the front end needs more.
 
 use stickler_core::editor::content::{Change as CoreChange, Content};
-use stickler_core::editor::{Edit, Editor, Effect, Input as CoreInput, Settings, SmartQuotes};
+use stickler_core::editor::{Edit, Editor, TableOp, Effect, Input as CoreInput, Settings, SmartQuotes};
 use stickler_core::parse::Span as CoreSpan;
 
 #[cxx::bridge(namespace = "stickler")]
@@ -158,6 +158,67 @@ mod ffi {
         terms: Vec<Span>,
     }
 
+    /// Changes to a table; `first` and `last` are the rows or columns, `size` points.
+    enum TableKind {
+        /// Before the one at `first` (or after the last).
+        InsertRow,
+        InsertColumn,
+        RemoveRows,
+        RemoveColumns,
+        /// The one at `first` ends up at `last`.
+        MoveRow,
+        MoveColumn,
+        /// The most they're wide or tall (-1: the default).
+        SetWidths,
+        SetHeights,
+        /// `first` is how many.
+        FreezeRows,
+        FreezeColumns,
+    }
+
+    struct TableChange {
+        kind: TableKind,
+        first: u32,
+        last: u32,
+        size: f64,
+    }
+
+    /// A rectangle of cells, its last row and column included.
+    struct CellRange {
+        top: u32,
+        left: u32,
+        bottom: u32,
+        right: u32,
+    }
+
+    /// A cell to draw: a key that's the same while it is, everything it holds as one change into an empty document, and
+    /// the file of the image it holds instead (empty: none).
+    struct CellView {
+        key: String,
+        whole: Change,
+        image: String,
+    }
+
+    /// A table to draw: a key that's the same while it is, its cells row by row, the most each column is wide and row
+    /// tall in points (-1: the default), and how many of each are frozen.
+    struct TableInfo {
+        key: String,
+        rows: u32,
+        columns: u32,
+        cells: Vec<CellView>,
+        widths: Vec<f64>,
+        heights: Vec<f64>,
+        frozen_rows: u32,
+        frozen_columns: u32,
+    }
+
+    /// What pasting cells did, and how many rows and columns went in.
+    struct PastedCells {
+        edit: EditResult,
+        rows: u32,
+        columns: u32,
+    }
+
     /// A widget as it's drawn (`open_note::WidgetDisplay`): its kind (`known` false for one this version doesn't
     /// know), what it shows beside its name, its value, whether that's an error, and which way it looks (empty: none).
     struct WidgetChip {
@@ -265,6 +326,25 @@ mod ffi {
         fn copy(self: &NoteEditor, selection: &[Span]) -> Copied;
         /// Cursors that overlap or meet made one: the main one first (as given), then the rest in the text's order.
         fn merge_cursors(cursors: &[Span]) -> Vec<Span>;
+        /// Where the note's tables are.
+        fn tables(self: &NoteEditor) -> Vec<u32>;
+        /// The table at `at` (nothing in it: there's none).
+        fn table(self: &NoteEditor, at: u32) -> TableInfo;
+        /// An editor of its own for a cell's text, put back with `set_cell` after each edit. (An empty one when there's
+        /// no such cell.)
+        fn cell_editor(self: &NoteEditor, at: u32, row: u32, column: u32) -> Box<NoteEditor>;
+        fn set_cell(self: &mut NoteEditor, at: u32, row: u32, column: u32, cell: &NoteEditor, selection: &[Span]) -> EditResult;
+        fn change_table(self: &mut NoteEditor, at: u32, change: &TableChange, selection: &[Span]) -> EditResult;
+        fn clear_cells(self: &mut NoteEditor, at: u32, range: CellRange, selection: &[Span]) -> EditResult;
+        /// Does `input` (formatting, a text style, checking) to all of each cell's text.
+        fn format_cells(self: &mut NoteEditor, at: u32, range: CellRange, input: &Input, selection: &[Span]) -> EditResult;
+        /// Drops the empty rows and columns at a table's edges, up to the ones given (-1: none), as no undo step.
+        fn prune_table(self: &mut NoteEditor, at: u32, keep_row: i32, keep_column: i32) -> EditResult;
+        fn copy_cells(self: &NoteEditor, at: u32, range: CellRange) -> Copied;
+        /// What's on the clipboard (Stickler's own format, or empty, and text) as cells for `paste_cells`; empty when it
+        /// goes into one cell, through its own editor.
+        fn clipboard_cells(self: &NoteEditor, note: &str, text: &str) -> String;
+        fn paste_cells(self: &mut NoteEditor, at: u32, row: u32, column: u32, cells: &str, selection: &[Span]) -> PastedCells;
         /// Every widget as it's drawn, worked out.
         fn widgets(self: &NoteEditor) -> Vec<WidgetChip>;
         fn math(self: &NoteEditor) -> MathInfo;
@@ -319,11 +399,7 @@ impl NoteEditor {
     }
     fn off_done_items(&self, at: u32, from: u32) -> u32 { self.editor.off_done_items(at as usize, from as usize) as u32 }
     fn file(&self) -> String { stickler_core::note::save(&self.editor.content.to_note()) }
-    fn whole(&self) -> Change {
-        let c = &self.editor.content;
-        let all = c.fragment(CoreSpan::new(0, c.text.len()));
-        (&CoreChange { at: 0, removed: 0, text: all.text, marks: all.marks, objects: all.objects, lines: c.lines.clone() }).into()
-    }
+    fn whole(&self) -> Change { whole(&self.editor.content) }
     fn text(&self) -> String { String::from_utf16_lossy(&self.editor.content.text) }
     fn folds(&self) -> Folds {
         let c = &self.editor.content;
@@ -366,14 +442,23 @@ impl NoteEditor {
     }
 
     fn widgets(&self) -> Vec<WidgetChip> {
-        use stickler_core::open_note::{TextSpan, WidgetInput};
+        use stickler_core::open_note::{TableCells, TextSpan, WidgetInput};
+        use stickler_core::table_paste::CellSpot;
         let c = &self.editor.content;
         let inputs: Vec<WidgetInput> = c.objects.iter().filter(|(_, o)| o.list == "widgets")
             .map(|(at, o)| WidgetInput { location: *at as u32, json: serde_json::Value::Object(o.json.clone()).to_string() }).collect();
         if inputs.is_empty() { return Vec::new(); }
         let folded: Vec<TextSpan> = self.editor.fold_sections().iter().map(|s| s.hidden.into()).collect();
-        // shortcut: tables' cells and objects' text (for tables of contents) aren't passed yet: tables are step 3h.
-        self.open_note().widgets(inputs, Vec::new(), folded, Vec::new()).displays.into_iter().map(|d| WidgetChip {
+        // Cells' text, for sums and counts that look in tables.
+        let tables = self.editor.tables().into_iter().filter_map(|at| Some((at, self.editor.table(at)?))).map(|(at, t)| TableCells {
+            location: at as u32,
+            cells: t.cells.iter().map(|r| r.iter().map(|c| String::from_utf16_lossy(&c.text.text)).collect()).collect(),
+            headings: t.cells.iter().enumerate().flat_map(|(r, row)| row.iter().enumerate()
+                .filter(|(_, c)| c.style.as_ref().and_then(|s| s.get("style")).and_then(|s| s.as_str()) == Some("heading"))
+                .map(move |(c, _)| CellSpot { row: r as u32, column: c as u32 })).collect(),
+        }).collect();
+        // shortcut: objects' text (for tables of contents) isn't passed yet.
+        self.open_note().widgets(inputs, tables, folded, Vec::new()).displays.into_iter().map(|d| WidgetChip {
             location: d.location, kind: d.kind, known: d.known, detail: d.detail, value: d.value, error: d.error,
             direction: d.direction.unwrap_or_default(),
         }).collect()
@@ -406,6 +491,78 @@ impl NoteEditor {
         self.editor.macros(query, stamps_only).into_iter().map(|(offered, name)| MacroName { offered, name }).collect()
     }
 
+    fn tables(&self) -> Vec<u32> { self.editor.tables().into_iter().map(|at| at as u32).collect() }
+    fn table(&self, at: u32) -> TableInfo {
+        let Some(t) = self.editor.table(at as usize) else {
+            return TableInfo { key: String::new(), rows: 0, columns: 0, cells: vec![], widths: vec![], heights: vec![], frozen_rows: 0, frozen_columns: 0 };
+        };
+        let sizes = |s: &[serde_json::Value]| s.iter().map(|v| v.as_f64().unwrap_or(-1.0)).collect();
+        let cells = t.cells.iter().flatten().map(|cell| {
+            let c = cell.content();
+            let image = cell.image.as_ref().and_then(|i| i.get("file")).and_then(|f| f.as_str()).unwrap_or("").to_string();
+            CellView { key: format!("{cell:?}"), whole: whole(&c), image }
+        }).collect();
+        TableInfo {
+            key: serde_json::Value::Object(t.to_json()).to_string(), rows: t.rows() as u32, columns: t.columns() as u32, cells,
+            widths: sizes(&t.widths), heights: sizes(&t.heights), frozen_rows: t.frozen_rows as u32, frozen_columns: t.frozen_columns as u32,
+        }
+    }
+    fn cell_editor(&self, at: u32, row: u32, column: u32) -> Box<NoteEditor> {
+        let editor = self.editor.cell_editor(at as usize, row as usize, column as usize)
+            .unwrap_or_else(|| Editor::new(Content::plain(""), self.editor.settings.clone()));
+        Box::new(NoteEditor { editor })
+    }
+    fn table_op(&mut self, at: u32, op: TableOp, selection: &[Span]) -> EditResult {
+        self.editor.input(CoreInput::Table { at: at as usize, op }, &core_spans(selection)).into()
+    }
+    fn set_cell(&mut self, at: u32, row: u32, column: u32, cell: &NoteEditor, selection: &[Span]) -> EditResult {
+        self.table_op(at, TableOp::SetCell { row: row as usize, column: column as usize, cell: cell.editor.content.to_note() }, selection)
+    }
+    fn change_table(&mut self, at: u32, c: &TableChange, selection: &[Span]) -> EditResult {
+        let (first, last, size) = (c.first as usize, c.last as usize, (c.size >= 0.0).then_some(c.size));
+        let op = match c.kind {
+            TableKind::InsertRow => TableOp::InsertRow { at: first },
+            TableKind::InsertColumn => TableOp::InsertColumn { at: first },
+            TableKind::RemoveRows => TableOp::RemoveRows { first, last },
+            TableKind::RemoveColumns => TableOp::RemoveColumns { first, last },
+            TableKind::MoveRow => TableOp::MoveRow { from: first, to: last },
+            TableKind::MoveColumn => TableOp::MoveColumn { from: first, to: last },
+            TableKind::SetWidths => TableOp::SetWidths { first, last, size },
+            TableKind::SetHeights => TableOp::SetHeights { first, last, size },
+            TableKind::FreezeRows => TableOp::FreezeRows { count: first },
+            _ => TableOp::FreezeColumns { count: first },
+        };
+        self.table_op(at, op, selection)
+    }
+    fn clear_cells(&mut self, at: u32, range: CellRange, selection: &[Span]) -> EditResult { self.table_op(at, TableOp::Clear { range: core_range(&range) }, selection) }
+    fn format_cells(&mut self, at: u32, range: CellRange, input: &Input, selection: &[Span]) -> EditResult {
+        let Some(input) = core_input(input) else { return EditResult { changes: vec![], selection: vec![], beep: false } };
+        self.table_op(at, TableOp::Format { range: core_range(&range), input: Box::new(input) }, selection)
+    }
+    fn prune_table(&mut self, at: u32, keep_row: i32, keep_column: i32) -> EditResult {
+        self.editor.prune_table(at as usize, usize::try_from(keep_row).ok(), usize::try_from(keep_column).ok()).into()
+    }
+    fn copy_cells(&self, at: u32, range: CellRange) -> Copied {
+        let offset = self.editor.settings.utc_offset_minutes;
+        let stamp = |s: &serde_json::Map<String, serde_json::Value>| stickler_core::editor::markdown::iso_stamp_text_at(s, offset);
+        let options = stickler_core::editor::markdown::MarkdownOptions {
+            note_id: String::new(), widget_char: char::from_u32(self.editor.settings.widget_char as u32).unwrap_or(';'), stamp_text: &stamp, note_title: &|_| None,
+        };
+        match self.editor.copy_cells(at as usize, core_range(&range), &options) {
+            Some(c) => Copied { note: serde_json::Value::Object(c.note).to_string(), markdown: c.markdown, plain: c.plain },
+            None => Copied { note: String::new(), markdown: String::new(), plain: String::new() },
+        }
+    }
+    fn clipboard_cells(&self, note: &str, text: &str) -> String {
+        self.editor.clipboard_cells(object(note), text).map(|t| serde_json::Value::Object(t).to_string()).unwrap_or_default()
+    }
+    fn paste_cells(&mut self, at: u32, row: u32, column: u32, cells: &str, selection: &[Span]) -> PastedCells {
+        let table = object(cells).unwrap_or_default();
+        let size = stickler_core::editor::Table::from_json(&table);
+        let edit = self.table_op(at, TableOp::Paste { row: row as usize, column: column as usize, table }, selection);
+        PastedCells { edit, rows: size.rows() as u32, columns: size.columns() as u32 }
+    }
+
     fn tag_names(&self) -> Vec<String> { self.editor.tag_names() }
 
     fn copy(&self, selection: &[Span]) -> Copied {
@@ -429,6 +586,17 @@ fn number_format(f: &serde_json::Map<String, serde_json::Value>) -> stickler_cor
 
 fn operations(query: &str) -> Vec<ListRow> {
     stickler_core::editor::operations(query).into_iter().map(|(t, n)| ListRow { title: t.into(), detail: n.into() }).collect()
+}
+
+fn whole(c: &Content) -> Change {
+    let all = c.fragment(CoreSpan::new(0, c.text.len()));
+    (&CoreChange { at: 0, removed: 0, text: all.text, marks: all.marks, objects: all.objects, lines: c.lines.clone() }).into()
+}
+
+fn object(json: &str) -> Option<serde_json::Map<String, serde_json::Value>> { serde_json::from_str::<serde_json::Value>(json).ok()?.as_object().cloned() }
+
+fn core_range(r: &CellRange) -> stickler_core::editor::CellRange {
+    stickler_core::editor::CellRange { rows: (r.top as usize, r.bottom as usize), columns: (r.left as usize, r.right as usize) }
 }
 
 fn core_span(s: &Span) -> CoreSpan { CoreSpan::new(s.location as usize, s.length as usize) }
@@ -566,5 +734,20 @@ mod tests {
         let w = ed.widgets();
         assert_eq!((w[0].kind.as_str(), w[0].value.as_str(), w[0].direction.as_str()), ("sum", "7", "up"));
         assert_eq!(ed.completion(0).kind, "");
+    }
+
+    #[test]
+    fn a_cell_is_edited_in_an_editor_of_its_own() {
+        let file = r#"{"id": "6F9619FF-8B86-D011-B42D-00C04FC964FF", "formatVersion": 2, "text": "\uFFFC\n\uFFFC",
+            "tables": [{"location": 0, "cells": [["1", "2"]], "styles": [[{}, {"style": "heading", "level": 1}]]}],
+            "widgets": [{"location": 2, "kind": "sum", "direction": "up", "sum": {"ignoreTables": false, "ignoreHeadings": true}}]}"#;
+        let mut ed = open_editor(file, &EditSettings { auto_pairs: String::new(), smart_quotes: String::new(), tab_types_tab: false, widget_char: String::new(), utc_offset_minutes: 0, smart_checklists: false }).unwrap();
+        assert_eq!((ed.tables(), ed.table(0).columns, ed.table(0).cells[1].whole.text.as_str()), (vec![0], 2, "2"));
+        // A heading cell isn't added up by a sum that ignores headings.
+        assert_eq!(ed.widgets()[0].value, "1");
+        let mut cell = ed.cell_editor(0, 0, 0);
+        cell.input(&Input { kind: InputKind::Type, text: "5".into(), kinds: vec![], has_kinds: false, json: String::new(), at: -1 }, &[Span { location: 1, length: 0 }]);
+        ed.set_cell(0, 0, 0, &cell, &[Span { location: 0, length: 0 }]);
+        assert_eq!((ed.table(0).cells[0].whole.text.as_str(), ed.widgets()[0].value.as_str()), ("15", "15"));
     }
 }
