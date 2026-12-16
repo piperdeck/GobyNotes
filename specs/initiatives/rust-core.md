@@ -43,7 +43,7 @@ Extract, don't rewrite. Each step moves one piece into `core/`, replacing Androi
 | 4 | Loading, normalising and writing notes: formatVersion conversion, and JSON byte-identical to today's (`AppleJson`) | Done 2026-12-14 ("Step 4: where it's got to") |
 | 5 | Parsers (line, code, quote, heading, fold, tag), titles, previews and search | Done 2026-12-14 ("Step 5: where it's got to") |
 | 6 | Widgets: evaluation, dependencies, the display model, actions | Done 2026-12-14 ("Step 6: where it's got to") |
-| 7 | **Windows**: the editing rules and undo move into the core as an edit API (decided 2026-12-14, so the Windows editor doesn't port them to C++), then the Qt front end on it ([windows.md](../apps/windows.md)) | Not started. Spec written 2026-12-14 |
+| 7 | **Windows**: the editing rules and undo move into the core as an edit API (decided 2026-12-14, so the Windows editor doesn't port them to C++), then the Qt front end on it ([windows.md](../apps/windows.md)) | Spec written 2026-12-14. The edit API's architecture: [edit-api.md](edit-api.md) (2026-12-16) |
 | 8 | **iOS** ([ios.md](../apps/ios.md)), the edit API's second user | Not started |
 | Later | The web client ([web.md](../apps/web.md)); Linux on the Windows front end | Not started |
 | Aspirational | [P2P sync](../features/p2p-sync.md) and [Stickler Monitor](../apps/monitor.md), if there's ever a team | — |
@@ -260,3 +260,4 @@ The questions it set out with:
 - 2026-12-14 — Step 7: Windows' spec written, proposing that the editing rules and undo move into the core at the start of step 7 rather than with iOS (to decide).
 - 2026-12-14 — Decided: the editing rules and undo move into the core at the start of step 7, with Windows as the edit API's first user, rather than at step 8 with iOS.
 - 2026-12-14 — Decided: Qt reaches the core through `cxx`.
+- 2026-12-16 — Step 7: the edit API's architecture written, as an initiative of its own ([edit-api.md](edit-api.md)).

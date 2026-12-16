@@ -1,0 +1,127 @@
+# Initiative: the edit API (the editing rules and undo in the core)
+
+**Goal:** what an edit does to a note is decided once, in the core, for every app. The editing rules are the core's: Enter in a list, Tab, auto-pairing, typing triggers, joining lines and the rest. So are undo and redo. A front end draws the note, reads the keyboard and the input method, and applies the changes the core gives back. It's the first part of the [Rust core](rust-core.md)'s step 7, so the Windows editor ([windows.md](../apps/windows.md), decision 1) is built on it instead of porting the rules to C++. iOS (step 8) is its second user, and Android and the Mac move onto it after Windows.
+
+**State (2026-12-16):** architecture written; nothing built. Branch `cross-platform/rust-core/changes-6` (worktree `.worktrees/edit-api`). **Next:** Piper confirms the decisions at the end, then phase 1.
+
+Today the rules exist twice: in the Mac's `NoteTextView` and its extensions (about 9,000 lines of Swift, the reference for behaviour), and Android's port in `NoteEditText`. Undo is `NSUndoManager` on the Mac and a stack of note snapshots on Android. The core's `OpenNote` mirrors each editor's text and line styles to answer questions about structure (code blocks, folds, numbering, widgets), but it decides nothing.
+
+## The shape
+
+```
+front end (Qt, AppKit, Android, UIKit)            core (Rust)
+  keys, typing, IME, clicks, menus  ── Input ──▶  NoteEditor
+                                                    content: text, formatting, objects, lines
+                                                    rules (one module per feature)
+                                                    undo and redo
+  applies the changes, draws        ◀── Edit ───    structure (OpenNote's answers)
+  selection and caret                               note JSON for saving and sync
+```
+
+- **The core owns a note's content while it's open.** `NoteEditor` holds the text, its inline formatting, its objects and each line's data. The front end's text view is a copy of the editor's content that it draws. It changes only by applying edits from the core, so the two can't drift apart. Today it's the other way round: the editor's text is the truth and `OpenNote` is its mirror.
+- **One call per input.** The front end sends one `Input` (a key, typed text, a command) and the selection, and gets back one `Edit`: the changes to apply in order, and the selection afterwards. Never the whole note ([rust-core.md](rust-core.md), "API rules").
+- **Positions are UTF-16 offsets**, as everywhere in Stickler.
+- **Plain records across the boundary**, so the same API goes through UniFFI (Swift, Kotlin) and `cxx` (C++), with no callbacks in the hot path.
+
+## The content
+
+What `NoteEditor` keeps, loaded from the note's JSON (`format/NoteFormat.md`) and written back to it:
+
+- **Text:** UTF-16, objects on U+FFFC.
+- **Formatting:** ranges by *kind*, a string: `bold`, `italic`, `strikethrough`, `highlight-<color>`, as a table cell's `formatting` names them. A kind the core doesn't know is kept, and moves with the text like any other. Each kind's ranges are sorted and never overlap.
+- **Objects:** each U+FFFC's object, as its JSON and the list it belongs to (`links`, `images`, `widgets`, `tables`, `stamps`, `tags`, `checklist`). The editor moves objects with their characters, and keeps their JSON whole for undo. Rules that need an object's meaning (a widget's kind, a Done header) read its JSON.
+- **Lines**, split at `\n` only, as the format counts them, so a U+2028 stays inside its line. Each line has its style entry (its JSON without `line`, unknown keys and styles kept), its anchor id, and whether it's folded. Lines are data of their own, not attributes of characters, so where a line's data goes when lines are joined or split is up to the rule, never to chance.
+- **Everything else in the note** (id, colour, font, dates, unknown keys) is kept untouched, and written back as it was.
+
+Editing state that isn't content and isn't saved: the pairs' closers put in automatically (so typing the closer steps over it), where a bullet made by typing `- ` left the caret (so `[` makes it a checklist), and the undo stacks.
+
+## The wire
+
+**Input** (from the front end, with the selection: one or more ranges, the main one first):
+
+- `Type(text)`: typing, an input method's finished text, an autocorrection or a dictation. Replaces the selection. It carries the formatting the typed text gets when the front end has changed it (Ctrl+B with nothing selected). Otherwise the text takes the formatting of the character before it, on the same line.
+- Keys: `Return`, `LineBreak`, `Tab`, `Backtab`, `Backspace`, `Delete`, and deleting by word or to the line's start or end.
+- Commands: indent and outdent, move lines up and down, delete the line with what's nested, set a text style, toggle a formatting kind, clear formatting, check or uncheck an item, fold or unfold, insert an object (a tag, a stamp, a link, an image, a widget), paste (with what was copied, in the core's own form), and replace a range (find and replace, dragging text).
+- `Undo`, `Redo`.
+
+**Edit** (back to the front end):
+
+- **Changes**, in the order to apply them, each in the coordinates the one before left: a range replaced by text, with the inserted text's formatting and objects, and the data of every line the change touches. A change that alters only formatting or line data replaces nothing. A front end has one function that applies a change, and nothing else changes its text view.
+- **The selection** afterwards.
+- **Effects**: what the front end should do besides change the text, such as beep (nothing to indent), show the list of widgets (`:` typed on an empty line), unfold a section that undo changed, or scroll the caret into view.
+- An input the core doesn't handle comes back empty, and the front end does nothing. Caret movement is the front end's: it's layout, and the core never sees it. Moves that depend on structure (stepping over an ellipsis, keeping the caret out of a Done section) ask the core where to go.
+
+## Rules
+
+One Rust module per feature, under `core/src/editor/`, each a port of the Mac's code for it, with the Mac's checks as its tests. Each rule is a function from the content, the selection and the input to changes, or nothing to let the next rule try. They're tried in the Mac's order (`insertText`, `insertNewline`, `deleteBackward` in `NoteTextView.swift`).
+
+| Module | What it covers | The Mac's code |
+| --- | --- | --- |
+| `editing` | plain typing, Return, line breaks, Backspace and Delete, joining lines (the line above keeps its style), whole-line deletes | `NoteTextView.swift` |
+| `triggers` | `- `, `* `, `-[`, `> `, `# `…`###### `, `1. ` and the like, ```` ``` ```` and Return, `---` and Return, Markdown habits forgiven | `applyListShortcut`, `applyNumlistShortcut` |
+| `lists` | Return carrying on or ending lists and quotes, the nested line's level and marker, Backspace taking a marker off | `insertNewline` |
+| `indentation` | indent and outdent with nested lines, numbered items given fresh numbering, moving lines with hopping | `shiftIndent`, `moveLines`, `indentEdit` |
+| `pairing` | closing, wrapping (backticks around lines make a code block), stepping over, deleting an empty pair, smart quotes | `insertPair`, `surroundAtCursors` |
+| `formatting` | toggling kinds, Clear Formatting, inline code, typing formatting, text styles | `NoteTextView` "Format menu actions", "Code", "Headings" |
+| `cursors` | every input at several selections, merging cursors that meet | `NoteTextView+MultiCursor.swift` |
+| `checklists` | checking, smart checklists' Done sections and copies, and the tidying after every edit, in the edit's own undo step | `NoteTextView+SmartChecklists.swift` |
+| `folding` | Return and Backspace at folded lines, edits inside folded sections | `insertNewline`, `deleteBackward` |
+| `objects` | inserting and deleting tags, stamps, links, images, widgets; a tag turned back into text by undo | `+Tags`, `+Stamps`, `+Images`, `+Widgets` |
+| `math` | boxes, Tab between numbers, renaming variables, `@` operations | `+Widgets`, `+MathDeclarations` |
+| `paste` | what's pasted, Markdown made structure, lines at the line's level, `:paste`'s writes (already `paste_edit`) | `+Paste.swift` |
+| `tables` | a cell's text, edited by a `NoteEditor` of its own over the cell, with the table's cursors | `+Tables`, `TableContent` |
+
+## Undo
+
+- **The core keeps the stacks**, one per open editor. A step is the changes an input made and their inverses, with the selection before and after. Undo applies the inverses and puts the selection back. A front end's own undo is off.
+- **Grouping is the Mac's:** a run of typing is one step, and so is a run of deleting. Any other input, a click elsewhere (the selection isn't where the last step left it) or a pause ends the run. A trigger's conversion is a step of its own after the typing, so undo gives back what was typed, as with autocorrect. The tidying that follows an edit shares the edit's step.
+- **Changes from elsewhere** (live editing, sync) aren't undone: only the person's own changes are ([live-editing](../features/live-editing.md)). They go through the editor as changes, and every step on the stacks is moved through them, so its positions still fit. A step whose text was changed by someone else is dropped, along with every step under it.
+
+## Input methods
+
+Text being composed (an input method, a long-press accent, dictation in progress) is the front end's alone ([rust-core.md](rust-core.md), "Decided (2026-12-11)" 3). The core isn't told about it, and edits from the core wait until the composition finishes. Then the front end sends the finished text as `Type`, replacing the range the composition started from, so the core sees one keystroke. Phones are where this is tested hardest.
+
+## Structure, saving and sync
+
+- **`NoteEditor` answers what `OpenNote` answers** (code blocks, folds, quote runs, numbering, widgets, `paste_edit`), from its own content. For apps on the edit API, `OpenNote` is no longer a mirror. Front ends still on their own rules keep mirroring until they move.
+- **Saving:** the editor gives the note's JSON for the library to save, as the front ends make it today. With [step 3](rust-core.md) (the library as Automerge documents), each undo step becomes one Automerge change with its own message, rather than a diff of the whole note.
+- **Live editing:** a change from elsewhere goes into the editor as changes, not a whole note, and comes out as changes for the front end to apply. That replaces the Mac's prefix-and-suffix diff (`NoteTextView+Changes.swift`). Others' cursors are moved through it as they are now.
+
+## Bindings
+
+- `core/src/editor/` is plain Rust. `ffi.rs` exports it through UniFFI as a `NoteEditor` object with records for `Input`, `Edit` and `Change`.
+- For Qt, a `cxx` bridge in `core/cxx/` (its own crate in the workspace, so the apps' builds don't take it), built into a static library for `apps/desktop/` with corrosion. Its types are the same records, flattened where `cxx` needs it: no enums with data, so `Input` is a kind and its fields.
+
+## Performance
+
+A keystroke's cost mustn't grow with the note ([editing](../features/editing.md)). Lines are an index updated by each change, not found by scanning. Formatting and objects are sorted, and found by binary search. Structure is worked out again only for what a change touched, as widgets already are. `core/tests/edit_speed.rs` (ignored, like `widget_speed.rs`) types, deletes and presses Return in a 44,000-character note. Budget: 1 ms a keystroke in the core, so a front end's 8 ms is layout and drawing.
+
+## Testing
+
+- **The rules' tests are the core's**, written in a small notation: a note's lines with their styles, `|` for the caret and `[` `]` for a selection, then the input, then what's expected. For example: `"- item|"`, Return, `"- item\n- |"`. Each module ports the Mac's checks for its feature, so the core starts by behaving exactly as the Mac does.
+- **Undo is tested on every rule test:** undo after the input gives back the note as it was, exactly (formatting, objects and lines included), and redo gives the result again.
+- **A front end tests its adapter**, not the rules: that it applies changes faithfully, and sends what was typed and composed. Qt's checks run on the Windows VM.
+
+## Phases
+
+Each phase leaves every app building. Windows' editor waits for phase 2, and the apps on their own rules don't change until phase 5.
+
+1. **The model and the basics:** `NoteEditor` (content, changes and their inverses, undo with grouping), the notation and its tests, and the rules for typing, Return, line breaks, Backspace and Delete, triggers, lists, indentation, moving lines and pairing. Exported through UniFFI, with `edit_speed.rs`.
+2. **Qt on it:** the `cxx` bridge, and `apps/desktop/`'s first editor window: a `QTextDocument` that applies changes, sends input, and composes with the input method. Built and tried on the Windows VM.
+3. **The rest of the rules:** formatting, several cursors, objects, checklists and smart checklists, folding, math, paste, and tables. Windows grows with them.
+4. **Changes from elsewhere:** live editing and sync through the editor, with undo moved through others' changes.
+5. **Android, then the Mac, move onto it:** their rules and undo go, and so does `OpenNote`'s mirroring. Android goes first, since its rules are the port. Then iOS starts on it (step 8).
+
+## To decide (Piper)
+
+Recommendations first. Recorded here once decided.
+
+1. **The core owns the content** while a note is open, and the text view is its copy (above), rather than the editor's text staying the truth with the core mirroring it and only *proposing* edits. Mirroring is less work for the Mac and Android today, but undo has to own the text it undoes, and two truths drift.
+2. **The front end owns the selection** and sends it with every input, rather than the core tracking it. Caret movement is layout (lines, wrapping, bidirectional text), which only the front end knows.
+3. **Unknown formatting kinds are kept** and move with the text, as unknown line styles and objects already are (`format/NoteFormat.md`, "Unknown data").
+4. **Android and the Mac move onto the editor in phase 5**, after Windows works on it, Android first. The alternative is moving them in phase 1 or 3, each as its rules come in. That proves the core against two finished editors sooner, but means maintaining both editors during the move.
+5. **A table cell is edited by a `NoteEditor` of its own** over the cell's text, so cells get the same typing rules, with the table's own rules (moving between cells, cursors across cells) on top.
+
+## Changes
+
+- 2026-12-16 — Architecture written: the core owns an open note's content, takes inputs and gives back changes, keeps undo, and is built in five phases, with Windows first.
