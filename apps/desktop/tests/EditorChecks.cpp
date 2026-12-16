@@ -1,6 +1,7 @@
 // Checks of the Qt editor's adapter (specs/initiatives/edit-api.md, "Testing"): that keys and input methods reach the
 // core, and that the document shows exactly what the core holds. The rules themselves are the core's tests.
 #include <QtTest>
+#include <QClipboard>
 #include <QInputMethodEvent>
 #include <QJsonArray>
 #include <QJsonDocument>
