@@ -2,7 +2,7 @@
 
 **Goal:** what an edit does to a note is decided once, in the core, for every app. The editing rules are the core's: Enter in a list, Tab, auto-pairing, typing triggers, joining lines and the rest. So are undo and redo. A front end draws the note, reads the keyboard and the input method, and applies the changes the core gives back. It's the first part of the [Rust core](rust-core.md)'s step 7, so the Windows editor ([windows.md](../apps/windows.md), decision 1) is built on it instead of porting the rules to C++. iOS (step 8) is its second user, and Android and the Mac move onto it after Windows.
 
-**State (2026-12-16):** architecture written; nothing built. Branch `cross-platform/rust-core/changes-6` (worktree `.worktrees/edit-api`). **Next:** Piper confirms the decisions at the end, then phase 1.
+**State (2026-12-16):** architecture written and decisions 1–4 made; nothing built. Branch `cross-platform/rust-core/changes-6` (worktree `.worktrees/edit-api`), which stays unmerged until Android and the Mac are on the editor (decision 4). **Next:** phase 1.
 
 Today the rules exist twice: in the Mac's `NoteTextView` and its extensions (about 9,000 lines of Swift, the reference for behaviour), and Android's port in `NoteEditText`. Undo is `NSUndoManager` on the Mac and a stack of note snapshots on Android. The core's `OpenNote` mirrors each editor's text and line styles to answer questions about structure (code blocks, folds, numbering, widgets), but it decides nothing.
 
@@ -104,7 +104,7 @@ A keystroke's cost mustn't grow with the note ([editing](../features/editing.md)
 
 ## Phases
 
-Each phase leaves every app building. Windows' editor waits for phase 2, and the apps on their own rules don't change until phase 5.
+Each phase leaves every app building. Windows' editor waits for phase 2, and the apps on their own rules don't change until phase 5. All five happen on this initiative's branch, which is merged once phase 5 is done (decision 4).
 
 1. **The model and the basics:** `NoteEditor` (content, changes and their inverses, undo with grouping), the notation and its tests, and the rules for typing, Return, line breaks, Backspace and Delete, triggers, lists, indentation, moving lines and pairing. Exported through UniFFI, with `edit_speed.rs`.
 2. **Qt on it:** the `cxx` bridge, and `apps/desktop/`'s first editor window: a `QTextDocument` that applies changes, sends input, and composes with the input method. Built and tried on the Windows VM.
@@ -112,16 +112,18 @@ Each phase leaves every app building. Windows' editor waits for phase 2, and the
 4. **Changes from elsewhere:** live editing and sync through the editor, with undo moved through others' changes.
 5. **Android, then the Mac, move onto it:** their rules and undo go, and so does `OpenNote`'s mirroring. Android goes first, since its rules are the port. Then iOS starts on it (step 8).
 
+## Decided (2026-12-16)
+
+1. **The core owns the content** while a note is open, and the text view is its copy, rather than the editor's text staying the truth with the core mirroring it.
+2. **The front end owns the selection** and sends it with every input. Caret movement is layout (lines, wrapping, bidirectional text), which only the front end knows.
+3. **Unknown formatting kinds are kept** and move with the text, as unknown line styles and objects already are (`format/NoteFormat.md`, "Unknown data").
+4. **Android and the Mac move onto the editor at the end** (phase 5), Android first, and **this branch isn't merged into `main` until they have.** Every phase is committed on `cross-platform/rust-core/changes-6`, and each session carries on there; until the merge, `main`'s apps keep their own rules.
+
 ## To decide (Piper)
 
-Recommendations first. Recorded here once decided.
-
-1. **The core owns the content** while a note is open, and the text view is its copy (above), rather than the editor's text staying the truth with the core mirroring it and only *proposing* edits. Mirroring is less work for the Mac and Android today, but undo has to own the text it undoes, and two truths drift.
-2. **The front end owns the selection** and sends it with every input, rather than the core tracking it. Caret movement is layout (lines, wrapping, bidirectional text), which only the front end knows.
-3. **Unknown formatting kinds are kept** and move with the text, as unknown line styles and objects already are (`format/NoteFormat.md`, "Unknown data").
-4. **Android and the Mac move onto the editor in phase 5**, after Windows works on it, Android first. The alternative is moving them in phase 1 or 3, each as its rules come in. That proves the core against two finished editors sooner, but means maintaining both editors during the move.
-5. **A table cell is edited by a `NoteEditor` of its own** over the cell's text, so cells get the same typing rules, with the table's own rules (moving between cells, cursors across cells) on top.
+5. **A table cell is edited by a `NoteEditor` of its own** over the cell's text, so cells get the same typing rules, with the table's own rules (moving between cells, cursors across cells) on top. *Explained to Piper 2026-12-16; waiting for an answer.*
 
 ## Changes
 
 - 2026-12-16 — Architecture written: the core owns an open note's content, takes inputs and gives back changes, keeps undo, and is built in five phases, with Windows first.
+- 2026-12-16 — Decided: the core owns the content, the front end the selection, unknown formatting is kept, and Android and the Mac move at the end, with the branch merged only then.
