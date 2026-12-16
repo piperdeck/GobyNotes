@@ -2,7 +2,7 @@
 
 **Goal:** what an edit does to a note is decided once, in the core, for every app. The editing rules are the core's: Enter in a list, Tab, auto-pairing, typing triggers, joining lines and the rest. So are undo and redo. A front end draws the note, reads the keyboard and the input method, and applies the changes the core gives back. It's the first part of the [Rust core](rust-core.md)'s step 7, so the Windows editor ([windows.md](../apps/windows.md), decision 1) is built on it instead of porting the rules to C++. iOS (step 8) is its second user, and Android and the Mac move onto it after Windows.
 
-**State (2026-12-16):** architecture written and decisions 1–4 made; nothing built. Branch `cross-platform/rust-core/changes-6` (worktree `.worktrees/edit-api`), which stays unmerged until Android and the Mac are on the editor (decision 4). **Next:** phase 1.
+**State (2026-12-16):** architecture written and decided; nothing built. Branch `cross-platform/rust-core/changes-6` (worktree `.worktrees/edit-api`), which stays unmerged until Android and the Mac are on the editor (decision 4). **Next:** phase 1.
 
 Today the rules exist twice: in the Mac's `NoteTextView` and its extensions (about 9,000 lines of Swift, the reference for behaviour), and Android's port in `NoteEditText`. Undo is `NSUndoManager` on the Mac and a stack of note snapshots on Android. The core's `OpenNote` mirrors each editor's text and line styles to answer questions about structure (code blocks, folds, numbering, widgets), but it decides nothing.
 
@@ -69,7 +69,7 @@ One Rust module per feature, under `core/src/editor/`, each a port of the Mac's 
 | `objects` | inserting and deleting tags, stamps, links, images, widgets; a tag turned back into text by undo | `+Tags`, `+Stamps`, `+Images`, `+Widgets` |
 | `math` | boxes, Tab between numbers, renaming variables, `@` operations | `+Widgets`, `+MathDeclarations` |
 | `paste` | what's pasted, Markdown made structure, lines at the line's level, `:paste`'s writes (already `paste_edit`) | `+Paste.swift` |
-| `tables` | a cell's text, edited by a `NoteEditor` of its own over the cell, with the table's cursors | `+Tables`, `TableContent` |
+| `tables` | a cell's text, edited by a `NoteEditor` of its own over the cell's one line (decision 5), with the table's cursors | `+Tables`, `TableContent` |
 
 ## Undo
 
@@ -118,12 +118,10 @@ Each phase leaves every app building. Windows' editor waits for phase 2, and the
 2. **The front end owns the selection** and sends it with every input. Caret movement is layout (lines, wrapping, bidirectional text), which only the front end knows.
 3. **Unknown formatting kinds are kept** and move with the text, as unknown line styles and objects already are (`format/NoteFormat.md`, "Unknown data").
 4. **Android and the Mac move onto the editor at the end** (phase 5), Android first, and **this branch isn't merged into `main` until they have.** Every phase is committed on `cross-platform/rust-core/changes-6`, and each session carries on there; until the merge, `main`'s apps keep their own rules.
-
-## To decide (Piper)
-
-5. **A table cell is edited by a `NoteEditor` of its own** over the cell's text, so cells get the same typing rules, with the table's own rules (moving between cells, cursors across cells) on top. *Explained to Piper 2026-12-16; waiting for an answer.*
+5. **A table cell is edited by a `NoteEditor` of its own** over the cell's text, with the table's own rules (moving between cells, cursors across cells) on top. A cell's text is **exactly one line** (line breaks are U+2028, and a cell never holds `\n`), and that line can have a style: body, heading 1–6, checklist or quote ([table-cells](../features/table-cells.md), "Text styles"). A heading in a cell is in no table of contents and has nothing under it; the table is in the section of the nearest heading above it. The rules for the other styles (bullets, numbered items, code blocks, indenting) don't apply in a cell. This needs the format to hold a cell's style (a grid in the table, like `formatting`), written with the code that first uses it.
 
 ## Changes
 
 - 2026-12-16 — Architecture written: the core owns an open note's content, takes inputs and gives back changes, keeps undo, and is built in five phases, with Windows first.
 - 2026-12-16 — Decided: the core owns the content, the front end the selection, unknown formatting is kept, and Android and the Mac move at the end, with the branch merged only then.
+- 2026-12-16 — Decided: each table cell has an editor of its own over exactly one line, which can be body, a heading, a checklist item or a quote.
