@@ -95,3 +95,4 @@ A web app served by the server (keep the API free of native-client assumptions),
 - 2026-12-13 — Exported notes are written by the Rust core's WebAssembly build; `appleJson.ts` is gone.
 - 2026-12-14 — The `created` notice: a note a device registers is announced to its owner's other devices once its shared document has arrived (`Server.announcing`), so they fetch it at once; before, they only found it at their next catch-up, which on the Mac meant relaunching.
 - 2026-12-15 — `/api/live` relays presence's `version` (the shared document's heads its ranges are measured in) ([long/2026-12-15-live-editing-typing-and-cursors.md](../long/2026-12-15-live-editing-typing-and-cursors.md)).
+- 2026-12-16 — The Settings notice about privacy now says notes are encrypted on their way to the server and that whoever runs it can read them, marked Beta (`cross-platform/sync/tweaks-2`).
