@@ -72,6 +72,7 @@ Changing these without a migration loses data or breaks links for existing users
 ### B. Code and build names (mechanical; no user impact)
 
 - **Rust core**: crate `stickler-core` / lib `stickler_core` (`core/Cargo.toml`), the FFI `SticklerCoreFFI.xcframework`, the generated `SticklerRust`, wasm output `stickler_core.js` (`apps/server/src/mapping.ts:9`), and the Android `System.loadLibrary("stickler_core")` (`sync/Tls.kt:15`). Rebuild with `core/scripts/build.sh`.
+- **Mac release disk image**: `build.sh release` names the volume and image Stickler, and `apps/macos/Resources/dmg-DS_Store` places icons by file name. Rename both, then arrange the window again on a writable image and save its `.DS_Store` (specs/apps/macos.md, Signing). The Developer ID certificate and the `notary` profile don't change.
 - **Mac**: SwiftPM package and targets `Stickler`, `SticklerCore/Kit/Sync/Checks/Rust` (`apps/macos/Package.swift`, directory names under `Sources/`), `Resources/Stickler.icon`, `scripts/build.sh` (`build/Stickler.app`, `/Applications/Stickler.app`, the "Stickler Dev" signing cert), `apps/macos/CLAUDE.md`, and the `STICKLER_NOTES_DIR/TRACE/SKIP/AFTER` env vars. Also the notification name `SticklerNoteStoreDidChange` and the os_log subsystem `app.stickler` (`Signposts.swift:6`).
 - **Android**: the Kotlin package `app.stickler.android` (≈50 files, plus moving the `java/app/stickler/` directory tree), `namespace` in `build.gradle.kts`, `rootProject.name`, `Theme.Stickler` (`themes.xml`, `AndroidManifest.xml`), and the `stickler` emulator AVD name (CLAUDE.md, the memory, `specs/apps/android.md`).
 - **Server**: npm name and bin `stickler-server` (`package.json`), the Dockerfile (`/stickler` paths, the image tag `stickler-server`, the entrypoint), and tests.
@@ -125,3 +126,4 @@ Changing these without a migration loses data or breaks links for existing users
 ## Changes
 
 - 2026-12-14 — Initiative written: what the rename touches, and a search for name conflicts (dottts.com is an IT business, the Mac app Dottt is one letter away, and no store, package or trademark uses the exact name).
+- 2026-12-16 — Added the Mac release disk image to what the rename touches.

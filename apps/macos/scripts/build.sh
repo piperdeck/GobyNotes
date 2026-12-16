@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds build/Stickler.app.  Usage: scripts/build.sh [install|release]
 #   install  also copies the app to /Applications
-#   release  signs with Developer ID, notarizes, staples and zips it to share (specs/apps/macos.md)
+#   release  signs with Developer ID and makes a notarized, stapled disk image to share (specs/apps/macos.md)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -90,10 +90,21 @@ if [ "${1:-}" = "release" ]; then
     fi
     echo "▸ Signing with $IDENTITY"
     codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
+    # The disk image opens on the app beside a link to Applications. Their window layout is a
+    # .DS_Store arranged once in Finder and kept as Resources/dmg-DS_Store (specs/apps/macos.md).
+    VERSION="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Contents/Info.plist")"
+    DMG="build/Stickler-$VERSION.dmg"
+    echo "▸ Making $DMG"
+    rm -rf build/dmg "$DMG" && mkdir build/dmg
+    ditto "$APP" build/dmg/Stickler.app
+    ln -s /Applications build/dmg/Applications
+    [ -f Resources/dmg-DS_Store ] && cp Resources/dmg-DS_Store build/dmg/.DS_Store
+    hdiutil create -quiet -volname Stickler -srcfolder build/dmg -format UDZO "$DMG"
+    rm -rf build/dmg
+    codesign --sign "$IDENTITY" --timestamp "$DMG"
+    # Notarizing the image covers the app inside it too.
     echo "▸ Notarizing (this takes a few minutes)"
-    rm -f build/Stickler-notarize.zip
-    ditto -c -k --keepParent "$APP" build/Stickler-notarize.zip
-    RESULT="$(xcrun notarytool submit build/Stickler-notarize.zip --keychain-profile notary --wait 2>&1)" || true
+    RESULT="$(xcrun notarytool submit "$DMG" --keychain-profile notary --wait 2>&1)" || true
     echo "$RESULT"
     if ! echo "$RESULT" | grep -q "status: Accepted"; then
         ID="$(echo "$RESULT" | sed -n 's/^ *id: //p' | head -1)"
@@ -101,12 +112,8 @@ if [ "${1:-}" = "release" ]; then
         echo "✗ Notarization failed" >&2
         exit 1
     fi
-    xcrun stapler staple "$APP"
-    VERSION="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Contents/Info.plist")"
-    ZIP="build/Stickler-$VERSION.zip"
-    rm -f "$ZIP" build/Stickler-notarize.zip
-    ditto -c -k --keepParent "$APP" "$ZIP"
-    echo "✓ Built $ZIP, signed, notarized and stapled: share that"
+    xcrun stapler staple "$DMG"
+    echo "✓ Built $DMG, signed, notarized and stapled: share that"
     exit 0
 fi
 
