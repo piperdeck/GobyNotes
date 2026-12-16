@@ -10,6 +10,9 @@ impl Editor {
     pub(super) fn type_text(&mut self, text: &str, kinds: Option<Vec<String>>, sel: Span, dash_bullet: Option<usize>) -> Option<(Span, Run)> {
         let typed: Vec<u16> = text.encode_utf16().collect();
         if typed.is_empty() && sel.length == 0 { return None; }
+        let sel = self.off_object_lines(sel);
+        // A space after a whole name (`;sum`, `;now`) makes it, rather than being typed.
+        if text == " " && sel.length == 0 && let Some(done) = self.typed_macro(sel.location) { return Some(done); }
         if typed.len() == 1 && let Some(done) = self.pair(typed[0], sel, dash_bullet, kinds.clone()) { return Some(done); }
         let typed = self.curl(typed, sel.location);
         let run = if typed.contains(&NEWLINE) { Run::Alone } else { Run::Typing };
@@ -30,6 +33,7 @@ impl Editor {
             self.delete(sel);
             return Some((Span::new(sel.location, 0), Run::Deleting));
         }
+        if let Some(object) = self.select_object_before(sel) { return Some((object, Run::Alone)); }
         let at = sel.location;
         let text = &self.content.text;
         if at > 0 && at < text.len() && self.closers.contains(&at) && self.is_empty_pair(text[at - 1], text[at]) {

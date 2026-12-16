@@ -45,6 +45,9 @@ impl Editor {
             return Some((Span::new(caret, 0), Run::Alone));
         }
 
+        if let Some(done) = self.markdown_rule(sel) { return Some(done); }
+        let c = &self.content;
+
         // At the end of a line with lines nested under it, the new line is the first of them, at their indent and
         // with their marker.
         if caret_at_end && !content_empty && !in_code && line + 1 < c.line_count() && c.indent(line + 1) > indent {

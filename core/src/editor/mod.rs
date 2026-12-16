@@ -16,6 +16,8 @@ mod formatting;
 pub mod ffi;
 mod indentation;
 mod lists;
+mod objects;
+pub use objects::{Completion, CompletionKind, MACROS};
 mod pairing;
 mod triggers;
 #[cfg(test)]
@@ -38,6 +40,10 @@ pub struct Settings {
     /// The default format of a numbered list at each indent (deeper indents take turns), as `format` JSON
     /// (format/NoteFormat.md, "Widget", `numlist`).
     pub numbered_formats: Vec<Note>,
+    /// What starts the list of widgets, tables, numbered items and stamps (`;` unless chosen otherwise).
+    pub widget_char: u16,
+    /// Other names for what's in that list: (alias, name), in the settings' order.
+    pub widget_aliases: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -55,6 +61,8 @@ impl Default for Settings {
             smart_quotes: None,
             tab_types_tab: false,
             numbered_formats: vec![format("numbers"), format("lowerLetters"), format("lowerRoman")],
+            widget_char: ';' as u16,
+            widget_aliases: Vec::new(),
         }
     }
 }
@@ -108,6 +116,12 @@ pub enum Input {
     ToggleFold { recursive: bool },
     /// Unfolds whatever hides the selection (following a link to a heading inside a folded section).
     Reveal,
+    /// Chooses `name` from the list at the caret (`Editor::completion`): a widget, table, numbered item or stamp by
+    /// its name or an alias, or a tag's name.
+    Complete { name: String },
+    /// Puts an object (its list, `links`, `images`, `stamps`, `widgets`…, and its JSON without `location`) in place of
+    /// the selection.
+    InsertObject { list: String, json: Note },
 }
 
 /// Something for the front end to do besides changing its text.
@@ -212,6 +226,8 @@ impl Editor {
             Input::ToggleChecked { nested } => self.toggle_checked(sel, nested),
             Input::ToggleFold { recursive } => self.toggle_fold(sel, recursive),
             Input::Reveal => { self.reveal(&[sel.location, sel.end()]); Some((sel, Run::Alone)) }
+            Input::Complete { name } => self.complete(&name, sel),
+            Input::InsertObject { list, json } => self.insert_object(&list, json, sel),
         } };
         let edited = !self.pending.is_empty();
         let selection = match done {

@@ -37,6 +37,9 @@ pub enum EditInput {
     ToggleChecked { nested: bool },
     ToggleFold { recursive: bool },
     Reveal,
+    Complete { name: String },
+    /// `json` is the object's JSON without `location`.
+    InsertObject { list: String, json: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -51,6 +54,16 @@ pub struct EditSettings {
     pub smart_quotes: Option<Vec<String>>,
     pub tab_types_tab: bool,
     pub numbered_formats: Vec<NumberFormat>,
+    /// What starts the list of widgets (one character; empty: `;`).
+    pub widget_char: String,
+    pub widget_aliases: Vec<WidgetAlias>,
+}
+
+/// Another name for something in the list of widgets: `alias` for `name` (`total` for `sum`).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct WidgetAlias {
+    pub alias: String,
+    pub name: String,
 }
 
 /// A formatting kind's range in a change's text.
@@ -167,6 +180,8 @@ impl From<EditSettings> for Settings {
             smart_quotes: smart,
             tab_types_tab: s.tab_types_tab,
             numbered_formats: if s.numbered_formats.is_empty() { defaults.numbered_formats } else { s.numbered_formats.into_iter().map(format).collect() },
+            widget_char: utf16_char(&s.widget_char).unwrap_or(defaults.widget_char),
+            widget_aliases: s.widget_aliases.into_iter().map(|a| (a.alias.to_lowercase(), a.name)).collect(),
         }
     }
 }
@@ -198,6 +213,10 @@ impl From<EditInput> for Input {
             EditInput::ToggleChecked { nested } => Input::ToggleChecked { nested },
             EditInput::ToggleFold { recursive } => Input::ToggleFold { recursive },
             EditInput::Reveal => Input::Reveal,
+            EditInput::Complete { name } => Input::Complete { name },
+            EditInput::InsertObject { list, json } => Input::InsertObject {
+                list, json: serde_json::from_str::<Json>(&json).ok().and_then(|j| j.as_object().cloned()).unwrap_or_default(),
+            },
         }
     }
 }
@@ -236,7 +255,8 @@ mod tests {
     #[test]
     fn a_note_is_edited_through_the_ffi() {
         let file = r#"{"id": "6F9619FF-8B86-D011-B42D-00C04FC964FF", "formatVersion": 2, "text": "one", "styles": [{"line": 0, "style": "bullet"}]}"#;
-        let settings = EditSettings { auto_pairs: vec!["(".into()], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![] };
+        let settings = EditSettings { auto_pairs: vec!["(".into()], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
+            widget_char: String::new(), widget_aliases: vec![] };
         let ed = NoteEditor::new(file.into(), settings).unwrap();
         let e = ed.input(EditInput::Return, vec![TextSpan { location: 3, length: 0 }]);
         assert_eq!(e.selection, vec![TextSpan { location: 4, length: 0 }]);

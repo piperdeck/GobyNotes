@@ -856,3 +856,117 @@ fn reveal_unfolds_what_hides_the_selection() {
     ed.input(Input::Reveal, &[Span::new(8, 2)]);
     assert!(hidden_of(&ed).is_empty());
 }
+
+// MARK: Phase 3c: objects
+
+/// Each object: where it is, its list, and its kind or name.
+fn objs(c: &Content) -> Vec<(usize, String, String)> {
+    c.objects.iter().map(|(at, o)| {
+        let what = o.json.get("kind").or(o.json.get("name")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        (*at, o.list.clone(), what)
+    }).collect()
+}
+
+#[test]
+fn typed_names_make_widgets_tables_and_numbered_items() {
+    let ed = typing("|", ";sum ", "\u{FFFC}\n|");
+    assert_eq!(objs(&ed.content), vec![(0, "widgets".into(), "sum".into())]);
+    assert_eq!(ed.content.objects[&0].json.get("direction").and_then(|d| d.as_str()), Some("both"));
+    let ed = typing("|", ";paste ", "\u{FFFC}\n|");
+    assert_eq!(ed.content.objects[&0].json.get("direction").and_then(|d| d.as_str()), Some("down"));
+    let ed = typing("|", ";table ", "\u{FFFC}\n|");
+    assert_eq!(objs(&ed.content), vec![(0, "tables".into(), "".into())]);
+    typing("|", ";numlist ", "{n}|");
+    // The next line, when empty, is used rather than making another.
+    let ed = typing("|\n\nafter", ";toc ", "\u{FFFC}\n|\nafter");
+    assert_eq!(objs(&ed.content), vec![(0, "widgets".into(), "toc".into())]);
+    // Not mid-line, not in code, not with another character, and not a name that isn't one.
+    typing("a |", ";sum ", "a ;sum |");
+    typing("```\n|\n```", ";sum ", "```\n;sum |\n```");
+    typing("|", ":sum ", ":sum |");
+    typing("|", ";nope ", ";nope |");
+    // Undo gives back what was typed.
+    let (content, sel) = note("|");
+    let mut ed = editor(content);
+    let mut s = sel;
+    for k in ";sum ".chars() { s = ed.input(ty(&k.to_string()), &[s]).selection[0]; }
+    ed.undo();
+    assert_eq!(text(&ed.content), ";sum");
+    // Another widget character, and an alias.
+    let settings = Settings { widget_char: '/' as u16, widget_aliases: vec![("total".into(), "sum".into())], ..Default::default() };
+    let (content, mut s) = note("|");
+    let mut ed = Editor::new(content, settings);
+    for k in "/total ".chars() { s = ed.input(ty(&k.to_string()), &[s]).selection[0]; }
+    assert_eq!(objs(&ed.content), vec![(0, "widgets".into(), "sum".into())]);
+}
+
+#[test]
+fn stamps_are_typed_where_a_word_starts() {
+    let ed = typing("Due |", ";today ", "Due \u{FFFC} |");
+    assert_eq!(objs(&ed.content), vec![(4, "stamps".into(), "today".into())]);
+    assert!(ed.content.objects[&4].json.get("date").and_then(|d| d.as_str()).is_some_and(|d| d.ends_with('Z')));
+    typing("{b}|", ";now ", "{b}\u{FFFC} |");
+    typing("x|", ";now ", "x;now |");
+    let ed = typing("|", ";now ", "\u{FFFC} |");
+    assert_eq!(objs(&ed.content), vec![(0, "stamps".into(), "now".into())]);
+}
+
+#[test]
+fn the_list_completes_what_is_typed() {
+    let ed = editor(note(";su|").0);
+    let c = ed.completion(3).unwrap();
+    assert_eq!((c.kind, c.range, c.query.as_str()), (CompletionKind::Widgets, Span::new(0, 3), "su"));
+    assert_eq!(ed.macros("t", false).iter().map(|m| m.1.as_str()).collect::<Vec<_>>(), vec!["table", "toc", "today"]);
+    assert_eq!(ed.macros("", true).len(), 2);
+    let ed = editor(note("see ;to|").0);
+    assert_eq!(ed.completion(7).unwrap().kind, CompletionKind::Stamps);
+    let ed = editor(note("a #pl|").0);
+    let c = ed.completion(5).unwrap();
+    assert_eq!((c.kind, c.range, c.query.as_str()), (CompletionKind::Tags, Span::new(2, 3), "pl"));
+    assert!(editor(note("a#pl|").0).completion(4).is_none());
+    assert!(editor(note("`#pl|`").0).completion(4).is_none());
+    assert!(editor(note("#pl|x").0).completion(3).is_none());
+    // Choosing.
+    check(";su|", Input::Complete { name: "sum".into() }, "\u{FFFC}\n|");
+    check("a #pl|", Input::Complete { name: "plans".into() }, "a \u{FFFC}|");
+    let mut ed = editor(note("a #pl|").0);
+    ed.input(Input::Complete { name: "plans".into() }, &[Span::new(5, 0)]);
+    assert_eq!(objs(&ed.content), vec![(2, "tags".into(), "plans".into())]);
+    assert_eq!(ed.tag_names(), vec!["plans".to_string()]);
+    // Undo straight after choosing a tag gives back the typed text.
+    ed.undo();
+    assert_eq!(text(&ed.content), "a #pl");
+    let mut ed = editor(note("#4|").0);
+    assert_eq!(ed.input(Input::Complete { name: "42".into() }, &[Span::new(2, 0)]).effects, vec![Effect::Beep]);
+}
+
+#[test]
+fn dashes_and_return_make_a_rule() {
+    check("---|", Input::Return, "\u{FFFC}\n|");
+    check("***|\nnext", Input::Return, "\u{FFFC}\n|\nnext");
+    check("--|", Input::Return, "--\n|");
+    check("{b}---|", Input::Return, "{b}---\n{b}|");
+    check("```\n---|\n```", Input::Return, "```\n---\n|\n```");
+}
+
+#[test]
+fn objects_on_lines_of_their_own() {
+    let image = || json!({"file": "a.png", "alignment": "left"}).as_object().unwrap().clone();
+    check("ab|cd", Input::InsertObject { list: "images".into(), json: image() }, "ab\n\u{FFFC}\n|cd");
+    check("|", Input::InsertObject { list: "images".into(), json: image() }, "\u{FFFC}\n|");
+    check("x\n|", Input::InsertObject { list: "images".into(), json: image() }, "x\n\u{FFFC}\n|");
+    check("see |", Input::InsertObject { list: "links".into(), json: json!({"url": "https://x", "title": "x"}).as_object().unwrap().clone() }, "see \u{FFFC}|");
+    // Typing right after a widget starts a line; right before one, pushes it down.
+    let (content, _) = note("|");
+    let mut ed = editor(content);
+    let mut s = Span::new(0, 0);
+    for k in ";sum ".chars() { s = ed.input(ty(&k.to_string()), &[s]).selection[0]; }
+    let s = ed.input(ty("a"), &[Span::new(1, 0)]).selection[0];
+    assert_eq!(show(&ed.content, s), "\u{FFFC}\na|\n");
+    let s = ed.input(ty("b"), &[Span::new(0, 0)]).selection[0];
+    assert_eq!(show(&ed.content, s), "b|\n\u{FFFC}\na\n");
+    // Backspace at a line after a widget selects the widget.
+    let e = ed.input(Input::Backspace, &[Span::new(4, 0)]);
+    assert_eq!(e.selection, vec![Span::new(2, 1)]);
+    assert!(e.changes.is_empty());
+}
