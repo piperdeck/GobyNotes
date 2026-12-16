@@ -4,6 +4,7 @@
 // Text being composed in an input method stays the view's until it's committed.
 #pragma once
 
+#include <QHash>
 #include <QTextEdit>
 #include "Bridge.h"
 
@@ -20,6 +21,8 @@ public:
     QString documentText() const;
     // The style JSON of the line holding `position` (empty: body).
     QString lineStyle(int position) const;
+    // The label the core gives the numbered item whose line starts at `position` (empty for none).
+    QString numberLabel(int position) const { return m_labels.value(position); }
     // Whether the character at `position` has the formatting `kind`.
     bool hasKind(int position, const QString& kind) const;
 
@@ -36,9 +39,13 @@ protected:
     void insertFromMimeData(const QMimeData* source) override;
     void contextMenuEvent(QContextMenuEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
+    void mousePressEvent(QMouseEvent* event) override;
 
 private:
     bool send(stickler::InputKind kind, const QString& text = {}, const stickler::Span* selection = nullptr);
+    // Where a line's marker is drawn, in the viewport; empty for a line without one.
+    QRectF markerBox(const QTextBlock& block) const;
+    void refreshLabels();
     void apply(const stickler::EditResult& result);
     void applyChange(const stickler::Change& change);
     void styleLine(QTextBlock block, const stickler::Line& line);
@@ -48,5 +55,7 @@ private:
 
     rust::Box<stickler::NoteEditor> m_core;
     bool m_applying = false;
+    // Numbered items' labels from the core, by where their lines start.
+    QHash<int, QString> m_labels;
     QFont m_font;
 };

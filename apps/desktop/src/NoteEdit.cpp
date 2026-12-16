@@ -9,6 +9,7 @@
 #include <QKeyEvent>
 #include <QMenu>
 #include <QMimeData>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QTextBlock>
 #include <QTimer>
@@ -140,7 +141,8 @@ void NoteEdit::keyPressEvent(QKeyEvent* e) {
     switch (e->key()) {
     case Qt::Key_Return:
     case Qt::Key_Enter:
-        if (ctrl || alt) return; // Ctrl+Enter checks an item: phase 3
+        if (ctrl && !alt) { send(shift ? K::ToggleCheckedNested : K::ToggleChecked); return; }
+        if (alt) return;
         send(shift ? K::LineBreak : K::Return);
         return;
     case Qt::Key_Tab:
@@ -150,10 +152,10 @@ void NoteEdit::keyPressEvent(QKeyEvent* e) {
         send(K::Backtab);
         return;
     case Qt::Key_Backspace:
-        if (!ctrl && !alt) send(K::Backspace); // deleting a word: phase 3
+        if (!alt) send(ctrl ? K::DeleteWordBackward : K::Backspace);
         return;
     case Qt::Key_Delete:
-        if (!ctrl && !alt) send(K::Delete);
+        if (!alt) send(ctrl ? K::DeleteWordForward : K::Delete);
         return;
     case Qt::Key_Up:
     case Qt::Key_Down:
@@ -168,6 +170,21 @@ void NoteEdit::keyPressEvent(QKeyEvent* e) {
         break;
     default:
         break;
+    }
+    // Formatting and text styles (specs/apps/windows.md: Formatting, Highlights, Headings, Lists, Quotes, Code).
+    if (ctrl && !alt) {
+        const int key = e->key();
+        if (!shift && key == Qt::Key_B) { send(K::ToggleFormat, "bold"); return; }
+        if (!shift && key == Qt::Key_I) { send(K::ToggleFormat, "italic"); return; }
+        if (shift && key == Qt::Key_X) { send(K::ToggleFormat, "strikethrough"); return; }
+        if (shift && key == Qt::Key_H) { send(K::ToggleFormat, "highlight-yellow"); return; }
+        if (!shift && key == Qt::Key_Backslash) { send(K::ClearFormatting); return; }
+        if (shift && key == Qt::Key_E) { send(K::ToggleCode); return; }
+        if (!shift && key >= Qt::Key_1 && key <= Qt::Key_6) { send(K::SetHeading, QString::number(key - Qt::Key_0)); return; }
+        if (shift && key == Qt::Key_N) { send(K::SetTextStyle, "body"); return; }
+        if (shift && key == Qt::Key_L) { send(K::ToggleList, "bullet"); return; }
+        if (shift && key == Qt::Key_O) { send(K::ToggleList, "numbered"); return; }
+        if (shift && key == Qt::Key_Q) { send(K::ToggleList, "quote"); return; }
     }
     // Typed text; Ctrl+Alt is AltGr, which types on European keyboards.
     const QString text = e->text();
@@ -217,7 +234,7 @@ void NoteEdit::apply(const stickler::EditResult& result) {
     m_applying = false;
     if (!result.selection.empty()) select(result.selection[0]);
     if (result.beep) QApplication::beep();
-    if (!result.changes.empty()) emit edited();
+    if (!result.changes.empty()) { refreshLabels(); emit edited(); }
     ensureCursorVisible();
     viewport()->update();
 }
@@ -284,7 +301,13 @@ void NoteEdit::reload() {
     applyChange(m_core->whole());
     m_applying = false;
     select(sel);
+    refreshLabels();
     viewport()->update();
+}
+
+void NoteEdit::refreshLabels() {
+    m_labels.clear();
+    for (const auto& label : m_core->numbering()) m_labels.insert(int(label.location), qstr(label.label));
 }
 
 // MARK: Drawing
@@ -298,15 +321,9 @@ void NoteEdit::paintEvent(QPaintEvent* e) {
         const QJsonObject style = styleObject(block.blockFormat().property(StyleProperty).toString());
         const QString name = styleName(style);
         if (!hasMarker(name)) continue;
-        // The marker goes just before the line's text, after its tabs.
-        int start = block.position();
-        const QString text = block.text();
-        while (start - block.position() < text.size() && text.at(start - block.position()) == QChar('\t')) ++start;
+        const QRectF box = markerBox(block);
+        if (box.isEmpty() || box.bottom() < 0 || box.top() > viewport()->height()) continue;
         QTextCursor c(document());
-        c.setPosition(start);
-        const QRect caret = cursorRect(c);
-        if (caret.bottom() < 0 || caret.top() > viewport()->height()) continue;
-        const QRectF box(caret.left() - MarkerWidth + 6, caret.top(), MarkerWidth - 10, caret.height());
         p.setPen(QPen(ink, 1.3));
         if (name == "bullet") {
             p.setBrush(ink);
@@ -318,10 +335,37 @@ void NoteEdit::paintEvent(QPaintEvent* e) {
         } else if (name == "quote") {
             c.setPosition(block.position() + block.length() - 1);
             const int bottom = cursorRect(c).bottom();
-            p.fillRect(QRectF(box.center().x() - 1.5, caret.top(), 3, bottom - caret.top()), ink.lighter(250));
+            p.fillRect(QRectF(box.center().x() - 1.5, box.top(), 3, bottom - box.top()), ink.lighter(250));
         } else {
-            // shortcut: numbered items' labels come with the core's numbering (phase 3).
-            p.drawText(box, Qt::AlignVCenter | Qt::AlignRight, QStringLiteral("#"));
+            p.drawText(box.adjusted(-20, 0, 0, 0), Qt::AlignVCenter | Qt::AlignRight, m_labels.value(block.position()));
         }
     }
+}
+
+QRectF NoteEdit::markerBox(const QTextBlock& block) const {
+    if (!hasMarker(styleName(styleObject(block.blockFormat().property(StyleProperty).toString())))) return {};
+    // Just before the line's text, after its tabs.
+    int start = block.position();
+    const QString text = block.text();
+    while (start - block.position() < text.size() && text.at(start - block.position()) == QChar('\t')) ++start;
+    QTextCursor c(document());
+    c.setPosition(start);
+    const QRect caret = cursorRect(c);
+    return QRectF(caret.left() - MarkerWidth + 6, caret.top(), MarkerWidth - 10, caret.height());
+}
+
+void NoteEdit::mousePressEvent(QMouseEvent* e) {
+    // A checklist item's circle checks it (Shift: with the items nested under it), leaving the caret where it was.
+    if (e->button() == Qt::LeftButton) {
+        const QTextBlock block = document()->findBlock(cursorForPosition(e->position().toPoint()).position());
+        const QJsonObject style = styleObject(block.blockFormat().property(StyleProperty).toString());
+        if (styleName(style) == "checklist" && markerBox(block).adjusted(-4, -2, 4, 2).contains(e->position())) {
+            const stickler::Span caret = selection();
+            const stickler::Span line{uint32_t(block.position()), 0};
+            send(e->modifiers() & Qt::ShiftModifier ? stickler::InputKind::ToggleCheckedNested : stickler::InputKind::ToggleChecked, {}, &line);
+            select(caret);
+            return;
+        }
+    }
+    QTextEdit::mousePressEvent(e);
 }

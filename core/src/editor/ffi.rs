@@ -25,6 +25,16 @@ pub enum EditInput {
     MoveLinesUp,
     MoveLinesDown,
     DeleteLines,
+    DeleteWordBackward,
+    DeleteWordForward,
+    ToggleFormat { kind: String },
+    ClearFormatting,
+    ToggleCode,
+    ToggleCodeBlock,
+    SetHeading { level: u8 },
+    ToggleList { kind: String },
+    SetTextStyle { style: String },
+    ToggleChecked { nested: bool },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -114,6 +124,10 @@ impl NoteEditor {
     pub fn can_redo(&self) -> bool { self.editor.lock().unwrap().can_redo() }
     /// Ends the run of typing or deleting, so the next input is undone on its own.
     pub fn break_run(&self) { self.editor.lock().unwrap().break_run() }
+    /// The formatting a caret at `at` types with.
+    pub fn typing_kinds(&self, at: u32) -> Vec<String> { self.editor.lock().unwrap().typing_kinds(at as usize) }
+    /// The text style of the line holding `at`, as `SetTextStyle` names them.
+    pub fn text_style(&self, at: u32) -> String { self.editor.lock().unwrap().text_style(at as usize) }
     pub fn set_settings(&self, settings: EditSettings) { self.editor.lock().unwrap().settings = settings.into(); }
 
     /// The note as its file, to save.
@@ -170,6 +184,16 @@ impl From<EditInput> for Input {
             EditInput::MoveLinesUp => Input::MoveLinesUp,
             EditInput::MoveLinesDown => Input::MoveLinesDown,
             EditInput::DeleteLines => Input::DeleteLines,
+            EditInput::DeleteWordBackward => Input::DeleteWordBackward,
+            EditInput::DeleteWordForward => Input::DeleteWordForward,
+            EditInput::ToggleFormat { kind } => Input::ToggleFormat(kind),
+            EditInput::ClearFormatting => Input::ClearFormatting,
+            EditInput::ToggleCode => Input::ToggleCode,
+            EditInput::ToggleCodeBlock => Input::ToggleCodeBlock,
+            EditInput::SetHeading { level } => Input::SetHeading(level as usize),
+            EditInput::ToggleList { kind } => Input::ToggleList(kind),
+            EditInput::SetTextStyle { style } => Input::SetTextStyle(style),
+            EditInput::ToggleChecked { nested } => Input::ToggleChecked { nested },
         }
     }
 }

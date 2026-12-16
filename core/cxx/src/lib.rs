@@ -75,6 +75,27 @@ mod ffi {
         MoveLinesUp,
         MoveLinesDown,
         DeleteLines,
+        DeleteWordBackward,
+        DeleteWordForward,
+        /// `text` is the kind: `bold`, `italic`, `strikethrough`, `highlight-<color>`.
+        ToggleFormat,
+        ClearFormatting,
+        ToggleCode,
+        ToggleCodeBlock,
+        /// `text` is the level, `0`–`6`.
+        SetHeading,
+        /// `text` is `bullet`, `checklist`, `quote` or `numbered`.
+        ToggleList,
+        /// `text` is `body`, `heading1`…`heading6`, `bullet`, `numbered`, `checklist`, `quote` or `codeBlock`.
+        SetTextStyle,
+        ToggleChecked,
+        ToggleCheckedNested,
+    }
+
+    /// A numbered item's label (`3.`, `c)`…), by where its line starts.
+    struct NumberLabel {
+        location: u32,
+        label: String,
     }
 
     /// What the person did. `text` is what was typed (`Type`), which takes the formatting `kinds` when `has_kinds`
@@ -111,6 +132,12 @@ mod ffi {
         fn whole(self: &NoteEditor) -> Change;
         /// The note's text, for checking a front end's copy.
         fn text(self: &NoteEditor) -> String;
+        /// The formatting a caret at `at` types with.
+        fn typing_kinds(self: &NoteEditor, at: u32) -> Vec<String>;
+        /// The text style of the line holding `at`, as `SetTextStyle` names them.
+        fn text_style(self: &NoteEditor, at: u32) -> String;
+        /// Every numbered item's label.
+        fn numbering(self: &NoteEditor) -> Vec<NumberLabel>;
     }
 }
 
@@ -144,6 +171,35 @@ impl NoteEditor {
         (&CoreChange { at: 0, removed: 0, text: all.text, marks: all.marks, objects: all.objects, lines: c.lines.clone() }).into()
     }
     fn text(&self) -> String { String::from_utf16_lossy(&self.editor.content.text) }
+    fn typing_kinds(&self, at: u32) -> Vec<String> { self.editor.typing_kinds(at as usize) }
+    fn text_style(&self, at: u32) -> String { self.editor.text_style(at as usize) }
+
+    /// shortcut: an `OpenNote` made for the whole note each time, a millisecond or so in a long one; keep one updated
+    /// by each change when it shows in typing.
+    fn numbering(&self) -> Vec<NumberLabel> {
+        use stickler_core::open_note::{NumberFormat, NumberingOptions, OpenNote, ParagraphStyle};
+        let c = &self.editor.content;
+        let format = |f: &serde_json::Map<String, serde_json::Value>| NumberFormat {
+            style: f.get("style").and_then(|v| v.as_str()).unwrap_or("numbers").into(),
+            punctuation: f.get("punctuation").and_then(|v| v.as_str()).unwrap_or("period").into(),
+            background: f.get("background").and_then(|v| v.as_bool()).unwrap_or(true),
+            background_color: f.get("backgroundColor").and_then(|v| v.as_i64()).map(|v| v as i32),
+        };
+        let mut styles = Vec::new();
+        for k in 0..c.line_count() {
+            let Some(style) = c.lines[k].style.as_ref().filter(|_| c.lines[k].name() == "numbered") else { continue };
+            let numbering = style.get("start").and_then(|v| v.as_str()).map(|start| NumberingOptions {
+                start: start.into(), format: style.get("format").and_then(|f| f.as_object()).map(format),
+            });
+            styles.push(ParagraphStyle { location: c.start(k) as u32, style: "numbered".into(), level: 0, done: false, numbering, ends_lists: false });
+        }
+        if styles.is_empty() { return Vec::new(); }
+        // Line breaks (U+2028) don't start items: as spaces, every paragraph is a line.
+        let text: Vec<u16> = c.text.iter().map(|ch| if *ch == 0x2028 { 0x20 } else { *ch }).collect();
+        let note = OpenNote::new(String::from_utf16_lossy(&text), styles);
+        let defaults = self.editor.settings.numbered_formats.iter().map(format).collect();
+        note.numbering(defaults, Vec::new()).into_iter().map(|i| NumberLabel { location: i.location, label: i.label }).collect()
+    }
 }
 
 fn core_input(i: &Input) -> Option<CoreInput> {
@@ -160,6 +216,17 @@ fn core_input(i: &Input) -> Option<CoreInput> {
         InputKind::MoveLinesUp => CoreInput::MoveLinesUp,
         InputKind::MoveLinesDown => CoreInput::MoveLinesDown,
         InputKind::DeleteLines => CoreInput::DeleteLines,
+        InputKind::DeleteWordBackward => CoreInput::DeleteWordBackward,
+        InputKind::DeleteWordForward => CoreInput::DeleteWordForward,
+        InputKind::ToggleFormat => CoreInput::ToggleFormat(i.text.clone()),
+        InputKind::ClearFormatting => CoreInput::ClearFormatting,
+        InputKind::ToggleCode => CoreInput::ToggleCode,
+        InputKind::ToggleCodeBlock => CoreInput::ToggleCodeBlock,
+        InputKind::SetHeading => CoreInput::SetHeading(i.text.parse().unwrap_or(0)),
+        InputKind::ToggleList => CoreInput::ToggleList(i.text.clone()),
+        InputKind::SetTextStyle => CoreInput::SetTextStyle(i.text.clone()),
+        InputKind::ToggleChecked => CoreInput::ToggleChecked { nested: false },
+        InputKind::ToggleCheckedNested => CoreInput::ToggleChecked { nested: true },
         _ => return None,
     })
 }
@@ -221,5 +288,15 @@ mod tests {
         assert_eq!(ed.text(), "one\n");
         ed.undo();
         assert_eq!(ed.whole().text, "one");
+    }
+
+    #[test]
+    fn numbered_items_are_labelled() {
+        let file = r#"{"id": "6F9619FF-8B86-D011-B42D-00C04FC964FF", "formatVersion": 2, "text": "a\u2028more\nb\n\tc\nd",
+            "styles": [{"line": 0, "style": "numbered"}, {"line": 1, "style": "numbered"}, {"line": 2, "style": "numbered"},
+                       {"line": 3, "style": "numbered"}]}"#;
+        let ed = open_editor(file, &EditSettings { auto_pairs: String::new(), smart_quotes: String::new(), tab_types_tab: false }).unwrap();
+        let labels: Vec<(u32, String)> = ed.numbering().into_iter().map(|l| (l.location, l.label)).collect();
+        assert_eq!(labels, vec![(0, "1.".into()), (7, "2.".into()), (9, "a.".into()), (12, "3.".into())]);
     }
 }

@@ -118,6 +118,60 @@ private slots:
         QCOMPARE(e.documentText(), QString("one\ntwo"));
         agree(e);
     }
+
+    void formattingKeys() {
+        NoteEdit e(note("hello world"));
+        e.show();
+        e.setTextCursor([&] { QTextCursor c(e.document()); c.setPosition(0); c.setPosition(5, QTextCursor::KeepAnchor); return c; }());
+        QTest::keyClick(&e, Qt::Key_B, Qt::ControlModifier);
+        QVERIFY(e.hasKind(0, "bold") && e.hasKind(4, "bold") && !e.hasKind(5, "bold"));
+        QTest::keyClick(&e, Qt::Key_H, Qt::ControlModifier | Qt::ShiftModifier);
+        QVERIFY(e.hasKind(2, "highlight-yellow"));
+        QTest::keyClick(&e, Qt::Key_Backslash, Qt::ControlModifier);
+        QVERIFY(!e.hasKind(2, "bold") && !e.hasKind(2, "highlight-yellow"));
+        // With nothing selected, for what's typed next.
+        e.setTextCursor([&] { QTextCursor c(e.document()); c.setPosition(11); return c; }());
+        QTest::keyClick(&e, Qt::Key_I, Qt::ControlModifier);
+        QTest::keyClicks(&e, "!");
+        QVERIFY(e.hasKind(11, "italic"));
+        agree(e);
+    }
+
+    void textStylesAndChecking() {
+        NoteEdit e(note("task"));
+        e.show();
+        QTest::keyClick(&e, Qt::Key_2, Qt::ControlModifier);
+        QVERIFY(e.lineStyle(0).contains("\"level\":2"));
+        QTest::keyClick(&e, Qt::Key_L, Qt::ControlModifier | Qt::ShiftModifier);
+        QVERIFY(e.lineStyle(0).contains("bullet"));
+        QTest::keyClick(&e, Qt::Key_N, Qt::ControlModifier | Qt::ShiftModifier);
+        QVERIFY(e.lineStyle(0).isEmpty());
+        e.setTextCursor([&] { QTextCursor c(e.document()); c.setPosition(0); return c; }());
+        QTest::keyClicks(&e, "-[");
+        QVERIFY(e.lineStyle(0).contains("\"checked\":false"));
+        QTest::keyClick(&e, Qt::Key_Return, Qt::ControlModifier);
+        QVERIFY(e.lineStyle(0).contains("\"checked\":true"));
+        agree(e);
+    }
+
+    void numberedItemsShowTheCoresLabels() {
+        NoteEdit e(note(""));
+        e.show();
+        QTest::keyClicks(&e, "1. one");
+        QTest::keyClick(&e, Qt::Key_Return);
+        QTest::keyClicks(&e, "two");
+        QCOMPARE(e.numberLabel(0), QString("1."));
+        QCOMPARE(e.numberLabel(4), QString("2."));
+    }
+
+    void deletingWords() {
+        NoteEdit e(note("hello world"));
+        e.show();
+        e.setTextCursor([&] { QTextCursor c(e.document()); c.movePosition(QTextCursor::End); return c; }());
+        QTest::keyClick(&e, Qt::Key_Backspace, Qt::ControlModifier);
+        QCOMPARE(e.documentText(), QString("hello "));
+        agree(e);
+    }
 };
 
 QTEST_MAIN(EditorChecks)
