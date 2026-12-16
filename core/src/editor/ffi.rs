@@ -1,0 +1,222 @@
+//! The edit API through UniFFI (Swift, Kotlin): `NoteEditor`, a note open for editing, with plain records for its
+//! inputs and edits (specs/initiatives/edit-api.md, "The wire"). The `cxx` bridge for Qt carries the same records.
+
+use super::content::{Change, Content, LineData, Placed};
+use super::{Edit, Editor, Effect, Input, Settings, SmartQuotes};
+use crate::CoreError;
+use crate::open_note::{NumberFormat, TextSpan};
+use crate::parse::Span;
+use serde_json::Value as Json;
+use std::sync::{Arc, Mutex};
+
+/// What the person did (`Input`).
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum EditInput {
+    /// Typed text; `kinds` is the formatting it gets when the front end has set it (none: the formatting before it).
+    Type { text: String, kinds: Option<Vec<String>> },
+    Return,
+    LineBreak,
+    Tab,
+    Backtab,
+    Backspace,
+    Delete,
+    Indent,
+    Outdent,
+    MoveLinesUp,
+    MoveLinesDown,
+    DeleteLines,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum EditEffect { Beep }
+
+/// The settings the rules read. `auto_pairs` are the straight openers whose pairs close themselves; `smart_quotes`, the
+/// curly quotes `"` and `'` become outside code (each a single character: double opening, double closing, single
+/// opening, single closing), when smart quotes are on.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct EditSettings {
+    pub auto_pairs: Vec<String>,
+    pub smart_quotes: Option<Vec<String>>,
+    pub tab_types_tab: bool,
+    pub numbered_formats: Vec<NumberFormat>,
+}
+
+/// A formatting kind's range in a change's text.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct MarkRange {
+    pub kind: String,
+    pub location: u32,
+    pub length: u32,
+}
+
+/// An object on a U+FFFC in a change's text: the list it's in, and its JSON without `location`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PlacedObject {
+    pub location: u32,
+    pub list: String,
+    pub json: String,
+}
+
+/// A line's data: its `styles` entry and its `anchors` entry, as JSON without `line` (none: body text, no anchor), and
+/// whether it's folded.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LineInfo {
+    pub style: Option<String>,
+    pub anchor: Option<String>,
+    pub folded: bool,
+}
+
+/// The characters from `location` (`length` of them) replaced by `text`, which has exactly the formatting `marks` and
+/// the objects `objects`; then every line from the one holding `location` through the last the text reaches has the
+/// data in `lines`, in order.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TextChange {
+    pub location: u32,
+    pub length: u32,
+    pub text: String,
+    pub marks: Vec<MarkRange>,
+    pub objects: Vec<PlacedObject>,
+    pub lines: Vec<LineInfo>,
+}
+
+/// What an input did: the changes to apply in order, the selection afterwards (the main one first), and anything else
+/// to do. Nothing in it: the input did nothing.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EditResult {
+    pub changes: Vec<TextChange>,
+    pub selection: Vec<TextSpan>,
+    pub effects: Vec<EditEffect>,
+}
+
+/// A note open for editing: the core holds its content, and the front end applies what each input changes.
+#[derive(uniffi::Object)]
+pub struct NoteEditor {
+    editor: Mutex<Editor>,
+}
+
+#[uniffi::export]
+impl NoteEditor {
+    /// The note in `file` (its file's JSON, any format version), open for editing.
+    #[uniffi::constructor]
+    pub fn new(file: String, settings: EditSettings) -> Result<Arc<Self>, CoreError> {
+        let note = crate::note::load(&file).map_err(|e| CoreError::NotANote(e.0))?;
+        Ok(Arc::new(NoteEditor { editor: Mutex::new(Editor::new(Content::from_note(note), settings.into())) }))
+    }
+
+    pub fn input(&self, input: EditInput, selection: Vec<TextSpan>) -> EditResult {
+        let selection: Vec<Span> = selection.iter().map(|s| Span::new(s.location as usize, s.length as usize)).collect();
+        self.editor.lock().unwrap().input(input.into(), &selection).into()
+    }
+
+    pub fn undo(&self) -> EditResult { self.editor.lock().unwrap().undo().into() }
+    pub fn redo(&self) -> EditResult { self.editor.lock().unwrap().redo().into() }
+    pub fn can_undo(&self) -> bool { self.editor.lock().unwrap().can_undo() }
+    pub fn can_redo(&self) -> bool { self.editor.lock().unwrap().can_redo() }
+    /// Ends the run of typing or deleting, so the next input is undone on its own.
+    pub fn break_run(&self) { self.editor.lock().unwrap().break_run() }
+    pub fn set_settings(&self, settings: EditSettings) { self.editor.lock().unwrap().settings = settings.into(); }
+
+    /// The note as its file, to save.
+    pub fn file(&self) -> String { crate::note::save(&self.editor.lock().unwrap().content.to_note()) }
+
+    /// Everything the front end shows, as one change from an empty note: what it applies to start.
+    pub fn whole(&self) -> TextChange {
+        let ed = self.editor.lock().unwrap();
+        let c = &ed.content;
+        let all = c.fragment(Span::new(0, c.text.len()));
+        let lines = (0..c.line_count()).map(|k| c.lines[k].clone()).collect();
+        (&Change { at: 0, removed: 0, text: all.text, marks: all.marks, objects: all.objects, lines }).into()
+    }
+}
+
+fn utf16_char(s: &str) -> Option<u16> { let mut u = s.encode_utf16(); let c = u.next()?; u.next().is_none().then_some(c) }
+
+impl From<EditSettings> for Settings {
+    fn from(s: EditSettings) -> Self {
+        let smart = s.smart_quotes.and_then(|q| {
+            let q: Vec<u16> = q.iter().map(|c| utf16_char(c)).collect::<Option<_>>()?;
+            (q.len() == 4).then(|| SmartQuotes { double: (q[0], q[1]), single: (q[2], q[3]) })
+        });
+        let format = |f: NumberFormat| {
+            let mut o = serde_json::Map::new();
+            o.insert("style".into(), f.style.into());
+            o.insert("punctuation".into(), f.punctuation.into());
+            o.insert("background".into(), f.background.into());
+            if let Some(c) = f.background_color { o.insert("backgroundColor".into(), c.into()); }
+            o
+        };
+        let defaults = Settings::default();
+        Settings {
+            auto_pairs: s.auto_pairs.iter().filter_map(|c| utf16_char(c)).collect(),
+            smart_quotes: smart,
+            tab_types_tab: s.tab_types_tab,
+            numbered_formats: if s.numbered_formats.is_empty() { defaults.numbered_formats } else { s.numbered_formats.into_iter().map(format).collect() },
+        }
+    }
+}
+
+impl From<EditInput> for Input {
+    fn from(i: EditInput) -> Self {
+        match i {
+            EditInput::Type { text, kinds } => Input::Type { text, kinds },
+            EditInput::Return => Input::Return,
+            EditInput::LineBreak => Input::LineBreak,
+            EditInput::Tab => Input::Tab,
+            EditInput::Backtab => Input::Backtab,
+            EditInput::Backspace => Input::Backspace,
+            EditInput::Delete => Input::Delete,
+            EditInput::Indent => Input::Indent,
+            EditInput::Outdent => Input::Outdent,
+            EditInput::MoveLinesUp => Input::MoveLinesUp,
+            EditInput::MoveLinesDown => Input::MoveLinesDown,
+            EditInput::DeleteLines => Input::DeleteLines,
+        }
+    }
+}
+
+fn json(o: &Option<serde_json::Map<String, Json>>) -> Option<String> { o.as_ref().map(|o| Json::Object(o.clone()).to_string()) }
+
+impl From<&Change> for TextChange {
+    fn from(c: &Change) -> Self {
+        TextChange {
+            location: c.at as u32,
+            length: c.removed as u32,
+            text: String::from_utf16_lossy(&c.text),
+            marks: c.marks.iter().map(|(k, s)| MarkRange { kind: k.clone(), location: s.location as u32, length: s.length as u32 }).collect(),
+            objects: c.objects.iter().map(|(at, o): &(usize, Placed)| PlacedObject {
+                location: *at as u32, list: o.list.clone(), json: Json::Object(o.json.clone()).to_string(),
+            }).collect(),
+            lines: c.lines.iter().map(|l: &LineData| LineInfo { style: json(&l.style), anchor: json(&l.anchor), folded: l.folded }).collect(),
+        }
+    }
+}
+
+impl From<Edit> for EditResult {
+    fn from(e: Edit) -> Self {
+        EditResult {
+            changes: e.changes.iter().map(Into::into).collect(),
+            selection: e.selection.into_iter().map(Into::into).collect(),
+            effects: e.effects.into_iter().map(|e| match e { Effect::Beep => EditEffect::Beep }).collect(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_note_is_edited_through_the_ffi() {
+        let file = r#"{"id": "6F9619FF-8B86-D011-B42D-00C04FC964FF", "formatVersion": 2, "text": "one", "styles": [{"line": 0, "style": "bullet"}]}"#;
+        let settings = EditSettings { auto_pairs: vec!["(".into()], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![] };
+        let ed = NoteEditor::new(file.into(), settings).unwrap();
+        let e = ed.input(EditInput::Return, vec![TextSpan { location: 3, length: 0 }]);
+        assert_eq!(e.selection, vec![TextSpan { location: 4, length: 0 }]);
+        assert_eq!(e.changes[0].text, "\n");
+        assert_eq!(e.changes[0].lines[1].style.as_deref(), Some(r#"{"style":"bullet"}"#));
+        assert!(ed.file().contains("\"text\" : \"one\\n\""));
+        ed.undo();
+        assert!(ed.file().contains("\"text\" : \"one\""));
+        assert_eq!(ed.whole().lines.len(), 1);
+    }
+}
