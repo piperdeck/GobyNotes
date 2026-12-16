@@ -58,7 +58,10 @@ impl Editor {
     /// `style` (none: it keeps its own), as a step of its own.
     fn convert(&mut self, line: usize, start: usize, caret: usize, style: Option<Json>, run: Run) -> (Span, Run) {
         self.commit(run, vec![Span::new(caret, 0)]);
+        // What's typed next keeps the formatting the trigger's characters had.
+        let kinds = if caret > start { self.content.kinds_at(start) } else { Vec::new() };
         self.delete(Span::new(start, caret - start));
+        if !kinds.is_empty() { self.typing = Some((start, kinds)); }
         if let Some(style) = style { self.set_style(line, Some(style)); }
         (Span::new(start, 0), Run::Alone)
     }

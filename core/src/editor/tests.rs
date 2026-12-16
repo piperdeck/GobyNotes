@@ -558,3 +558,190 @@ fn mac_code_fences() {
     s = ed.input(ty("x"), &[s]).selection[0];
     assert_eq!(show(&ed.content, s), "```\n* not a bullet\nx|\n```");
 }
+
+// MARK: Phase 3a: formatting, text styles, checking items, deleting words
+
+/// A note from JSON keys beside `text`, with no styles.
+fn content_with(text: &str, keys: Json) -> Content {
+    let mut note = keys.as_object().unwrap().clone();
+    note.insert("text".into(), text.into());
+    Content::from_note(note)
+}
+
+fn spans(c: &Content, kind: &str) -> Vec<(usize, usize)> {
+    c.marks.get(kind).map(|v| v.iter().map(|s| (s.location, s.length)).collect()).unwrap_or_default()
+}
+
+fn text(c: &Content) -> String { String::from_utf16_lossy(&c.text) }
+
+#[test]
+fn mac_formatting() {
+    // boldSelection
+    let mut ed = editor(Content::plain("hello world"));
+    ed.input(Input::ToggleFormat("bold".into()), &[Span::new(0, 5)]);
+    assert_eq!(spans(&ed.content, "bold"), vec![(0, 5)]);
+    ed.input(Input::ToggleFormat("bold".into()), &[Span::new(0, 5)]);
+    assert!(spans(&ed.content, "bold").is_empty());
+    ed.undo();
+    assert_eq!(spans(&ed.content, "bold"), vec![(0, 5)]);
+    // typingWithItalicOn
+    let mut ed = editor(Content::plain("a"));
+    ed.input(Input::ToggleFormat("italic".into()), &[Span::new(1, 0)]);
+    assert_eq!(ed.typing_kinds(1), vec!["italic".to_string()]);
+    let s = ed.input(ty("b"), &[Span::new(1, 0)]).selection[0];
+    ed.input(ty("c"), &[s]);
+    assert_eq!(spans(&ed.content, "italic"), vec![(1, 2)]);
+    // returnEndsBoldAndItalic
+    let mut ed = editor(Content::plain(""));
+    ed.input(Input::ToggleFormat("bold".into()), &[Span::new(0, 0)]);
+    ed.input(Input::ToggleFormat("italic".into()), &[Span::new(0, 0)]);
+    let mut s = Span::new(0, 0);
+    for k in "* loud".chars() { s = ed.input(ty(&k.to_string()), &[s]).selection[0]; }
+    s = ed.input(Input::Return, &[s]).selection[0];
+    for k in "quiet".chars() { s = ed.input(ty(&k.to_string()), &[s]).selection[0]; }
+    assert_eq!(show(&ed.content, s), "{b}loud\n{b}quiet|");
+    assert_eq!(spans(&ed.content, "bold"), vec![(0, 4)]);
+    assert_eq!(spans(&ed.content, "italic"), vec![(0, 4)]);
+    // boldToggleIgnoresMarkers: a selection with the line's tabs and break counts its text only.
+    let mut ed = editor(note("{b}\titem\nx|").0);
+    ed.input(Input::ToggleFormat("bold".into()), &[Span::new(1, 4)]);
+    ed.input(Input::ToggleFormat("bold".into()), &[Span::new(0, 6)]);
+    assert!(spans(&ed.content, "bold").is_empty());
+    // A highlight of another colour counts as on: toggling takes it off.
+    let mut ed = editor(content_with("hi", json!({"highlights": [[0, 2, "green"]]})));
+    ed.input(Input::ToggleFormat("highlight-yellow".into()), &[Span::new(0, 2)]);
+    assert!(ed.content.marks.is_empty());
+    ed.input(Input::ToggleFormat("highlight-pink".into()), &[Span::new(0, 1)]);
+    assert_eq!(spans(&ed.content, "highlight-pink"), vec![(0, 1)]);
+}
+
+#[test]
+fn mac_bold_and_code() {
+    // boldTurnsInlineCodeBackIntoText
+    let mut ed = editor(Content::plain("a `code` b"));
+    let e = ed.input(Input::ToggleFormat("bold".into()), &[Span::new(0, 10)]);
+    assert_eq!(text(&ed.content), "a code b");
+    assert_eq!(spans(&ed.content, "bold"), vec![(0, 8)]);
+    assert_eq!(e.selection, vec![Span::new(0, 8)]);
+    ed.input(Input::ToggleFormat("bold".into()), &[Span::new(0, 8)]);
+    assert!(spans(&ed.content, "bold").is_empty());
+    let mut ed = editor(Content::plain("a `code` b"));
+    ed.input(Input::ToggleFormat("bold".into()), &[Span::new(3, 4)]);
+    assert_eq!(text(&ed.content), "a code b");
+    assert_eq!(spans(&ed.content, "bold"), vec![(2, 4)]);
+    let mut ed = editor(Content::plain("```\nx\n```"));
+    assert_eq!(ed.input(Input::ToggleFormat("bold".into()), &[Span::new(4, 1)]).effects, vec![Effect::Beep]);
+    // boldWithTheCaretInCodeStepsOutOfIt
+    let mut ed = editor(Content::plain("a `code` b"));
+    let s = ed.input(Input::ToggleFormat("bold".into()), &[Span::new(7, 0)]).selection[0];
+    assert_eq!(s, Span::new(8, 0));
+    ed.input(ty("X"), &[s]);
+    assert_eq!(text(&ed.content), "a `code`X b");
+    assert_eq!(spans(&ed.content, "bold"), vec![(8, 1)]);
+    let mut ed = editor(Content::plain("a `code` b"));
+    assert_eq!(ed.input(Input::ToggleFormat("bold".into()), &[Span::new(5, 0)]).selection[0], Span::new(8, 0));
+    assert_eq!(ed.input(Input::ToggleFormat("italic".into()), &[Span::new(3, 0)]).selection[0], Span::new(2, 0));
+    assert_eq!(ed.typing_kinds(2), vec!["italic".to_string()]);
+    // codeNeverKeepsFormatting: typing bold into backticks types plain code.
+    let mut ed = editor(Content::plain(""));
+    ed.input(Input::ToggleFormat("bold".into()), &[Span::new(0, 0)]);
+    let s = ed.input(ty("`"), &[Span::new(0, 0)]).selection[0];
+    ed.input(ty("z"), &[s]);
+    assert_eq!(text(&ed.content), "`z`");
+    assert!(spans(&ed.content, "bold").is_empty());
+    // codeRemovesBoldAndItalic
+    let mut ed = editor(content_with("make this code", json!({"bold": [[0, 14]]})));
+    let e = ed.input(Input::ToggleCode, &[Span::new(5, 4)]);
+    assert_eq!(text(&ed.content), "make `this` code");
+    assert_eq!(spans(&ed.content, "bold"), vec![(0, 5), (11, 5)]);
+    assert_eq!(e.selection, vec![Span::new(6, 4)]);
+    ed.undo();
+    assert_eq!(text(&ed.content), "make this code");
+    assert_eq!(spans(&ed.content, "bold"), vec![(0, 14)]);
+    // codeToggleUnwraps, codeAbsorbsOverlappingSpans, codeWithCaretInsertsPair, codeIsOffAndDisabledInAFencedBlock
+    check("x `«y»` z", Input::ToggleCode, "x «y» z");
+    check("x `y|y` z", Input::ToggleCode, "x y|y z");
+    check("«a `b` c»", Input::ToggleCode, "`«a b c»`");
+    check("«a`b»", Input::ToggleCode, "``«a`b»``");
+    let (content, _) = note("x |");
+    let mut ed = editor(content);
+    let s = ed.input(Input::ToggleCode, &[Span::new(2, 0)]).selection[0];
+    assert_eq!(show(&ed.content, s), "x `|`");
+    let s = ed.input(ty("`"), &[s]).selection[0];
+    assert_eq!(show(&ed.content, s), "x ``|");
+    let mut ed = editor(Content::plain("before\n```\nlet x\n```"));
+    assert_eq!(ed.input(Input::ToggleCode, &[Span::new(13, 0)]).effects, vec![Effect::Beep]);
+    check("«a\nb»", Input::ToggleCode, "```\n«a\nb»\n```");
+}
+
+#[test]
+fn clear_formatting_keeps_what_it_doesnt_know() {
+    let mut ed = editor(content_with("abc", json!({"bold": [[0, 3]], "highlights": [[0, 2, "blue"]]})));
+    ed.content.marks.insert("underline".into(), vec![Span::new(0, 3)]);
+    ed.input(Input::ClearFormatting, &[Span::new(0, 3)]);
+    assert_eq!(ed.content.marks.keys().collect::<Vec<_>>(), vec!["underline"]);
+    let mut ed = editor(content_with("ab", json!({"bold": [[0, 2]]})));
+    ed.input(Input::ClearFormatting, &[Span::new(2, 0)]);
+    ed.input(ty("c"), &[Span::new(2, 0)]);
+    assert_eq!(spans(&ed.content, "bold"), vec![(0, 2)]);
+}
+
+#[test]
+fn mac_headings_and_lists() {
+    // headingLevelsApplyAndToggle, headingReplacesListMarker
+    check("He|llo\nworld", Input::SetHeading(1), "{h1}He|llo\nworld");
+    check("{h1}He|llo\nworld", Input::SetHeading(2), "{h2}He|llo\nworld");
+    check("{h2}He|llo\nworld", Input::SetHeading(2), "He|llo\nworld");
+    check("{b}it|em", Input::SetHeading(3), "{h3}it|em");
+    check("{h3}it|em", Input::SetHeading(0), "it|em");
+    check("```\nco|de\n```", Input::SetHeading(1), "```\nco|de\n```");
+    // checklistMenuToggles
+    check("«a\nb»", Input::ToggleList("checklist".into()), "{c}«a\n{c}b»");
+    check("{c}«a\n{c}b»", Input::ToggleList("bullet".into()), "{b}«a\n{b}b»");
+    check("{b}«a\n{b}b»", Input::ToggleList("bullet".into()), "«a\nb»");
+    check("{x}«a\n{c}b»", Input::ToggleList("checklist".into()), "«a\nb»");
+    check("«a\n{b}b»", Input::ToggleList("quote".into()), "{q}«a\n{q}b»");
+    check("a|", Input::ToggleList("numbered".into()), "{n}a|");
+}
+
+#[test]
+fn the_text_style_picker() {
+    check("{h2}ti|tle", Input::SetTextStyle("bullet".into()), "{b}ti|tle");
+    check("{b}it|em", Input::SetTextStyle("heading1".into()), "{h1}it|em");
+    check("{b}«a\n{c}b»", Input::SetTextStyle("codeBlock".into()), "```\n«a\nb»\n```");
+    check("x\n```\nco|de\n```\ny", Input::SetTextStyle("body".into()), "x\nco|de\ny");
+    check("```\nco|de\n```", Input::SetTextStyle("quote".into()), "{q}co|de");
+    check("{q}sa|id", Input::SetTextStyle("body".into()), "sa|id");
+    let ed = editor(note("```\nx|\n```").0);
+    assert_eq!(ed.text_style(5), "codeBlock");
+    assert_eq!(editor(note("{h4}x|").0).text_style(0), "heading4");
+}
+
+#[test]
+fn mac_checking_items() {
+    // toggleCheckedFromMenu
+    check("{c}«a\n{c}b»", Input::ToggleChecked { nested: false }, "{x}«a\n{x}b»");
+    check("{x}«a\n{x}b»", Input::ToggleChecked { nested: false }, "{c}«a\n{c}b»");
+    check("{x}«a\n{c}b»", Input::ToggleChecked { nested: false }, "{x}«a\n{x}b»");
+    // toggleCheckedWithChildrenSetsNestedBoxes
+    check("{c}|a\n{c}\tb\n{x}\t\tc\n{b}\td\n{c}\t\te\n{c}f\n{c}\tg", Input::ToggleChecked { nested: true },
+        "{x}|a\n{x}\tb\n{x}\t\tc\n{b}\td\n{x}\t\te\n{c}f\n{c}\tg");
+    check("{x}a\n{x}\t|b\n{x}\t\tc\n{b}\td\n{x}\t\te\n{c}f\n{c}\tg", Input::ToggleChecked { nested: true },
+        "{x}a\n{c}\t|b\n{c}\t\tc\n{b}\td\n{x}\t\te\n{c}f\n{c}\tg");
+    let mut ed = editor(note("pla|in").0);
+    assert_eq!(ed.input(Input::ToggleChecked { nested: false }, &[Span::new(3, 0)]).effects, vec![Effect::Beep]);
+}
+
+#[test]
+fn deleting_words() {
+    check("hello world|", Input::DeleteWordBackward, "hello |");
+    check("hello   |", Input::DeleteWordBackward, "|");
+    check("one, two|", Input::DeleteWordBackward, "one, |");
+    check("a\n|b", Input::DeleteWordBackward, "a|b");
+    check("{b}|item", Input::DeleteWordBackward, "|item");
+    check("|hello world", Input::DeleteWordForward, "|world");
+    check("|   world", Input::DeleteWordForward, "|world");
+    check("a|\nb", Input::DeleteWordForward, "a|b");
+    check("he«ll»o", Input::DeleteWordBackward, "he|o");
+    check("don't|", Input::DeleteWordBackward, "|");
+}

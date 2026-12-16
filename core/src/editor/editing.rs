@@ -15,6 +15,7 @@ impl Editor {
         let run = if typed.contains(&NEWLINE) { Run::Alone } else { Run::Typing };
         let new_line = self.content.lines[self.content.line_of(sel.location)].style_only();
         let caret = self.insert(sel, &typed, kinds, new_line);
+        self.plain_in_code(Span::new(sel.location, typed.len()));
         if matches!(text, " " | "[" | "]") && let Some(done) = self.typed_trigger(text, caret, dash_bullet, run) {
             return Some(done);
         }
@@ -76,6 +77,37 @@ impl Editor {
         let to = self.next_character(at);
         self.delete(Span::new(at, to - at));
         Some((sel, Run::Deleting))
+    }
+
+    /// Deletes a word: back to the start of the word before the caret (and the spaces after it), or forward through
+    /// the word after it and the spaces after that. At a line's start (or end, forward) it deletes as Backspace (or
+    /// Delete) does there, taking off a marker or joining lines. With a selection, deletes it.
+    pub(super) fn delete_word(&mut self, sel: Span, forward: bool) -> Option<(Span, Run)> {
+        if sel.length > 0 { return if forward { self.delete_forward(sel) } else { self.delete_backward(sel) }; }
+        let c = &self.content;
+        let at = sel.location;
+        let line = c.line_of(at);
+        let (start, end) = if forward { (at, c.end(line)) } else { (c.content_start(line), at) };
+        if start >= end { return if forward { self.delete_forward(sel) } else { self.delete_backward(sel) }; }
+        let s = String::from_utf16_lossy(&c.text[start..end]);
+        let words: Vec<(usize, bool)> = s.split_word_bounds()
+            .map(|w| (w.encode_utf16().count(), w.chars().all(char::is_whitespace))).collect();
+        let mut n = 0;
+        if forward {
+            let mut it = words.iter().peekable();
+            if let Some((len, space)) = it.next() {
+                n += len;
+                if !space { while let Some((len, true)) = it.peek() { n += len; it.next(); } }
+            }
+            self.delete(Span::new(at, n));
+            Some((sel, Run::Deleting))
+        } else {
+            let mut it = words.iter().rev().peekable();
+            while let Some((len, true)) = it.peek() { n += len; it.next(); }
+            if let Some((len, _)) = it.next() { n += len; }
+            self.delete(Span::new(at - n, n));
+            Some((Span::new(at - n, 0), Run::Deleting))
+        }
     }
 
     /// Deletes the lines the selection touches, with everything nested under them; the line after them keeps its own

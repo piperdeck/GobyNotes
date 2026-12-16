@@ -7,7 +7,9 @@
 //! undo. Phase 1 acts at the main selection only; several cursors come in phase 3.
 
 pub mod content;
+mod checklists;
 mod editing;
+mod formatting;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod ffi;
 mod indentation;
@@ -76,6 +78,30 @@ pub enum Input {
     MoveLinesDown,
     /// Deletes the lines the selection touches with everything nested under them.
     DeleteLines,
+    /// Deletes back to the start of the word before the caret (with the spaces after it), or the selection.
+    DeleteWordBackward,
+    /// Deletes the word after the caret and the spaces after it, or the selection.
+    DeleteWordForward,
+    /// Turns a formatting kind on for the selection, or off if all of its text outside code has it; with nothing
+    /// selected, for what's typed next. A highlight of any colour counts as `highlight-<color>` being on.
+    ToggleFormat(String),
+    /// Takes bold, italic, strikethrough and highlights off the selection, or off what's typed next.
+    ClearFormatting,
+    /// Makes the selection inline code, or code text again; across lines, a code block.
+    ToggleCode,
+    /// Puts the selected lines in a fenced code block, or takes the block's fences off.
+    ToggleCodeBlock,
+    /// Makes the selected lines headings of this level (0: body text); the level they all have already makes them
+    /// body text.
+    SetHeading(usize),
+    /// Gives the selected lines this marker (`bullet`, `checklist`, `quote`, `numbered`), or takes it off if they all
+    /// have it.
+    ToggleList(String),
+    /// The text style picker: `body`, `heading1`…`heading6`, `bullet`, `numbered`, `checklist`, `quote` or `codeBlock`.
+    SetTextStyle(String),
+    /// Checks the selected checklist items, or unchecks them if none is unchecked; `nested`, the items nested under
+    /// them too.
+    ToggleChecked { nested: bool },
 }
 
 /// Something for the front end to do besides changing its text.
@@ -115,6 +141,8 @@ pub struct Editor {
     closers: BTreeSet<usize>,
     /// Where a bullet made by typing `- ` left the caret: `[` typed there makes it a checklist item.
     dash_bullet: Option<usize>,
+    /// The formatting what's typed at a caret gets, when it's been set there (Ctrl+B with nothing selected).
+    typing: Option<(usize, Vec<String>)>,
     undo: Vec<Step>,
     redo: Vec<Step>,
     /// The last step can't be added to (undo, redo, or the front end said so).
@@ -129,7 +157,7 @@ pub struct Editor {
 impl Editor {
     pub fn new(content: Content, settings: Settings) -> Editor {
         Editor {
-            content, settings, closers: BTreeSet::new(), dash_bullet: None, undo: Vec::new(), redo: Vec::new(),
+            content, settings, closers: BTreeSet::new(), dash_bullet: None, typing: None, undo: Vec::new(), redo: Vec::new(),
             run_broken: false, output: Vec::new(), pending: Vec::new(), step_before: Vec::new(), effects: Vec::new(),
         }
     }
@@ -142,8 +170,9 @@ impl Editor {
         let Some(&sel) = selection.first() else { return Edit::default() };
         self.step_before = selection.clone();
         let dash_bullet = self.dash_bullet.take();
+        let typing = self.typing.take().filter(|(at, _)| sel.length == 0 && *at == sel.location).map(|(_, k)| k);
         let done = match input {
-            Input::Type { text, kinds } => self.type_text(&text, kinds, sel, dash_bullet),
+            Input::Type { text, kinds } => self.type_text(&text, kinds.or(typing), sel, dash_bullet),
             Input::Return => self.newline(sel),
             Input::LineBreak => {
                 let caret = self.insert(sel, &[content::LINE_BREAK], None, LineData::default());
@@ -161,12 +190,27 @@ impl Editor {
             Input::MoveLinesUp => self.move_lines(sel, true),
             Input::MoveLinesDown => self.move_lines(sel, false),
             Input::DeleteLines => self.delete_lines(sel),
+            Input::DeleteWordBackward => self.delete_word(sel, false),
+            Input::DeleteWordForward => self.delete_word(sel, true),
+            Input::ToggleFormat(kind) => self.toggle_format(&kind, sel, typing),
+            Input::ClearFormatting => self.clear_formatting(sel, typing),
+            Input::ToggleCode => self.toggle_code(sel),
+            Input::ToggleCodeBlock => self.toggle_code_block(sel),
+            Input::SetHeading(level) => self.set_heading(level.min(6), sel),
+            Input::ToggleList(kind) => self.toggle_list(&kind, sel),
+            Input::SetTextStyle(style) => self.set_text_style(&style, sel),
+            Input::ToggleChecked { nested } => self.toggle_checked(sel, nested),
         };
         let selection = match done {
             Some((after, run)) => { self.commit(run, vec![after]); vec![after] }
             None => selection,
         };
         Edit { changes: std::mem::take(&mut self.output), selection, effects: std::mem::take(&mut self.effects) }
+    }
+
+    /// The formatting a caret at `at` types with: what was set there, or the formatting before it.
+    pub fn typing_kinds(&self, at: usize) -> Vec<String> {
+        match &self.typing { Some((t, kinds)) if *t == at => kinds.clone(), _ => self.kinds_before(at.min(self.content.text.len())) }
     }
 
     pub fn can_undo(&self) -> bool { !self.undo.is_empty() }

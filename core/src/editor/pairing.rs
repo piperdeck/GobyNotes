@@ -44,6 +44,7 @@ impl Editor {
         if sel.length > 0 { return Some(self.wrap(sel, open, close)); }
         if !self.pairs_at_caret(c, at, dash_bullet) { return None; }
         self.insert(sel, &[open, close], kinds, LineData::default());
+        self.plain_in_code(Span::new(at, 2));
         self.closers.insert(at + 1);
         Some((Span::new(at + 1, 0), Run::Typing))
     }
@@ -98,21 +99,12 @@ impl Editor {
 
     /// Surrounds the selection with the pair, keeping the text selected. A backtick around lines makes them a fenced
     /// code block instead, their styles gone.
-    fn wrap(&mut self, sel: Span, open: u16, close: u16) -> (Span, Run) {
+    pub(super) fn wrap(&mut self, sel: Span, open: u16, close: u16) -> (Span, Run) {
         let crosses_lines = self.content.text[sel.location..sel.end()].iter().any(|c| is_newline(*c));
         if open == '`' as u16 && crosses_lines {
             let (first, _) = self.selected_lines(sel);
             let last = self.content.line_of(sel.end().saturating_sub(1).max(sel.location));
-            for k in first..=last { self.set_style(k, None); }
-            let (start, end) = (self.content.start(first), self.content.end(last));
-            let fence: Vec<u16> = "```".encode_utf16().collect();
-            let mut closing = vec![super::content::NEWLINE];
-            closing.extend(&fence);
-            self.insert(Span::new(end, 0), &closing, Some(Vec::new()), LineData::default());
-            let mut opening = fence;
-            opening.push(super::content::NEWLINE);
-            self.insert(Span::new(start, 0), &opening, Some(Vec::new()), LineData::default());
-            return (Span::new(start + 4, end - start), Run::Alone);
+            return self.make_code_block(first, last);
         }
         let kinds = Some(self.content.kinds_at(sel.location));
         self.insert(Span::new(sel.end(), 0), &[close], kinds.clone(), LineData::default());
