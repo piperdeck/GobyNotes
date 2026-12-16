@@ -2,7 +2,7 @@
 
 **Goal:** what an edit does to a note is decided once, in the core, for every app. The editing rules are the core's: Enter in a list, Tab, auto-pairing, typing triggers, joining lines and the rest. So are undo and redo. A front end draws the note, reads the keyboard and the input method, and applies the changes the core gives back. It's the first part of the [Rust core](rust-core.md)'s step 7, so the Windows editor ([windows.md](../apps/windows.md), decision 1) is built on it instead of porting the rules to C++. iOS (step 8) is its second user, and Android and the Mac move onto it after Windows.
 
-**State (2026-12-16):** architecture decided; **phases 1 and 2 done** ("Phase 1: where it's got to", "Phase 2: where it's got to"). Branch `cross-platform/rust-core/changes-6` (worktree `.worktrees/edit-api`), which stays unmerged until Android and the Mac are on the editor (decision 4). **Next:** phase 3, the rest of the rules. Merge `main` in before any phase that builds the Mac app ("Phases").
+**State (2026-12-16):** architecture decided; **phases 1 and 2 done, and phase 3's step 3a** ("Step 3a: where it's got to"). Branch `cross-platform/rust-core/changes-6` (worktree `.worktrees/edit-api`), which stays unmerged until Android and the Mac are on the editor (decision 4). **Next:** step 3b, folding. Merge `main` in before any phase that builds the Mac app ("Phases").
 
 Today the rules exist twice: in the Mac's `NoteTextView` and its extensions (about 9,000 lines of Swift, the reference for behaviour), and Android's port in `NoteEditText`. Undo is `NSUndoManager` on the Mac and a stack of note snapshots on Android. The core's `OpenNote` mirrors each editor's text and line styles to answer questions about structure (code blocks, folds, numbering, widgets), but it decides nothing.
 
@@ -114,7 +114,7 @@ Each phase leaves every app building. Windows' editor waits for phase 2, and the
 2. **Qt on it** (done 2026-12-16): the `cxx` bridge, and `apps/desktop/`'s first editor window: a `QTextDocument` that applies changes, sends input, and composes with the input method. Built and tried on the Windows VM.
 3. **The rest of the rules:** formatting, several cursors, objects, checklists and smart checklists, folding, math, paste, and tables. Windows grows with them.
    In steps, each with Windows' editor and checks kept up with it:
-   - **3a** (started 2026-12-16): deleting by word; formatting (toggling kinds, Clear Formatting, inline code, typing formatting, which the core keeps); text styles (headings, lists, quotes, code blocks, the text style picker); checking items (smart checklists wait for 3e); and the structure Windows draws from (numbered items' labels).
+   - **3a** (done 2026-12-16, "Step 3a: where it's got to"): deleting by word; formatting (toggling kinds, Clear Formatting, inline code, typing formatting, which the core keeps); text styles (headings, lists, quotes, code blocks, the text style picker); checking items (smart checklists wait for 3e); and the structure Windows draws from (numbered items' labels).
    - **3b:** folding (folding and unfolding, Return and Backspace at folded lines, edits in folded sections, the caret kept out of hidden text).
    - **3c:** objects (inserting and deleting tags, stamps, links, images, widgets; `:now`, `:today`, `---` and Return, the widget list and its character, below); Windows draws them.
    - **3d:** paste (Markdown and rich text in, lines at the line's level, `:paste`'s writes) and copy.
@@ -125,6 +125,19 @@ Each phase leaves every app building. Windows' editor waits for phase 2, and the
    - **The widget character becomes `;`** (Piper, 2026-12-16), in place of `:`, with a setting to choose another character ([widgets](../features/widgets.md), "Planned"). The rules that start widgets, tables, numbered lists and date stamps read it from `Settings`. To settle with Piper when it's built: whether `:now`, `:today` and `:table` move with it (presumably, since they're in the same list); that math's `:=` stays as it is; what Markdown exports and pasted Markdown use (`:toc` written out, a pasted `:sum` line read back); which characters the setting allows (not a letter, digit, space or `#`, nor a character another trigger uses); and whether the setting syncs (`format/Settings.md`).
 4. **Changes from elsewhere:** live editing and sync through the editor, with undo moved through others' changes.
 5. **Android, then the Mac, move onto it:** their rules and undo go, and so does `OpenNote`'s mirroring. Android goes first, since its rules are the port. Then iOS starts on it (step 8).
+
+### Step 3a: where it's got to
+
+Done 2026-12-16 on this branch; the Windows app installed on the VM with it.
+
+- **The core** (`formatting.rs`, `checklists.rs`, `editing.rs`): `ToggleFormat` (a kind on the selection's text outside code, or off if it all has it; a highlight of any colour counts as on; turning on takes the backticks off inline code the selection touches; with a caret, for what's typed next, stepping out of inline code first), `ClearFormatting` (bold, italic, strikethrough and highlights; kinds the core doesn't know stay), `ToggleCode` (inline code made, unwrapped, absorbing spans it overlaps, without formatting; a pair at a caret; a code block across lines), `ToggleCodeBlock`, `SetHeading` (the same level again makes body text), `ToggleList`, `SetTextStyle` (the picker, by way of body text), `ToggleChecked` (with `nested`), and deleting by word both ways (Unicode word boundaries, with the spaces). The formatting typed text gets is the core's now (`Editor::typing_kinds`): set by toggling at a caret, kept through a trigger, never on code (text typed into inline code takes the whole span's formatting off). Tests: the Mac's `FormattingTests`, `FeatureTests`' code checks, `LineStyleTests`' heading checks and the checklist checks, ported (39 in all).
+- **The bridges:** the new inputs in UniFFI's `EditInput` and `cxx`'s `InputKind`, with `typing_kinds`, `text_style`, and (`cxx` only) `numbering`, the numbered items' labels.
+- **Windows:** Ctrl+B, Ctrl+I, Ctrl+Shift+X, Ctrl+Shift+H (yellow), Ctrl+\, Ctrl+Shift+E, Ctrl+1–6, Ctrl+Shift+N, Ctrl+Shift+L, Ctrl+Shift+O, Ctrl+Shift+Q, Ctrl+Enter and Ctrl+Shift+Enter, Ctrl+Backspace and Ctrl+Delete; a checklist circle clicked checks its item (Shift: with what's nested), the caret staying put; numbered items show the core's labels. 14 Qt checks pass.
+
+**Choices made without asking**, to confirm:
+- A code block made from the picker or Ctrl+Shift+E across lines takes its lines' styles off (lines in code have none, `format/NoteFormat.md`); the Mac's own Code Block command left them.
+- Bold and the like already on code in a note stay until the code is edited; the Mac drops them when it loads the note.
+- Numbered labels are worked out by an `OpenNote` made for the whole note after each change (`shortcut:` in `core/cxx`), rather than one kept up to date.
 
 ### Phase 2: where it's got to
 
@@ -179,3 +192,4 @@ Done 2026-12-16 on this branch. Nothing in the apps uses it yet.
 - 2026-12-16 — Phase 2 done: the `cxx` bridge (`core/cxx`) and Qt's first editor on it (`apps/desktop`), built and checked in the Windows VM.
 - 2026-12-16 — `main` is merged into this branch before any phase that builds the Mac app, for the Mac's new build process.
 - 2026-12-16 — The Windows app is installed on the VM whenever it changes, for the rest of this initiative (`install.cmd`).
+- 2026-12-16 — Step 3a done: formatting, inline code and code blocks, headings, lists, the text style picker, checking items and deleting words in the core, and on Windows with numbered labels.
