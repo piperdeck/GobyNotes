@@ -113,6 +113,15 @@ Each phase leaves every app building. Windows' editor waits for phase 2, and the
 1. **The model and the basics** (done 2026-12-16): `NoteEditor` (content, changes and their inverses, undo with grouping), the notation and its tests, and the rules for typing, Return, line breaks, Backspace and Delete, triggers, lists, indentation, moving lines and pairing. Exported through UniFFI, with `edit_speed.rs`.
 2. **Qt on it** (done 2026-12-16): the `cxx` bridge, and `apps/desktop/`'s first editor window: a `QTextDocument` that applies changes, sends input, and composes with the input method. Built and tried on the Windows VM.
 3. **The rest of the rules:** formatting, several cursors, objects, checklists and smart checklists, folding, math, paste, and tables. Windows grows with them.
+   In steps, each with Windows' editor and checks kept up with it:
+   - **3a** (started 2026-12-16): deleting by word; formatting (toggling kinds, Clear Formatting, inline code, typing formatting, which the core keeps); text styles (headings, lists, quotes, code blocks, the text style picker); checking items (smart checklists wait for 3e); and the structure Windows draws from (numbered items' labels).
+   - **3b:** folding (folding and unfolding, Return and Backspace at folded lines, edits in folded sections, the caret kept out of hidden text).
+   - **3c:** objects (inserting and deleting tags, stamps, links, images, widgets; `:now`, `:today`, `---` and Return, the widget list and its character, below); Windows draws them.
+   - **3d:** paste (Markdown and rich text in, lines at the line's level, `:paste`'s writes) and copy.
+   - **3e:** smart checklists.
+   - **3f:** several cursors.
+   - **3g:** math (boxes, Tab between numbers, renaming, `@` operations).
+   - **3h:** tables, each cell an editor of its own (decision 5).
    - **The widget character becomes `;`** (Piper, 2026-12-16), in place of `:`, with a setting to choose another character ([widgets](../features/widgets.md), "Planned"). The rules that start widgets, tables, numbered lists and date stamps read it from `Settings`. To settle with Piper when it's built: whether `:now`, `:today` and `:table` move with it (presumably, since they're in the same list); that math's `:=` stays as it is; what Markdown exports and pasted Markdown use (`:toc` written out, a pasted `:sum` line read back); which characters the setting allows (not a letter, digit, space or `#`, nor a character another trigger uses); and whether the setting syncs (`format/Settings.md`).
 4. **Changes from elsewhere:** live editing and sync through the editor, with undo moved through others' changes.
 5. **Android, then the Mac, move onto it:** their rules and undo go, and so does `OpenNote`'s mirroring. Android goes first, since its rules are the port. Then iOS starts on it (step 8).
