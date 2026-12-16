@@ -996,3 +996,90 @@ fn markdown_export_matches_every_fixture() {
     assert!(checked > 10);
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
+
+fn paste(s: &str) -> Input { Input::Paste { text: s.into(), plain: false } }
+
+#[test]
+fn mac_pasting_markdown() {
+    // markdownListsBecomeMarkers
+    check("|", paste("- a\n  - b\n    * c\n- [ ] d\n* [x] e\nplain - text"), "{b}a\n{b}\tb\n{b}\t\tc\n{c}d\n{x}e\nplain - text|");
+    // pastedMarkdownQuotesBecomeQuoteLines
+    check("|", paste("> a\n>b\n> > c\n>\n  > d\n```\n> code\n```\nx > y"), "{q}a\n{q}b\n{q}\tc\n{q}\n{q}\td\n```\n> code\n```\nx > y|");
+    // pasteIntoListItemStripsDuplicateMarker, pasteMidLineKeepsFirstLineLiteral
+    check("{b}|", paste("- one\n- two"), "{b}one\n{b}two|");
+    check("x |", paste("- one"), "x - one|");
+    // Headings, numbered items, rules and widget names, tables, highlights, links, stamps.
+    check("|", paste("# Title\n1. first\n---\n:sum\n;count ↑"), "{h1}Title\n{n}first\n\u{FFFC}\n\u{FFFC}\n\u{FFFC}|");
+    let mut ed = editor(note("|").0);
+    ed.input(paste("see ==this== and [Stickler](https://stickler.app) on [2026-11-19 14:30]\n| a | b |\n| --- | --- |\n| 1 | 2 |"), &[Span::new(0, 0)]);
+    assert_eq!(text(&ed.content), "see this and \u{FFFC} on \u{FFFC}\n\u{FFFC}");
+    assert_eq!(spans(&ed.content, "highlight-yellow"), vec![(4, 4)]);
+    assert_eq!(objs(&ed.content), vec![(13, "links".into(), "".into()), (18, "stamps".into(), "now".into()), (20, "tables".into(), "".into())]);
+    assert_eq!(ed.content.objects[&18].json["date"], json!("2026-11-19T14:30:00Z"));
+    assert_eq!(ed.content.objects[&20].json["cells"], json!([["a", "b"], ["1", "2"]]));
+    // A lone web address becomes a chip; not in code.
+    let mut ed = editor(note("|").0);
+    ed.input(paste(" https://example.com/x \n"), &[Span::new(0, 0)]);
+    assert_eq!(objs(&ed.content), vec![(0, "links".into(), "".into())]);
+    check("`a|`", paste("https://example.com"), "`ahttps://example.com|`");
+    check("```\n|\n```", paste("- x"), "```\n- x|\n```");
+}
+
+#[test]
+fn mac_pasted_lines_take_the_lines_level() {
+    check("{b}\t\tx|", paste("\n\t\tone\n\t\t\ttwo\n\t\tthree"), "{b}\t\tx\n\t\tone\n\t\t\ttwo\n\t\tthree|");
+    check("|\tP\nQ", paste("\t\tone\n\t\t\ttwo\n"), "\tone\n\t\ttwo\n|\tP\nQ");
+    check("x|", paste("\t\ta\n\n\t\t\tb"), "xa\n\n\tb|");
+}
+
+#[test]
+fn mac_plain_paste_is_exactly_the_text() {
+    let mut ed = editor(note("x|").0);
+    ed.input(Input::ToggleFormat("bold".into()), &[Span::new(1, 0)]);
+    ed.input(Input::Paste { text: "see https://example.com ==now== #tag\n- item".into(), plain: true }, &[Span::new(1, 0)]);
+    assert_eq!(text(&ed.content), "xsee https://example.com ==now== #tag\n- item");
+    assert!(ed.content.marks.is_empty() && ed.content.objects.is_empty());
+    // Plain text picks up the typing formatting otherwise.
+    let mut ed = editor(note("x|").0);
+    ed.input(Input::ToggleFormat("bold".into()), &[Span::new(1, 0)]);
+    ed.input(paste("yz"), &[Span::new(1, 0)]);
+    assert_eq!(spans(&ed.content, "bold"), vec![(1, 2)]);
+}
+
+fn copy(ed: &Editor, sel: Span) -> Copied { ed.copy(sel, "6F9619FF-8B86-D011-B42D-00C04FC964FF", &super::markdown::iso_stamp_text, &|_| None) }
+
+#[test]
+fn mac_copying() {
+    // copyIsMarkdown
+    let (content, _) = note("Trip\n{x}book cabin\n{c}call sam\n{b}\tbring map|");
+    let ed = editor(content);
+    let all = Span::new(0, ed.content.text.len());
+    assert_eq!(copy(&ed, all).markdown, "Trip\n- [x] book cabin\n- [ ] call sam\n\t- bring map");
+    assert_eq!(copy(&ed, Span::new(10, 4)).markdown, "cabi");
+    // Pasting the Markdown back gives the same note.
+    let mut back = editor(Content::plain(""));
+    back.input(paste(&copy(&ed, all).markdown), &[Span::new(0, 0)]);
+    assert_eq!(show(&back.content, Span::new(0, 0)), show(&ed.content, Span::new(0, 0)));
+    // copyAndPasteRoundTrips for quotes.
+    let (content, _) = note("{q}said\n{q}\tnested|");
+    let ed = editor(content);
+    let md = copy(&ed, Span::new(0, ed.content.text.len())).markdown;
+    assert_eq!(md, "> said\n> > nested");
+    let mut back = editor(Content::plain(""));
+    back.input(paste(&md), &[Span::new(0, 0)]);
+    assert_eq!(show(&back.content, Span::new(0, 0)), "{q}|said\n{q}\tnested");
+    // plainCopy: no Markdown for styles or formatting.
+    let mut ed = editor(note("{b}one\ntwo|").0);
+    ed.input(Input::ToggleFormat("bold".into()), &[Span::new(0, 3)]);
+    let c = copy(&ed, Span::new(0, 7));
+    assert_eq!((c.plain.as_str(), c.markdown.as_str()), ("one\ntwo", "- **one**\ntwo"));
+    // Stickler's own format keeps everything, and pastes back as it was.
+    let ed = editor(Content::from_note(json!({"text": "bold \u{FFFC}", "bold": [[0, 4]], "tags": [{"location": 5, "name": "x"}]}).as_object().unwrap().clone()));
+    let c = copy(&ed, Span::new(0, 6));
+    assert_eq!(c.markdown, "**bold** #x");
+    let mut back = editor(Content::plain("> "));
+    back.input(Input::PasteNote { note: c.note }, &[Span::new(2, 0)]);
+    assert_eq!(text(&back.content), "> bold \u{FFFC}");
+    assert_eq!(spans(&back.content, "bold"), vec![(2, 4)]);
+    assert_eq!(objs(&back.content), vec![(7, "tags".into(), "x".into())]);
+}

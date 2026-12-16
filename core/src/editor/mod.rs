@@ -20,6 +20,8 @@ pub mod markdown;
 mod objects;
 pub use objects::{Completion, CompletionKind, MACROS};
 mod pairing;
+mod paste;
+pub use paste::Copied;
 mod triggers;
 #[cfg(test)]
 mod tests;
@@ -45,6 +47,8 @@ pub struct Settings {
     pub widget_char: u16,
     /// Other names for what's in that list: (alias, name), in the settings' order.
     pub widget_aliases: Vec<(String, String)>,
+    /// The device's offset from UTC, in minutes east, for pasted stamp text without a zone.
+    pub utc_offset_minutes: i32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -64,6 +68,7 @@ impl Default for Settings {
             numbered_formats: vec![format("numbers"), format("lowerLetters"), format("lowerRoman")],
             widget_char: ';' as u16,
             widget_aliases: Vec::new(),
+            utc_offset_minutes: 0,
         }
     }
 }
@@ -123,6 +128,10 @@ pub enum Input {
     /// Puts an object (its list, `links`, `images`, `stamps`, `widgets`…, and its JSON without `location`) in place of
     /// the selection.
     InsertObject { list: String, json: Note },
+    /// Pastes text: Markdown made structure, or with `plain`, exactly as it is (Plain Paste).
+    Paste { text: String, plain: bool },
+    /// Pastes Stickler's own format, a note holding what was copied (`Editor::copy`): everything kept.
+    PasteNote { note: Note },
 }
 
 /// Something for the front end to do besides changing its text.
@@ -229,6 +238,12 @@ impl Editor {
             Input::Reveal => { self.reveal(&[sel.location, sel.end()]); Some((sel, Run::Alone)) }
             Input::Complete { name } => self.complete(&name, sel),
             Input::InsertObject { list, json } => self.insert_object(&list, json, sel),
+            Input::Paste { text, plain } => {
+                let kinds = typing.clone().unwrap_or_else(|| self.kinds_before(sel.location));
+                let offset = self.settings.utc_offset_minutes;
+                self.paste_text(&text, plain, sel, kinds, offset)
+            }
+            Input::PasteNote { note } => self.paste_note(note, sel),
         } };
         let edited = !self.pending.is_empty();
         let selection = match done {

@@ -28,7 +28,7 @@ pub fn iso_stamp_text(stamp: &Note) -> String {
     format!("[{text}]")
 }
 
-const WIDGET_KINDS: [&str; 8] = ["sum", "count", "math", "end", "hr", "paste", "numlist", "toc"];
+pub const WIDGET_KINDS: [&str; 8] = ["sum", "count", "math", "end", "hr", "paste", "numlist", "toc"];
 
 fn s<'a>(o: &'a Note, key: &str) -> &'a str { o.get(key).and_then(Json::as_str).unwrap_or("") }
 
@@ -351,4 +351,341 @@ pub fn export(c: &Content, o: &MarkdownOptions) -> String {
     let mut text = out_lines.join("\n");
     if !text.is_empty() && !text.ends_with('\n') { text.push('\n'); }
     text
+}
+
+// MARK: Pasting
+
+/// What happens to the list markers and heading marks on the first line of what's pasted: made its line's style
+/// (pasted at a line's start), dropped (pasted on an item's text, which keeps its own), or left as text (pasted in
+/// the middle of a line).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FirstLine { Convert, Strip, Keep }
+
+/// What pasting needs to know besides the text.
+pub struct ImportOptions<'a> {
+    pub first_line: FirstLine,
+    /// Pasted into code: nothing's converted.
+    pub in_code: bool,
+    /// The formatting what's pasted takes (the caret's, as typing would).
+    pub kinds: Vec<String>,
+    /// What starts a widget's name: `:` (older exports) and the current character.
+    pub widget_chars: Vec<char>,
+    pub aliases: &'a [(String, String)],
+    /// The title of the note a `stickler://note/<id>` link goes to, for a link titled just that (it follows the note).
+    pub note_title: &'a dyn Fn(&str) -> Option<String>,
+    /// Minutes east of UTC, for stamp text without a zone (`[2026-11-19 14:30]`).
+    pub utc_offset_minutes: i32,
+}
+
+use super::content::Change;
+use serde_json::json;
+
+fn utf16_index(s: &str, byte: usize) -> usize { s[..byte].encode_utf16().count() }
+
+/// The URL if `s` is nothing but one web address.
+fn web_url(s: &str) -> Option<String> {
+    let t = s.trim();
+    if t.is_empty() || t.chars().any(char::is_whitespace) { return None; }
+    let lower = t.to_lowercase();
+    let rest = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://"))?;
+    let host: String = rest.chars().take_while(|c| !"/?#".contains(*c)).collect();
+    (!host.is_empty()).then(|| t.to_string())
+}
+
+/// `2026-11-19 14:30`, `2026-11-19`, with a weekday, or RFC 3339: the stamp it is (`now` with a time, `today`
+/// without), its date in UTC.
+fn parse_stamp(text: &str, offset: i32) -> Option<(&'static str, String)> {
+    let parts: Vec<&str> = text.split(' ').filter(|p| !p.is_empty()).collect();
+    let date = *parts.first()?;
+    let (date, rfc_time) = match date.split_once('T') { Some((d, t)) => (d, Some(t)), None => (date, None) };
+    let ymd: Vec<i64> = date.split('-').map(|p| p.parse().ok()).collect::<Option<_>>()?;
+    if ymd.len() != 3 || date.len() != 10 || !(1..=12).contains(&ymd[1]) || !(1..=31).contains(&ymd[2]) { return None; }
+    if let Some(t) = rfc_time {
+        if parts.len() != 1 { return None; }
+        let secs = crate::note::parse_iso_date(text)?;
+        let _ = t;
+        return Some(("now", crate::note::iso_date(secs)));
+    }
+    let mut rest = &parts[1..];
+    if let Some(w) = rest.first() && w.len() == 3 && w.chars().all(char::is_alphabetic) { rest = &rest[1..]; }
+    let days = days_from_civil(ymd[0], ymd[1], ymd[2]);
+    match rest {
+        [] => Some(("today", crate::note::iso_date(days * 86400 + 12 * 3600 - offset as i64 * 60))),
+        [time] => {
+            let (h, m) = time.split_once(':')?;
+            let (h, m): (i64, i64) = (h.parse().ok()?, m.parse().ok()?);
+            if time.len() != 5 || h > 23 || m > 59 { return None; }
+            Some(("now", crate::note::iso_date(days * 86400 + h * 3600 + m * 60 - offset as i64 * 60)))
+        }
+        _ => None,
+    }
+}
+
+/// Days since 1970-01-01 (Howard Hinnant's days-from-civil).
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+/// A line that spells a widget (`:sum`, `;count ↑`, an alias) or a Markdown rule: its kind and direction.
+fn parse_widget(line: &str, chars: &[char], aliases: &[(String, String)]) -> Option<(String, String)> {
+    let t = line.trim_matches(|c| c == ' ' || c == '\t');
+    if t.chars().count() >= 3 && let Some(first) = t.chars().next() && "-*_".contains(first) && t.chars().all(|c| c == first) {
+        return Some(("hr".into(), "down".into()));
+    }
+    let parts: Vec<&str> = t.split(' ').filter(|p| !p.is_empty()).collect();
+    if !(1..=2).contains(&parts.len()) { return None; }
+    let first = parts[0].chars().next()?;
+    if !chars.contains(&first) { return None; }
+    let typed = parts[0][first.len_utf8()..].to_lowercase();
+    let typed = if typed == "wc" { "count".to_string() } else { typed };
+    let kind = if WIDGET_KINDS.contains(&typed.as_str()) { typed } else { aliases.iter().find(|(a, _)| *a == typed).map(|(_, n)| n.clone())? };
+    if kind == "numlist" || !WIDGET_KINDS.contains(&kind.as_str()) { return None; }
+    let has_direction = !matches!(kind.as_str(), "end" | "hr" | "toc");
+    let default = if has_direction && kind != "paste" { "both" } else { "down" };
+    let Some(d) = parts.get(1) else { return Some((kind, default.into())) };
+    let direction = match d.to_lowercase().as_str() {
+        "↕" | "both" if default == "both" => "both",
+        "↑" | "up" if has_direction => "up",
+        "↓" | "down" => "down",
+        "←" | "left" if kind == "paste" => "left",
+        "→" | "right" if kind == "paste" => "right",
+        _ => return None,
+    };
+    Some((kind, direction.into()))
+}
+
+/// A Markdown table's rows (`| a | b |`, `| --- | --- |`, rows…), or none.
+fn parse_table(lines: &[String]) -> Option<Vec<Vec<String>>> {
+    fn cells(line: &str) -> Option<Vec<String>> {
+        let t = line.trim();
+        if !t.starts_with('|') || !t.ends_with('|') || t.len() < 2 { return None; }
+        let inner = &t[1..t.len() - 1];
+        let (mut out, mut current, mut escaped) = (Vec::new(), String::new(), false);
+        for ch in inner.chars() {
+            if escaped { if ch != '|' { current.push('\\'); } current.push(ch); escaped = false; }
+            else if ch == '\\' { escaped = true; }
+            else if ch == '|' { out.push(current.trim().to_string()); current.clear(); }
+            else { current.push(ch); }
+        }
+        if escaped { current.push('\\'); }
+        out.push(current.trim().to_string());
+        Some(out.into_iter().map(|c| c.replace("<br>", "\u{2028}").replace("<br/>", "\u{2028}").replace("<br />", "\u{2028}")).collect())
+    }
+    if lines.len() < 2 { return None; }
+    let header = cells(&lines[0])?;
+    let rule = cells(&lines[1])?;
+    if rule.len() != header.len() || !rule.iter().all(|r| !r.is_empty() && r.contains('-') && r.chars().all(|c| c == '-' || c == ':')) { return None; }
+    let mut rows = vec![header];
+    for l in &lines[2..] { rows.push(cells(l)?); }
+    let width = rows.iter().map(Vec::len).max().unwrap_or(1);
+    for r in &mut rows { r.resize(width, String::new()); }
+    Some(rows)
+}
+
+/// Pasted text made into the note's content: Markdown made structure as copy-and-paste.md says (lists, checklists,
+/// numbered items, quotes, headings, `==highlights==`, `[title](url)` and lone web addresses, bracketed stamps, widget
+/// names and rules on lines of their own, Markdown tables), except in code.
+pub fn import(text: &str, o: &ImportOptions) -> Content {
+    let mut clean = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\r' => { if chars.peek() == Some(&'\n') { chars.next(); } clean.push('\n'); }
+            '\u{2028}' | '\u{2029}' => clean.push('\n'),
+            '\u{FFFC}' | '\0' => {}
+            ch => clean.push(ch),
+        }
+    }
+    let mut c = Content::plain(&clean);
+    let len = c.text.len();
+    for k in &o.kinds { if len > 0 && !(o.in_code && k.starts_with("highlight-")) { c.marks.entry(k.clone()).or_default().push(Span::new(0, len)); } }
+    if o.in_code { return c; }
+    let code_at = |c: &Content, at: usize| {
+        let line = c.line_of(at);
+        c.is_in_code(line) || code_parser::inline_spans(&c.text, Span::new(c.start(line), c.end(line) - c.start(line))).iter().any(|s| s.contains(at))
+    };
+    // `==text==` as highlighted text.
+    let pattern = fancy_regex::Regex::new(r"(?<![=\\])==(?=[^\s=])([^\n]*?[^\s=\\])==(?!=)").unwrap();
+    let string = String::from_utf16_lossy(&c.text);
+    let found: Vec<(Span, Span)> = pattern.captures_iter(&string).filter_map(|m| m.ok()).map(|m| {
+        let (all, inner) = (m.get(0).unwrap(), m.get(1).unwrap());
+        let a = utf16_index(&string, all.start());
+        (Span::new(a, utf16_index(&string, all.end()) - a), Span::new(utf16_index(&string, inner.start()), utf16_index(&string, inner.end()) - utf16_index(&string, inner.start())))
+    }).collect();
+    for (all, inner) in found.into_iter().rev() {
+        if (all.location..all.end()).any(|at| code_at(&c, at)) { continue; }
+        let mut frag = c.fragment(inner);
+        frag.marks.push(("highlight-yellow".into(), Span::new(0, inner.length)));
+        let lines = c.lines_touched(all.location, all.end());
+        c.apply(&Change { at: all.location, removed: all.length, text: frag.text, marks: frag.marks, objects: frag.objects, lines });
+    }
+    let place = |c: &mut Content, range: Span, list: &str, json: Json| {
+        let lines = vec![c.lines[c.line_of(range.location)].clone()];
+        let object = Placed { list: list.into(), json: json.as_object().cloned().unwrap_or_default() };
+        c.apply(&Change { at: range.location, removed: range.length, text: vec![OBJECT], marks: Vec::new(), objects: vec![(0, object)], lines });
+    };
+    // Links: a paste that's only a web address (or a link to a note), else `[title](url)`s.
+    let whole = String::from_utf16_lossy(&c.text);
+    if let Some(url) = web_url(&whole).or_else(|| note_link(whole.trim()).map(|_| whole.trim().to_string())) {
+        let all = Span::new(0, c.text.len());
+        place(&mut c, all, "links", json!({"url": url, "title": ""}));
+        return c;
+    }
+    let link = fancy_regex::Regex::new(r"\[([^\[\]\n]*)\]\(((?:https?|stickler)://[^\s()]+)\)").unwrap();
+    let string = String::from_utf16_lossy(&c.text);
+    let found: Vec<(Span, String, String)> = link.captures_iter(&string).filter_map(|m| m.ok()).map(|m| {
+        let all = m.get(0).unwrap();
+        let a = utf16_index(&string, all.start());
+        (Span::new(a, utf16_index(&string, all.end()) - a), m[1].to_string(), m[2].to_string())
+    }).collect();
+    for (range, mut title, url) in found.into_iter().rev() {
+        if let Some((id, _)) = note_link(&url) && (o.note_title)(&id).as_deref() == Some(title.as_str()) { title.clear(); }
+        place(&mut c, range, "links", json!({"url": url, "title": title}));
+    }
+    // Stamps: dates between square brackets.
+    let bracket = fancy_regex::Regex::new(r"\[([^\[\]\n]+)\]").unwrap();
+    let string = String::from_utf16_lossy(&c.text);
+    let found: Vec<(Span, &str, String)> = bracket.captures_iter(&string).filter_map(|m| m.ok()).filter_map(|m| {
+        let all = m.get(0).unwrap();
+        let (kind, date) = parse_stamp(&m[1], o.utc_offset_minutes)?;
+        let a = utf16_index(&string, all.start());
+        Some((Span::new(a, utf16_index(&string, all.end()) - a), kind, date))
+    }).collect();
+    for (range, kind, date) in found.into_iter().rev() {
+        if code_at(&c, range.location) { continue; }
+        place(&mut c, range, "stamps", json!({"kind": kind, "date": date}));
+    }
+    // Widget names and rules on lines of their own; Markdown tables.
+    for k in (0..c.line_count()).rev() {
+        if c.is_in_code(k) { continue; }
+        let line = String::from_utf16_lossy(&c.text[c.start(k)..c.end(k)]);
+        if let Some((kind, direction)) = parse_widget(&line, &o.widget_chars, o.aliases) {
+            let range = Span::new(c.start(k), c.end(k) - c.start(k));
+            place(&mut c, range, "widgets", json!({"kind": kind, "direction": direction}));
+        }
+    }
+    let mut k = 0;
+    while k < c.line_count() {
+        let mut e = k;
+        let row = |c: &Content, i: usize| String::from_utf16_lossy(&c.text[c.start(i)..c.end(i)]);
+        while e < c.line_count() && !c.is_in_code(e) && row(&c, e).trim().starts_with('|') { e += 1; }
+        if e - k >= 2 && let Some(rows) = parse_table(&(k..e).map(|i| row(&c, i)).collect::<Vec<_>>()) {
+            let (a, b) = (c.start(k), c.end(e - 1));
+            let lines = c.lines_touched(a, b)[..1].to_vec();
+            let object = Placed { list: "tables".into(), json: json!({"cells": rows}).as_object().cloned().unwrap() };
+            c.apply(&Change { at: a, removed: b - a, text: vec![OBJECT], marks: Vec::new(), objects: vec![(0, object)], lines });
+            k += 1;
+        } else {
+            k = e.max(k + 1);
+        }
+    }
+    // List markers, checkboxes, numbers and quotes, with their spaces as indent levels; then headings.
+    let unit = {
+        let spaces: Vec<usize> = (0..c.line_count()).filter(|&k| !c.is_in_code(k)).filter_map(|k| {
+            let n = c.text[c.start(k)..c.end(k)].iter().take_while(|ch| **ch == ' ' as u16 || **ch == '\t' as u16).filter(|ch| **ch == ' ' as u16).count();
+            (n > 0 && list_marker(&String::from_utf16_lossy(&c.text[c.start(k)..c.end(k)])).is_some()).then_some(n)
+        }).collect();
+        spaces.iter().min().copied().unwrap_or(4).clamp(2, 4)
+    };
+    for k in (0..c.line_count()).rev() {
+        if c.is_in_code(k) || (k == 0 && o.first_line == FirstLine::Keep) { continue; }
+        let line = String::from_utf16_lossy(&c.text[c.start(k)..c.end(k)]);
+        let (cut, style, level) = if let Some((marker_len, whitespace, style, nesting)) = list_marker(&line) {
+            let tabs = whitespace.chars().filter(|ch| *ch == '\t').count();
+            let spaces = whitespace.chars().filter(|ch| *ch == ' ').count();
+            (marker_len, style, (tabs + spaces / unit + nesting).min(super::indentation::MAX_INDENT))
+        } else {
+            let tabs = line.chars().take_while(|ch| *ch == '\t').count();
+            let hashes = line[tabs..].chars().take_while(|ch| *ch == '#').count();
+            if (1..=6).contains(&hashes) && line[tabs + hashes..].starts_with(' ') {
+                // The heading's marks go; its tabs stay.
+                let at = c.start(k) + tabs;
+                let mut data = c.lines[k].clone();
+                if !(k == 0 && o.first_line == FirstLine::Strip) { data.style = json!({"style": "heading", "level": hashes}).as_object().cloned(); }
+                c.apply(&Change { at, removed: hashes + 1, text: Vec::new(), marks: Vec::new(), objects: Vec::new(), lines: vec![data] });
+            }
+            continue;
+        };
+        let strip = k == 0 && o.first_line == FirstLine::Strip;
+        let mut data = c.lines[k].clone();
+        if !strip { data.style = style.as_object().cloned(); }
+        let text: Vec<u16> = if strip { Vec::new() } else { vec!['\t' as u16; level] };
+        c.apply(&Change { at: c.start(k), removed: cut, text, marks: Vec::new(), objects: Vec::new(), lines: vec![data] });
+    }
+    c
+}
+
+/// A line's Markdown list marker or quote marks: how long they are (with the whitespace before them), that
+/// whitespace, the style they make, and (for quotes) how much deeper than one level they nest.
+fn list_marker(line: &str) -> Option<(usize, String, Json, usize)> {
+    let ws: String = line.chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+    let rest = &line[ws.len()..];
+    let len16 = |s: &str| s.encode_utf16().count();
+    // Quotes: `>`, `> >`…
+    if rest.starts_with('>') {
+        let mut n = 0;
+        let mut i = 0;
+        let b = rest.as_bytes();
+        while i < b.len() && b[i] == b'>' { n += 1; i += 1; if i < b.len() && (b[i] == b' ' || b[i] == b'\t') { i += 1; } }
+        return Some((len16(&ws) + len16(&rest[..i]), ws, json!({"style": "quote"}), n - 1));
+    }
+    let bullets = ['-', '*', '+', '•', '◦', '▪', '‣', '⁃'];
+    let mut r = rest;
+    let mut had_bullet = false;
+    if let Some(first) = r.chars().next() && bullets.contains(&first) {
+        let after = &r[first.len_utf8()..];
+        let sp = after.chars().take_while(|c| c.is_whitespace()).count();
+        if sp > 0 { r = &after[after.char_indices().nth(sp).map_or(after.len(), |(i, _)| i)..]; had_bullet = true; }
+    }
+    // Checkboxes: `[ ]`, `[x]`, after a bullet or not, then spaces.
+    if r.len() >= 4 && r.starts_with('[') && matches!(&r[1..2], " " | "x" | "X") && &r[2..3] == "]" && (r[3..].starts_with(' ') || r[3..].starts_with('\t')) {
+        let spaces = r[3..].chars().take_while(|c| *c == ' ' || *c == '\t').count();
+        let consumed = len16(line) - len16(&r[3 + spaces..]);
+        return Some((consumed, ws, json!({"style": "checklist", "checked": &r[1..2] != " "}), 0));
+    }
+    if had_bullet {
+        let consumed = len16(line) - len16(r);
+        // A bullet's spaces must be spaces or tabs, as the Mac's pattern has them.
+        return Some((consumed, ws, json!({"style": "bullet"}), 0));
+    }
+    // Numbered: up to nine digits and `.` or `)`, then spaces.
+    let digits = rest.chars().take_while(char::is_ascii_digit).count();
+    if (1..=9).contains(&digits) && rest[digits..].starts_with(['.', ')']) {
+        let after = &rest[digits + 1..];
+        let sp = after.chars().take_while(|c| *c == ' ' || *c == '\t').count();
+        if sp > 0 { return Some((len16(&ws) + digits + 1 + sp, ws, json!({"style": "numbered"}), 0)); }
+    }
+    None
+}
+
+/// The content as plain text (Plain Copy): its text as it shows, objects spelled out (tags `#name`, links
+/// `[title](url)` or a lone link's address, widgets by name, tables as Markdown, stamps in brackets), images left out,
+/// line breaks as new lines, and no Markdown for styles or formatting.
+pub fn plain(c: &Content, o: &MarkdownOptions) -> String {
+    let lone = c.objects.values().filter(|x| x.list == "links").count() == 1 && c.text.len() == 1;
+    let mut out = String::new();
+    for at in 0..c.text.len() {
+        match c.objects.get(&at) {
+            Some(x) => {
+                let j = &x.json;
+                match x.list.as_str() {
+                    "tags" => out.push_str(&format!("#{}", s(j, "name"))),
+                    "links" => out.push_str(&if lone { s(j, "url").to_string() } else { format!("[{}]({})", display_title(j, o.note_title), s(j, "url")) }),
+                    "widgets" => out.push_str(&widget_text(j, o.widget_char)),
+                    "tables" => out.push_str(&table(j, o)),
+                    "stamps" => out.push_str(&(o.stamp_text)(j)),
+                    "checklist" => out.push_str(if s(j, "kind") == "done" { "Done" } else { s(j, "text") }),
+                    _ => {}
+                }
+            }
+            None if c.text[at] == 0x2028 => out.push('\n'),
+            None => out.push_str(&char_text(&c.text, at)),
+        }
+    }
+    out
 }

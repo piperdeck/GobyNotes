@@ -202,6 +202,7 @@ impl From<EditSettings> for Settings {
             numbered_formats: if s.numbered_formats.is_empty() { defaults.numbered_formats } else { s.numbered_formats.into_iter().map(format).collect() },
             widget_char: utf16_char(&s.widget_char).unwrap_or(defaults.widget_char),
             widget_aliases: s.widget_aliases.into_iter().map(|a| (a.alias.to_lowercase(), a.name)).collect(),
+            utc_offset_minutes: 0,
         }
     }
 }
