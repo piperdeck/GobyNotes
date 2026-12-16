@@ -9,8 +9,8 @@ set APP=%LOCALAPPDATA%\Programs\Stickler
 set QT=C:\Qt\6.12.1\msvc2022_arm64
 rem A program started over SSH has no desktop, so quitting and starting go through scheduled tasks that run in the
 rem signed-in session. Quitting asks the window to close (no /f), so it saves first.
-schtasks /create /tn "Stickler quit" /tr "taskkill /im stickler.exe" /sc once /st 00:00 /it /f >nul || exit /b 1
-schtasks /create /tn "Stickler" /tr "\"%APP%\stickler.exe\"" /sc once /st 00:00 /it /f >nul || exit /b 1
+schtasks /create /tn "Stickler quit" /tr "taskkill /im stickler.exe" /sc once /st 00:00 /it /f >nul 2>&1 || exit /b 1
+schtasks /create /tn "Stickler" /tr "\"%APP%\stickler.exe\"" /sc once /st 00:00 /it /f >nul 2>&1 || exit /b 1
 schtasks /run /tn "Stickler quit" >nul
 for /l %%i in (1,1,20) do (
     tasklist /fi "imagename eq stickler.exe" | find /i "stickler.exe" >nul || goto quit
