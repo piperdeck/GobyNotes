@@ -2,7 +2,7 @@
 //! inputs and edits (specs/initiatives/edit-api.md, "The wire"). The `cxx` bridge for Qt carries the same records.
 
 use super::content::{Change, Content, LineData, Placed};
-use super::{Edit, Editor, Effect, Input, Settings, SmartQuotes};
+use super::{CellRange, Edit, Editor, Effect, Input, Settings, SmartQuotes, Table, TableOp};
 use crate::CoreError;
 use crate::open_note::{NumberFormat, TextSpan};
 use crate::parse::Span;
@@ -54,6 +54,52 @@ pub enum EditInput {
     Paste { text: String, plain: bool },
     /// `note` is Stickler's own format, as `NoteEditor::copy` gives it.
     PasteNote { note: String },
+}
+
+/// A change to a table (`TableOp`): rows and columns are counted from 0, sizes in points (none: the default).
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum TableEdit {
+    /// Before the one at `at`, or after the last.
+    InsertRow { at: u32 },
+    InsertColumn { at: u32 },
+    RemoveRows { first: u32, last: u32 },
+    RemoveColumns { first: u32, last: u32 },
+    MoveRow { from: u32, to: u32 },
+    MoveColumn { from: u32, to: u32 },
+    SetWidths { first: u32, last: u32, size: Option<f64> },
+    SetHeights { first: u32, last: u32, size: Option<f64> },
+    FreezeRows { count: u32 },
+    FreezeColumns { count: u32 },
+    Clear { range: CellArea },
+    /// `cells` is a table's JSON, as `clipboard_cells` gives it.
+    Paste { row: u32, column: u32, cells: String },
+}
+
+/// A rectangle of cells, its last row and column included.
+#[derive(Debug, Clone, Copy, uniffi::Record)]
+pub struct CellArea {
+    pub top: u32,
+    pub left: u32,
+    pub bottom: u32,
+    pub right: u32,
+}
+
+/// A cell to draw: everything it holds as one change into an empty view, and the image it holds instead, as JSON.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct CellInfo {
+    pub whole: TextChange,
+    pub image: Option<String>,
+}
+
+/// A table to draw: its cells row by row, the most each column is wide and row tall (none: the default), and how many
+/// of each are frozen.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct TableInfo {
+    pub cells: Vec<Vec<CellInfo>>,
+    pub widths: Vec<Option<f64>>,
+    pub heights: Vec<Option<f64>>,
+    pub frozen_rows: u32,
+    pub frozen_columns: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -258,11 +304,83 @@ impl NoteEditor {
 
     /// Everything the front end shows, as one change from an empty note: what it applies to start.
     pub fn whole(&self) -> TextChange {
-        let ed = self.editor.lock().unwrap();
-        let c = &ed.content;
-        let all = c.fragment(Span::new(0, c.text.len()));
-        let lines = (0..c.line_count()).map(|k| c.lines[k].clone()).collect();
-        (&Change { at: 0, removed: 0, text: all.text, marks: all.marks, objects: all.objects, lines }).into()
+        whole(&self.editor.lock().unwrap().content)
+    }
+
+    /// Where the note's tables are.
+    pub fn tables(&self) -> Vec<u32> { self.editor.lock().unwrap().tables().into_iter().map(|at| at as u32).collect() }
+    pub fn table(&self, at: u32) -> Option<TableInfo> {
+        let t = self.editor.lock().unwrap().table(at as usize)?;
+        let sizes = |s: &[Json]| s.iter().map(Json::as_f64).collect();
+        Some(TableInfo {
+            cells: t.cells.iter().map(|r| r.iter().map(|c| CellInfo { whole: whole(&c.content()), image: json(&c.image) }).collect()).collect(),
+            widths: sizes(&t.widths), heights: sizes(&t.heights), frozen_rows: t.frozen_rows as u32, frozen_columns: t.frozen_columns as u32,
+        })
+    }
+    /// An editor of its own for a cell's text, put back with `set_cell` after each edit.
+    pub fn cell_editor(&self, at: u32, row: u32, column: u32) -> Option<Arc<NoteEditor>> {
+        let cell = self.editor.lock().unwrap().cell_editor(at as usize, row as usize, column as usize)?;
+        Some(Arc::new(NoteEditor { editor: Mutex::new(cell) }))
+    }
+    /// Puts a cell back from its editor. A run of these is one undo step, until `break_run`.
+    pub fn set_cell(&self, at: u32, row: u32, column: u32, cell: Arc<NoteEditor>, selection: Vec<TextSpan>) -> EditResult {
+        let cell = cell.editor.lock().unwrap().content.to_note();
+        self.change_table(at, TableOp::SetCell { row: row as usize, column: column as usize, cell }, selection)
+    }
+    pub fn edit_table(&self, at: u32, edit: TableEdit, selection: Vec<TextSpan>) -> EditResult { self.change_table(at, edit.into(), selection) }
+    /// Does `input` (formatting, a text style, checking) to all of each cell's text.
+    pub fn format_cells(&self, at: u32, range: CellArea, input: EditInput, selection: Vec<TextSpan>) -> EditResult {
+        self.change_table(at, TableOp::Format { range: range.into(), input: Box::new(input.into()) }, selection)
+    }
+    /// Drops the empty rows and columns at a table's edges, up to the ones given (where the cursor is), as no undo step.
+    pub fn prune_table(&self, at: u32, keep_row: Option<u32>, keep_column: Option<u32>) -> EditResult {
+        self.editor.lock().unwrap().prune_table(at as usize, keep_row.map(|k| k as usize), keep_column.map(|k| k as usize)).into()
+    }
+    /// The cells as a table of their own (its JSON), for the clipboard.
+    pub fn cells_json(&self, at: u32, range: CellArea) -> Option<String> {
+        Some(Json::Object(self.editor.lock().unwrap().table(at as usize)?.part(range.into()).to_json()).to_string())
+    }
+    /// What's on the clipboard (Stickler's own format and its text) as cells for `TableEdit::Paste`; none when it goes
+    /// into one cell, through its own editor.
+    pub fn clipboard_cells(&self, note: Option<String>, text: String) -> Option<String> {
+        self.editor.lock().unwrap().clipboard_cells(note.and_then(|n| object(&n)), &text).map(|t| Json::Object(t).to_string())
+    }
+}
+
+impl NoteEditor {
+    fn change_table(&self, at: u32, op: TableOp, selection: Vec<TextSpan>) -> EditResult {
+        self.editor.lock().unwrap().input(Input::Table { at: at as usize, op }, &spans(&selection)).into()
+    }
+}
+
+fn whole(c: &Content) -> TextChange {
+    let all = c.fragment(Span::new(0, c.text.len()));
+    (&Change { at: 0, removed: 0, text: all.text, marks: all.marks, objects: all.objects, lines: c.lines.clone() }).into()
+}
+
+fn object(json: &str) -> Option<serde_json::Map<String, Json>> { serde_json::from_str::<Json>(json).ok()?.as_object().cloned() }
+
+impl From<CellArea> for CellRange {
+    fn from(a: CellArea) -> Self { CellRange { rows: (a.top as usize, a.bottom as usize), columns: (a.left as usize, a.right as usize) } }
+}
+
+impl From<TableEdit> for TableOp {
+    fn from(e: TableEdit) -> Self {
+        let n = |v: u32| v as usize;
+        match e {
+            TableEdit::InsertRow { at } => TableOp::InsertRow { at: n(at) },
+            TableEdit::InsertColumn { at } => TableOp::InsertColumn { at: n(at) },
+            TableEdit::RemoveRows { first, last } => TableOp::RemoveRows { first: n(first), last: n(last) },
+            TableEdit::RemoveColumns { first, last } => TableOp::RemoveColumns { first: n(first), last: n(last) },
+            TableEdit::MoveRow { from, to } => TableOp::MoveRow { from: n(from), to: n(to) },
+            TableEdit::MoveColumn { from, to } => TableOp::MoveColumn { from: n(from), to: n(to) },
+            TableEdit::SetWidths { first, last, size } => TableOp::SetWidths { first: n(first), last: n(last), size },
+            TableEdit::SetHeights { first, last, size } => TableOp::SetHeights { first: n(first), last: n(last), size },
+            TableEdit::FreezeRows { count } => TableOp::FreezeRows { count: n(count) },
+            TableEdit::FreezeColumns { count } => TableOp::FreezeColumns { count: n(count) },
+            TableEdit::Clear { range } => TableOp::Clear { range: range.into() },
+            TableEdit::Paste { row, column, cells } => TableOp::Paste { row: n(row), column: n(column), table: Table::from_json(&object(&cells).unwrap_or_default()).to_json() },
+        }
     }
 }
 
@@ -387,5 +505,21 @@ mod tests {
         ed.undo();
         assert!(ed.file().contains("\"text\" : \"one\""));
         assert_eq!(ed.whole().lines.len(), 1);
+    }
+
+    #[test]
+    fn a_cell_is_edited_through_the_ffi() {
+        let file = r#"{"id": "6F9619FF-8B86-D011-B42D-00C04FC964FF", "formatVersion": 2, "text": "\uFFFC", "tables": [{"location": 0, "cells": [["1", "2"]]}]}"#;
+        let settings = EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
+            widget_char: String::new(), widget_aliases: vec![], smart_checklists: false };
+        let ed = NoteEditor::new(file.into(), settings).unwrap();
+        let cell = ed.cell_editor(0, 0, 1).unwrap();
+        cell.input(EditInput::Type { text: "0".into(), kinds: None }, vec![TextSpan { location: 1, length: 0 }]);
+        let e = ed.set_cell(0, 0, 1, cell, vec![TextSpan { location: 0, length: 0 }]);
+        assert_eq!(e.changes.len(), 1);
+        ed.edit_table(0, TableEdit::InsertRow { at: 1 }, vec![TextSpan { location: 0, length: 0 }]);
+        let t = ed.table(0).unwrap();
+        assert_eq!((t.cells.len(), t.cells[0][1].whole.text.as_str()), (2, "20"));
+        assert!(ed.cell_editor(0, 5, 0).is_none());
     }
 }

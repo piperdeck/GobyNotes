@@ -236,11 +236,11 @@ void TableView::paintEvent(QPaintEvent*) {
     p.fillRect(rect(), palette().color(QPalette::Base));
     const int frozenRows = int(m_info.frozen_rows), frozenColumns = int(m_info.frozen_columns);
     const QColor ink = palette().color(QPalette::Text);
-    const qreal left = GridLeft + m_x[frozenColumns];
+    const qreal left = GridLeft + m_x[frozenColumns], top = frozenRows > 0 ? GridTop + sticky() + m_y[frozenRows] : 0;
     // The frozen cells last, over what scrolls under them.
     const auto draw = [&](int r0, int r1, int c0, int c1) {
         p.save();
-        if (c0 >= frozenColumns) p.setClipRect(QRectF(left, 0, width(), height()));
+        p.setClipRect(QRectF(c0 >= frozenColumns ? left : 0, r0 >= frozenRows ? top : 0, width(), height()));
         for (int r = r0; r < r1; ++r) for (int c = c0; c < c1; ++c) drawCell(p, r, c);
         p.restore();
     };
@@ -260,7 +260,11 @@ void TableView::paintEvent(QPaintEvent*) {
         p.setBrush(QColor(ink.red(), ink.green(), ink.blue(), on ? 110 : start ? 65 : 30));
         p.drawRoundedRect(handleRect(column, k).adjusted(1, 1, -1, -1), 3, 3);
     };
-    for (int r = 0; r < rows(); ++r) handle(false, r);
+    for (int r = 0; r < frozenRows; ++r) handle(false, r);
+    p.save();
+    p.setClipRect(QRectF(0, top, width(), height()));
+    for (int r = frozenRows; r < rows(); ++r) handle(false, r);
+    p.restore();
     for (int c = 0; c < frozenColumns; ++c) handle(true, c);
     p.save();
     p.setClipRect(QRectF(left, 0, width(), height()));
