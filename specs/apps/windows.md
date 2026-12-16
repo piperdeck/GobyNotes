@@ -254,6 +254,8 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 
 **Design.** Answers in the accent colour; terms faintly outlined. `@` or Ctrl+. for the operation list. Variable completion under the caret. Options: Show fractions, Show as improper fraction, Ignore headings, direction.
 
+**Implementation.** Built 2026-12-16, except the options. The core does the editing (`core/src/editor/math.rs`). `NoteEdit` draws the answers and outlines (`refreshMath`, `drawMath`), a line with an answer keeping room for it with a right margin; an answer isn't in the document, so a selected one is the view's own state (`m_selectedAnswer`).
+
 ### Paste widget ([features/paste-widget.md](../features/paste-widget.md))
 
 **Design.** Options: Insert Lines, Overwrite Lines, and in cells Back and Forth. While any `:paste` is watching, the tray icon shows it, as the Mac's menu bar icon does.
@@ -296,3 +298,4 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 - 2026-12-16 — `install.cmd` installs the app in the VM and starts it on its desktop.
 - 2026-12-16 — Smart checklists, on the core's; unchecked circles no longer drawn filled.
 - 2026-12-16 — Several cursors, with Alt+click and Alt+drag.
+- 2026-12-16 — Math: answers, outlined numbers, Tab between them, the operation and variable lists, Ctrl+. and renaming variables.

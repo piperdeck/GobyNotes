@@ -2,7 +2,7 @@
 
 **Goal:** what an edit does to a note is decided once, in the core, for every app. The editing rules are the core's: Enter in a list, Tab, auto-pairing, typing triggers, joining lines and the rest. So are undo and redo. A front end draws the note, reads the keyboard and the input method, and applies the changes the core gives back. It's the first part of the [Rust core](rust-core.md)'s step 7, so the Windows editor ([windows.md](../apps/windows.md), decision 1) is built on it instead of porting the rules to C++. iOS (step 8) is its second user, and Android and the Mac move onto it after Windows.
 
-**State (2026-12-16):** architecture decided; **phases 1 and 2 done, and phase 3's steps 3a–3f** ("Step 3f: where it's got to"). Branch `cross-platform/rust-core/changes-6` (worktree `.worktrees/edit-api`), which stays unmerged until Android and the Mac are on the editor (decision 4). **Next:** step 3g, math. Merge `main` in before any phase that builds the Mac app ("Phases").
+**State (2026-12-16):** architecture decided; **phases 1 and 2 done, and phase 3's steps 3a–3g** ("Step 3g: where it's got to"). Branch `cross-platform/rust-core/changes-6` (worktree `.worktrees/edit-api`), which stays unmerged until Android and the Mac are on the editor (decision 4). **Next:** step 3h, tables. Merge `main` in before any phase that builds the Mac app ("Phases").
 
 Today the rules exist twice: in the Mac's `NoteTextView` and its extensions (about 9,000 lines of Swift, the reference for behaviour), and Android's port in `NoteEditText`. Undo is `NSUndoManager` on the Mac and a stack of note snapshots on Android. The core's `OpenNote` mirrors each editor's text and line styles to answer questions about structure (code blocks, folds, numbering, widgets), but it decides nothing.
 
@@ -10,16 +10,16 @@ Today the rules exist twice: in the Mac's `NoteTextView` and its extensions (abo
 
 **Where things are.** All of it is on `cross-platform/rust-core/changes-6`, in the worktree `.worktrees/edit-api` (run everything from there, never the main checkout). Nothing is merged, by decision 4: the branch is merged only once Android and the Mac are on the editor (phase 5), and `main` is merged *into* it before any phase that builds the Mac app.
 
-- `core/src/editor/`: `mod.rs` (`Editor`, `Input`, `Settings`, undo), `content.rs` (the model and `Change`), and one module per feature: `editing.rs`, `triggers.rs`, `lists.rs`, `indentation.rs`, `pairing.rs`, `formatting.rs`, `checklists.rs`, `smart_checklists.rs`, `cursors.rs`, `folding.rs`, `objects.rs`, `markdown.rs` (export, import, plain), `paste.rs`; `ffi.rs` (UniFFI) and `tests.rs` (the notation and every test). `core/cxx/` is the `cxx` bridge for Qt. `core/tests/edit_speed.rs` measures a keystroke.
+- `core/src/editor/`: `mod.rs` (`Editor`, `Input`, `Settings`, undo), `content.rs` (the model and `Change`), and one module per feature: `editing.rs`, `triggers.rs`, `lists.rs`, `indentation.rs`, `pairing.rs`, `formatting.rs`, `checklists.rs`, `smart_checklists.rs`, `cursors.rs`, `math.rs`, `folding.rs`, `objects.rs`, `markdown.rs` (export, import, plain), `paste.rs`; `ffi.rs` (UniFFI) and `tests.rs` (the notation and every test). `core/cxx/` is the `cxx` bridge for Qt. `core/tests/edit_speed.rs` measures a keystroke.
 - `apps/desktop/`: `src/NoteEdit` (the Qt editor), `src/Objects` (objects drawn), `src/Bridge.h`, `src/main.cpp`, `tests/EditorChecks.cpp`, `scripts/` (setup, build, install). Its `CLAUDE.md` says how to build in the VM.
 
-**Checking it.** From `core/`: `cargo test --lib editor` (73 tests), `cargo test -p stickler-core-cxx` (3), `cargo test --release --test edit_speed -- --ignored --nocapture` (0.02 ms a keystroke; keep it under 1 ms). Windows: commit, then `ssh wvm "cd /d C:\src\stickler && git pull -q && apps\desktop\scripts\install.cmd"`, which builds, runs the 25 Qt checks and installs on the VM's desktop. **Install after every change to the Windows app** (Piper, for this whole initiative). The Mac and Android aren't built or installed from this worktree.
+**Checking it.** From `core/`: `cargo test --lib editor` (80 tests), `cargo test -p stickler-core-cxx` (3), `cargo test --release --test edit_speed -- --ignored --nocapture` (0.02 ms a keystroke; keep it under 1 ms). Windows: commit, then `ssh wvm "cd /d C:\src\stickler && git pull -q && apps\desktop\scripts\install.cmd"`, which builds, runs the 27 Qt checks and installs on the VM's desktop. **Install after every change to the Windows app** (Piper, for this whole initiative). The Mac and Android aren't built or installed from this worktree.
 
 **How each step has gone**, as a pattern for the next: read the feature's spec and the Mac's code for it (the reference), port the rules into a module of their own, port the Mac's checks for it into `tests.rs` (every `check` also undoes, redoes and replays), expose the inputs and queries through `ffi.rs` and `core/cxx`, then the Qt side with a check or two, install, and write "Step 3x: where it's got to" here with choices made without asking and what's not done.
 
 **Seeing it.** The Qt checks run offscreen, with no fonts. For a picture, grab the widget in a throwaway check (`e.grab().save(…)`), run with `QT_QPA_FONTDIR=C:\Windows\Fonts`, and copy it back with `scp`. The checks don't catch how things look: the first picture, in step 3e, found unchecked circles drawn filled.
 
-**Next: step 3g, math.** Read `specs/features/math.md` and `widgets.md`; the Mac's `NoteTextView+Widgets.swift` and `+MathDeclarations.swift` and their checks: boxes, Tab between numbers, renaming variables, `@` operations. Selecting a variable's name where it's set puts a cursor at every use of it ([multi-cursor](../features/multi-cursor.md)), which the several cursors of 3f are ready for. Then 3h (tables, decision 5, with a table's own cursors), phase 4 (changes from elsewhere) and phase 5 (Android, then the Mac).
+**Next: step 3h, tables**, the last of phase 3 and its biggest. Read `specs/features/tables.md`, `table-cells.md` and the table part of `multi-cursor.md`; decision 5 below (each cell is edited by a `NoteEditor` of its own over exactly one line, which can have a style); `format/NoteFormat.md` on tables; the Mac's `+Tables`, `TableContent`, `TableView` and their checks, and `core/src/table_paste.rs`. It needs the format to hold a cell's style (a grid beside `formatting`), so the document, schema, fixtures and `format/CHANGELOG.md` change with the code, and `scripts/check-all.sh` is run. On Windows the tables are drawn and edited, where now there's a chip. The widgets' and math's cells (`TableCells`) aren't passed to the core's evaluation yet (`core/cxx`, `widgets`). Then phase 4 (changes from elsewhere) and phase 5 (Android, then the Mac).
 
 **Waiting for Piper.** The choices made without asking, under each "where it's got to" below, are still to be confirmed; nothing depends on them yet. Decisions taken along the way are in "Decided (2026-12-16)" and widgets.md ("Planned: the widget character").
 
@@ -137,11 +137,24 @@ Each phase leaves every app building. Windows' editor waits for phase 2, and the
    - **3d** (done 2026-12-16, "Step 3d: where it's got to"): paste (Markdown and rich text in, lines at the line's level, `:paste`'s writes) and copy.
    - **3e** (done 2026-12-16, "Step 3e: where it's got to"): smart checklists.
    - **3f** (done 2026-12-16, "Step 3f: where it's got to"): several cursors.
-   - **3g:** math (boxes, Tab between numbers, renaming, `@` operations).
+   - **3g** (done 2026-12-16, "Step 3g: where it's got to"): math (boxes, Tab between numbers, renaming, `@` operations).
    - **3h:** tables, each cell an editor of its own (decision 5).
    - **The widget character becomes `;`** (Piper, 2026-12-16), in place of `:`, with a setting to choose another character ([widgets](../features/widgets.md), "Planned"). The rules that start widgets, tables, numbered lists and date stamps read it from `Settings`. Settled 2026-12-16 (widgets.md, "Planned: the widget character"): everything in the list uses it (`;now`, `;today`, `;table` too), `:=` stays; Markdown is written with the current character and read with either; the setting takes punctuation no other trigger uses; it's per device, not synced.
 4. **Changes from elsewhere:** live editing and sync through the editor, with undo moved through others' changes.
 5. **Android, then the Mac, move onto it:** their rules and undo go, and so does `OpenNote`'s mirroring. Android goes first, since its rules are the port. Then iOS starts on it (step 8).
+
+### Step 3g: where it's got to
+
+Done 2026-12-16 on this branch; the Windows app installed on the VM with it.
+
+- **The core** (`math.rs`): `:=` puts in a box for each name's value; commas typed and deleted among the names keep the values in step, and one typed before the next value goes on to it; `Input::Tab` and `Backtab` go between a math area's numbers (only its boxes, while it has any), as a selection with no change, before they indent. `Editor::completion` gives two more kinds: `operations` (`@root`) and `variables` (a name set above), chosen with `Complete`. `InsertOperation` puts one around the selection, with parentheses and ` =` where they're needed. `variable_uses` gives everywhere the variable selected where it's set is, for a cursor at each (3f renames it). `Editor::math` is what `widgets::evaluate` works out for the note's math, kept until a change.
+- **The bridges:** all of it, through UniFFI and `cxx`.
+- **Windows:** answers drawn after their `=` in the accent colour, the line keeping room for them (a right margin), so it wraps before one; numbers, names and boxes faintly outlined. A click on one selects it whole, a second puts the caret in it. A click on an answer selects it, for Ctrl+C. The list offers operations and variables with their values; Ctrl+. opens the operations, narrowed by typing that stays out of the note. A name selected where it's set (double-clicked or dragged over) gets a cursor at every use. 27 Qt checks.
+- Moving the caret away now closes the list (it stayed, offering what no longer applied).
+- Tests: the Mac's `MathHelperTests`, and the `:=` and variable checks of `Bugs7Tests` and `WidgetEditorTests`, ported (80 in all).
+- **Speed:** unchanged in a note without math. In 2,400 lines of math, 1.4 ms a keystroke on average and 0.3 ms for the answers and lists, over the 1 ms budget; every answer is worked out again after each change (`shortcut:` in `math.rs`).
+
+**Not done:** math's options (fractions, ignoring headings, the direction), with every widget's, wait for the options flyout; what's typed to narrow the Ctrl+. list isn't shown; a term that wraps onto a second line has no outline; math doesn't reach into tables' cells until 3h.
 
 ### Step 3f: where it's got to
 
@@ -300,3 +313,4 @@ Done 2026-12-16 on this branch. Nothing in the apps uses it yet.
 - 2026-12-16 — Step 3e done: smart checklists in the core (Done sections, copies, tidying in the edit's undo step, edits kept out of Done sections), and on Windows.
 - 2026-12-16 — Decided: `x]` typed in a new checklist item is just text; pasted checked items leave the caret after the Done section.
 - 2026-12-16 — Step 3f done: several cursors in the core (every rule at each, in one undo step), and on Windows with Alt+click.
+- 2026-12-16 — Step 3g done: editing math in the core (boxes, commas, Tab, operations, variables offered and renamed), and on Windows with answers and outlines drawn.
