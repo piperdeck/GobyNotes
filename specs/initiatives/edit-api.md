@@ -109,6 +109,7 @@ Each phase leaves every app building. Windows' editor waits for phase 2, and the
 1. **The model and the basics** (done 2026-12-16): `NoteEditor` (content, changes and their inverses, undo with grouping), the notation and its tests, and the rules for typing, Return, line breaks, Backspace and Delete, triggers, lists, indentation, moving lines and pairing. Exported through UniFFI, with `edit_speed.rs`.
 2. **Qt on it:** the `cxx` bridge, and `apps/desktop/`'s first editor window: a `QTextDocument` that applies changes, sends input, and composes with the input method. Built and tried on the Windows VM.
 3. **The rest of the rules:** formatting, several cursors, objects, checklists and smart checklists, folding, math, paste, and tables. Windows grows with them.
+   - **The widget character becomes `;`** (Piper, 2026-12-16), in place of `:`, with a setting to choose another character ([widgets](../features/widgets.md), "Planned"). The rules that start widgets, tables, numbered lists and date stamps read it from `Settings`. To settle with Piper when it's built: whether `:now`, `:today` and `:table` move with it (presumably, since they're in the same list); that math's `:=` stays as it is; what Markdown exports and pasted Markdown use (`:toc` written out, a pasted `:sum` line read back); which characters the setting allows (not a letter, digit, space or `#`, nor a character another trigger uses); and whether the setting syncs (`format/Settings.md`).
 4. **Changes from elsewhere:** live editing and sync through the editor, with undo moved through others' changes.
 5. **Android, then the Mac, move onto it:** their rules and undo go, and so does `OpenNote`'s mirroring. Android goes first, since its rules are the port. Then iOS starts on it (step 8).
 
@@ -144,3 +145,4 @@ Done 2026-12-16 on this branch. Nothing in the apps uses it yet.
 - 2026-12-16 — Decided: the core owns the content, the front end the selection, unknown formatting is kept, and Android and the Mac move at the end, with the branch merged only then.
 - 2026-12-16 — Decided: each table cell has an editor of its own over exactly one line, which can be body, a heading, a checklist item or a quote.
 - 2026-12-16 — Phase 1 done: `NoteEditor` in the core, with its content, undo, the basic rules ported from the Mac with its checks, and a UniFFI API; 0.03 ms a keystroke.
+- 2026-12-16 — Planned for phase 3: the widget character becomes `;`, with a setting to choose another.

@@ -8,6 +8,10 @@ Small live objects on lines of their own that work on the text around them: [sum
 - **Aliases:** other names for each widget and for tables, set in [settings](settings.md) (`total, add` for `:sum`), offered in the list beside the real names. A pasted line that spells one makes the widget. An alias can't be a widget's own name, and only the first widget to claim a name gets it.
 - While there are several cursors, the list stays out of the way.
 
+### Planned: the widget character
+
+Decided 2026-12-16, to come with the edit API's phase 3 ([initiatives/edit-api.md](../initiatives/edit-api.md)), not built yet: the character that starts a widget becomes `;` instead of `:` (`;sum`, and `;` on an empty line for the list), and a [setting](settings.md) lets the person choose another. Widgets already in notes are objects, so they aren't affected. What else follows the character is to be settled then (see the initiative).
+
 ## Seeing
 
 - A widget sees the text **below** it, **above** it, or **both** (the default for sum, count and math), each way as far as the end of the note or the nearest `:end`. The direction is chosen in the widget's options.
@@ -36,3 +40,4 @@ Small live objects on lines of their own that work on the text around them: [sum
 - 2026-11-20 — `:hr`.
 - 2026-12-03 — Up & Down, the default for sum, count and math; options opened from anywhere on the chip, with a direction menu. Unknown widgets kept and shown.
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
+- 2026-12-16 — Planned: `;` as the widget character, with a setting to change it.
