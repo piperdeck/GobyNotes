@@ -210,8 +210,6 @@ private slots:
         QTest::keyClicks(&e, "a");
         const int typed = e.cursorRect().height();
         QTest::keyClick(&e, Qt::Key_Backspace);
-        qInfo() << "caret heights" << empty << typed << e.cursorRect().height()
-                << e.textCursor().blockCharFormat().font() << e.textCursor().charFormat().font();
         QCOMPARE(e.cursorRect().height(), typed);
         QCOMPARE(empty, typed);
     }
