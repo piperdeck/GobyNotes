@@ -403,6 +403,71 @@ private slots:
         click(1, {});
         QCOMPARE(e.cursorRanges(), (Ranges{{1, 0}}));
     }
+
+    void mathIsEditedAndAnswered() {
+        NoteEdit e(note("\\uFFFC\\n", R"(,"widgets":[{"location":0,"kind":"math","direction":"both"}])"));
+        e.resize(420, 520);
+        e.show();
+        auto caretTo = [&](int at) { QTextCursor c(e.document()); c.setPosition(at); e.setTextCursor(c); };
+        caretTo(2);
+        // A box for each value, filled in with Tab or a comma between them, and the answer drawn.
+        QTest::keyClicks(&e, "a, b :=");
+        QCOMPARE(e.documentText().mid(2), QString::fromUtf8("a, b := □, □"));
+        QCOMPARE(e.textCursor().selectedText(), QString::fromUtf8("□"));
+        QTest::keyClicks(&e, "3");
+        QTest::keyClick(&e, Qt::Key_Tab);
+        QTest::keyClicks(&e, "4");
+        QTest::keyClick(&e, Qt::Key_Return);
+        QTest::keyClicks(&e, "a * b =");
+        QCOMPARE(e.documentText().mid(2), QString("a, b := 3, 4\na * b ="));
+        QCOMPARE(e.answer(21), QString("12"));
+        agree(e);
+        // Clicked, an answer is copied, and Backspace only lets go of it.
+        QTest::mouseClick(e.viewport(), Qt::LeftButton, {}, e.answerRect(21).center().toPoint());
+        QTest::keyClick(&e, Qt::Key_C, Qt::ControlModifier);
+        QCOMPARE(QApplication::clipboard()->text(), QString("12"));
+        QTest::keyClick(&e, Qt::Key_Backspace);
+        QVERIFY(e.documentText().endsWith("a * b ="));
+        // A number clicked is selected whole, and a second click puts the caret in it.
+        QTest::mouseClick(e.viewport(), Qt::LeftButton, {}, spot(e, 10) + QPoint(3, 0));
+        QCOMPARE(e.cursorRanges(), (QVector<QPair<int, int>>{{10, 1}}));
+        QTest::qWait(QApplication::doubleClickInterval() + 50);
+        QTest::mouseClick(e.viewport(), Qt::LeftButton, {}, spot(e, 10) + QPoint(2, 0));
+        QCOMPARE(e.textCursor().hasSelection(), false);
+        // The name where it's set, selected, has a cursor at every use: typing renames it.
+        QTest::qWait(QApplication::doubleClickInterval() + 50);
+        QTest::mouseDClick(e.viewport(), Qt::LeftButton, {}, spot(e, 2) + QPoint(3, 0));
+        QTest::mouseRelease(e.viewport(), Qt::LeftButton, {}, spot(e, 2) + QPoint(3, 0));
+        QCOMPARE(e.cursorRanges(), (QVector<QPair<int, int>>{{2, 1}, {15, 1}}));
+        QTest::keyClicks(&e, "cats");
+        QCOMPARE(e.documentText().mid(2), QString("cats, b := 3, 4\ncats * b ="));
+        agree(e);
+    }
+
+    void mathOffersOperationsAndVariables() {
+        NoteEdit e(note("\\uFFFC\\ncarrots := 4\\n", R"(,"widgets":[{"location":0,"kind":"math","direction":"both"}])"));
+        e.show();
+        e.setTextCursor([&] { QTextCursor c(e.document()); c.movePosition(QTextCursor::End); return c; }());
+        QTest::keyClicks(&e, "ca");
+        QCOMPARE(e.listRows(), QStringList{"carrots   = 4"});
+        QTest::keyClick(&e, Qt::Key_Return);
+        QTest::keyClicks(&e, " @root");
+        QCOMPARE(e.listRows(), QStringList{QString::fromUtf8("sqrt(□)   Square root")});
+        QTest::keyClick(&e, Qt::Key_Return);
+        QVERIFY(e.documentText().endsWith(QString::fromUtf8("\ncarrots × sqrt(□) =")));
+        QTest::keyClicks(&e, "9");
+        // Ctrl+. puts one around what's selected, its list narrowed by typing that stays out of the note.
+        QTest::keyClick(&e, Qt::Key_Left, Qt::ShiftModifier);
+        QTest::keyClick(&e, Qt::Key_Period, Qt::ControlModifier);
+        QCOMPARE(e.listRows().size(), 21);
+        QTest::keyClicks(&e, "squa");
+        QCOMPARE(e.listRows().size(), 2);
+        QTest::keyClick(&e, Qt::Key_Return);
+        QVERIFY(e.documentText().endsWith(QString::fromUtf8("\ncarrots × sqrt(9^2) =")));
+        QCOMPARE(e.answer(int(e.documentText().size()) - 1), QString("36"));
+        QVERIFY(e.listRows().isEmpty());
+        agree(e);
+    }
 };
 
 QTEST_MAIN(EditorChecks)

@@ -51,6 +51,9 @@ public:
     void uncheckDone(int position) { sendAt(stickler::InputKind::UncheckDone, position); }
     void deleteDone(int position) { sendAt(stickler::InputKind::DeleteDone, position); }
     void setSmartChoice(stickler::SmartChoice choice);
+    // The answer drawn after the character at `position` (empty for none), and where.
+    QString answer(int position) const { return m_answers.value(position).text; }
+    QRectF answerRect(int position) const;
     // Every cursor's range (where it starts, how long it is), in the text's order.
     QVector<QPair<int, int>> cursorRanges() const;
     // Whether the line holding `position` is shown (not hidden by a fold).
@@ -105,6 +108,15 @@ private:
     void toggleFold(const QTextBlock& block, bool recursive);
     // The widgets' text, from the core after each change.
     void refreshWidgets();
+    // Math's answers and outlined terms, from the core after each change.
+    void refreshMath();
+    void drawMath(QPainter& p, const QColor& faint);
+    // A term's outline in the viewport; empty for one that's hidden or wraps onto a second line.
+    QRectF termRect(const stickler::Span& term) const;
+    // The list of operations opened with Ctrl+., which what's typed narrows down. True when it took the key.
+    bool pickOperation(QKeyEvent* event);
+    void closeList();
+    void showList(const QStringList& rows);
     // Shows, updates or hides the list of widgets or tags for what's typed at the caret.
     void updateList();
     void chooseFromList();
@@ -153,6 +165,16 @@ private:
     QFont m_font;
     ObjectRenderer* m_objects = nullptr;
     QHash<int, QString> m_widgets;
+    struct Answer { QString text; bool error = false; bool operator==(const Answer&) const = default; };
+    QHash<int, Answer> m_answers;
+    QVector<stickler::Span> m_terms;
+    // The answer selected by a click (the character it's drawn after), or -1. Any key but Copy lets go of it.
+    int m_selectedAnswer = -1;
+    // The term a click landed on, which it selects unless that was selected already; -1 for none.
+    int m_clickedTerm = -1;
+    stickler::Span m_beforeClick{0, 0};
+    bool m_picking = false;
+    QString m_filter;
     // The list under the caret: its rows' names (what choosing one sends), and the completion it was shown for, so
     // Escape keeps it away until what's typed changes.
     QListWidget* m_list = nullptr;

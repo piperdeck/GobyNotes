@@ -75,6 +75,14 @@ stickler::EditSettings settings() {
                                   QDateTime::currentDateTime().offsetFromUtc() / 60, false};
 }
 
+// What the list was put away for: the word for math's lists, which stay away while it's typed on, and for the rest
+// exactly what's typed.
+QString completionKey(const stickler::CompletionInfo& info) {
+    const QString kind = qstr(info.kind);
+    const bool word = kind == "operations" || kind == "variables";
+    return QString("%1:%2").arg(info.range.location).arg(word ? kind : qstr(info.query));
+}
+
 rust::Slice<const stickler::Span> slice(const std::vector<stickler::Span>& s) { return {s.data(), s.size()}; }
 
 // The keys that move the caret or extend its selection.
@@ -238,6 +246,16 @@ void NoteEdit::redo() { apply(m_core->redo()); }
 
 void NoteEdit::keyPressEvent(QKeyEvent* e) {
     using K = stickler::InputKind;
+    const bool modifier = e->key() == Qt::Key_Control || e->key() == Qt::Key_Shift || e->key() == Qt::Key_Alt || e->key() == Qt::Key_Meta;
+    if (m_selectedAnswer >= 0 && !modifier) {
+        // A selected answer isn't text: Copy copies it, and Backspace and Delete only let go of it.
+        const QString text = answer(m_selectedAnswer);
+        if (e == QKeySequence::Copy) { QApplication::clipboard()->setText(text); return; }
+        m_selectedAnswer = -1;
+        viewport()->update();
+        if (e->key() == Qt::Key_Backspace || e->key() == Qt::Key_Delete || e->key() == Qt::Key_Escape) return;
+    }
+    if (m_picking && !modifier && pickOperation(e)) return;
     const auto mods = e->modifiers() & ~Qt::KeypadModifier;
     const bool ctrl = mods & Qt::ControlModifier, alt = mods & Qt::AltModifier, shift = mods & Qt::ShiftModifier;
     if (e == QKeySequence::Undo) return undo();
@@ -266,9 +284,8 @@ void NoteEdit::keyPressEvent(QKeyEvent* e) {
             chooseFromList();
             return;
         case Qt::Key_Escape: {
-            const auto info = m_core->completion(uint32_t(textCursor().position()));
-            m_dismissed = QString("%1:%2").arg(info.range.location).arg(qstr(info.query));
-            m_list->hide();
+            m_dismissed = completionKey(m_core->completion(uint32_t(textCursor().position())));
+            closeList();
             return;
         }
         default:
@@ -323,6 +340,13 @@ void NoteEdit::keyPressEvent(QKeyEvent* e) {
         if (shift && key == Qt::Key_O) { send(K::ToggleList, "numbered"); return; }
         if (shift && key == Qt::Key_Q) { send(K::ToggleList, "quote"); return; }
         if (!shift && key == Qt::Key_K) { insertLink(); return; }
+        if (!shift && key == Qt::Key_Period) {
+            if (!m_extra.isEmpty() || !m_core->takes_operation(selection())) { QApplication::beep(); return; }
+            m_picking = true;
+            m_filter.clear();
+            updateList();
+            return;
+        }
         if (shift && key == Qt::Key_C) { plainCopy(); return; }
         if (shift && key == Qt::Key_V) { plainPaste(); return; }
     }
@@ -338,6 +362,8 @@ void NoteEdit::keyPressEvent(QKeyEvent* e) {
     QTextEdit::keyPressEvent(e);
     skipHidden(from);
     keepOffDone(from);
+    // The list is about what's typed at the caret, so moving away from it puts it away.
+    if (textCursor().position() != from) closeList();
 }
 
 void NoteEdit::inputMethodEvent(QInputMethodEvent* e) {
@@ -425,6 +451,7 @@ void NoteEdit::apply(const stickler::EditResult& result) {
     m_applying = true;
     for (const auto& change : result.changes) applyChange(change);
     m_applying = false;
+    m_picking = false;
     if (!result.selection.empty()) {
         QVector<QTextCursor> next;
         for (const auto& span : result.selection) { select(span); next.append(textCursor()); }
@@ -534,6 +561,7 @@ void NoteEdit::refreshStructure() {
     for (const auto& s : m_core->done_sections()) m_done.append(s);
     m_hovered = -1;
     refreshWidgets();
+    refreshMath();
     m_labels.clear();
     for (const auto& label : m_core->numbering()) m_labels.insert(int(label.location), qstr(label.label));
 }
@@ -586,8 +614,9 @@ void NoteEdit::paintEvent(QPaintEvent* e) {
         p.drawLine(x.topLeft(), x.bottomRight());
         p.drawLine(x.topRight(), x.bottomLeft());
     }
+    drawMath(p, faint);
     for (const QTextCursor& cursor : cursors()) {
-        if (!hasFocus() || !m_caretOn || cursor.hasSelection() || onDoneItem(cursor.position())) continue;
+        if (m_selectedAnswer >= 0 || !hasFocus() || !m_caretOn || cursor.hasSelection() || onDoneItem(cursor.position())) continue;
         QRectF caret = cursorRect(cursor);
         // Past a folded line's ⋯: drawn after it.
         const int section = sectionHiding(cursor.position());
@@ -652,6 +681,101 @@ void NoteEdit::toggleFold(const QTextBlock& block, bool recursive) {
     QVector<QTextCursor> all{textCursor()};
     for (const QTextCursor& c : extra) if (sectionHiding(c.position()) < 0 && sectionHiding(c.anchor()) < 0) all.append(c);
     setCursors(all);
+}
+
+// MARK: Math
+
+namespace { constexpr int AnswerGap = 6, AnswerPad = 4; }
+
+void NoteEdit::refreshMath() {
+    const auto math = m_core->math();
+    m_selectedAnswer = -1;
+    m_terms.clear();
+    for (const auto& t : math.terms) m_terms.append(t);
+    QHash<int, Answer> next;
+    for (const auto& a : math.answers) next.insert(int(a.location), {qstr(a.text), a.error});
+    if (next.isEmpty() && m_answers.isEmpty()) return;
+    m_answers = next;
+    // A line keeps room at its right for its answer, so it wraps before it.
+    QHash<int, qreal> room;
+    for (auto it = m_answers.begin(); it != m_answers.end(); ++it) {
+        const QTextBlock block = document()->findBlock(it.key());
+        const qreal width = QFontMetricsF(block.charFormat().font()).horizontalAdvance(it->text) + AnswerGap + 2 * AnswerPad;
+        room.insert(block.position(), std::min(width, viewport()->width() / 2.0));
+    }
+    const bool wasApplying = m_applying;
+    m_applying = true;
+    for (QTextBlock block = document()->begin(); block.isValid(); block = block.next()) {
+        QTextBlockFormat f = block.blockFormat();
+        const qreal margin = room.value(block.position(), 0);
+        if (f.rightMargin() == margin) continue;
+        f.setRightMargin(margin);
+        QTextCursor(block).setBlockFormat(f);
+    }
+    m_applying = wasApplying;
+}
+
+QRectF NoteEdit::answerRect(int position) const {
+    const QTextBlock block = document()->findBlock(position);
+    if (!m_answers.contains(position) || !block.isVisible()) return {};
+    QTextCursor c(document());
+    c.setPosition(position + 1);
+    const QRectF caret = cursorRect(c);
+    const qreal width = QFontMetricsF(block.charFormat().font()).horizontalAdvance(m_answers.value(position).text) + 2 * AnswerPad;
+    return QRectF(caret.left() + AnswerGap, caret.top(), std::min(width, viewport()->width() / 2.0 - AnswerGap), caret.height());
+}
+
+QRectF NoteEdit::termRect(const stickler::Span& term) const {
+    if (!document()->findBlock(int(term.location)).isVisible()) return {};
+    QTextCursor c(document());
+    c.setPosition(int(term.location));
+    const QRectF a = cursorRect(c);
+    c.setPosition(int(term.location + term.length));
+    const QRectF b = cursorRect(c);
+    return a.top() == b.top() ? QRectF(QPointF(a.left() - 1.5, a.top() + 0.5), QPointF(b.left() + 2.5, a.bottom())) : QRectF();
+}
+
+void NoteEdit::drawMath(QPainter& p, const QColor& faint) {
+    const QRectF view = viewport()->rect();
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(QColor(faint.red(), faint.green(), faint.blue(), 60), 1));
+    for (const auto& term : m_terms) {
+        const QRectF r = termRect(term);
+        if (!r.isEmpty() && r.intersects(view)) p.drawRoundedRect(r, 3, 3);
+    }
+    const QColor accent = palette().color(QPalette::Accent);
+    for (auto it = m_answers.begin(); it != m_answers.end(); ++it) {
+        const QRectF r = answerRect(it.key());
+        if (r.isEmpty() || !r.intersects(view)) continue;
+        const bool selected = it.key() == m_selectedAnswer;
+        if (selected) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(palette().brush(QPalette::Highlight));
+            p.drawRoundedRect(r, 3, 3);
+        }
+        const QFont font = document()->findBlock(it.key()).charFormat().font();
+        p.setFont(font);
+        p.setPen(selected ? palette().color(QPalette::HighlightedText) : accent);
+        p.drawText(r, Qt::AlignCenter, QFontMetricsF(font).elidedText(it->text, Qt::ElideRight, r.width() - AnswerPad));
+    }
+}
+
+bool NoteEdit::pickOperation(QKeyEvent* e) {
+    const QString text = e->text();
+    const bool backspace = e->key() == Qt::Key_Backspace && !m_filter.isEmpty();
+    // Names start with a letter: a number or a space typed first goes into the note.
+    const bool types = !text.isEmpty() && !(e->modifiers() & (Qt::ControlModifier | Qt::AltModifier))
+        && (text.at(0).isLetter() || (!m_filter.isEmpty() && (text.at(0).isDigit() || text.at(0) == ' ')));
+    if (backspace || types) {
+        const QString next = backspace ? m_filter.chopped(1) : m_filter + text;
+        if (stickler::operations(rstr(next)).empty()) { QApplication::beep(); return true; }
+        m_filter = next;
+        updateList();
+        return true;
+    }
+    const int key = e->key();
+    if (key != Qt::Key_Up && key != Qt::Key_Down && key != Qt::Key_Return && key != Qt::Key_Enter && key != Qt::Key_Tab && key != Qt::Key_Escape) closeList();
+    return false;
 }
 
 // MARK: Folds
@@ -833,6 +957,20 @@ void NoteEdit::mouseReleaseEvent(QMouseEvent* e) {
         return;
     }
     QTextEdit::mouseReleaseEvent(e);
+    if (e->button() == Qt::LeftButton && !isReadOnly()) {
+        const stickler::Span now = selection();
+        if (m_clickedTerm >= 0 && now.length == 0) {
+            // A second click puts the caret in it.
+            const stickler::Span term = m_terms.value(m_clickedTerm, {0, 0});
+            if (!(m_beforeClick.location == term.location && m_beforeClick.length == term.length)) select(term);
+        } else if (now.length > 0 && m_extra.isEmpty()) {
+            // A variable's name selected where it's set: a cursor everywhere it is, to rename it.
+            QVector<QTextCursor> uses;
+            for (const auto& use : m_core->variable_uses(now)) { select(use); uses.append(textCursor()); }
+            if (!uses.isEmpty()) setCursors(uses);
+        }
+        m_clickedTerm = -1;
+    }
     // A click on a Done section's item leaves the caret where it was; its text can still be selected.
     QTextCursor c = textCursor();
     if (c.hasSelection() || !onDoneItem(c.position())) return;
@@ -841,6 +979,9 @@ void NoteEdit::mouseReleaseEvent(QMouseEvent* e) {
 }
 
 void NoteEdit::mousePressEvent(QMouseEvent* e) {
+    closeList();
+    m_selectedAnswer = -1;
+    m_clickedTerm = -1;
     if (addCursorPress(e)) return;
     m_caretBeforeClick = textCursor().position();
     // A checklist item's circle checks it (Shift: with the items nested under it), leaving the caret where it was.
@@ -872,6 +1013,17 @@ void NoteEdit::mousePressEvent(QMouseEvent* e) {
             return;
         }
         setCursors({textCursor()});
+        // An answer is selected as one piece, the caret waiting at the end of its line.
+        for (auto it = m_answers.begin(); it != m_answers.end(); ++it) {
+            if (!answerRect(it.key()).contains(e->position())) continue;
+            select({uint32_t(it.key() + 1), 0});
+            m_selectedAnswer = it.key();
+            viewport()->update();
+            return;
+        }
+        // A click on a number or name math works with selects it, to be typed over.
+        for (int k = 0; k < m_terms.size() && e->modifiers() == Qt::NoModifier; ++k) if (termRect(m_terms[k]).contains(e->position())) m_clickedTerm = k;
+        m_beforeClick = selection();
     }
     QTextEdit::mousePressEvent(e);
 }
@@ -926,14 +1078,31 @@ QStringList NoteEdit::listRows() const {
     return rows;
 }
 
+void NoteEdit::closeList() {
+    m_picking = false;
+    m_list->hide();
+}
+
 void NoteEdit::updateList() {
     const QTextCursor cursor = textCursor();
+    const auto listed = [this](const rust::Vec<stickler::ListRow>& found, bool byTitle, const QString& between) {
+        QStringList rows;
+        m_listNames.clear();
+        for (const auto& row : found) {
+            rows << qstr(row.title) + between + qstr(row.detail);
+            m_listNames << qstr(byTitle ? row.title : row.detail);
+        }
+        showList(rows);
+    };
+    if (m_picking) return listed(stickler::operations(rstr(m_filter)), false, "   ");
     const auto info = m_core->completion(uint32_t(cursor.position()));
     const QString kind = qstr(info.kind);
-    const QString key = QString("%1:%2").arg(info.range.location).arg(qstr(info.query));
+    const QString key = completionKey(info);
     if (!m_extra.isEmpty() || cursor.hasSelection() || kind.isEmpty() || key == m_dismissed) { m_list->hide(); return; }
     m_dismissed.clear();
     const QString query = qstr(info.query);
+    if (kind == "operations") return listed(stickler::operations(rstr(query)), false, "   ");
+    if (kind == "variables") return listed(m_core->variables(uint32_t(cursor.position())), true, "   = ");
     QStringList rows;
     m_listNames.clear();
     if (kind == "tags") {
@@ -955,6 +1124,10 @@ void NoteEdit::updateList() {
             m_listNames << qstr(m.name);
         }
     }
+    showList(rows);
+}
+
+void NoteEdit::showList(const QStringList& rows) {
     if (rows.isEmpty()) { m_list->hide(); return; }
     m_list->clear();
     m_list->addItems(rows);
@@ -970,8 +1143,9 @@ void NoteEdit::chooseFromList() {
     const int row = m_list->currentRow();
     if (row < 0 || row >= m_listNames.size()) return;
     const QString name = m_listNames[row];
-    m_list->hide();
-    send(stickler::InputKind::Complete, name);
+    const bool picked = m_picking;
+    closeList();
+    send(picked ? stickler::InputKind::InsertOperation : stickler::InputKind::Complete, name);
 }
 
 void NoteEdit::insertLink() {
