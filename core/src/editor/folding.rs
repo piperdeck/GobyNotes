@@ -82,6 +82,7 @@ impl Editor {
 
     /// Every folded line with something under it, and what it hides (nested ones included).
     pub fn fold_sections(&self) -> Vec<FoldSection> {
+        if !self.content.lines.iter().any(|l| l.folded) { return Vec::new(); }
         let code = self.code_lines();
         (0..self.content.line_count()).filter(|&k| self.content.lines[k].folded)
             .filter_map(|k| self.hidden_with(k, &code).map(|hidden| FoldSection { line: k, hidden })).collect()
@@ -189,6 +190,7 @@ impl Editor {
 
     /// After an edit: a folded line with nothing left under it stops being folded.
     pub(super) fn drop_stale_folds(&mut self) {
+        if !self.content.lines.iter().any(|l| l.folded) { return; }
         let code = self.code_lines();
         let stale: Vec<usize> = (0..self.content.line_count())
             .filter(|&k| self.content.lines[k].folded && self.hidden_with(k, &code).is_none()).collect();

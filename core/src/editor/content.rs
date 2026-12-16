@@ -114,6 +114,16 @@ pub struct Content {
     strays: Vec<Stray>,
     /// The rest of the note, kept as it was.
     rest: Note,
+    /// The fenced blocks, worked out once per change.
+    blocks: BlockCache,
+}
+
+/// A cache that's never part of what the content is (two contents are equal whatever it holds).
+#[derive(Debug, Clone, Default)]
+struct BlockCache(std::cell::RefCell<Option<Vec<(usize, usize)>>>);
+
+impl PartialEq for BlockCache {
+    fn eq(&self, _: &Self) -> bool { true }
 }
 
 impl Content {
@@ -174,7 +184,7 @@ impl Content {
             let Json::Object(mut a) = a else { continue };
             if let Some(k) = line(&a) { a.remove("line"); lines[k].anchor = Some(a); }
         }
-        Content { text, marks, objects, lines, starts, strays, rest: note }
+        Content { text, marks, objects, lines, starts, strays, rest: note, blocks: BlockCache::default() }
     }
 
     /// The note, with this content.
@@ -241,10 +251,15 @@ impl Content {
             && char::decode_utf16(content[3..].iter().copied()).all(|c| c.is_ok_and(|c| c.is_alphanumeric() || "+-#_.".contains(c)))
     }
 
-    /// Every complete fenced code block, as its first and last lines.
-    /// shortcut: worked out from the top each time it's asked, once or twice a keystroke; keep it by line when
-    /// `edit_speed.rs` says so.
+    /// Every complete fenced code block, as its first and last lines: worked out from the top once per change.
     pub fn fenced_blocks(&self) -> Vec<(usize, usize)> {
+        if let Some(b) = self.blocks.0.borrow().as_ref() { return b.clone(); }
+        let blocks = self.find_fenced_blocks();
+        *self.blocks.0.borrow_mut() = Some(blocks.clone());
+        blocks
+    }
+
+    fn find_fenced_blocks(&self) -> Vec<(usize, usize)> {
         let mut blocks = Vec::new();
         let mut open = None;
         for k in 0..self.line_count() {
@@ -297,6 +312,10 @@ impl Content {
             lines: self.lines[first..=last].to_vec(),
         };
         let n = c.text.len();
+        // Fences are lines of backticks with no marker: only a change to backticks, line breaks or lines' data can
+        // change where the blocks are.
+        let fencey = |t: &[u16]| t.iter().any(|ch| *ch == NEWLINE || *ch == '`' as u16);
+        if fencey(&inverse.text) || fencey(&c.text) || inverse.lines != c.lines { *self.blocks.0.borrow_mut() = None; }
         self.text.splice(c.at..end, c.text.iter().copied());
         for spans in self.marks.values_mut() { *spans = shifted(spans, c.at, c.removed, n); }
         for (kind, s) in &c.marks {
