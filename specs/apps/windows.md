@@ -188,7 +188,9 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 
 ### Several cursors ([features/multi-cursor.md](../features/multi-cursor.md))
 
-**Design.** Alt+click adds a cursor, Alt+drag a selection (decision 13); Escape or a plain click goes back to one. Not in the first build (decision 22).
+**Design.** Alt+click adds a cursor, Alt+drag a selection (decision 13); Alt+double-click a word and Alt+triple-click a paragraph; Alt+click on a caret takes it away. Escape or a plain click goes back to one. Built 2026-12-16, ahead of the first build (decision 22), except in tables.
+
+**Implementation.** The core acts at every cursor (`core/src/editor/cursors.rs`). `NoteEdit`'s own cursor is the main one, and `m_extra` holds the others; the caret's keys run Qt's own handling at each in turn (`moveCursors`).
 
 ### Copy and paste ([features/copy-and-paste.md](../features/copy-and-paste.md))
 
@@ -293,3 +295,4 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 - 2026-12-16 — A first editor window on the core's edit API, through `core/cxx`, built with `apps/desktop/scripts/build.cmd`; LLVM added to the VM's tools.
 - 2026-12-16 — `install.cmd` installs the app in the VM and starts it on its desktop.
 - 2026-12-16 — Smart checklists, on the core's; unchecked circles no longer drawn filled.
+- 2026-12-16 — Several cursors, with Alt+click and Alt+drag.
