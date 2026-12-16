@@ -6,6 +6,7 @@
 
 #include <QHash>
 #include <QSet>
+#include <QTextBlock>
 #include <QVector>
 #include <QTimer>
 #include <QTextEdit>
