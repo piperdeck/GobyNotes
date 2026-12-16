@@ -117,10 +117,10 @@ Each phase leaves every app building. Windows' editor waits for phase 2, and the
 
 ### Phase 2: where it's got to
 
-Done 2026-12-16 on this branch, built and checked in the Windows VM (ARM64, and x64 cross-compiled).
+Done 2026-12-16 on this branch, built and checked in the Windows VM: ARM64, and x64 cross-compiled (its checks pass under emulation).
 
 - **`core/cxx/`** (`stickler-core-cxx`, a workspace member the apps' builds don't build): the `cxx` bridge, `NoteEditor` with the phase 1 API (`open_editor`, `input`, `undo`, `redo`, `file`, `whole`, `text`) and its records flattened for `cxx` (an empty string for none; `Input` a kind and its fields). Its `build.rs` copies the generated header and `rust/cxx.h` to `STICKLER_CXX_INCLUDE` (CMake's `build/<arch>/cxxbridge`), as `stickler/core.h`. A Rust test drives it as C++ would.
-- **`apps/desktop/`:** CMake with corrosion (fetched at configure time, `v0.5.2`), the bridge's static library linked into `stickler_editor`, the editor (`src/NoteEdit`, a `QTextEdit`) and the app (`src/main.cpp`: one note's window, opening a file given or `%LOCALAPPDATA%\Stickler\scratch.json`, saving each edit with `QSaveFile`). `scripts/build.cmd [arm64|x64]` builds in a Visual Studio environment and runs the checks on ARM64. Its own `CLAUDE.md` says how.
+- **`apps/desktop/`:** CMake with corrosion (fetched at configure time, `v0.5.2`), the bridge's static library linked into `stickler_editor`, the editor (`src/NoteEdit`, a `QTextEdit`) and the app (`src/main.cpp`: one note's window, opening a file given or `%LOCALAPPDATA%\Stickler\scratch.json`, saving each edit with `QSaveFile`). `scripts/build.cmd [arm64|x64]` builds with MSVC in a Visual Studio environment (named explicitly, since clang is on the path for `ring`) and runs the checks on ARM64. Its own `CLAUDE.md` says how.
 - **`NoteEdit`** sends keys (Return, ⇧Return, Tab, ⇧Tab, Backspace, Delete, Alt+↑/↓, Ctrl+Shift+K, Ctrl+]/[, typed text with AltGr, Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z, cut, paste as plain text) to the core and applies the changes it gives back: the text in runs of the same formatting (each character's kinds kept on it, drawn: bold, italic, strikethrough, highlights), and each line's data on its block (headings sized, a margin and a drawn marker for bullets, checklist circles and quote bars). An input method's text being composed stays in the view; the finished text goes to the core as typing. Anything that changes the document otherwise (a Qt default not caught) makes it reload from the core. The document's own undo is off.
 - **Checks** (`tests/EditorChecks.cpp`, 10, offscreen): typing through the core, undo and redo, pairs, Return, Tab and line breaks, moving lines, composing with an input method, formatting from the note and typed into it, stray changes taken back, pasting.
 - **Found on the way:** `ring` (the core's TLS) needs clang to build for ARM64 Windows, and Visual Studio's LLVM folder held only DLLs: `setup-windows.ps1` now installs `LLVM.LLVM` (clang 23), and `build.cmd` puts it on the path.
@@ -130,7 +130,7 @@ Done 2026-12-16 on this branch, built and checked in the Windows VM (ARM64, and 
 - Ctrl+Backspace, Ctrl+Delete and Ctrl+Enter do nothing yet (deleting by word and checking items are phase 3).
 - The text is Segoe UI Variable Text at 11 points, whatever the note's font and size, until the note window is built.
 
-**Not done:** typing speed in Qt hasn't been measured (the core's part is 0.03 ms); the app hasn't been run on the VM's desktop, only offscreen; the x64 build hasn't run anywhere (the VM's emulation is for the first tester build, decision 7).
+**Not done:** typing speed in Qt hasn't been measured (the core's part is 0.03 ms); the app hasn't been run on the VM's desktop, only offscreen; the x64 build's checks pass in the VM under Windows' x64 emulation, but it hasn't run on a real x64 PC (decision 7: before the first tester).
 
 ### Phase 1: where it's got to
 
