@@ -7,8 +7,10 @@
 //! undo. Phase 1 acts at the main selection only; several cursors come in phase 3.
 
 pub mod content;
+pub use folding::FoldSection;
 mod checklists;
 mod editing;
+mod folding;
 mod formatting;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod ffi;
@@ -102,6 +104,10 @@ pub enum Input {
     /// Checks the selected checklist items, or unchecks them if none is unchecked; `nested`, the items nested under
     /// them too.
     ToggleChecked { nested: bool },
+    /// Folds or unfolds the line holding the caret; `recursive`, every foldable line inside it too.
+    ToggleFold { recursive: bool },
+    /// Unfolds whatever hides the selection (following a link to a heading inside a folded section).
+    Reveal,
 }
 
 /// Something for the front end to do besides changing its text.
@@ -171,7 +177,11 @@ impl Editor {
         self.step_before = selection.clone();
         let dash_bullet = self.dash_bullet.take();
         let typing = self.typing.take().filter(|(at, _)| sel.length == 0 && *at == sel.location).map(|(_, k)| k);
-        let done = match input {
+        let folds = match &input {
+            Input::ToggleFold { .. } | Input::Reveal => None,
+            input => self.at_folds(input, sel),
+        };
+        let done = if folds.is_some() { folds } else { match input {
             Input::Type { text, kinds } => self.type_text(&text, kinds.or(typing), sel, dash_bullet),
             Input::Return => self.newline(sel),
             Input::LineBreak => {
@@ -200,11 +210,20 @@ impl Editor {
             Input::ToggleList(kind) => self.toggle_list(&kind, sel),
             Input::SetTextStyle(style) => self.set_text_style(&style, sel),
             Input::ToggleChecked { nested } => self.toggle_checked(sel, nested),
-        };
+            Input::ToggleFold { recursive } => self.toggle_fold(sel, recursive),
+            Input::Reveal => { self.reveal(&[sel.location, sel.end()]); Some((sel, Run::Alone)) }
+        } };
+        let edited = !self.pending.is_empty();
         let selection = match done {
             Some((after, run)) => { self.commit(run, vec![after]); vec![after] }
             None => selection,
         };
+        if edited {
+            self.drop_stale_folds();
+            // What an edit leaves hidden (typing into a folded heading's section) is shown.
+            let at: Vec<usize> = selection.iter().flat_map(|s| [s.location, s.end()]).collect();
+            self.reveal(&at);
+        }
         Edit { changes: std::mem::take(&mut self.output), selection, effects: std::mem::take(&mut self.effects) }
     }
 
@@ -222,6 +241,7 @@ impl Editor {
         for c in &step.inverse { self.apply(c); }
         self.run_broken = true;
         let selection = step.before.clone();
+        self.reveal_changes(&step.inverse, &selection);
         self.redo.push(step);
         Edit { changes: std::mem::take(&mut self.output), selection, effects: Vec::new() }
     }
@@ -231,8 +251,16 @@ impl Editor {
         for c in &step.forward { self.apply(c); }
         self.run_broken = true;
         let selection = step.after.clone();
+        self.reveal_changes(&step.forward, &selection);
         self.undo.push(step);
         Edit { changes: std::mem::take(&mut self.output), selection, effects: Vec::new() }
+    }
+
+    /// Unfolds what hides the selection undo or redo puts back, which is where its edit was, so it can be seen (a caret
+    /// past a section's ⋯ isn't hidden).
+    fn reveal_changes(&mut self, _changes: &[Change], selection: &[Span]) {
+        let at: Vec<usize> = selection.iter().flat_map(|s| [s.location, s.end()]).collect();
+        self.reveal_where(&at, true);
     }
 
     /// Ends the run of typing or deleting, so the next input starts a step of its own (the front end calls it after a

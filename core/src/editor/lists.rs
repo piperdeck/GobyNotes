@@ -95,7 +95,7 @@ impl Editor {
 
 /// The style a line carrying on from `data` gets: the same marker, unchecked, without a smart checklist's id or a
 /// numbered item's own options.
-fn continued(data: &LineData) -> LineData {
+pub(super) fn continued(data: &LineData) -> LineData {
     let Some(style) = &data.style else { return LineData::default() };
     let name = data.name();
     let mut out = serde_json::Map::new();

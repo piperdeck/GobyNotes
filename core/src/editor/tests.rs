@@ -1,7 +1,8 @@
 //! The editing rules' tests, ported from the Mac's behaviour (specs/initiatives/edit-api.md, "Testing").
 //!
 //! Notes are written one line per line: a style tag first (`{b}` bullet, `{c}` and `{x}` checklist items, `{q}` quote,
-//! `{n}` numbered, `{h1}`…`{h6}` headings, or `⟨…⟩` around any other style's JSON), then the text, tabs and all. `|` is
+//! `{n}` numbered, `{h1}`…`{h6}` headings, or `⟨…⟩` around any other style's JSON), then `▸` if it's folded, then the
+//! text, tabs and all. `|` is
 //! the caret, `«…»` a selection, and `↵` a line break (U+2028). Every check also undoes the input (the note must come
 //! back exactly, formatting, objects and lines included), redoes it, and applies its changes to a copy of the note, as
 //! a front end would, which must come out the same.
@@ -43,10 +44,12 @@ fn untag(line: &str) -> (Option<Json>, &str) {
 fn note(s: &str) -> (Content, Span) {
     let mut text = String::new();
     let mut styles = Vec::new();
+    let mut collapsed = Vec::new();
     for (k, line) in s.split('\n').enumerate() {
         if k > 0 { text.push('\n'); }
         let (style, rest) = untag(line);
         if let Some(mut style) = style { style["line"] = k.into(); styles.push(style); }
+        let rest = match rest.strip_prefix('▸') { Some(r) => { collapsed.push(k); r } None => rest };
         text.push_str(rest);
     }
     let text = text.replace('↵', "\u{2028}");
@@ -57,7 +60,7 @@ fn note(s: &str) -> (Content, Span) {
         match ch { '|' | '«' => start = Some(at), '»' => end = Some(at), _ => plain.push(ch) }
     }
     let start = start.expect("no caret or selection");
-    let note = json!({"text": plain, "styles": styles});
+    let note = json!({"text": plain, "styles": styles, "collapsed": collapsed});
     (Content::from_note(note.as_object().unwrap().clone()), Span::new(start, end.map_or(0, |e| e - start)))
 }
 
@@ -67,6 +70,7 @@ fn show(c: &Content, sel: Span) -> String {
     for k in 0..c.line_count() {
         if k > 0 { out.push('\n'); }
         out.push_str(&tag(&c.lines[k]));
+        if c.lines[k].folded { out.push('▸'); }
         for at in c.start(k)..=c.end(k) {
             if sel.length == 0 && at == sel.location { out.push('|'); }
             if sel.length > 0 && at == sel.location { out.push('«'); }
@@ -744,4 +748,111 @@ fn deleting_words() {
     check("a|\nb", Input::DeleteWordForward, "a|b");
     check("he«ll»o", Input::DeleteWordBackward, "he|o");
     check("don't|", Input::DeleteWordBackward, "|");
+}
+
+// MARK: Phase 3b: folding (the Mac's FoldTests)
+
+/// `input` at `before` gives `after`, applied as a front end applies it; no undo, since folding isn't an undo step.
+fn forward(before: &str, input: Input, after: &str) {
+    let (content, sel) = note(before);
+    let mut ed = editor(content.clone());
+    let edit = ed.input(input.clone(), &[sel]);
+    assert_eq!(show(&ed.content, edit.selection[0]), after, "{input:?} at {before:?}");
+    replays(&content, &edit, &ed.content);
+}
+
+fn hidden_of(ed: &Editor) -> Vec<(usize, usize, usize)> {
+    ed.fold_sections().iter().map(|s| (s.line, s.hidden.location, s.hidden.length)).collect()
+}
+
+#[test]
+fn mac_folding_hides() {
+    // collapsingHidesNestedLines, onlyParagraphsWithNestedLinesFold
+    forward("{b}|A\n{b}\ta1\n{b}\t\ta2\n{b}B", Input::ToggleFold { recursive: false }, "{b}▸|A\n{b}\ta1\n{b}\t\ta2\n{b}B");
+    let mut ed = editor(note("{b}|A\n{b}\ta1\n{b}\t\ta2\n{b}B").0);
+    ed.input(Input::ToggleFold { recursive: false }, &[Span::new(0, 0)]);
+    assert_eq!(hidden_of(&ed), vec![(0, 2, 9)]);
+    assert_eq!(ed.foldable_lines(), vec![0, 1]);
+    let e = ed.input(Input::ToggleFold { recursive: false }, &[Span::new(0, 0)]);
+    assert!(hidden_of(&ed).is_empty() && !e.changes.is_empty() && !ed.can_undo());
+    let mut ed = editor(note("{b}|A\n{b}B\n\n\tplain\n").0);
+    assert_eq!(ed.input(Input::ToggleFold { recursive: false }, &[Span::new(0, 0)]).effects, vec![Effect::Beep]);
+    // headingsHideTheirSection: up to the next heading as high, without the blank line before it.
+    let mut ed = editor(note("{h1}|H\ntext\n{h2}Sub\nmore\n\n{h1}Next\nx").0);
+    ed.input(Input::ToggleFold { recursive: false }, &[Span::new(0, 0)]);
+    assert_eq!(hidden_of(&ed), vec![(0, 2, 14)]);
+    ed.input(Input::ToggleFold { recursive: false }, &[Span::new(0, 0)]);
+    ed.input(Input::ToggleFold { recursive: false }, &[Span::new(7, 0)]);
+    assert_eq!(hidden_of(&ed), vec![(2, 11, 5)]);
+    // optionTogglesNestedSectionsToo
+    let mut ed = editor(note("{h1}|H\n{b}A\n{b}\ta1\n{b}\t\ta2\n{b}B\n{b}\tb1\n{h1}Next\n{b}C\n{b}\tc1").0);
+    ed.input(Input::ToggleFold { recursive: false }, &[Span::new(2, 0)]);
+    ed.input(Input::ToggleFold { recursive: true }, &[Span::new(0, 0)]);
+    assert_eq!(hidden_of(&ed).iter().map(|s| s.0).collect::<Vec<_>>(), vec![0, 1, 2, 4]);
+    ed.input(Input::ToggleFold { recursive: true }, &[Span::new(0, 0)]);
+    assert!(hidden_of(&ed).is_empty());
+}
+
+#[test]
+fn mac_folding_and_the_caret() {
+    // collapsingMovesHiddenCaretToParent
+    let mut ed = editor(note("{b}A\n{b}\ta1\n{b}B|").0);
+    let e = ed.input(Input::ToggleFold { recursive: false }, &[Span::new(0, 0)]);
+    assert_eq!(e.selection, vec![Span::new(0, 0)]);
+    let mut ed = editor(note("{b}A\n{b}\ta|1\n{b}B").0);
+    let e = ed.input(Input::ToggleFold { recursive: false }, &[Span::new(0, 0)]);
+    assert_eq!(e.selection, vec![Span::new(0, 0)]);
+    // returnAtEndOfCollapsedLineAddsLineAfterSection, returnPastTheEllipsisAddsALineAfterWhatsHidden
+    check("{b}▸A|\n{b}\ta1\n{b}B", Input::Return, "{b}▸A\n{b}\ta1\n{b}|\n{b}B");
+    check("{b}▸A\n{b}\ta1|\n{b}B", Input::Return, "{b}▸A\n{b}\ta1\n{b}|\n{b}B");
+    // typingPastTheEllipsisGoesAtTheEndOfWhatsHidden
+    forward("{h1}▸Top\nbody|\n{h1}Next", ty("!"), "{h1}Top\nbody!|\n{h1}Next");
+    // Backspace past it, and Delete before it, unfold it too.
+    forward("{b}▸A\n{b}\ta1|\n{b}B", Input::Backspace, "{b}A\n{b}\ta|\n{b}B");
+    forward("{b}▸A|\n{b}\ta1\n{b}B", Input::Delete, "{b}A|a1\n{b}B");
+    // Typing before it works on the line itself, still folded.
+    check("{b}▸A|\n{b}\ta1\n{b}B", ty("x"), "{b}▸Ax|\n{b}\ta1\n{b}B");
+    // typingIntoCollapsedSectionExpandsIt: what's typed into a section that ends up hidden shows.
+    forward("{h1}▸H\ntext\n\n|", ty("x"), "{h1}H\ntext\n\nx|");
+    // A fold with nothing left under it stops being one.
+    forward("{b}▸A\n{b}«\ta1»\n{b}B", Input::Backspace, "{b}A\n{b}|\n{b}B");
+}
+
+#[test]
+fn mac_moving_folded_lines() {
+    // movingCollapsedLineTakesSection
+    check("{b}▸|A\n{b}\ta1\n{b}B", Input::MoveLinesDown, "{b}B\n{b}▸|A\n{b}\ta1");
+    check("{b}B\n{b}▸|A\n{b}\ta1", Input::MoveLinesUp, "{b}▸|A\n{b}\ta1\n{b}B");
+    check("{h1}▸|H\nbody\nx\n{h1}Next", Input::MoveLinesDown, "{h1}Next\n{h1}▸|H\nbody\nx");
+    // movingPastCollapsedSiblingHopsOverIt
+    check("{b}|B\n{b}▸A\n{b}\ta1\n", Input::MoveLinesDown, "{b}▸A\n{b}\ta1\n{b}|B\n");
+    check("{b}▸A\n{b}\ta1\n{b}|B\n", Input::MoveLinesUp, "{b}|B\n{b}▸A\n{b}\ta1\n");
+    check("{h1}▸H\nbody\n{h1}|N", Input::MoveLinesUp, "{h1}|N\n{h1}▸H\nbody");
+    // movingIntoCollapsedSectionExpandsIt
+    forward("{b}▸A\n{b}\ta1\n{b}B\n{b}\t|m", Input::MoveLinesUp, "{b}A\n{b}\ta1\n{b}\t|m\n{b}B");
+}
+
+#[test]
+fn undo_unfolds_what_it_changes() {
+    let (content, sel) = note("{b}A\n{b}\ta|1\n{b}B");
+    let mut ed = editor(content);
+    ed.input(ty("!"), &[sel]);
+    ed.input(Input::ToggleFold { recursive: false }, &[Span::new(0, 0)]);
+    assert_eq!(hidden_of(&ed).len(), 1);
+    ed.undo();
+    assert!(hidden_of(&ed).is_empty());
+    assert_eq!(text(&ed.content), "A\n\ta1\nB");
+    // A caret put back just past a section's ⋯ isn't hidden: the section stays folded.
+    let (content, sel) = note("{b}▸A\n{b}\ta1|\n{b}B");
+    let mut ed = editor(content);
+    ed.input(Input::Return, &[sel]);
+    ed.undo();
+    assert_eq!(hidden_of(&ed).len(), 1);
+}
+
+#[test]
+fn reveal_unfolds_what_hides_the_selection() {
+    let mut ed = editor(note("{h1}▸H\n{h2}▸Sub\nbody|\n{h1}N").0);
+    ed.input(Input::Reveal, &[Span::new(8, 2)]);
+    assert!(hidden_of(&ed).is_empty());
 }

@@ -85,18 +85,25 @@ impl Editor {
     /// over a neighbour at their level together with what's nested under it. The selection stays on the moved text.
     pub(super) fn move_lines(&mut self, sel: Span, up: bool) -> Option<(Span, Run)> {
         let (first, last) = self.selected_lines(sel);
-        let last = self.children_end(first, last);
+        // What's nested under the lines, and what folds among them hide, come along.
+        let last = self.with_hidden(first, self.children_end(first, last));
         let c = &self.content;
         let level = (first..=last).map(|k| c.indent(k)).min().unwrap_or(0);
+        // Lines hop over a neighbour at their level with what's nested under it, and over a folded section whole,
+        // unless they'd belong to it where they land.
         let ((a, b), (b1, d)) = if up {
             if first == 0 { self.beep(); return Some((sel, Run::Alone)); }
             let mut start = first - 1;
             while c.indent(start) > level && start > 0 { start -= 1; }
+            if start == first - 1 && let Some((owner, _)) = self.folded_neighbour(first, true)
+                && !self.would_belong(first, owner) { start = owner; }
             ((start, first - 1), (first, last))
         } else {
             if last + 1 >= c.line_count() { self.beep(); return Some((sel, Run::Alone)); }
             let neighbour = last + 1;
-            let end = if c.indent(neighbour) == level { self.children_end(neighbour, neighbour) } else { neighbour };
+            let mut end = if c.indent(neighbour) == level { self.children_end(neighbour, neighbour) } else { neighbour };
+            if end == neighbour && let Some((_, hidden_end)) = self.folded_neighbour(neighbour, false)
+                && !self.would_belong(first, neighbour) { end = hidden_end; }
             ((first, last), (neighbour, end))
         };
         let c = &self.content;
