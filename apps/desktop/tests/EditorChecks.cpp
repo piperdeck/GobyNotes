@@ -202,6 +202,19 @@ private slots:
         QVERIFY(e.isShown(3));
         agree(e);
     }
+
+    void theCaretKeepsItsSizeAfterDeleting() {
+        NoteEdit e(note(""));
+        e.show();
+        const int empty = e.cursorRect().height();
+        QTest::keyClicks(&e, "a");
+        const int typed = e.cursorRect().height();
+        QTest::keyClick(&e, Qt::Key_Backspace);
+        qInfo() << "caret heights" << empty << typed << e.cursorRect().height()
+                << e.textCursor().blockCharFormat().font() << e.textCursor().charFormat().font();
+        QCOMPARE(e.cursorRect().height(), typed);
+        QCOMPARE(empty, typed);
+    }
 };
 
 QTEST_MAIN(EditorChecks)
