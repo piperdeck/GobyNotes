@@ -5,6 +5,7 @@
 #pragma once
 
 #include <QHash>
+#include <QTimer>
 #include <QTextEdit>
 #include "Bridge.h"
 
@@ -40,12 +41,17 @@ protected:
     void contextMenuEvent(QContextMenuEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
+    void focusInEvent(QFocusEvent* event) override;
+    void focusOutEvent(QFocusEvent* event) override;
 
 private:
     bool send(stickler::InputKind kind, const QString& text = {}, const stickler::Span* selection = nullptr);
     // Where a line's marker is drawn, in the viewport; empty for a line without one.
     QRectF markerBox(const QTextBlock& block) const;
     void refreshLabels();
+    // The caret is the editor's own (Qt's only restarts its blink for keys it handles itself): shown steadily while
+    // typing or moving, blinking after a pause.
+    void wakeCaret();
     void apply(const stickler::EditResult& result);
     void applyChange(const stickler::Change& change);
     void styleLine(QTextBlock block, const stickler::Line& line);
@@ -58,4 +64,6 @@ private:
     // Numbered items' labels from the core, by where their lines start.
     QHash<int, QString> m_labels;
     QFont m_font;
+    QTimer m_blink;
+    bool m_caretOn = true;
 };

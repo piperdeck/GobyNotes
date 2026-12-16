@@ -81,6 +81,15 @@ NoteEdit::NoteEdit(const QString& file, QWidget* parent)
     document()->setDocumentMargin(16);
     setTabStopDistance(24);
     reload();
+    setCursorWidth(0);
+    const int flash = QApplication::cursorFlashTime();
+    m_blink.setInterval(flash > 0 ? flash / 2 : 500);
+    connect(&m_blink, &QTimer::timeout, this, [this] {
+        m_caretOn = !m_caretOn;
+        viewport()->update(cursorRect().adjusted(-2, 0, 2, 0));
+    });
+    connect(this, &QTextEdit::cursorPositionChanged, this, &NoteEdit::wakeCaret);
+    connect(this, &QTextEdit::selectionChanged, this, &NoteEdit::wakeCaret);
     connect(document(), &QTextDocument::contentsChange, this, [this](int, int removed, int added) {
         // Something other than the core changed the text: the core's note is the truth, so show it again.
         if (!m_applying && (removed > 0 || added > 0)) QTimer::singleShot(0, this, &NoteEdit::reload);
@@ -235,6 +244,7 @@ void NoteEdit::apply(const stickler::EditResult& result) {
     if (!result.selection.empty()) select(result.selection[0]);
     if (result.beep) QApplication::beep();
     if (!result.changes.empty()) { refreshLabels(); emit edited(); }
+    wakeCaret();
     ensureCursorVisible();
     viewport()->update();
 }
@@ -312,11 +322,24 @@ void NoteEdit::refreshLabels() {
 
 // MARK: Drawing
 
+void NoteEdit::wakeCaret() {
+    m_caretOn = true;
+    if (hasFocus() && QApplication::cursorFlashTime() > 0) m_blink.start(); else m_blink.stop();
+    viewport()->update();
+}
+
+void NoteEdit::focusInEvent(QFocusEvent* e) { QTextEdit::focusInEvent(e); wakeCaret(); }
+void NoteEdit::focusOutEvent(QFocusEvent* e) { QTextEdit::focusOutEvent(e); m_blink.stop(); viewport()->update(); }
+
 void NoteEdit::paintEvent(QPaintEvent* e) {
     QTextEdit::paintEvent(e);
     QPainter p(viewport());
     p.setRenderHint(QPainter::Antialiasing);
     const QColor ink = palette().color(QPalette::Text);
+    if (hasFocus() && m_caretOn && !textCursor().hasSelection()) {
+        const QRect caret = cursorRect();
+        p.fillRect(QRectF(caret.left(), caret.top(), 1.5, caret.height()), ink);
+    }
     for (QTextBlock block = document()->begin(); block.isValid(); block = block.next()) {
         const QJsonObject style = styleObject(block.blockFormat().property(StyleProperty).toString());
         const QString name = styleName(style);
