@@ -6,6 +6,21 @@
 
 Today the rules exist twice: in the Mac's `NoteTextView` and its extensions (about 9,000 lines of Swift, the reference for behaviour), and Android's port in `NoteEditText`. Undo is `NSUndoManager` on the Mac and a stack of note snapshots on Android. The core's `OpenNote` mirrors each editor's text and line styles to answer questions about structure (code blocks, folds, numbering, widgets), but it decides nothing.
 
+## Handover (for the next session)
+
+**Where things are.** All of it is on `cross-platform/rust-core/changes-6`, in the worktree `.worktrees/edit-api` (run everything from there, never the main checkout). Nothing is merged, by decision 4: the branch is merged only once Android and the Mac are on the editor (phase 5), and `main` is merged *into* it before any phase that builds the Mac app.
+
+- `core/src/editor/`: `mod.rs` (`Editor`, `Input`, `Settings`, undo), `content.rs` (the model and `Change`), and one module per feature: `editing.rs`, `triggers.rs`, `lists.rs`, `indentation.rs`, `pairing.rs`, `formatting.rs`, `checklists.rs`, `folding.rs`, `objects.rs`, `markdown.rs` (export, import, plain), `paste.rs`; `ffi.rs` (UniFFI) and `tests.rs` (the notation and every test). `core/cxx/` is the `cxx` bridge for Qt. `core/tests/edit_speed.rs` measures a keystroke.
+- `apps/desktop/`: `src/NoteEdit` (the Qt editor), `src/Objects` (objects drawn), `src/Bridge.h`, `src/main.cpp`, `tests/EditorChecks.cpp`, `scripts/` (setup, build, install). Its `CLAUDE.md` says how to build in the VM.
+
+**Checking it.** From `core/`: `cargo test --lib editor` (54 tests), `cargo test -p stickler-core-cxx` (3), `cargo test --release --test edit_speed -- --ignored --nocapture` (0.04 ms a keystroke; keep it under 1 ms). Windows: commit, then `ssh wvm "cd /d C:\src\stickler && git pull -q && apps\desktop\scripts\install.cmd"`, which builds, runs the 22 Qt checks and installs on the VM's desktop. **Install after every change to the Windows app** (Piper, for this whole initiative). The Mac and Android aren't built or installed from this worktree.
+
+**How each step has gone**, as a pattern for the next: read the feature's spec and the Mac's code for it (the reference), port the rules into a module of their own, port the Mac's checks for it into `tests.rs` (every `check` also undoes, redoes and replays), expose the inputs and queries through `ffi.rs` and `core/cxx`, then the Qt side with a check or two, install, and write "Step 3x: where it's got to" here with choices made without asking and what's not done.
+
+**Next: step 3e, smart checklists.** Read `specs/features/smart-checklists.md` and `checklists.md`; the Mac's `NoteTextView+SmartChecklists.swift` (about 535 lines) and its `SmartChecklistTests`; the format's `ChecklistMark` and a checklist line's `id` (`format/NoteFormat.md`). The core has what it needs to start: Done headers are recognised (`Editor::is_done_header`), and a Done section folds as the Mac's does (`folding.rs`). The tidying after an edit has to share the edit's undo step (`commit` happens after it). Then 3f (several cursors: the `Input` already takes a list of selections, of which the rules use the first), 3g (math), 3h (tables, decision 5), phase 4 (changes from elsewhere) and phase 5 (Android, then the Mac).
+
+**Waiting for Piper.** The choices made without asking, under each "where it's got to" below, are still to be confirmed; nothing depends on them yet. Decisions taken along the way are in "Decided (2026-12-16)" and widgets.md ("Planned: the widget character").
+
 ## The shape
 
 ```
@@ -190,8 +205,8 @@ Done 2026-12-16 on this branch, built and checked in the Windows VM: ARM64, and 
 - **Found on the way:** `ring` (the core's TLS) needs clang to build for ARM64 Windows, and Visual Studio's LLVM folder held only DLLs: `setup-windows.ps1` now installs `LLVM.LLVM` (clang 23), and `build.cmd` puts it on the path.
 
 **Choices made without asking**, to confirm:
-- Numbered items show `#` in place of their labels, and objects (U+FFFC) draw nothing, until phase 3 gives the editor the core's numbering and objects; the core keeps them all the same.
-- Ctrl+Backspace, Ctrl+Delete and Ctrl+Enter do nothing yet (deleting by word and checking items are phase 3).
+- ~~Numbered items show `#` in place of their labels, and objects (U+FFFC) draw nothing~~ (superseded: labels in 3a, objects in 3c).
+- ~~Ctrl+Backspace, Ctrl+Delete and Ctrl+Enter do nothing yet~~ (superseded: they work since 3a).
 - The text is Segoe UI Variable Text at 11 points, whatever the note's font and size, until the note window is built.
 
 **Not done:** typing speed in Qt hasn't been measured (the core's part is 0.03 ms); the app hasn't been run on the VM's desktop, only offscreen; the x64 build's checks pass in the VM under Windows' x64 emulation, but it hasn't run on a real x64 PC (decision 7: before the first tester).
@@ -237,3 +252,4 @@ Done 2026-12-16 on this branch. Nothing in the apps uses it yet.
 - 2026-12-16 — The widget character's details settled with Piper: it starts everything in the list, Markdown reads `:` too, punctuation only, per device.
 - 2026-12-16 — Step 3c done: objects in the core (typed names, stamps, rules, the list's completions, tags, inserting objects), and on Windows drawn, with the widget and tag list and Ctrl+K.
 - 2026-12-16 — Step 3d done: Markdown export (matching every fixture), paste and copy in the core, and on Windows.
+- 2026-12-16 — A handover for the next session: where everything is, how to check it, how each step goes, and step 3e's starting points.

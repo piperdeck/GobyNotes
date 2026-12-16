@@ -27,12 +27,14 @@ Android also needs an NDK (Android Studio ▸ SDK Manager ▸ SDK Tools ▸ NDK)
 - **mac:** `build/apple/SticklerCoreFFI.xcframework` (a static library) and the Swift bindings in `apps/macos/Sources/SticklerRust/`. The Mac's `scripts/build.sh` and `scripts/check-all.sh` run it first, since SwiftPM won't load the package without the XCFramework.
 - **android:** `.so` files and Kotlin bindings in `apps/android/app/build/rust/`, plus this computer's library for the JVM unit tests. Gradle runs it before every build (`buildRustCore`).
 - **wasm:** `build/wasm/`, for Node (the server).
+- **Windows and Linux** build `cxx/` (the `stickler-core-cxx` crate, the `cxx` bridge for Qt) from `apps/desktop/`'s CMake, through corrosion; it isn't built by the commands above.
 
 ## Tests
 
 - `cargo test -p stickler-core`: the core itself, including the mapping against `format/fixtures/sync` (`STICKLER_WRITE_SYNC_FIXTURES=1` rewrites them).
 - `cargo test --test server_sync -- --ignored`: three devices syncing through a real Stickler Server, two of one account and one of another (needs Node and `apps/server`'s `npm install`).
+- `cargo test --lib editor`: the edit API (`src/editor/`, specs/initiatives/edit-api.md), its rules tested in a notation of their own (`src/editor/tests.rs`), with the Mac's checks ported; `cargo test --release --test edit_speed -- --ignored --nocapture` measures a keystroke. `cargo test -p stickler-core-cxx`: the bridge for Qt.
 - `node scripts/check-wasm.mjs`: the WebAssembly build from Node.
 - The Mac's `swift run SticklerChecks CoreTests` and Android's `CoreTest` call it through their bindings, beside each app's own Automerge library.
 
-`bindgen/` is the `uniffi-bindgen` tool, pinned to the core's UniFFI version.
+`bindgen/` is the `uniffi-bindgen` tool, pinned to the core's UniFFI version. `cxx/` is the `cxx` bridge for the Qt app (`apps/desktop`).

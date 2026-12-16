@@ -2,7 +2,7 @@
 
 **Goal:** a note's logic is written once, in Rust, in `core/`, and every app is a front end on top of it. That logic is loading, normalising and converting notes, the parsers, widgets, folding and numbering, the editing rules, and the note ↔ Automerge mapping. Adding a platform then means writing its front end, not porting the model again. Today Android is a line-by-line port of the Mac's model (`Parsers.kt`, `WidgetEngine.kt`, `FormatV2`, `NoteSync.kt`), and the server keeps a third copy of the mapping (`apps/server/src/mapping.ts`).
 
-**State (2026-12-14):** steps 1, 2, 4, 5 and 6 are done, all in `main` (1, 2 and parts of 5 released in 0.6–0.7; 4, the rest of 5, and 6 merged, not yet released or pushed). **Windows (step 7) is next.** Step 3 is decided (Automerge documents as the library with a JSON copy beside each, and the links table for [Linked from](../features/linked-from.md); "Decided (2026-12-14)") and is built before step 8, not before Windows. Then Windows (step 7) and iOS (step 8), as the roadmap in `specs/project.md` orders them. The initiative took over [markdown-characters](../old/markdown-characters.md)'s last steps (see "Taken over from Markdown characters").
+**State (2026-12-14):** steps 1, 2, 4, 5 and 6 are done, all in `main` (1, 2 and parts of 5 released in 0.6–0.7; 4, the rest of 5, and 6 merged, not yet released or pushed). **Windows (step 7) is under way:** the edit API's phases 1–2 and steps 3a–3d are done on `cross-platform/rust-core/changes-6` ([edit-api.md](edit-api.md)). Step 3 is decided (Automerge documents as the library with a JSON copy beside each, and the links table for [Linked from](../features/linked-from.md); "Decided (2026-12-14)") and is built before step 8, not before Windows. Then Windows (step 7) and iOS (step 8), as the roadmap in `specs/project.md` orders them. The initiative took over [markdown-characters](../old/markdown-characters.md)'s last steps (see "Taken over from Markdown characters").
 
 ## The shape
 
@@ -43,7 +43,7 @@ Extract, don't rewrite. Each step moves one piece into `core/`, replacing Androi
 | 4 | Loading, normalising and writing notes: formatVersion conversion, and JSON byte-identical to today's (`AppleJson`) | Done 2026-12-14 ("Step 4: where it's got to") |
 | 5 | Parsers (line, code, quote, heading, fold, tag), titles, previews and search | Done 2026-12-14 ("Step 5: where it's got to") |
 | 6 | Widgets: evaluation, dependencies, the display model, actions | Done 2026-12-14 ("Step 6: where it's got to") |
-| 7 | **Windows**: the editing rules and undo move into the core as an edit API (decided 2026-12-14, so the Windows editor doesn't port them to C++), then the Qt front end on it ([windows.md](../apps/windows.md)) | Spec written 2026-12-14. The edit API: [edit-api.md](edit-api.md), phase 1 of 5 done 2026-12-16 |
+| 7 | **Windows**: the editing rules and undo move into the core as an edit API (decided 2026-12-14, so the Windows editor doesn't port them to C++), then the Qt front end on it ([windows.md](../apps/windows.md)) | Spec written 2026-12-14. The edit API: [edit-api.md](edit-api.md). Phases 1 and 2 done, phase 3 under way (3a–3d done) on `cross-platform/rust-core/changes-6`, unmerged until phase 5 (2026-12-16) |
 | 8 | **iOS** ([ios.md](../apps/ios.md)), the edit API's second user | Not started |
 | Later | The web client ([web.md](../apps/web.md)); Linux on the Windows front end | Not started |
 | Aspirational | [P2P sync](../features/p2p-sync.md) and [Stickler Monitor](../apps/monitor.md), if there's ever a team | — |
@@ -262,3 +262,4 @@ The questions it set out with:
 - 2026-12-14 — Decided: Qt reaches the core through `cxx`.
 - 2026-12-16 — Step 7: the edit API's architecture written, as an initiative of its own ([edit-api.md](edit-api.md)).
 - 2026-12-16 — Step 7: the edit API's phase 1 (the model, undo and the basic rules) done in the core.
+- 2026-12-16 — Step 7: the edit API's phases 1 and 2 and steps 3a–3d done (the core's editor, `core/cxx`, and Windows' first editor on it), unmerged.
