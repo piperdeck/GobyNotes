@@ -20,7 +20,7 @@ pub struct FoldSection {
 
 impl Editor {
     /// Which lines are in code blocks, worked out once for a pass over the note.
-    fn code_lines(&self) -> Vec<bool> {
+    pub(super) fn code_lines(&self) -> Vec<bool> {
         let mut code = vec![false; self.content.line_count()];
         for (a, b) in self.content.fenced_blocks() { for k in a..=b { code[k] = true; } }
         code
@@ -35,7 +35,7 @@ impl Editor {
     }
 
     /// No marker, and nothing but spaces in its text.
-    fn is_blank(&self, line: usize) -> bool {
+    pub(super) fn is_blank(&self, line: usize) -> bool {
         let c = &self.content;
         !c.lines[line].has_marker()
             && char::decode_utf16(c.text[c.start(line)..c.end(line)].iter().copied()).all(|ch| ch.is_ok_and(|ch| ch.is_whitespace() && ch != '\u{2028}'))

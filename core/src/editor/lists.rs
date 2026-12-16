@@ -1,6 +1,5 @@
 //! Return (specs/features/lists.md, headings.md, quotes.md, code.md): carrying a list or quote on, ending it, moving a
 //! heading down, starting a nested line at its level, and closing a code fence. The Mac's `insertNewline`.
-//! Not yet (phase 3): `---` making a rule, a Done header's and a folded line's Return.
 
 use super::content::{LineData, NEWLINE};
 use super::editing::tabs;
@@ -10,6 +9,7 @@ use serde_json::Value as Json;
 
 impl Editor {
     pub(super) fn newline(&mut self, sel: Span) -> Option<(Span, Run)> {
+        if let Some(done) = self.return_at_done(sel) { return Some(done); }
         let c = &self.content;
         let line = c.line_of(sel.location);
         let data = c.lines[line].clone();
@@ -19,8 +19,8 @@ impl Editor {
         let caret_at_end = sel.length == 0 && sel.location == end;
         let content_empty = c.is_content_empty(line);
 
-        if data.heading() > 0 && !in_code {
-            // At the start of a heading's text, the heading moves down a line, leaving body text above it.
+        if (data.heading() > 0 || self.is_done_header(line)) && !in_code {
+            // At the start of a heading's text (or of a Done header), the heading moves down a line, leaving body text above it.
             if sel.length == 0 && sel.location == content_start && !content_empty {
                 self.change(super::content::Change {
                     at: start, removed: 0, text: vec![NEWLINE], marks: Vec::new(), objects: Vec::new(),

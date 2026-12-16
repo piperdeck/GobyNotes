@@ -97,7 +97,8 @@ impl Editor {
 
     /// Pastes Stickler's own format (copied from a note or a table): everything kept.
     pub(super) fn paste_note(&mut self, note: Note, sel: Span) -> Option<(Span, Run)> {
-        let incoming = Content::from_note(note);
+        let mut incoming = Content::from_note(note);
+        super::smart_checklists::renew_ids(&mut incoming);
         let ends_line = incoming.text.last() == Some(&NEWLINE);
         let (_, mode) = self.paste_place(sel, ends_line);
         self.paste_content(incoming, sel, mode)

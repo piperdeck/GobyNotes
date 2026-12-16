@@ -88,8 +88,14 @@ mod ffi {
         ToggleList,
         /// `text` is `body`, `heading1`…`heading6`, `bullet`, `numbered`, `checklist`, `quote` or `codeBlock`.
         SetTextStyle,
+        /// The selected items, or with `at`, the one on the line holding it (clicked), the selection staying put.
         ToggleChecked,
         ToggleCheckedNested,
+        /// Deletes the checked item on the line holding `at`, in a Done section, with what's under it.
+        DeleteDoneItem,
+        /// Unchecks everything in the Done section holding `at`, or deletes the section.
+        UncheckDone,
+        DeleteDone,
         /// The line holding the selection's start.
         ToggleFold,
         ToggleFoldRecursive,
@@ -166,6 +172,8 @@ mod ffi {
         kinds: Vec<String>,
         has_kinds: bool,
         json: String,
+        /// A position in the text for the inputs that take one (-1: none).
+        at: i64,
     }
 
     /// `auto_pairs`: the straight openers whose pairs close themselves. `smart_quotes`: empty, or the four curly
@@ -178,6 +186,21 @@ mod ffi {
         widget_char: String,
         /// The device's offset from UTC, in minutes east: stamps copied are written in its time.
         utc_offset_minutes: i32,
+        /// Smart checklists, for notes that don't choose themselves.
+        smart_checklists: bool,
+    }
+
+    /// A smart checklist's Done section: everything from its header's line on, and how many checked items it holds.
+    struct DoneSection {
+        range: Span,
+        count: u32,
+    }
+
+    /// A note's own choice about smart checklists.
+    enum SmartChoice {
+        UseSetting,
+        On,
+        Off,
     }
 
     extern "Rust" {
@@ -190,7 +213,13 @@ mod ffi {
         fn can_undo(self: &NoteEditor) -> bool;
         fn can_redo(self: &NoteEditor) -> bool;
         fn break_run(self: &mut NoteEditor);
-        fn set_settings(self: &mut NoteEditor, settings: &EditSettings);
+        /// Gives what changes in the note for the new settings (smart checklists turned on or off).
+        fn set_settings(self: &mut NoteEditor, settings: &EditSettings, selection: Span) -> EditResult;
+        fn smart_choice(self: &NoteEditor) -> SmartChoice;
+        fn set_smart_choice(self: &mut NoteEditor, choice: SmartChoice, selection: Span) -> EditResult;
+        fn done_sections(self: &NoteEditor) -> Vec<DoneSection>;
+        /// Where a caret moved from `from` to `at` goes: one can't sit on a Done section's items.
+        fn off_done_items(self: &NoteEditor, at: u32, from: u32) -> u32;
         /// The note as its file, to save.
         fn file(self: &NoteEditor) -> String;
         /// Everything to show, as one change into an empty document.
@@ -222,12 +251,14 @@ pub struct NoteEditor {
 
 fn open_editor(file: &str, settings: &EditSettings) -> Result<Box<NoteEditor>, String> {
     let note = stickler_core::note::load(file).map_err(|e| e.0)?;
-    Ok(Box::new(NoteEditor { editor: Editor::new(Content::from_note(note), settings.into()) }))
+    let mut editor = Editor::new(Content::from_note(note), settings.into());
+    editor.conform(&[]);
+    Ok(Box::new(NoteEditor { editor }))
 }
 
 impl NoteEditor {
     fn input(&mut self, input: &Input, selection: &[Span]) -> EditResult {
-        let selection: Vec<CoreSpan> = selection.iter().map(|s| CoreSpan::new(s.location as usize, s.length as usize)).collect();
+        let selection: Vec<CoreSpan> = selection.iter().map(core_span).collect();
         let Some(input) = core_input(input) else { return EditResult { changes: vec![], selection: vec![], beep: false } };
         self.editor.input(input, &selection).into()
     }
@@ -236,7 +267,23 @@ impl NoteEditor {
     fn can_undo(&self) -> bool { self.editor.can_undo() }
     fn can_redo(&self) -> bool { self.editor.can_redo() }
     fn break_run(&mut self) { self.editor.break_run() }
-    fn set_settings(&mut self, settings: &EditSettings) { self.editor.settings = settings.into(); }
+    fn set_settings(&mut self, settings: &EditSettings, selection: Span) -> EditResult {
+        self.editor.settings = settings.into();
+        self.editor.conform(&[core_span(&selection)]).into()
+    }
+    fn smart_choice(&self) -> SmartChoice {
+        match self.editor.content.smart_checklists() { Some(true) => SmartChoice::On, Some(false) => SmartChoice::Off, None => SmartChoice::UseSetting }
+    }
+    fn set_smart_choice(&mut self, choice: SmartChoice, selection: Span) -> EditResult {
+        let choice = match choice { SmartChoice::On => Some(true), SmartChoice::Off => Some(false), _ => None };
+        self.editor.set_smart_checklists(choice, &[core_span(&selection)]).into()
+    }
+    fn done_sections(&self) -> Vec<DoneSection> {
+        self.editor.done_sections().into_iter().map(|s| DoneSection {
+            range: Span { location: s.range.location as u32, length: s.range.length as u32 }, count: s.count as u32,
+        }).collect()
+    }
+    fn off_done_items(&self, at: u32, from: u32) -> u32 { self.editor.off_done_items(at as usize, from as usize) as u32 }
     fn file(&self) -> String { stickler_core::note::save(&self.editor.content.to_note()) }
     fn whole(&self) -> Change {
         let c = &self.editor.content;
@@ -334,7 +381,10 @@ fn number_format(f: &serde_json::Map<String, serde_json::Value>) -> stickler_cor
     }
 }
 
+fn core_span(s: &Span) -> CoreSpan { CoreSpan::new(s.location as usize, s.length as usize) }
+
 fn core_input(i: &Input) -> Option<CoreInput> {
+    let at = usize::try_from(i.at).ok();
     Some(match i.kind {
         InputKind::Type => CoreInput::Type { text: i.text.clone(), kinds: i.has_kinds.then(|| i.kinds.clone()) },
         InputKind::Return => CoreInput::Return,
@@ -357,8 +407,11 @@ fn core_input(i: &Input) -> Option<CoreInput> {
         InputKind::SetHeading => CoreInput::SetHeading(i.text.parse().unwrap_or(0)),
         InputKind::ToggleList => CoreInput::ToggleList(i.text.clone()),
         InputKind::SetTextStyle => CoreInput::SetTextStyle(i.text.clone()),
-        InputKind::ToggleChecked => CoreInput::ToggleChecked { nested: false },
-        InputKind::ToggleCheckedNested => CoreInput::ToggleChecked { nested: true },
+        InputKind::ToggleChecked => CoreInput::ToggleChecked { nested: false, at },
+        InputKind::ToggleCheckedNested => CoreInput::ToggleChecked { nested: true, at },
+        InputKind::DeleteDoneItem => CoreInput::DeleteDoneItem { at: at? },
+        InputKind::UncheckDone => CoreInput::UncheckDone { at: at? },
+        InputKind::DeleteDone => CoreInput::DeleteDone { at: at? },
         InputKind::ToggleFold => CoreInput::ToggleFold { recursive: false },
         InputKind::ToggleFoldRecursive => CoreInput::ToggleFold { recursive: true },
         InputKind::Reveal => CoreInput::Reveal,
@@ -384,6 +437,7 @@ impl From<&EditSettings> for Settings {
             tab_types_tab: s.tab_types_tab,
             widget_char: { let mut c = s.widget_char.encode_utf16(); match (c.next(), c.next()) { (Some(ch), None) => ch, _ => ';' as u16 } },
             utc_offset_minutes: s.utc_offset_minutes,
+            smart_checklists: s.smart_checklists,
             ..Settings::default()
         }
     }
@@ -425,9 +479,9 @@ mod tests {
     #[test]
     fn a_note_is_edited_from_cpp_s_side() {
         let file = r#"{"id": "6F9619FF-8B86-D011-B42D-00C04FC964FF", "formatVersion": 2, "text": "one", "styles": [{"line": 0, "style": "bullet"}]}"#;
-        let settings = EditSettings { auto_pairs: "([".into(), smart_quotes: String::new(), tab_types_tab: false, widget_char: String::new(), utc_offset_minutes: 0 };
+        let settings = EditSettings { auto_pairs: "([".into(), smart_quotes: String::new(), tab_types_tab: false, widget_char: String::new(), utc_offset_minutes: 0, smart_checklists: false };
         let mut ed = open_editor(file, &settings).unwrap();
-        let input = Input { kind: InputKind::Return, text: String::new(), kinds: vec![], has_kinds: false, json: String::new() };
+        let input = Input { kind: InputKind::Return, text: String::new(), kinds: vec![], has_kinds: false, json: String::new(), at: -1 };
         let e = ed.input(&input, &[Span { location: 3, length: 0 }]);
         assert_eq!(e.selection, vec![Span { location: 4, length: 0 }]);
         assert_eq!(e.changes[0].lines[1].style, r#"{"style":"bullet"}"#);
@@ -441,7 +495,7 @@ mod tests {
         let file = r#"{"id": "6F9619FF-8B86-D011-B42D-00C04FC964FF", "formatVersion": 2, "text": "a\u2028more\nb\n\tc\nd",
             "styles": [{"line": 0, "style": "numbered"}, {"line": 1, "style": "numbered"}, {"line": 2, "style": "numbered"},
                        {"line": 3, "style": "numbered"}]}"#;
-        let ed = open_editor(file, &EditSettings { auto_pairs: String::new(), smart_quotes: String::new(), tab_types_tab: false, widget_char: String::new(), utc_offset_minutes: 0 }).unwrap();
+        let ed = open_editor(file, &EditSettings { auto_pairs: String::new(), smart_quotes: String::new(), tab_types_tab: false, widget_char: String::new(), utc_offset_minutes: 0, smart_checklists: false }).unwrap();
         let labels: Vec<(u32, String)> = ed.numbering().into_iter().map(|l| (l.location, l.label)).collect();
         assert_eq!(labels, vec![(0, "1.".into()), (7, "2.".into()), (9, "a.".into()), (12, "3.".into())]);
     }
@@ -450,7 +504,7 @@ mod tests {
     fn widgets_show_what_they_work_out() {
         let file = r#"{"id": "6F9619FF-8B86-D011-B42D-00C04FC964FF", "formatVersion": 2, "text": "3\n4\n\uFFFC",
             "widgets": [{"location": 4, "kind": "sum", "direction": "up"}]}"#;
-        let ed = open_editor(file, &EditSettings { auto_pairs: String::new(), smart_quotes: String::new(), tab_types_tab: false, widget_char: String::new(), utc_offset_minutes: 0 }).unwrap();
+        let ed = open_editor(file, &EditSettings { auto_pairs: String::new(), smart_quotes: String::new(), tab_types_tab: false, widget_char: String::new(), utc_offset_minutes: 0, smart_checklists: false }).unwrap();
         let w = ed.widgets();
         assert_eq!((w[0].kind.as_str(), w[0].value.as_str(), w[0].direction.as_str()), ("sum", "7", "up"));
         assert_eq!(ed.completion(0).kind, "");

@@ -29,10 +29,8 @@ impl Editor {
     /// marker, then an indent; otherwise it deletes the character before (joining the line to the one above, which
     /// keeps its own style, even when it was empty).
     pub(super) fn delete_backward(&mut self, sel: Span) -> Option<(Span, Run)> {
-        if sel.length > 0 {
-            self.delete(sel);
-            return Some((Span::new(sel.location, 0), Run::Deleting));
-        }
+        if sel.length > 0 { return Some(self.delete_selection(sel)); }
+        if let Some(done) = self.backspace_at_done(sel) { return Some(done); }
         if let Some(object) = self.select_object_before(sel) { return Some((object, Run::Alone)); }
         let at = sel.location;
         let text = &self.content.text;
@@ -62,13 +60,23 @@ impl Editor {
         Some((Span::new(from, 0), Run::Deleting))
     }
 
+    /// Deletes a selection. One of whole lines leaves the line after them its own style.
+    fn delete_selection(&mut self, sel: Span) -> (Span, Run) {
+        let c = &self.content;
+        let (first, last) = (c.line_of(sel.location), c.line_of(sel.end()));
+        if last > first && c.start(first) == sel.location && c.start(last) == sel.end() {
+            let lines = vec![c.lines[last].clone()];
+            self.change(super::content::Change { at: sel.location, removed: sel.length, text: Vec::new(), marks: Vec::new(), objects: Vec::new(), lines });
+        } else {
+            self.delete(sel);
+        }
+        (Span::new(sel.location, 0), Run::Deleting)
+    }
+
     /// Delete: at the end of a line, joining the next takes its indent away with its line break; otherwise it deletes
     /// the character after.
     pub(super) fn delete_forward(&mut self, sel: Span) -> Option<(Span, Run)> {
-        if sel.length > 0 {
-            self.delete(sel);
-            return Some((Span::new(sel.location, 0), Run::Deleting));
-        }
+        if sel.length > 0 { return Some(self.delete_selection(sel)); }
         let at = sel.location;
         let c = &self.content;
         let line = c.line_of(at);
@@ -88,6 +96,7 @@ impl Editor {
     /// Delete) does there, taking off a marker or joining lines. With a selection, deletes it.
     pub(super) fn delete_word(&mut self, sel: Span, forward: bool) -> Option<(Span, Run)> {
         if sel.length > 0 { return if forward { self.delete_forward(sel) } else { self.delete_backward(sel) }; }
+        if !forward && let Some(done) = self.backspace_at_done(sel) { return Some(done); }
         let c = &self.content;
         let at = sel.location;
         let line = c.line_of(at);

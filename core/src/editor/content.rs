@@ -224,6 +224,12 @@ impl Content {
         note::normalize(note)
     }
 
+    /// The note's own choice about smart checklists (none: the setting decides).
+    pub fn smart_checklists(&self) -> Option<bool> { self.rest.get("smartChecklists").and_then(Json::as_bool) }
+    pub fn set_smart_checklists(&mut self, choice: Option<bool>) {
+        match choice { Some(on) => { self.rest.insert("smartChecklists".into(), on.into()); } None => { self.rest.remove("smartChecklists"); } }
+    }
+
     // MARK: Lines
 
     pub fn line_count(&self) -> usize { self.starts.len() }
@@ -278,7 +284,8 @@ impl Content {
     pub fn fragment(&self, range: Span) -> Fragment {
         let mut marks = Vec::new();
         for (kind, spans) in &self.marks {
-            for s in spans {
+            for s in &spans[spans.partition_point(|s| s.end() <= range.location)..] {
+                if s.location >= range.end() { break; }
                 let (a, b) = (s.location.max(range.location), s.end().min(range.end()));
                 if a < b { marks.push((kind.clone(), Span::new(a - range.location, b - a))); }
             }

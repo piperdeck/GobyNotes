@@ -724,16 +724,16 @@ fn the_text_style_picker() {
 #[test]
 fn mac_checking_items() {
     // toggleCheckedFromMenu
-    check("{c}«a\n{c}b»", Input::ToggleChecked { nested: false }, "{x}«a\n{x}b»");
-    check("{x}«a\n{x}b»", Input::ToggleChecked { nested: false }, "{c}«a\n{c}b»");
-    check("{x}«a\n{c}b»", Input::ToggleChecked { nested: false }, "{x}«a\n{x}b»");
+    check("{c}«a\n{c}b»", Input::ToggleChecked { nested: false, at: None }, "{x}«a\n{x}b»");
+    check("{x}«a\n{x}b»", Input::ToggleChecked { nested: false, at: None }, "{c}«a\n{c}b»");
+    check("{x}«a\n{c}b»", Input::ToggleChecked { nested: false, at: None }, "{x}«a\n{x}b»");
     // toggleCheckedWithChildrenSetsNestedBoxes
-    check("{c}|a\n{c}\tb\n{x}\t\tc\n{b}\td\n{c}\t\te\n{c}f\n{c}\tg", Input::ToggleChecked { nested: true },
+    check("{c}|a\n{c}\tb\n{x}\t\tc\n{b}\td\n{c}\t\te\n{c}f\n{c}\tg", Input::ToggleChecked { nested: true, at: None },
         "{x}|a\n{x}\tb\n{x}\t\tc\n{b}\td\n{x}\t\te\n{c}f\n{c}\tg");
-    check("{x}a\n{x}\t|b\n{x}\t\tc\n{b}\td\n{x}\t\te\n{c}f\n{c}\tg", Input::ToggleChecked { nested: true },
+    check("{x}a\n{x}\t|b\n{x}\t\tc\n{b}\td\n{x}\t\te\n{c}f\n{c}\tg", Input::ToggleChecked { nested: true, at: None },
         "{x}a\n{c}\t|b\n{c}\t\tc\n{b}\td\n{x}\t\te\n{c}f\n{c}\tg");
     let mut ed = editor(note("pla|in").0);
-    assert_eq!(ed.input(Input::ToggleChecked { nested: false }, &[Span::new(3, 0)]).effects, vec![Effect::Beep]);
+    assert_eq!(ed.input(Input::ToggleChecked { nested: false, at: None }, &[Span::new(3, 0)]).effects, vec![Effect::Beep]);
 }
 
 #[test]
@@ -1082,4 +1082,343 @@ fn mac_copying() {
     assert_eq!(text(&back.content), "> bold \u{FFFC}");
     assert_eq!(spans(&back.content, "bold"), vec![(2, 4)]);
     assert_eq!(objs(&back.content), vec![(7, "tags".into(), "x".into())]);
+}
+
+// MARK: Smart checklists (the Mac's `SmartChecklistTests`)
+
+/// An editor with smart checklists on, which checks every step: its changes replayed, undone and redone.
+struct Smart { ed: Editor, sel: Span }
+
+impl Smart {
+    /// Lines written `[ ] a`, `\t[x] b` or plain, put in order as a note is when it's opened.
+    fn new(lines: &[&str]) -> Smart { Smart::with(lines, true) }
+
+    fn with(lines: &[&str], on: bool) -> Smart {
+        let mut text = Vec::new();
+        let mut styles = Vec::new();
+        for (k, l) in lines.iter().enumerate() {
+            let body = l.trim_start_matches('\t');
+            let tabs = &l[..l.len() - body.len()];
+            let item = body.strip_prefix("[ ] ").map(|b| (b, false)).or(body.strip_prefix("[x] ").map(|b| (b, true)));
+            if let Some((_, checked)) = item { styles.push(json!({"line": k, "style": "checklist", "checked": checked})); }
+            text.push(format!("{tabs}{}", item.map_or(body, |i| i.0)));
+        }
+        let note = json!({"text": text.join("\n"), "styles": styles, "createdAt": "2026-12-16T12:00:00Z", "modifiedAt": "2026-12-16T12:00:00Z"});
+        let mut ed = Editor::new(Content::from_note(note.as_object().unwrap().clone()), Settings { smart_checklists: on, ..Settings::default() });
+        ed.conform(&[]);
+        Smart { ed, sel: Span::new(0, 0) }
+    }
+
+    /// Each line, a Done header written `Done` and a copy `[~] ` with the text it shows.
+    fn lines(&self) -> Vec<String> {
+        let c = &self.ed.content;
+        (0..c.line_count()).map(|k| {
+            let body = String::from_utf16_lossy(&c.text[c.content_start(k)..c.end(k)]);
+            let mark = c.objects.get(&c.content_start(k)).filter(|o| o.list == "checklist");
+            let checked = c.lines[k].style.as_ref().is_some_and(|s| s.get("checked") == Some(&Json::Bool(true)));
+            let shown = match mark {
+                Some(o) if o.json["kind"] == "done" => "Done".into(),
+                Some(o) => format!("[~] {}", o.json["text"].as_str().unwrap()),
+                None if c.lines[k].is_checkbox() => format!("[{}] {body}", if checked { "x" } else { " " }),
+                None => body,
+            };
+            "\t".repeat(c.indent(k)) + &shown
+        }).collect()
+    }
+
+    #[track_caller]
+    fn is(&self, lines: &[&str]) { assert_eq!(self.lines(), lines); }
+
+    fn start(&self, line: usize) -> usize { self.ed.content.start(line) }
+    fn end(&self, line: usize) -> usize { self.ed.content.end(line) }
+    fn at(&mut self, at: usize) -> &mut Smart { self.sel = Span::new(at, 0); self }
+    fn select(&mut self, at: usize, length: usize) -> &mut Smart { self.sel = Span::new(at, length); self }
+
+    #[track_caller]
+    fn input(&mut self, input: Input) -> &mut Smart {
+        let before = self.ed.content.clone();
+        let steps = self.ed.undo.len();
+        let edit = self.ed.input(input, &[self.sel]);
+        replays(&before, &edit, &self.ed.content);
+        self.sel = edit.selection[0];
+        let after = self.ed.content.clone();
+        if self.ed.undo.len() > steps {
+            while self.ed.undo.len() > steps { self.ed.undo(); }
+            assert_eq!(self.ed.content.to_note(), before.to_note(), "undo");
+            while self.ed.can_redo() { self.ed.redo(); }
+            assert_eq!(self.ed.content.to_note(), after.to_note(), "redo");
+        }
+        self
+    }
+
+    /// Clicks line `n`'s box, the caret staying where it is.
+    #[track_caller]
+    fn check(&mut self, n: usize) -> &mut Smart {
+        let at = Some(self.start(n));
+        self.input(Input::ToggleChecked { nested: false, at })
+    }
+
+    #[track_caller]
+    fn types(&mut self, s: &str) -> &mut Smart { for ch in s.chars() { self.input(ty(&ch.to_string())); } self }
+
+    fn ids(&self, list: &str) -> Vec<String> {
+        let note = self.ed.content.to_note();
+        note.get(list).and_then(Json::as_array).into_iter().flatten().filter_map(|o| o.get("id")?.as_str().map(String::from)).collect()
+    }
+}
+
+#[test]
+fn checking_moves_an_item_to_a_folded_done_section() {
+    let mut e = Smart::new(&["[ ] eggs", "[ ] milk", "[ ] flour"]);
+    e.is(&["[ ] eggs", "[ ] milk", "[ ] flour"]);
+    e.at(4).check(0).is(&["[ ] milk", "[ ] flour", "Done", "[x] eggs", ""]);
+    assert!(e.ed.content.lines[2].folded);
+    assert_eq!(e.ed.done_sections(), vec![DoneSection { header: 2, last: 3, range: Span::new(e.start(2), 7), count: 1 }]);
+    assert!(e.sel.location < e.start(2));
+    e.ed.undo();
+    e.is(&["[ ] eggs", "[ ] milk", "[ ] flour"]);
+    // A caret on another line stays on it.
+    let mut e = Smart::new(&["[ ] a", "[ ] bcd"]);
+    e.at(4).check(0).is(&["[ ] bcd", "Done", "[x] a", ""]);
+    assert_eq!(e.sel, Span::new(2, 0));
+    // Later items go to the end.
+    let mut e = Smart::new(&["[ ] a", "[ ] b", "[ ] c"]);
+    e.check(1).check(0).is(&["[ ] c", "Done", "[x] b", "[x] a", ""]);
+    // With it off, they stay put.
+    Smart::with(&["[ ] a", "[ ] b"], false).check(0).is(&["[x] a", "[ ] b"]);
+    // The note's own choice wins.
+    let mut e = Smart::with(&["[x] a", "[ ] b"], false);
+    e.ed.set_smart_checklists(Some(true), &[]);
+    e.is(&["[ ] b", "Done", "[x] a", ""]);
+    assert_eq!(e.ed.content.to_note()["smartChecklists"], true);
+}
+
+#[test]
+fn checking_takes_what_is_nested_and_leaves_copies_of_parents() {
+    Smart::new(&["[ ] a", "\t[ ] a1", "\t\tnote", "\t[ ] a2", "[ ] b"]).check(0)
+        .is(&["[ ] b", "Done", "[x] a", "\t[x] a1", "\t\tnote", "\t[x] a2", ""]);
+    let mut e = Smart::new(&["[ ] a", "\t[ ] a1", "\t[ ] a2", "[ ] b"]);
+    e.check(1).is(&["[ ] a", "\t[ ] a2", "[ ] b", "Done", "[~] a", "\t[x] a1", ""]);
+    e.check(1).is(&["[ ] a", "[ ] b", "Done", "[~] a", "\t[x] a1", "\t[x] a2", ""]);
+    // The copy follows its item, in the same run of typing.
+    let steps = e.ed.undo.len();
+    let end = e.end(0);
+    e.at(end);
+    for ch in "pple".chars() { let edit = e.ed.input(ty(&ch.to_string()), &[e.sel]); e.sel = edit.selection[0]; }
+    e.is(&["[ ] apple", "[ ] b", "Done", "[~] apple", "\t[x] a1", "\t[x] a2", ""]);
+    assert_eq!((e.sel, e.ed.undo.len()), (Span::new(5, 0), steps + 1));
+    // Checking the item itself takes over the copy.
+    e.check(0).is(&["[ ] b", "Done", "[x] apple", "\t[x] a1", "\t[x] a2", ""]);
+    // Checking a copy checks its item.
+    let mut e = Smart::new(&["[ ] a", "\t[ ] a1", "\t[ ] a2", "[ ] b"]);
+    e.check(1).check(4).is(&["[ ] b", "Done", "[x] a", "\t[x] a1", "\t[x] a2", ""]);
+}
+
+#[test]
+fn unchecking_moves_an_item_back() {
+    let mut e = Smart::new(&["[ ] a", "\t[ ] a1", "\t[ ] a2", "[ ] b", "[ ] c"]);
+    e.check(3).check(1).is(&["[ ] a", "\t[ ] a2", "[ ] c", "Done", "[x] b", "[~] a", "\t[x] a1", ""]);
+    e.check(4).is(&["[ ] a", "\t[ ] a2", "[ ] c", "[ ] b", "Done", "[~] a", "\t[x] a1", ""]);
+    e.check(6).is(&["[ ] a", "\t[ ] a2", "\t[ ] a1", "[ ] c", "[ ] b", ""]);
+    assert!(e.ids("styles").is_empty());
+    // One under a checked item unchecks that too.
+    let mut e = Smart::new(&["[ ] a", "\t[ ] a1", "\t[ ] a2", "[ ] b"]);
+    e.check(0).check(3).is(&["[ ] b", "[ ] a", "\t[ ] a1", "Done", "[~] a", "\t[x] a2", ""]);
+}
+
+#[test]
+fn a_done_section_is_only_read_and_unchecked() {
+    let mut e = Smart::new(&["[ ] a", "[ ] b", "[ ] c"]);
+    e.check(0).check(0);
+    let at = Span::new(e.start(1), 0);
+    e.ed.input(Input::ToggleFold { recursive: false }, &[at]);
+    let before = e.lines();
+    let inside = e.start(3);
+    let body = Input::SetTextStyle("body".into());
+    for input in [ty("z"), Input::Backspace, Input::Tab, Input::Return, Input::DeleteLines, body.clone(), paste("- q\n")] {
+        for sel in [Span::new(inside, 1), Span::new(inside, 0), Span::new(1, inside - 1)] {
+            e.sel = sel;
+            e.input(input.clone());
+            assert_eq!(e.lines(), before, "{input:?} at {sel:?}");
+        }
+    }
+    // Nor can the header be joined to the line above it, or typed at.
+    let (header, above) = (e.start(1), e.end(0));
+    e.at(header).input(Input::Backspace).input(ty("z")).input(Input::LineBreak);
+    e.at(header + 1).input(ty("z")).input(Input::Delete);
+    e.at(above).input(Input::Delete);
+    assert_eq!(e.lines(), before);
+    // It's copied, and goes with the lines around it.
+    let copied = e.ed.copy(Span::new(e.start(2), 1), "6F9619FF-8B86-D011-B42D-00C04FC964FF", &super::markdown::iso_stamp_text, &|_| None);
+    assert_eq!(copied.markdown, "- [x] a");
+    let all = e.ed.content.text.len();
+    e.select(0, all).input(Input::ToggleFormat("bold".into()));
+    assert_eq!(e.lines(), before);
+    e.select(0, all).input(Input::Backspace);
+    assert!(e.ed.content.text.is_empty());
+}
+
+#[test]
+fn the_done_menu_and_delete_button() {
+    let mut e = Smart::new(&["[ ] a", "\t[ ] a1", "[ ] b", "[ ] c"]);
+    e.check(1).check(1);
+    let shut = ["[ ] a", "[ ] c", "Done", "[~] a", "\t[x] a1", "[x] b", ""];
+    e.is(&shut);
+    let at = e.start(2);
+    e.input(Input::UncheckDone { at }).is(&["[ ] a", "\t[ ] a1", "[ ] c", "[ ] b", ""]);
+    e.check(1).check(2).is(&shut);
+    let at = e.start(2);
+    e.input(Input::DeleteDone { at }).is(&["[ ] a", "[ ] c", ""]);
+    assert!(e.ids("checklist").is_empty() && e.ids("styles").is_empty());
+    // An item's own button, with what's under it.
+    let mut e = Smart::new(&["[ ] a", "\t[ ] a1", "[ ] b", "[ ] c"]);
+    e.check(0).check(0).is(&["[ ] c", "Done", "[x] a", "\t[x] a1", "[x] b", ""]);
+    let at = e.start(2);
+    e.input(Input::DeleteDoneItem { at }).is(&["[ ] c", "Done", "[x] b", ""]);
+    let at = e.start(2);
+    e.input(Input::DeleteDoneItem { at }).is(&["[ ] c", ""]);
+}
+
+#[test]
+fn groups_split_and_meet() {
+    // The second half of a split group keeps the Done section.
+    let mut e = Smart::new(&["[ ] a", "[ ] b", "[ ] c"]);
+    e.check(2).is(&["[ ] a", "[ ] b", "Done", "[x] c", ""]);
+    e.at(1).input(Input::Return).input(Input::SetTextStyle("body".into())).types("no");
+    e.is(&["[ ] a", "no", "[ ] b", "Done", "[x] c", ""]);
+    e.check(0).is(&["Done", "[x] a", "no", "[ ] b", "Done", "[x] c", ""]);
+    // Groups that meet share one, and one undo parts them again, folded as they were.
+    let mut e = Smart::new(&["[ ] a", "[ ] b", "", "[ ] c", "[ ] d"]);
+    e.check(0).check(5).is(&["[ ] b", "Done", "[x] a", "", "[ ] c", "Done", "[x] d", ""]);
+    let (at, folds) = (e.start(3), e.ed.fold_sections());
+    e.select(at, 1).input(Input::Backspace).is(&["[ ] b", "[ ] c", "Done", "[x] a", "[x] d", ""]);
+    e.ed.undo();
+    e.is(&["[ ] b", "Done", "[x] a", "", "[ ] c", "Done", "[x] d", ""]);
+    assert_eq!(e.ed.fold_sections(), folds);
+    // Items under plain text have their own, indented.
+    Smart::new(&["Shopping", "\t[ ] eggs", "\t[ ] milk", "Chores", "\t[ ] sweep"]).check(1)
+        .is(&["Shopping", "\t[ ] milk", "\tDone", "\t[x] eggs", "Chores", "\t[ ] sweep"]);
+}
+
+#[test]
+fn moving_lines_keeps_the_done_section_with_its_group() {
+    let grouped = ["top", "[ ] a", "[ ] b", "Done", "[x] c", "after"];
+    let mut e = Smart::new(&["top", "[ ] a", "[ ] b", "[ ] c", "after"]);
+    e.check(3).is(&grouped);
+    let at = e.start(2);
+    e.at(at).input(Input::MoveLinesDown).is(&["top", "[ ] a", "Done", "[x] c", "after", "[ ] b"]);
+    e.input(Input::MoveLinesUp).is(&grouped);
+    assert_eq!(e.sel.location, e.start(2));
+    // A nested item can't move into the Done section, and with nothing below there's nowhere out to go.
+    let mut f = Smart::new(&["[ ] a", "\t[ ] a1", "[ ] b", "after"]);
+    f.check(2);
+    let at = f.start(1);
+    f.at(at).input(Input::MoveLinesDown).is(&["[ ] a", "\t[ ] a1", "Done", "[x] b", "after"]);
+    let mut g = Smart::new(&["[ ] a", "[ ] b", "[ ] c"]);
+    g.check(2);
+    let at = g.start(1);
+    g.at(at).input(Input::MoveLinesDown).is(&["[ ] a", "[ ] b", "Done", "[x] c", ""]);
+    // A line below hops over the whole group, and the whole group brings its Done section.
+    let at = e.start(5);
+    e.at(at).input(Input::MoveLinesUp).is(&["top", "after", "[ ] a", "[ ] b", "Done", "[x] c", ""]);
+    let (a, b) = (e.start(2), e.start(4));
+    e.select(a, b - a).input(Input::MoveLinesUp).is(&["top", "[ ] a", "[ ] b", "Done", "[x] c", "after", ""]);
+    // A Done section on its own moves, folded or not.
+    for folded in [true, false] {
+        let mut e = Smart::new(&["top", "[ ] a", "after"]);
+        e.check(1).is(&["top", "Done", "[x] a", "after"]);
+        if !folded { let at = Span::new(e.start(1), 0); e.ed.input(Input::ToggleFold { recursive: false }, &[at]); }
+        let at = e.start(3);
+        e.at(at).input(Input::MoveLinesUp).is(&["top", "after", "Done", "[x] a", ""]);
+        let at = e.start(2);
+        e.at(at).input(Input::MoveLinesUp).is(&["top", "Done", "[x] a", "after", ""]);
+    }
+}
+
+#[test]
+fn turning_smart_checklists_off_and_on() {
+    let mut e = Smart::new(&["[ ] a", "\t[ ] a1", "\t[ ] a2", "[ ] b", "[ ] c"]);
+    let shut = ["[ ] a", "\t[ ] a2", "[ ] c", "Done", "[~] a", "\t[x] a1", "[x] b", ""];
+    e.check(1).check(2).is(&shut);
+    // Saved and loaded, still linked.
+    let note = e.ed.content.to_note();
+    let mut f = Smart { ed: Editor::new(Content::from_note(note.clone()), e.ed.settings.clone()), sel: Span::new(0, 0) };
+    assert!(f.ed.conform(&[]).changes.is_empty());
+    f.check(4).is(&["[ ] c", "Done", "[x] a", "\t[x] a1", "\t[x] a2", "[x] b", ""]);
+    e.ed.settings.smart_checklists = false;
+    e.ed.conform(&[]);
+    e.is(&["[ ] a", "\t[ ] a2", "\t[x] a1", "[ ] c", "[x] b", ""]);
+    assert!(e.ids("checklist").is_empty() && e.ids("styles").is_empty() && !e.ed.can_undo());
+    e.ed.settings.smart_checklists = true;
+    e.ed.conform(&[]);
+    e.is(&shut);
+    Smart::new(&["[x] a", "[ ] b", "[ ] c", "\t[x] c1"]).is(&["[ ] b", "[ ] c", "Done", "[x] a", "[~] c", "\t[x] c1", ""]);
+}
+
+#[test]
+fn pasted_copies_get_ids_of_their_own() {
+    let mut e = Smart::new(&["[ ] a", "\t[ ] a1", "\t[ ] a2"]);
+    e.check(1);
+    let all = e.ed.content.text.len();
+    let note = copy(&e.ed, Span::new(0, all)).note;
+    e.at(all).input(Input::PasteNote { note });
+    let (items, copies): (std::collections::BTreeSet<_>, std::collections::BTreeSet<_>) =
+        (e.ids("styles").into_iter().collect(), e.ids("checklist").into_iter().collect());
+    assert_eq!(items.len(), 2);
+    assert_eq!(items, copies);
+}
+
+#[test]
+fn around_a_done_section() {
+    // Backspace at the end of the header deletes the section.
+    let mut e = Smart::new(&["[ ] a", "[ ] b", "after"]);
+    e.check(1).is(&["[ ] a", "Done", "[x] b", "after"]);
+    let at = e.end(1);
+    e.at(at).input(Input::Backspace).is(&["[ ] a", "after"]);
+    assert_eq!(e.sel.location, 1);
+    // On the empty line after it, that line goes; the note's last line stays.
+    let mut e = Smart::new(&["[ ] a", "[ ] b", "", "after"]);
+    let at = e.check(1).start(3);
+    e.at(at).input(Input::Backspace).is(&["[ ] a", "Done", "[x] b", "after"]);
+    assert_eq!(e.sel.location, e.end(1));
+    let mut e = Smart::new(&["[ ] a", "[ ] b"]);
+    let at = e.check(1).start(3);
+    e.at(at).input(Input::Backspace).is(&["[ ] a", "Done", "[x] b", ""]);
+    assert_eq!(e.sel.location, e.end(1));
+    // Return at the end of the header starts a line below the section; at its start, one above it.
+    let mut e = Smart::new(&["[ ] a", "[ ] b", "", "after"]);
+    let at = e.check(0).end(1);
+    e.at(at).input(Input::Return).types("x").is(&["[ ] b", "Done", "[x] a", "x", "", "after"]);
+    assert!(e.ed.content.lines[1].folded);
+    let at = e.start(1);
+    e.at(at).input(Input::Return).is(&["[ ] b", "", "Done", "[x] a", "x", "", "after"]);
+    assert!(e.ed.content.lines[2].folded);
+    // Typing below a section that ends the note.
+    let mut e = Smart::new(&["[ ] eggs", "[ ] milk"]);
+    let at = e.check(0).start(3);
+    e.at(at).types("xy").is(&["[ ] milk", "Done", "[x] eggs", "xy"]);
+    assert_eq!(e.sel.location, at + 2);
+    // Indenting the line after it keeps it out.
+    let mut e = Smart::new(&["[ ] a", "[ ] b", "after"]);
+    let at = e.check(0).start(3) + 2;
+    e.at(at).input(Input::Tab).is(&["[ ] b", "Done", "[x] a", "", "\tafter"]);
+    assert_eq!(e.sel.location, e.start(4) + 3);
+    assert!(e.ed.content.lines[1].folded);
+    // A typed `-[x]` puts its item away.
+    let mut e = Smart::new(&["[ ] a", "", "b"]);
+    e.at(2);
+    // (Straight through: undoing between keys would forget the bracket pairing closed.)
+    for ch in "-[x]".chars() { let edit = e.ed.input(ty(&ch.to_string()), &[e.sel]); e.sel = edit.selection[0]; }
+    e.is(&["[ ] a", "Done", "[x] ", "b"]);
+    assert_eq!(e.sel.location, 1);
+}
+
+#[test]
+fn the_caret_stays_off_done_items() {
+    let mut e = Smart::new(&["[ ] a", "[ ] b", "[ ] c", "after"]);
+    e.check(1).check(1).is(&["[ ] a", "Done", "[x] b", "[x] c", "after"]);
+    let header_end = e.end(1);
+    assert_eq!(e.ed.off_done_items(e.start(3), header_end), e.start(4));
+    assert_eq!(e.ed.off_done_items(e.start(2), e.start(4)), header_end);
+    for at in [0, header_end, e.start(4)] { assert_eq!(e.ed.off_done_items(at, 1), at); }
 }

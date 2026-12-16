@@ -21,6 +21,8 @@ mod objects;
 pub use objects::{Completion, CompletionKind, MACROS};
 mod pairing;
 mod paste;
+mod smart_checklists;
+pub use smart_checklists::DoneSection;
 pub use paste::Copied;
 mod triggers;
 #[cfg(test)]
@@ -49,6 +51,8 @@ pub struct Settings {
     pub widget_aliases: Vec<(String, String)>,
     /// The device's offset from UTC, in minutes east, for pasted stamp text without a zone.
     pub utc_offset_minutes: i32,
+    /// Smart checklists, for notes that don't say themselves (`Editor::smart_checklists`).
+    pub smart_checklists: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -69,6 +73,7 @@ impl Default for Settings {
             widget_char: ';' as u16,
             widget_aliases: Vec::new(),
             utc_offset_minutes: 0,
+            smart_checklists: false,
         }
     }
 }
@@ -116,8 +121,14 @@ pub enum Input {
     /// The text style picker: `body`, `heading1`…`heading6`, `bullet`, `numbered`, `checklist`, `quote` or `codeBlock`.
     SetTextStyle(String),
     /// Checks the selected checklist items, or unchecks them if none is unchecked; `nested`, the items nested under
-    /// them too.
-    ToggleChecked { nested: bool },
+    /// them too. With `at`, the item on the line holding it (clicked), leaving the selection where it is.
+    ToggleChecked { nested: bool, at: Option<usize> },
+    /// Deletes the checked item on the line holding `at`, in a smart checklist's Done section, with what's under it.
+    DeleteDoneItem { at: usize },
+    /// Unchecks everything in the Done section holding `at`.
+    UncheckDone { at: usize },
+    /// Deletes the Done section holding `at`.
+    DeleteDone { at: usize },
     /// Folds or unfolds the line holding the caret; `recursive`, every foldable line inside it too.
     ToggleFold { recursive: bool },
     /// Unfolds whatever hides the selection (following a link to a heading inside a folded section).
@@ -182,6 +193,9 @@ pub struct Editor {
     pending: Vec<(Change, Change)>,
     step_before: Vec<Span>,
     effects: Vec<Effect>,
+    /// The Done sections, which the input's changes may only leave be or take whole, and whether one didn't.
+    guarded: Vec<Span>,
+    refused: bool,
 }
 
 impl Editor {
@@ -189,6 +203,7 @@ impl Editor {
         Editor {
             content, settings, closers: BTreeSet::new(), dash_bullet: None, typing: None, undo: Vec::new(), redo: Vec::new(),
             run_broken: false, output: Vec::new(), pending: Vec::new(), step_before: Vec::new(), effects: Vec::new(),
+            guarded: Vec::new(), refused: false,
         }
     }
 
@@ -201,6 +216,12 @@ impl Editor {
         self.step_before = selection.clone();
         let dash_bullet = self.dash_bullet.take();
         let typing = self.typing.take().filter(|(at, _)| sel.length == 0 && *at == sel.location).map(|(_, k)| k);
+        let smart = self.smart_checklists();
+        if smart {
+            let sections = self.done_sections();
+            if self.refuses(&input, sel, &sections) { return Edit { selection, ..Default::default() }; }
+            self.guarded = sections.into_iter().map(|s| s.range).collect();
+        }
         let folds = match &input {
             Input::ToggleFold { .. } | Input::Reveal => None,
             input => self.at_folds(input, sel),
@@ -233,7 +254,10 @@ impl Editor {
             Input::SetHeading(level) => self.set_heading(level.min(6), sel),
             Input::ToggleList(kind) => self.toggle_list(&kind, sel),
             Input::SetTextStyle(style) => self.set_text_style(&style, sel),
-            Input::ToggleChecked { nested } => self.toggle_checked(sel, nested),
+            Input::ToggleChecked { nested, at } => self.toggle_checked(sel, nested, at.map(|a| a.min(len))),
+            Input::DeleteDoneItem { at } => self.delete_done_item(at, sel),
+            Input::UncheckDone { at } => self.uncheck_done(at, sel),
+            Input::DeleteDone { at } => self.delete_done(at, sel),
             Input::ToggleFold { recursive } => self.toggle_fold(sel, recursive),
             Input::Reveal => { self.reveal(&[sel.location, sel.end()]); Some((sel, Run::Alone)) }
             Input::Complete { name } => self.complete(&name, sel),
@@ -245,7 +269,15 @@ impl Editor {
             }
             Input::PasteNote { note } => self.paste_note(note, sel),
         } };
+        self.guarded.clear();
+        if std::mem::take(&mut self.refused) {
+            // A Done section can't be cut into: what the input did is taken back.
+            for (_, inverse) in std::mem::take(&mut self.pending).iter().rev() { self.apply(inverse); }
+            return Edit { changes: std::mem::take(&mut self.output), selection, effects: Vec::new() };
+        }
         let edited = !self.pending.is_empty();
+        // Putting the checklists in order is part of the edit's own step.
+        let done = done.map(|(after, run)| (if smart && edited { self.tidy(after) } else { after }, run));
         let selection = match done {
             Some((after, run)) => { self.commit(run, vec![after]); vec![after] }
             None => selection,
@@ -303,6 +335,7 @@ impl Editor {
 
     /// Applies `c`, recording it for the front end and for undo.
     fn change(&mut self, c: Change) {
+        self.guard(&c);
         let inverse = self.apply(&c);
         self.pending.push((c, inverse));
     }
