@@ -14,7 +14,8 @@ schtasks /create /tn "Stickler" /tr "\"%APP%\stickler.exe\"" /sc once /st 00:00 
 schtasks /run /tn "Stickler quit" >nul
 for /l %%i in (1,1,20) do (
     tasklist /fi "imagename eq stickler.exe" | find /i "stickler.exe" >nul || goto quit
-    timeout /t 1 /nobreak >nul
+    rem A second's wait that works without a console (timeout needs one).
+    ping -n 2 127.0.0.1 >nul
 )
 echo Stickler didn't quit; not installed.
 exit /b 1
