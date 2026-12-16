@@ -230,11 +230,15 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 
 ### Tables ([features/tables.md](../features/tables.md))
 
-**Design.** Tab, Shift+Tab and Enter move between cells; Ctrl and an arrow go to the next cell. Alt+Enter adds a row and Alt+Shift+Enter a column. Ctrl+Shift+Enter leaves the table below it, and Ctrl+↑ in the top row leaves above. Escape selects the table. Alt+Shift and an arrow move rows and columns (as Alt+↑ and Alt+↓ move lines); sizes are dragged. Delete empties cells; Ctrl+Shift+Delete deletes rows, columns or the table.
+**Design.** Tab, Shift+Tab and Enter move between cells; Ctrl and an arrow go to the next cell. Alt+Enter adds a row and Alt+Shift+Enter a column. Ctrl+Shift+Enter leaves the table below it, and Ctrl+↑ in the top row leaves above. Escape selects the table. Alt+Shift and an arrow move rows and columns (as Alt+↑ and Alt+↓ move lines); sizes are dragged. Delete empties cells; Ctrl+Shift+Delete deletes rows, columns or the table. Handles: click to select (Shift for several), drag to move, drag an edge to size (double-click for the automatic size), right-click for the rest.
+
+**Implementation.** Built 2026-12-16, except several cursors. The core changes tables (`core/src/editor/tables.rs`). `TableView` is a widget over the room the text keeps for a table (`ObjectRenderer::tableSize`), placed again whenever the note scrolls or is laid out; it draws the cells from a `QTextDocument` each, and the frozen ones last, over what scrolls under them. The note's own cursor waits at the table while a cell is edited, where undo finds it.
 
 ### Table cells ([features/table-cells.md](../features/table-cells.md))
 
 **Design.** Formatting shortcuts as in the note; Shift+Enter breaks a line.
+
+**Implementation.** The cell being edited has a `NoteEdit` of its own (its second constructor) on the core's editor for the cell, put back into the table after each edit; `onKey`, `onPaste` and `onMenu` give the table the first say. Images are their file's name until images are drawn.
 
 ### Widgets ([features/widgets.md](../features/widgets.md))
 
@@ -299,3 +303,4 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 - 2026-12-16 — Smart checklists, on the core's; unchecked circles no longer drawn filled.
 - 2026-12-16 — Several cursors, with Alt+click and Alt+drag.
 - 2026-12-16 — Math: answers, outlined numbers, Tab between them, the operation and variable lists, Ctrl+. and renaming variables.
+- 2026-12-16 — Tables, with cells' text styles.

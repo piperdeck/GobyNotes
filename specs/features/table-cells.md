@@ -8,9 +8,9 @@ What a [table](tables.md)'s cell can hold: text with formatting, link chips, an 
 - **Formatting:** bold, italic, strikethrough, highlights and inline code, as in the note's text ([formatting](formatting.md), [highlights](highlights.md), [code](code.md)): on the selected text, or what's typed next, each its own undo step. With several cells, rows or columns selected, formatting applies to all their text, and Code makes each cell's whole text code. Clear Formatting works the same way. The caret shows what's coming, as in the note.
 - Copying keeps formatting: into another cell, a table, a note, or another app (as rich text, or Markdown with `**`, `*`, `==`). Formatted text from a note keeps its formatting in a cell.
 
-## Text styles (planned)
+## Text styles
 
-Decided 2026-12-16, to come with the core's edit API ([initiatives/edit-api.md](../initiatives/edit-api.md)), not built yet.
+Decided 2026-12-16, and built on Windows with the core's edit API ([initiatives/edit-api.md](../initiatives/edit-api.md)). The Mac and Android keep a cell's style and show it as body text until they move onto it.
 
 - A cell's text is always one line (its line breaks don't end it), and that line can have a text style: Body, Heading 1–6, Checklist or Quote. Other styles (bullets, numbered items, code blocks) aren't available in a cell.
 - **Headings in a cell** look like headings, but they're nothing more: they aren't in any [table of contents](table-of-contents.md), and no text counts as being under them (they don't fold, and nothing below is in their section). The table as a whole is in the section of the nearest heading above it, as it is now.
@@ -41,7 +41,7 @@ A `:paste` typed in an otherwise empty cell collects copies into cells: see [pas
 
 ## Data
 
-The table's `formatting`, `images`, `links`, `stamps` and `widgets`, each object with its cell's `row` and `column`. See `format/NoteFormat.md`, "Table".
+The table's `formatting`, `styles`, `images`, `links`, `stamps` and `widgets`, each object with its cell's `row` and `column`. See `format/NoteFormat.md`, "Table".
 
 ## Changes
 
@@ -49,3 +49,4 @@ The table's `formatting`, `images`, `links`, `stamps` and `widgets`, each object
 - 2026-12-03 — Date stamps and `:paste` in cells.
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
 - 2026-12-16 — Planned: a cell's single line can be Body, a heading, a checklist item or a quote.
+- 2026-12-16 — Text styles in cells, on Windows first, saved in the table's `styles`.
