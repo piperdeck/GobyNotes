@@ -90,6 +90,12 @@ impl Editor {
     /// Pastes text: Markdown made structure (`plain` false), with the formatting typing would have (`kinds`), or exactly
     /// as it is (Plain Paste).
     pub(super) fn paste_text(&mut self, text: &str, plain: bool, sel: Span, kinds: Vec<String>) -> Option<(Span, Run)> {
+        if self.is_cell {
+            let in_code = self.is_in_code_at(sel.location);
+            let cell = self.importing(|o| super::Cell::read(text, &ImportOptions { in_code, kinds, widget_chars: o.widget_chars.clone(), ..*o }));
+            let (_, mode) = self.paste_place(sel, false);
+            return self.paste_content(cell.content(), sel, mode);
+        }
         let ends_line = text.ends_with('\n') || text.ends_with('\r');
         let (_, mode) = self.paste_place(sel, ends_line);
         let incoming = self.import(text, mode, plain || self.is_in_code_at(sel.location), if plain { Vec::new() } else { kinds });
@@ -100,10 +106,15 @@ impl Editor {
     pub(super) fn imported(&self, text: &str) -> Content { self.import(text, FirstLine::Convert, false, Vec::new()) }
 
     fn import(&self, text: &str, first_line: FirstLine, in_code: bool, kinds: Vec<String>) -> Content {
+        self.importing(|o| markdown::import(text, &ImportOptions { first_line, in_code, kinds, widget_chars: o.widget_chars.clone(), ..*o }))
+    }
+
+    /// Reads text with this note's settings: `f` gets them.
+    pub(super) fn importing<T>(&self, f: impl FnOnce(&ImportOptions) -> T) -> T {
         let wc = char::from_u32(self.settings.widget_char as u32).unwrap_or(';');
-        markdown::import(text, &ImportOptions {
-            first_line, in_code, kinds, widget_chars: vec![':', wc], aliases: &self.settings.widget_aliases, note_title: &|_| None,
-            utc_offset_minutes: self.settings.utc_offset_minutes,
+        f(&ImportOptions {
+            first_line: FirstLine::Convert, in_code: false, kinds: Vec::new(), widget_chars: vec![':', wc], aliases: &self.settings.widget_aliases,
+            note_title: &|_| None, utc_offset_minutes: self.settings.utc_offset_minutes,
         })
     }
 

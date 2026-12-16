@@ -312,10 +312,10 @@ fn normalize_checklist_mark(mark: &Note) -> Option<Note> {
 }
 
 /// A table (`NoteTable`, `TableContent.normalize`): its cells rectangular and at least 1×1; formatting cut to each cell's
-/// text; images, links, `:paste` widgets and stamps only in cells that exist, each object on a U+FFFC of its cell's text,
+/// text; a style for each cell, `{}` for none; images, links, `:paste` widgets and stamps only in cells that exist, each object on a U+FFFC of its cell's text,
 /// one to a character (links first, then widgets, then stamps), in order; a width or height for no more columns or rows
 /// than there are; at most three rows and three columns frozen.
-fn normalize_table(table: &Note) -> Option<Note> {
+pub(crate) fn normalize_table(table: &Note) -> Option<Note> {
     if !has_int(table, "location") { return None; }
     let mut out = table.clone();
     let read: Option<Vec<Vec<String>>> = table.get("cells").and_then(Json::as_array).and_then(|rows| rows.iter()
@@ -355,6 +355,12 @@ fn normalize_table(table: &Note) -> Option<Note> {
         }).collect()
     }).collect()).collect();
     if formatting.iter().flatten().any(|c| !c.is_empty()) { out.insert("formatting".into(), json!(formatting)); } else { out.remove("formatting"); }
+
+    // Styles: each cell's one line's, `{}` for body text; written only when some cell has one.
+    let styles: Vec<Vec<Note>> = (0..cells.len()).map(|r| (0..columns).map(|c| {
+        table.get("styles").and_then(|s| s.get(r)?.get(c)?.as_object()).filter(|s| has_string(s, "style")).map(line_style).unwrap_or_default()
+    }).collect()).collect();
+    if styles.iter().flatten().any(|s| !s.is_empty()) { out.insert("styles".into(), json!(styles)); } else { out.remove("styles"); }
 
     // Images, at their cells; a later one for the same cell takes its place.
     let placed: Option<Vec<Note>> = table.get("images").and_then(Json::as_array).map(|l| l.iter().filter_map(|i| {

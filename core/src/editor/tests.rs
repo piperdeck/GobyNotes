@@ -1807,3 +1807,191 @@ fn mac_renaming_a_variable_everywhere() {
     let e = Maths::new(";math\n«unit price» := 2\nunit price * 2 =");
     assert_eq!(e.ed.variable_uses(e.sel).len(), 2);
 }
+
+// MARK: Tables (the Mac's `TableContentTests` and the parts of `TableEditorTests` and `TableFormattingTests` that aren't its view)
+
+/// A note that's `above`, a table, `below`, and the table's place.
+fn with_table(table: Json) -> (Editor, usize) {
+    let mut t = table.as_object().unwrap().clone();
+    t.insert("location".into(), 6.into());
+    (editor(content_with("above\n\u{FFFC}\nbelow", json!({"tables": [t]}))), 6)
+}
+
+fn cells(ed: &Editor, at: usize) -> Vec<Vec<String>> {
+    ed.table(at).unwrap().cells.iter().map(|r| r.iter().map(|c| String::from_utf16_lossy(&c.text.text)).collect()).collect()
+}
+
+#[track_caller]
+fn table_op(ed: &mut Editor, at: usize, op: TableOp) {
+    let before = ed.content.clone();
+    let edit = ed.input(Input::Table { at, op }, &[Span::new(0, 0)]);
+    replays(&before, &edit, &ed.content);
+    assert_eq!(edit.selection, vec![Span::new(0, 0)]);
+}
+
+/// Types in a cell as a front end does: in an editor of its own, put back after each key.
+#[track_caller]
+fn type_in(ed: &mut Editor, at: usize, row: usize, column: usize, keys: &str) -> Editor {
+    let mut cell = ed.cell_editor(at, row, column).unwrap();
+    let mut sel = Span::new(0, cell.content.text.len());
+    for ch in keys.chars() {
+        let input = match ch { '⌫' => Input::Backspace, '↵' => Input::LineBreak, '⏎' => Input::Return, '⇥' => Input::Tab, ch => ty(&ch.to_string()) };
+        sel = cell.input(input, &[sel]).selection[0];
+        table_op(ed, at, TableOp::SetCell { row, column, cell: cell.content.to_note() });
+    }
+    cell
+}
+
+fn range(r0: usize, c0: usize, r1: usize, c1: usize) -> CellRange { CellRange { rows: (r0, r1), columns: (c0, c1) } }
+
+#[test]
+fn mac_tables_change_as_a_whole() {
+    let (mut ed, at) = with_table(json!({"cells": [["a", "b"], ["c"]], "frozenRows": 1, "frozenColumns": 9, "columnWidths": [80, null], "future": 1}));
+    let first = ed.content.clone();
+    assert_eq!(cells(&ed, at), [["a", "b"], ["c", ""]]);
+    table_op(&mut ed, at, TableOp::InsertRow { at: 0 });
+    assert_eq!((cells(&ed, at).len(), ed.table(at).unwrap().frozen_rows), (3, 2));
+    table_op(&mut ed, at, TableOp::RemoveRows { first: 0, last: 0 });
+    table_op(&mut ed, at, TableOp::InsertColumn { at: 2 });
+    table_op(&mut ed, at, TableOp::MoveColumn { from: 0, to: 2 });
+    assert_eq!(cells(&ed, at), [["b", "", "a"], ["", "", "c"]]);
+    assert_eq!(ed.table(at).unwrap().widths, [Json::Null, Json::Null, json!(80)]);
+    table_op(&mut ed, at, TableOp::MoveRow { from: 1, to: 0 });
+    table_op(&mut ed, at, TableOp::RemoveColumns { first: 1, last: 1 });
+    assert_eq!(cells(&ed, at), [["", "c"], ["b", "a"]]);
+    table_op(&mut ed, at, TableOp::SetHeights { first: 0, last: 1, size: Some(40.0) });
+    table_op(&mut ed, at, TableOp::FreezeRows { count: 5 });
+    table_op(&mut ed, at, TableOp::Clear { range: range(0, 0, 0, 9) });
+    assert_eq!(cells(&ed, at), [["", ""], ["b", "a"]]);
+    // One always stays.
+    table_op(&mut ed, at, TableOp::RemoveRows { first: 0, last: 9 });
+    table_op(&mut ed, at, TableOp::RemoveColumns { first: 0, last: 9 });
+    assert_eq!(cells(&ed, at).len() * cells(&ed, at)[0].len(), 1);
+    assert_eq!(ed.content.to_note()["tables"][0]["future"], 1);
+    // Each a step of the note's undo.
+    while ed.can_undo() { ed.undo(); }
+    assert_eq!(ed.content.to_note()["tables"], first.to_note()["tables"]);
+}
+
+#[test]
+fn a_cells_edit_is_one_undo_step() {
+    let (mut ed, at) = with_table(json!({"cells": [["a", "b"]]}));
+    type_in(&mut ed, at, 0, 0, "one (two");
+    assert_eq!(cells(&ed, at), [["one (two)", "b"]]);
+    ed.break_run();
+    type_in(&mut ed, at, 0, 1, "x↵y⏎⇥z");
+    assert_eq!(cells(&ed, at), [["one (two)", "x\u{2028}yz"]]);
+    assert_eq!(ed.undo.len(), 2);
+    ed.undo();
+    assert_eq!(cells(&ed, at), [["one (two)", "b"]]);
+    ed.undo();
+    assert_eq!(cells(&ed, at), [["a", "b"]]);
+    // Empty edges go when the cursor leaves them, as no step of their own.
+    let (mut ed, at) = with_table(json!({"cells": [["a", "", ""], ["", "", ""], ["", "", ""]]}));
+    ed.prune_table(at, Some(1), None);
+    assert_eq!(cells(&ed, at), [["a"], [""]]);
+    ed.prune_table(at, None, None);
+    assert_eq!(cells(&ed, at), [["a"]]);
+    assert!(!ed.can_undo());
+    let (mut ed, at) = with_table(json!({"cells": [["a", "", "b"], ["", "", ""], ["c", "", ""], ["", "", ""]]}));
+    ed.prune_table(at, None, None);
+    assert_eq!(cells(&ed, at), [["a", "", "b"], ["", "", ""], ["c", "", ""]]);
+}
+
+#[test]
+fn a_cells_line_has_its_own_rules() {
+    let typed = |keys: &str| { let (mut ed, at) = with_table(json!({"cells": [[""]]})); type_in(&mut ed, at, 0, 0, keys); ed.table(at).unwrap().cells[0][0].clone() };
+    let of = |c: &Cell| (String::from_utf16_lossy(&c.text.text), c.style.clone().map(Json::Object).unwrap_or(Json::Null));
+    assert_eq!(of(&typed("# Title")), ("Title".into(), json!({"style": "heading", "level": 1})));
+    assert_eq!(of(&typed("-[milk")), ("milk".into(), json!({"style": "checklist", "checked": false})));
+    assert_eq!(of(&typed("> said")), ("said".into(), json!({"style": "quote"})));
+    assert_eq!(of(&typed("# ⌫")), ("".into(), Json::Null));
+    // Other triggers stay as typed, and nothing makes a second line.
+    for keys in ["- a", "* a", "1. a", "#tag ", "```"] { assert_eq!(of(&typed(keys)), (keys.into(), Json::Null)); }
+    assert_eq!(of(&typed(";sum ")), (";sum ".into(), Json::Null));
+    let stamp = typed(";today ");
+    assert_eq!(stamp.text.objects[0].1.list, "stamps");
+    let paste_widget = typed(";paste ");
+    assert_eq!((paste_widget.text.text.len(), paste_widget.text.objects[0].1.json["kind"].as_str()), (1, Some("paste")));
+    // Commands a cell has no use for do nothing; those it has work.
+    let (ed, at) = with_table(json!({"cells": [["a b"]]}));
+    let mut cell = ed.cell_editor(at, 0, 0).unwrap();
+    for input in [Input::Return, Input::Tab, Input::Indent, Input::MoveLinesUp, Input::DeleteLines, Input::ToggleCodeBlock,
+        Input::ToggleList("bullet".into()), Input::SetTextStyle("numbered".into()), ty("x\ny")] {
+        cell.input(input, &[Span::new(0, 0)]);
+        assert_eq!(cell.content.line_count(), 1);
+        assert!(!cell.content.lines[0].has_marker());
+    }
+    let mut cell = ed.cell_editor(at, 0, 0).unwrap();
+    cell.input(Input::ToggleCode, &[Span::new(0, 3)]);
+    cell.input(Input::SetTextStyle("checklist".into()), &[Span::new(0, 0)]);
+    cell.input(Input::ToggleChecked { nested: false, at: None }, &[Span::new(0, 0)]);
+    assert_eq!(of(&Cell::of(&cell.content)), ("`a b`".into(), json!({"style": "checklist", "checked": true})));
+}
+
+#[test]
+fn pasting_into_and_out_of_cells() {
+    let (ed, at) = with_table(json!({"cells": [["a", "b"], ["c", "d"]], "formatting": [[{"bold": [[0, 1]]}, {}], [{}, {}]]}));
+    let put = |input: Input| { let mut c = ed.cell_editor(at, 0, 1).unwrap(); let n = c.content.text.len(); c.input(input, &[Span::new(0, n)]); Cell::of(&c.content) };
+    let c = put(paste("[x] see [site](https://a.b)\nand more\t!"));
+    assert_eq!(String::from_utf16_lossy(&c.text.text), "see \u{FFFC}\u{2028}and more !");
+    assert_eq!((c.style.unwrap()["checked"].clone(), c.text.objects[0].1.json["title"].clone()), (json!(true), json!("site")));
+    let c = put(Input::Paste { text: "[x] a\nb".into(), plain: true });
+    assert_eq!((String::from_utf16_lossy(&c.text.text), c.style), ("[x] a\u{2028}b".into(), None));
+    // Lines copied from a note: what a cell can't hold, as its text.
+    let from = content_with("\u{FFFC} x", json!({"tags": [{"location": 0, "name": "plan"}], "bold": [[2, 1]], "styles": [{"line": 0, "style": "bullet"}]}));
+    let c = put(Input::PasteNote { note: from.to_note() });
+    assert_eq!((String::from_utf16_lossy(&c.text.text), c.style, c.text.marks), ("#plan x".into(), None, vec![("bold".to_string(), Span::new(6, 1))]));
+    // Cells copied: as a table, and as tab-separated text.
+    let options = super::markdown::MarkdownOptions { note_id: String::new(), widget_char: ';', stamp_text: &super::markdown::iso_stamp_text, note_title: &|_| None };
+    let copied = ed.copy_cells(at, range(0, 0, 1, 1), &options).unwrap();
+    assert_eq!(copied.plain, "a\tb\nc\td");
+    // Put in at a cell, adding rows and columns.
+    let (mut other, at2) = with_table(json!({"cells": [["1", "2"]]}));
+    let clip = other.clipboard_cells(Some(copied.note), &copied.plain).unwrap();
+    table_op(&mut other, at2, TableOp::Paste { row: 0, column: 1, table: clip });
+    assert_eq!(cells(&other, at2), [["1", "a", "b"], ["", "c", "d"]]);
+    assert_eq!(other.table(at2).unwrap().cells[0][1].text.marks, vec![("bold".to_string(), Span::new(0, 1))]);
+    // Text with tabs or lines, or a Markdown table, is cells; one cell's worth isn't.
+    let grid = |s: &str| ed.clipboard_cells(None, s).map(|t| t["cells"].clone());
+    assert_eq!(grid("1\t2\r\n3\n"), Some(json!([["1", "2"], ["3", ""]])));
+    assert_eq!(grid("| a | b |\n| --- | --- |\n| c | d |"), Some(json!([["a", "b"], ["c", "d"]])));
+    assert_eq!(grid("one line\n"), None);
+    let one = ed.copy_cells(at, range(0, 0, 0, 0), &options).unwrap();
+    assert_eq!(ed.clipboard_cells(Some(one.note.clone()), &one.plain), None);
+    assert_eq!(put(Input::PasteNote { note: one.note }).text.marks.len(), 1);
+}
+
+#[test]
+fn mac_formatting_several_cells() {
+    let (mut ed, at) = with_table(json!({"cells": [["ab", "cd", ""], ["e", "f", "g"]], "formatting": [[{"bold": [[0, 2]]}, {}, {}], [{}, {}, {}]]}));
+    let bold = |ed: &Editor| ed.table(at).unwrap().cells.iter().flatten().filter(|c| !c.text.marks.is_empty()).count();
+    let format = |input: Input| TableOp::Format { range: range(0, 0, 0, 2), input: Box::new(input) };
+    table_op(&mut ed, at, format(Input::ToggleFormat("bold".into())));
+    assert_eq!(bold(&ed), 2);
+    table_op(&mut ed, at, format(Input::ToggleFormat("bold".into())));
+    assert_eq!(bold(&ed), 0);
+    table_op(&mut ed, at, format(Input::ToggleCode));
+    assert_eq!(cells(&ed, at)[0], ["`ab`", "`cd`", ""]);
+    table_op(&mut ed, at, format(Input::ToggleCode));
+    table_op(&mut ed, at, format(Input::SetTextStyle("checklist".into())));
+    table_op(&mut ed, at, format(Input::ToggleChecked { nested: false, at: None }));
+    let styles = |ed: &Editor| ed.table(at).unwrap().cells[0].iter().map(|c| c.style.clone().unwrap()["checked"].clone()).collect::<Vec<_>>();
+    assert_eq!(styles(&ed), [true, true, true]);
+    ed.undo();
+    assert_eq!(styles(&ed), [false, false, false]);
+}
+
+#[test]
+fn styled_cells_in_markdown() {
+    let md = "| [x] done | **Total** |\n| --- | --- |\n| [ ] a \\| b | said |\n";
+    let (ed, _) = with_table(json!({"cells": [["done", "Total"], ["a | b", "said"]],
+        "styles": [[{"style": "checklist", "checked": true}, {"style": "heading", "level": 2}], [{"style": "checklist", "checked": false}, {"style": "quote"}]]}));
+    let out = copy(&ed, Span::new(6, 2)).markdown;
+    assert_eq!(out, md);
+    let mut back = editor(note("|").0);
+    back.input(paste(&out), &[Span::new(0, 0)]);
+    let t = back.table(0).unwrap();
+    assert_eq!(t.cells[0][0].style.clone().unwrap()["checked"], true);
+    assert_eq!(String::from_utf16_lossy(&t.cells[1][0].text.text), "a | b");
+}

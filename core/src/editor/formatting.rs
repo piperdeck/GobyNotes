@@ -27,7 +27,7 @@ impl Editor {
     }
 
     /// The parts of `range` that aren't code: code blocks and inline code.
-    fn outside_code(&self, range: Span) -> Vec<Span> {
+    pub(super) fn outside_code(&self, range: Span) -> Vec<Span> {
         let c = &self.content;
         let (first, last) = (c.line_of(range.location), c.line_of(range.end()));
         let mut code: Vec<Span> = Vec::new();
@@ -63,7 +63,7 @@ impl Editor {
     }
 
     /// Whether every character of text in `ranges` (leaving out indents and line breaks) has `kind`.
-    fn is_applied(&self, kind: &str, ranges: &[Span]) -> bool {
+    pub(super) fn is_applied(&self, kind: &str, ranges: &[Span]) -> bool {
         let c = &self.content;
         let mut saw_text = false;
         for r in ranges {
@@ -190,7 +190,7 @@ impl Editor {
             self.closers.insert(sel.location + 1);
             return Some((Span::new(sel.location + 1, 0), Run::Alone));
         }
-        if self.content.text[sel.location..sel.end()].iter().any(|c| is_newline(*c)) {
+        if !self.is_cell && self.content.text[sel.location..sel.end()].iter().any(|c| is_newline(*c)) {
             return Some(self.wrap(sel, TICK, TICK));
         }
         // The code the selection overlaps is taken in, so the result is one span, with no formatting.

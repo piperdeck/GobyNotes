@@ -100,7 +100,7 @@ impl Editor {
     /// Surrounds the selection with the pair, keeping the text selected. A backtick around lines makes them a fenced
     /// code block instead, their styles gone.
     pub(super) fn wrap(&mut self, sel: Span, open: u16, close: u16) -> (Span, Run) {
-        let crosses_lines = self.content.text[sel.location..sel.end()].iter().any(|c| is_newline(*c));
+        let crosses_lines = !self.is_cell && self.content.text[sel.location..sel.end()].iter().any(|c| is_newline(*c));
         if open == '`' as u16 && crosses_lines {
             let (first, _) = self.selected_lines(sel);
             let last = self.content.line_of(sel.end().saturating_sub(1).max(sel.location));

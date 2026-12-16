@@ -26,6 +26,8 @@ pub use objects::{Completion, CompletionKind, MACROS};
 mod pairing;
 mod paste;
 mod smart_checklists;
+mod tables;
+pub use tables::{Cell, CellRange, Table, TableOp};
 pub use smart_checklists::DoneSection;
 pub use paste::Copied;
 mod triggers;
@@ -151,6 +153,8 @@ pub enum Input {
     Paste { text: String, plain: bool },
     /// Pastes Stickler's own format, a note holding what was copied (`Editor::copy`): everything kept.
     PasteNote { note: Note },
+    /// Changes the table at `at`.
+    Table { at: usize, op: TableOp },
 }
 
 /// Something for the front end to do besides changing its text.
@@ -171,7 +175,7 @@ pub struct Edit {
 
 /// Which run of inputs a step belongs to: a run of typing, or of deleting, is undone together.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Run { Alone, Typing, Deleting }
+enum Run { Alone, Typing, Deleting, /** A table's cell edited in an editor of its own. */ Cell }
 
 /// One undo step: its changes, the changes that undo them (in the order to apply them), and the selection either side.
 #[derive(Debug, Clone)]
@@ -186,6 +190,8 @@ struct Step {
 pub struct Editor {
     pub content: Content,
     pub settings: Settings,
+    /// This is a table cell's own editor (`cell_editor`): its text is one line.
+    is_cell: bool,
     /// What math works out (`math`), kept until a change.
     worked_out: std::cell::RefCell<Option<crate::widgets::Results>>,
     /// Closers put in by pairing, which typing the closer steps over.
@@ -216,7 +222,7 @@ pub struct Editor {
 impl Editor {
     pub fn new(content: Content, settings: Settings) -> Editor {
         Editor {
-            content, settings, worked_out: Default::default(), closers: BTreeSet::new(), dash_bullets: Vec::new(), typing: None, undo: Vec::new(), redo: Vec::new(),
+            content, settings, is_cell: false, worked_out: Default::default(), closers: BTreeSet::new(), dash_bullets: Vec::new(), typing: None, undo: Vec::new(), redo: Vec::new(),
             run_broken: false, output: Vec::new(), pending: Vec::new(), step_before: Vec::new(), effects: Vec::new(),
             guarded: Vec::new(), refused: false, several: false, held: None, trigger_changes: 0,
         }
@@ -224,6 +230,10 @@ impl Editor {
 
     /// Does what `input` does at `selection` (the main selection first).
     pub fn input(&mut self, input: Input, selection: &[Span]) -> Edit {
+        let input = if self.is_cell {
+            let Some(input) = self.cell_input(input) else { return Edit { selection: selection.to_vec(), ..Default::default() } };
+            input
+        } else { input };
         let len = self.content.text.len();
         let clamp = |s: &Span| { let a = s.location.min(len); Span::new(a, s.length.min(len - a)) };
         let selection = merged(&selection.iter().map(clamp).collect::<Vec<_>>());
@@ -258,6 +268,7 @@ impl Editor {
             Input::ToggleList(ref kind) => { self.unfold_at(&input, &selection); self.toggle_list(kind, &selection) }
             Input::SetTextStyle(ref style) => { self.unfold_at(&input, &selection); self.set_text_style(style, &selection) }
             Input::ToggleChecked { nested, at } => { self.unfold_at(&input, &selection); self.toggle_checked(&selection, nested, at.map(|a| a.min(len))) }
+            Input::Table { at, op } => self.change_table(at, op).map(|run| (selection.clone(), run)),
             Input::Reveal => { self.reveal(&selection.iter().flat_map(|s| [s.location, s.end()]).collect::<Vec<_>>()); Some((selection.clone(), Run::Alone)) }
             input => self.at_cursors(input, selection.clone(), typing, &dashes),
         };

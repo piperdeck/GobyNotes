@@ -51,7 +51,7 @@ impl Editor {
     /// otherwise their first alias that does. `stamps_only` for a stamp typed mid-line.
     pub fn macros(&self, query: &str, stamps_only: bool) -> Vec<(String, String)> {
         let query = query.to_lowercase();
-        MACROS.iter().filter(|m| !stamps_only || STAMPS.contains(m)).filter_map(|m| {
+        MACROS.iter().filter(|m| (!stamps_only || STAMPS.contains(m)) && self.has_macro(m)).filter_map(|m| {
             if m.starts_with(&query) { return Some((m.to_string(), m.to_string())); }
             self.settings.widget_aliases.iter().find(|(alias, name)| name == m && alias.starts_with(&query))
                 .map(|(alias, _)| (alias.clone(), m.to_string()))
@@ -62,8 +62,11 @@ impl Editor {
     fn macro_named(&self, name: &str) -> Option<&'static str> {
         let name = name.to_lowercase();
         let own = self.settings.widget_aliases.iter().find(|(alias, _)| *alias == name).map_or(name.as_str(), |(_, n)| n.as_str());
-        MACROS.iter().copied().find(|m| *m == own)
+        MACROS.iter().copied().find(|m| *m == own && self.has_macro(m))
     }
+
+    /// A table's cell holds stamps and a `:paste`, and no other widget.
+    fn has_macro(&self, name: &str) -> bool { !self.is_cell || name == "paste" || STAMPS.contains(&name) }
 
     /// What a list could complete at a caret at `at`, if anything.
     pub fn completion(&self, at: usize) -> Option<Completion> {
@@ -93,6 +96,7 @@ impl Editor {
         }
         if let Some((range, query)) = self.typed_operation(at) { return Some(Completion { kind: CompletionKind::Operations, range, query }); }
         if let Some((range, query, _)) = self.typed_variable(at) { return Some(Completion { kind: CompletionKind::Variables, range, query }); }
+        if self.is_cell { return None; }
         // A tag: `#` and name characters back from the caret, with only spaces (or the line's end) after it.
         if at < end && !char::from_u32(text[at] as u32).is_some_and(char::is_whitespace) { return None; }
         let mut hash = at;
@@ -169,6 +173,7 @@ impl Editor {
                 (Span::new(range.location, 0), Run::Alone)
             }
             "table" => self.place_on_own_line(range, "tables", json!({"cells": [[""]]})),
+            "paste" if self.is_cell => self.place(range, "widgets", json!({"kind": "paste", "direction": "down"})),
             kind => {
                 let direction = match kind { "sum" | "count" | "math" => "both", _ => "down" };
                 self.place_on_own_line(range, "widgets", json!({"kind": kind, "direction": direction}))
@@ -207,7 +212,7 @@ impl Editor {
     /// of its own gets one, with line breaks around it as needed.
     pub(super) fn insert_object(&mut self, list: &str, json: Note, sel: Span) -> Option<(Span, Run)> {
         let object = Placed { list: list.into(), json };
-        if !is_line_object(&object) { return Some(self.place(sel, list, Json::Object(object.json))); }
+        if self.is_cell || !is_line_object(&object) { return Some(self.place(sel, list, Json::Object(object.json))); }
         let c = &self.content;
         let line = c.line_of(sel.location);
         let before = sel.location > c.start(line);
@@ -226,7 +231,7 @@ impl Editor {
 
     /// Whether the character at `at` keeps to a line of its own (a widget, a table, an image).
     pub(super) fn is_line_object_at(&self, at: usize) -> bool {
-        self.content.objects.get(&at).is_some_and(is_line_object)
+        !self.is_cell && self.content.objects.get(&at).is_some_and(is_line_object)
     }
 
     /// Typing right after a widget starts a new line first; typing right before one (at the start of its line)

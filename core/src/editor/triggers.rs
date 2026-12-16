@@ -19,7 +19,7 @@ impl Editor {
         let rest_empty = caret == c.end(line);
 
         if typed == " " && !data.has_marker() {
-            if let Some(numbered) = self.typed_numbered(&lead[..lead.len() - 1], line) {
+            if !self.is_cell && let Some(numbered) = self.typed_numbered(&lead[..lead.len() - 1], line) {
                 return Some(self.convert(line, start, caret, Some(numbered), run));
             }
             let hashes = lead.len() - 1;
@@ -31,7 +31,7 @@ impl Editor {
         // A quote holds text, not lists: `- ` in one stays as typed.
         let marker = match lead.as_str() {
             _ if data.name() == "quote" => None,
-            "* " | "- " => Some(style("bullet")),
+            "* " | "- " if !self.is_cell => Some(style("bullet")),
             "-[" | "- [" => Some(json!({"style": "checklist", "checked": false})),
             "> " => Some(style("quote")),
             "[" if data.name() == "bullet" && dash_bullet == Some(start) => Some(json!({"style": "checklist", "checked": false})),

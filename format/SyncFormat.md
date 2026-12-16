@@ -79,7 +79,7 @@ Deleting the character deletes its mark, so the object goes with it: an entry wi
 
 Read back, each list is sorted by location (then by key).
 
-**Tables:** a table's `cells` is a list of rows, each a list of Automerge texts, so typing in different cells, or in the same cell, merges character by character. Adding or removing rows and columns changes the lists. Everything else in a table (`formatting`, the objects in its cells, sizes) is plain values. So a cell's formatting and objects keep their offsets: when two people edit the same cell at once, they can end up slightly off. A later mapping version could make them marks too.
+**Tables:** a table's `cells` is a list of rows, each a list of Automerge texts, so typing in different cells, or in the same cell, merges character by character. Adding or removing rows and columns changes the lists. Everything else in a table (`formatting`, `styles`, the objects in its cells, sizes) is plain values. So a cell's formatting and objects keep their offsets: when two people edit the same cell at once, they can end up slightly off. A later mapping version could make them marks too.
 
 **Tags** are always objects: a mapping 2 document is a note with `tags` (empty if it has none).
 

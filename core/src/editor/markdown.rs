@@ -167,6 +167,10 @@ pub fn table(t: &Note, o: &MarkdownOptions) -> String {
                 }
             }
         }
+        // Its line's style: a checkbox, or a heading in bold.
+        let style = t.get("styles").and_then(|s| s.get(r)?.get(c)?.as_object());
+        let style_name = style.map_or("", |x| s(x, "style"));
+        if style_name == "heading" { for f in &mut flags { f[1] = true; } }
         // Code is never highlighted or struck through.
         for span in code_parser::inline_spans(&text, Span::new(0, text.len())) {
             for k in span.location..span.end() { flags[k][0] = false; flags[k][3] = false; }
@@ -188,6 +192,9 @@ pub fn table(t: &Note, o: &MarkdownOptions) -> String {
             text: spelled.get(&k).cloned().unwrap_or_else(|| char_text(&text, k)), flags: flags[k], space: is_space(*ch),
         }).collect();
         let mut out = String::new();
+        if style_name == "checklist" {
+            out.push_str(if style.unwrap().get("checked").and_then(Json::as_bool) == Some(true) { "[x] " } else { "[ ] " });
+        }
         let inserts = emphasize(&units);
         let mut ins = inserts.iter().peekable();
         for (k, u) in units.iter().enumerate() {
@@ -463,7 +470,7 @@ fn parse_widget(line: &str, chars: &[char], aliases: &[(String, String)]) -> Opt
 }
 
 /// A Markdown table's rows (`| a | b |`, `| --- | --- |`, rows…), or none.
-fn parse_table(lines: &[String]) -> Option<Vec<Vec<String>>> {
+pub(super) fn parse_table(lines: &[String]) -> Option<Vec<Vec<String>>> {
     fn cells(line: &str) -> Option<Vec<String>> {
         let t = line.trim();
         if !t.starts_with('|') || !t.ends_with('|') || t.len() < 2 { return None; }
@@ -580,7 +587,7 @@ pub fn import(text: &str, o: &ImportOptions) -> Content {
         if e - k >= 2 && let Some(rows) = parse_table(&(k..e).map(|i| row(&c, i)).collect::<Vec<_>>()) {
             let (a, b) = (c.start(k), c.end(e - 1));
             let lines = c.lines_touched(a, b)[..1].to_vec();
-            let object = Placed { list: "tables".into(), json: json!({"cells": rows}).as_object().cloned().unwrap() };
+            let object = Placed { list: "tables".into(), json: super::tables::of_rows(rows, o).to_json() };
             c.apply(&Change { at: a, removed: b - a, text: vec![OBJECT], marks: Vec::new(), objects: vec![(0, object)], lines });
             k += 1;
         } else {
