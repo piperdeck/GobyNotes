@@ -14,6 +14,10 @@ Decided 2026-12-16, to come with the core's edit API ([initiatives/edit-api.md](
 
 - A cell's text is always one line (its line breaks don't end it), and that line can have a text style: Body, Heading 1–6, Checklist or Quote. Other styles (bullets, numbered items, code blocks) aren't available in a cell.
 - **Headings in a cell** look like headings, but they're nothing more: they aren't in any [table of contents](table-of-contents.md), and no text counts as being under them (they don't fold, and nothing below is in their section). The table as a whole is in the section of the nearest heading above it, as it is now.
+- **Typing triggers** work at the start of a cell's text for its styles: `# ` to `###### `, `-[` or `- [`, and `> ` ([editing](editing.md)). Others (`- `, `* `, `1. `) stay as typed.
+- **A checklist item in a cell** just ticks when checked, with or without [smart checklists](smart-checklists.md): a cell has no group or Done section.
+- **Widgets that ignore headings** ([widgets](widgets.md)) skip a heading cell's text too.
+- **As Markdown** (exported or copied), a checklist cell is `[ ] text` or `[x] text`, a heading cell `**text**`, and a quote cell plain text. `[ ] ` or `[x] ` at the start of text pasted into a cell makes it a checklist item again.
 
 ## Link chips
 
