@@ -106,6 +106,8 @@ A keystroke's cost mustn't grow with the note ([editing](../features/editing.md)
 
 Each phase leaves every app building. Windows' editor waits for phase 2, and the apps on their own rules don't change until phase 5. All five happen on this initiative's branch, which is merged once phase 5 is done (decision 4).
 
+**Install on the VM whenever the Windows app changes** (Piper, 2026-12-16, for the rest of this initiative, worktree or not): `apps\desktop\scripts\install.cmd` in the VM builds, checks, installs and starts it on the VM's desktop.
+
 **Before any phase that builds the Mac app** (phase 5 at the latest, or any earlier one that runs the Mac's build or checks), merge `main` into this branch first: `main` has changes to the Mac's build process that this branch doesn't (Piper, 2026-12-16).
 
 1. **The model and the basics** (done 2026-12-16): `NoteEditor` (content, changes and their inverses, undo with grouping), the notation and its tests, and the rules for typing, Return, line breaks, Backspace and Delete, triggers, lists, indentation, moving lines and pairing. Exported through UniFFI, with `edit_speed.rs`.
@@ -167,3 +169,4 @@ Done 2026-12-16 on this branch. Nothing in the apps uses it yet.
 - 2026-12-16 — Planned for phase 3: the widget character becomes `;`, with a setting to choose another.
 - 2026-12-16 — Phase 2 done: the `cxx` bridge (`core/cxx`) and Qt's first editor on it (`apps/desktop`), built and checked in the Windows VM.
 - 2026-12-16 — `main` is merged into this branch before any phase that builds the Mac app, for the Mac's new build process.
+- 2026-12-16 — The Windows app is installed on the VM whenever it changes, for the rest of this initiative (`install.cmd`).
