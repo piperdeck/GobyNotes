@@ -434,7 +434,7 @@ fn normalize_table(table: &Note) -> Option<Note> {
 
 /// `2026-11-22T16:49:16Z` (or with an offset, `+05:30`) as seconds since 1970: ISO 8601 as the Mac's decoder reads it,
 /// without fractional seconds.
-fn parse_iso_date(s: &str) -> Option<i64> {
+pub(crate) fn parse_iso_date(s: &str) -> Option<i64> {
     let b = s.as_bytes();
     if b.len() < 20 || b[4] != b'-' || b[7] != b'-' || !(b[10] == b'T' || b[10] == b't') || b[13] != b':' || b[16] != b':' { return None; }
     let num = |r: std::ops::Range<usize>| -> Option<i64> {

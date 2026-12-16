@@ -16,6 +16,7 @@ mod formatting;
 pub mod ffi;
 mod indentation;
 mod lists;
+pub mod markdown;
 mod objects;
 pub use objects::{Completion, CompletionKind, MACROS};
 mod pairing;

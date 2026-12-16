@@ -970,3 +970,29 @@ fn objects_on_lines_of_their_own() {
     assert_eq!(e.selection, vec![Span::new(2, 1)]);
     assert!(e.changes.is_empty());
 }
+
+// MARK: Phase 3d: Markdown
+
+#[test]
+fn markdown_export_matches_every_fixture() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../format/fixtures/notes");
+    let mut checked = 0;
+    let mut failed = Vec::new();
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        let Some(base) = name.strip_suffix(".json").filter(|b| !b.ends_with(".saved")) else { continue };
+        let Ok(expected) = std::fs::read_to_string(dir.join(format!("{base}.expected.md"))) else { continue };
+        let note = crate::note::load(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let id = note.get("id").and_then(|i| i.as_str()).unwrap_or("").to_string();
+        let content = Content::from_note(note);
+        let options = super::markdown::MarkdownOptions {
+            note_id: id, widget_char: ':', stamp_text: &super::markdown::iso_stamp_text, note_title: &|_| None,
+        };
+        let got = super::markdown::export(&content, &options);
+        if got != expected { failed.push(format!("{base}:\n--- expected\n{expected}--- got\n{got}")); }
+        checked += 1;
+    }
+    assert!(checked > 10);
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
