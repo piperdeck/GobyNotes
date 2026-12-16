@@ -2,7 +2,7 @@
 
 **Goal:** what an edit does to a note is decided once, in the core, for every app. The editing rules are the core's: Enter in a list, Tab, auto-pairing, typing triggers, joining lines and the rest. So are undo and redo. A front end draws the note, reads the keyboard and the input method, and applies the changes the core gives back. It's the first part of the [Rust core](rust-core.md)'s step 7, so the Windows editor ([windows.md](../apps/windows.md), decision 1) is built on it instead of porting the rules to C++. iOS (step 8) is its second user, and Android and the Mac move onto it after Windows.
 
-**State (2026-12-16):** architecture decided; **phases 1 and 2 done, and phase 3's steps 3a and 3b** ("Step 3b: where it's got to"). Branch `cross-platform/rust-core/changes-6` (worktree `.worktrees/edit-api`), which stays unmerged until Android and the Mac are on the editor (decision 4). **Next:** step 3c, objects (ask Piper the widget character questions first). Merge `main` in before any phase that builds the Mac app ("Phases").
+**State (2026-12-16):** architecture decided; **phases 1 and 2 done, and phase 3's steps 3a and 3b** ("Step 3b: where it's got to"). Branch `cross-platform/rust-core/changes-6` (worktree `.worktrees/edit-api`), which stays unmerged until Android and the Mac are on the editor (decision 4). **Next:** step 3c, objects. Merge `main` in before any phase that builds the Mac app ("Phases").
 
 Today the rules exist twice: in the Mac's `NoteTextView` and its extensions (about 9,000 lines of Swift, the reference for behaviour), and Android's port in `NoteEditText`. Undo is `NSUndoManager` on the Mac and a stack of note snapshots on Android. The core's `OpenNote` mirrors each editor's text and line styles to answer questions about structure (code blocks, folds, numbering, widgets), but it decides nothing.
 
@@ -122,7 +122,7 @@ Each phase leaves every app building. Windows' editor waits for phase 2, and the
    - **3f:** several cursors.
    - **3g:** math (boxes, Tab between numbers, renaming, `@` operations).
    - **3h:** tables, each cell an editor of its own (decision 5).
-   - **The widget character becomes `;`** (Piper, 2026-12-16), in place of `:`, with a setting to choose another character ([widgets](../features/widgets.md), "Planned"). The rules that start widgets, tables, numbered lists and date stamps read it from `Settings`. To settle with Piper when it's built: whether `:now`, `:today` and `:table` move with it (presumably, since they're in the same list); that math's `:=` stays as it is; what Markdown exports and pasted Markdown use (`:toc` written out, a pasted `:sum` line read back); which characters the setting allows (not a letter, digit, space or `#`, nor a character another trigger uses); and whether the setting syncs (`format/Settings.md`).
+   - **The widget character becomes `;`** (Piper, 2026-12-16), in place of `:`, with a setting to choose another character ([widgets](../features/widgets.md), "Planned"). The rules that start widgets, tables, numbered lists and date stamps read it from `Settings`. Settled 2026-12-16 (widgets.md, "Planned: the widget character"): everything in the list uses it (`;now`, `;today`, `;table` too), `:=` stays; Markdown is written with the current character and read with either; the setting takes punctuation no other trigger uses; it's per device, not synced.
 4. **Changes from elsewhere:** live editing and sync through the editor, with undo moved through others' changes.
 5. **Android, then the Mac, move onto it:** their rules and undo go, and so does `OpenNote`'s mirroring. Android goes first, since its rules are the port. Then iOS starts on it (step 8).
 
@@ -207,3 +207,4 @@ Done 2026-12-16 on this branch. Nothing in the apps uses it yet.
 - 2026-12-16 — The Windows app is installed on the VM whenever it changes, for the rest of this initiative (`install.cmd`).
 - 2026-12-16 — Step 3a done: formatting, inline code and code blocks, headings, lists, the text style picker, checking items and deleting words in the core, and on Windows with numbered labels.
 - 2026-12-16 — Step 3b done: folding in the core (what folds hide, folding, the ⋯'s caret stop, unfolding what edits and undo reveal, moving folded lines), and on Windows.
+- 2026-12-16 — The widget character's details settled with Piper: it starts everything in the list, Markdown reads `:` too, punctuation only, per device.

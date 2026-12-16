@@ -10,7 +10,11 @@ Small live objects on lines of their own that work on the text around them: [sum
 
 ### Planned: the widget character
 
-Decided 2026-12-16, to come with the edit API's phase 3 ([initiatives/edit-api.md](../initiatives/edit-api.md)), not built yet: the character that starts a widget becomes `;` instead of `:` (`;sum`, and `;` on an empty line for the list), and a [setting](settings.md) lets the person choose another. Widgets already in notes are objects, so they aren't affected. What else follows the character is to be settled then (see the initiative).
+Decided 2026-12-16, to come with the edit API's phase 3 ([initiatives/edit-api.md](../initiatives/edit-api.md)), not built yet: the character that starts a widget becomes `;` instead of `:` (`;sum`, and `;` on an empty line for the list), and a [setting](settings.md) lets the person choose another. Widgets already in notes are objects, so they aren't affected. Decided with it (2026-12-16):
+- **Everything in the list uses it:** `;now`, `;today` and `;table` as well as the widgets. Math's `:=` stays as it is.
+- **Markdown:** exports write widgets with the current character; pasted Markdown reads lines with `:` (older exports) or the current character.
+- **The setting** takes any single punctuation or symbol character except those other triggers use (`#`, `-`, `*`, `>`, `[`, a backtick, and the auto-pairing brackets and quotes); no letters, digits or spaces.
+- **Per device:** the setting doesn't sync.
 
 ## Seeing
 
