@@ -30,7 +30,7 @@ pub struct Completion {
 pub enum CompletionKind { Widgets, Stamps, Tags }
 
 /// An object that keeps to a line of its own.
-fn is_line_object(o: &Placed) -> bool {
+pub(super) fn is_line_object(o: &Placed) -> bool {
     o.list == "tables" || o.list == "images" || (o.list == "widgets" && o.json.get("kind").and_then(Json::as_str) != Some("numlist"))
 }
 

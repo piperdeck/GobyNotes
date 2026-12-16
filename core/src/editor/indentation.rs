@@ -17,6 +17,11 @@ impl Editor {
         (c.line_of(sel.location), c.line_of(last))
     }
 
+    /// Every line any of `sels` touches.
+    pub(super) fn all_selected_lines(&self, sels: &[Span]) -> std::collections::BTreeSet<usize> {
+        sels.iter().flat_map(|s| { let (first, last) = self.selected_lines(*s); first..=last }).collect()
+    }
+
     /// The last of the lines nested under `first`…`last` (indented deeper than the shallowest of them, straight
     /// after), or `last`.
     pub(super) fn children_end(&self, first: usize, last: usize) -> usize {
@@ -54,21 +59,25 @@ impl Editor {
 
     /// Indents or outdents every line the selection touches, bringing their nested lines along. Indenting takes a
     /// nested line only when it's exactly one level under a line that moves, so lines already deeper stay put.
-    pub(super) fn shift_indent(&mut self, sel: Span, delta: isize) -> Option<(Span, Run)> {
-        let (first, last) = self.selected_lines(sel);
-        let end = self.children_end(first, last);
-        let mut lines: Vec<usize> = (first..=end).collect();
+    pub(super) fn shift_indent(&mut self, sels: &[Span], delta: isize) -> Option<(Vec<Span>, Run)> {
+        let selected = self.all_selected_lines(sels);
+        let mut lines = selected.clone();
+        for s in sels {
+            let (first, last) = self.selected_lines(*s);
+            lines.extend(last..=self.children_end(first, last));
+        }
+        let mut lines: Vec<usize> = lines.into_iter().collect();
         if delta > 0 {
             let mut parents: Vec<(usize, bool)> = Vec::new();
             lines.retain(|&k| {
                 let indent = self.content.indent(k);
                 while parents.last().is_some_and(|p| p.0 >= indent) { parents.pop(); }
-                let moves = k <= last || parents.last().is_some_and(|p| p.1 && indent == p.0 + 1);
+                let moves = selected.contains(&k) || parents.last().is_some_and(|p| p.1 && indent == p.0 + 1);
                 parents.push((indent, moves));
                 moves
             });
             // Indenting a line as far as it goes would flatten what's nested under it, so nothing moves.
-            if lines.iter().any(|&k| self.content.indent(k) >= MAX_INDENT) { self.beep(); return Some((sel, Run::Alone)); }
+            if lines.iter().any(|&k| self.content.indent(k) >= MAX_INDENT) { self.beep(); return Some((sels.to_vec(), Run::Alone)); }
         }
         let from = self.pending.len();
         let mut changed = false;
@@ -82,11 +91,12 @@ impl Editor {
             }
             changed |= self.indent_line(k, delta);
         }
-        if !changed { self.beep(); return Some((sel, Run::Alone)); }
-        let changes: Vec<Change> = self.pending[from..].iter().map(|(c, _)| c.clone()).collect();
-        let map = |p: usize| changes.iter().fold(p, |p, c| c.map(p));
-        let (a, b) = (map(sel.location), map(sel.end()));
-        Some((Span::new(a, b.saturating_sub(a)), Run::Alone))
+        if !changed { self.beep(); return Some((sels.to_vec(), Run::Alone)); }
+        Some((sels.iter().map(|s| {
+            let map = |p: usize| self.pending[from..].iter().fold(p, |p, (c, _)| c.map(p));
+            let (a, b) = (map(s.location), map(s.end()));
+            Span::new(a, b.saturating_sub(a))
+        }).collect(), Run::Alone))
     }
 
     /// Swaps the lines the selection touches (with what's nested under them) with the line above or below, hopping

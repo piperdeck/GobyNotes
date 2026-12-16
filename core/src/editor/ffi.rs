@@ -20,6 +20,8 @@ pub enum EditInput {
     Backtab,
     Backspace,
     Delete,
+    /// Deletes what's selected, and nothing at a caret (Cut).
+    DeleteSelection,
     Indent,
     Outdent,
     MoveLinesUp,
@@ -142,6 +144,10 @@ pub struct EditResult {
     pub effects: Vec<EditEffect>,
 }
 
+/// Cursors that overlap or meet made one: the main one first (as given), then the rest in the text's order.
+#[uniffi::export]
+pub fn merge_cursors(cursors: Vec<TextSpan>) -> Vec<TextSpan> { super::merged(&spans(&cursors)).into_iter().map(Into::into).collect() }
+
 /// A note open for editing: the core holds its content, and the front end applies what each input changes.
 #[derive(uniffi::Object)]
 pub struct NoteEditor {
@@ -259,6 +265,7 @@ impl From<EditInput> for Input {
             EditInput::Backtab => Input::Backtab,
             EditInput::Backspace => Input::Backspace,
             EditInput::Delete => Input::Delete,
+            EditInput::DeleteSelection => Input::DeleteSelection,
             EditInput::Indent => Input::Indent,
             EditInput::Outdent => Input::Outdent,
             EditInput::MoveLinesUp => Input::MoveLinesUp,

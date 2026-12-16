@@ -45,6 +45,19 @@ impl Editor {
         out
     }
 
+    /// The parts of every selection outside code, in the text's order.
+    fn all_outside_code(&self, sels: &[Span]) -> Vec<Span> {
+        let mut all: Vec<Span> = sels.iter().filter(|s| s.length > 0).flat_map(|s| self.outside_code(*s)).collect();
+        all.sort();
+        all
+    }
+
+    /// The inline code span `sel` is in: a selection within it, backticks and all, or a caret inside it.
+    pub(super) fn code_around(&self, sel: Span) -> Option<Span> {
+        self.inline_code(self.content.line_of(sel.location)).into_iter().find(|s| sel.location >= s.location && sel.end() <= s.end()
+            && (sel.length > 0 || (sel.location > s.location && sel.location < s.end())))
+    }
+
     fn has_kind(&self, kind: &str, at: usize) -> bool {
         self.content.marks.iter().any(|(k, spans)| same_kind(k, kind) && spans.iter().any(|s| s.contains(at)))
     }
@@ -75,10 +88,11 @@ impl Editor {
         self.change(Change { at: range.location, removed: range.length, text: frag.text, marks: frag.marks, objects: frag.objects, lines });
     }
 
-    pub(super) fn toggle_format(&mut self, kind: &str, sel: Span, typing: Option<Vec<String>>) -> Option<(Span, Run)> {
-        if sel.length == 0 {
+    pub(super) fn toggle_format(&mut self, kind: &str, sels: &[Span], typing: Option<Vec<String>>) -> Option<(Vec<Span>, Run)> {
+        if sels.iter().all(|s| s.length == 0) {
+            let sel = sels[0];
             let line = self.content.line_of(sel.location);
-            if self.content.is_in_code(line) { self.beep(); return Some((sel, Run::Alone)); }
+            if self.content.is_in_code(line) { self.beep(); return Some((sels.to_vec(), Run::Alone)); }
             // A caret in inline code steps out of it: before it from its start, past it from anywhere else.
             let mut sel = sel;
             if let Some(span) = self.inline_code(line).into_iter().find(|s| sel.location > s.location && sel.location < s.end()) {
@@ -90,13 +104,24 @@ impl Editor {
             kinds.retain(|k| !same_kind(k, kind));
             if !on { kinds.push(kind.to_string()); }
             self.typing = Some((sel.location, kinds));
-            return Some((sel, Run::Alone));
+            let mut sels = sels.to_vec();
+            sels[0] = sel;
+            return Some((sels, Run::Alone));
         }
         // Turning formatting on turns inline code off: the code the selection touches loses its backticks.
-        let outside = self.outside_code(sel);
-        let sel = if outside.is_empty() || !self.is_applied(kind, &outside) { self.leave_inline_code(sel) } else { sel };
-        let ranges = self.outside_code(sel);
-        if ranges.is_empty() { self.beep(); return Some((sel, Run::Alone)); }
+        let mut sels = sels.to_vec();
+        let outside = self.all_outside_code(&sels);
+        if outside.is_empty() || !self.is_applied(kind, &outside) {
+            for k in 0..sels.len() {
+                if sels[k].length == 0 { continue; }
+                let from = self.pending.len();
+                let after = self.leave_inline_code(sels[k]);
+                for s in &mut sels { *s = super::cursors::carry(*s, &self.pending[from..], false); }
+                sels[k] = after;
+            }
+        }
+        let ranges = self.all_outside_code(&sels);
+        if ranges.is_empty() { self.beep(); return Some((sels, Run::Alone)); }
         let on = !self.is_applied(kind, &ranges);
         for r in ranges.into_iter().rev() {
             self.restyle(r, |marks| {
@@ -104,7 +129,7 @@ impl Editor {
                 if on { marks.push((kind.to_string(), Span::new(0, r.length))); }
             });
         }
-        Some((sel, Run::Alone))
+        Some((sels, Run::Alone))
     }
 
     /// Takes the formatting off what was typed in `typed` if it's code now, and off the whole inline span it's in: code
@@ -116,15 +141,16 @@ impl Editor {
         if let Some(range) = code { self.restyle(range, |marks| marks.retain(|(k, _)| !is_clearable(k))); }
     }
 
-    pub(super) fn clear_formatting(&mut self, sel: Span, typing: Option<Vec<String>>) -> Option<(Span, Run)> {
-        if sel.length == 0 {
+    pub(super) fn clear_formatting(&mut self, sels: &[Span], typing: Option<Vec<String>>) -> Option<(Vec<Span>, Run)> {
+        if sels.iter().all(|s| s.length == 0) {
+            let sel = sels[0];
             let mut kinds = typing.unwrap_or_else(|| self.kinds_before(sel.location));
             kinds.retain(|k| !is_clearable(k));
             self.typing = Some((sel.location, kinds));
-            return Some((sel, Run::Alone));
+            return Some((sels.to_vec(), Run::Alone));
         }
-        self.restyle(sel, |marks| marks.retain(|(k, _)| !is_clearable(k)));
-        Some((sel, Run::Alone))
+        for s in sels { self.restyle(*s, |marks| marks.retain(|(k, _)| !is_clearable(k))); }
+        Some((sels.to_vec(), Run::Alone))
     }
 
     /// Takes the backticks off the inline code `sel` touches, giving the same text's new range.
@@ -151,8 +177,7 @@ impl Editor {
         let spans = self.inline_code(line);
         let ticks = |e: &Editor, s: &Span| e.content.text[s.location..s.end()].iter().take_while(|c| **c == TICK).count();
         // In inline code: it becomes text again.
-        if let Some(span) = spans.iter().find(|s| sel.location >= s.location && sel.end() <= s.end()
-            && (sel.length > 0 || (sel.location > s.location && sel.location < s.end()))).copied() {
+        if let Some(span) = self.code_around(sel) {
             let n = ticks(self, &span);
             self.delete(Span::new(span.end() - n, n));
             self.delete(Span::new(span.location, n));
@@ -238,20 +263,19 @@ impl Editor {
     }
 
     /// The selected lines that can take a style: not in code, and not fences.
-    pub(super) fn styleable_lines(&self, sel: Span) -> Vec<usize> {
-        let (first, last) = self.selected_lines(sel);
-        (first..=last).filter(|&k| !self.content.is_in_code(k) && !self.content.is_fence(k)).collect()
+    pub(super) fn styleable_lines(&self, sels: &[Span]) -> Vec<usize> {
+        self.all_selected_lines(sels).into_iter().filter(|&k| !self.content.is_in_code(k) && !self.content.is_fence(k)).collect()
     }
 
-    pub(super) fn set_heading(&mut self, level: usize, sel: Span) -> Option<(Span, Run)> {
-        let lines = self.styleable_lines(sel);
-        if lines.is_empty() { self.beep(); return Some((sel, Run::Alone)); }
+    pub(super) fn set_heading(&mut self, level: usize, sels: &[Span]) -> Option<(Vec<Span>, Run)> {
+        let lines = self.styleable_lines(sels);
+        if lines.is_empty() { self.beep(); return Some((sels.to_vec(), Run::Alone)); }
         let target = if level > 0 && lines.iter().all(|&k| self.content.lines[k].heading() == level) { 0 } else { level };
         for k in lines {
             let style = (target > 0).then(|| json!({"style": "heading", "level": target}));
             let data = &self.content.lines[k];
             if data.heading() != target || data.has_marker() { self.set_style(k, style); }
         }
-        Some((sel, Run::Alone))
+        Some((sels.to_vec(), Run::Alone))
     }
 }

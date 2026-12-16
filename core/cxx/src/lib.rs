@@ -70,6 +70,8 @@ mod ffi {
         Backtab,
         Backspace,
         Delete,
+        /// Deletes what's selected, and nothing at a caret (Cut).
+        DeleteSelection,
         Indent,
         Outdent,
         MoveLinesUp,
@@ -214,9 +216,9 @@ mod ffi {
         fn can_redo(self: &NoteEditor) -> bool;
         fn break_run(self: &mut NoteEditor);
         /// Gives what changes in the note for the new settings (smart checklists turned on or off).
-        fn set_settings(self: &mut NoteEditor, settings: &EditSettings, selection: Span) -> EditResult;
+        fn set_settings(self: &mut NoteEditor, settings: &EditSettings, selection: &[Span]) -> EditResult;
         fn smart_choice(self: &NoteEditor) -> SmartChoice;
-        fn set_smart_choice(self: &mut NoteEditor, choice: SmartChoice, selection: Span) -> EditResult;
+        fn set_smart_choice(self: &mut NoteEditor, choice: SmartChoice, selection: &[Span]) -> EditResult;
         fn done_sections(self: &NoteEditor) -> Vec<DoneSection>;
         /// Where a caret moved from `from` to `at` goes: one can't sit on a Done section's items.
         fn off_done_items(self: &NoteEditor, at: u32, from: u32) -> u32;
@@ -237,7 +239,10 @@ mod ffi {
         fn macros(self: &NoteEditor, query: &str, stamps_only: bool) -> Vec<MacroName>;
         /// This note's tags' names, each once.
         fn tag_names(self: &NoteEditor) -> Vec<String>;
-        fn copy(self: &NoteEditor, selection: Span) -> Copied;
+        /// What the selections hold, one per line.
+        fn copy(self: &NoteEditor, selection: &[Span]) -> Copied;
+        /// Cursors that overlap or meet made one: the main one first (as given), then the rest in the text's order.
+        fn merge_cursors(cursors: &[Span]) -> Vec<Span>;
         /// Every widget as it's drawn, worked out.
         fn widgets(self: &NoteEditor) -> Vec<WidgetChip>;
     }
@@ -258,25 +263,24 @@ fn open_editor(file: &str, settings: &EditSettings) -> Result<Box<NoteEditor>, S
 
 impl NoteEditor {
     fn input(&mut self, input: &Input, selection: &[Span]) -> EditResult {
-        let selection: Vec<CoreSpan> = selection.iter().map(core_span).collect();
         let Some(input) = core_input(input) else { return EditResult { changes: vec![], selection: vec![], beep: false } };
-        self.editor.input(input, &selection).into()
+        self.editor.input(input, &core_spans(selection)).into()
     }
     fn undo(&mut self) -> EditResult { self.editor.undo().into() }
     fn redo(&mut self) -> EditResult { self.editor.redo().into() }
     fn can_undo(&self) -> bool { self.editor.can_undo() }
     fn can_redo(&self) -> bool { self.editor.can_redo() }
     fn break_run(&mut self) { self.editor.break_run() }
-    fn set_settings(&mut self, settings: &EditSettings, selection: Span) -> EditResult {
+    fn set_settings(&mut self, settings: &EditSettings, selection: &[Span]) -> EditResult {
         self.editor.settings = settings.into();
-        self.editor.conform(&[core_span(&selection)]).into()
+        self.editor.conform(&core_spans(selection)).into()
     }
     fn smart_choice(&self) -> SmartChoice {
         match self.editor.content.smart_checklists() { Some(true) => SmartChoice::On, Some(false) => SmartChoice::Off, None => SmartChoice::UseSetting }
     }
-    fn set_smart_choice(&mut self, choice: SmartChoice, selection: Span) -> EditResult {
+    fn set_smart_choice(&mut self, choice: SmartChoice, selection: &[Span]) -> EditResult {
         let choice = match choice { SmartChoice::On => Some(true), SmartChoice::Off => Some(false), _ => None };
-        self.editor.set_smart_checklists(choice, &[core_span(&selection)]).into()
+        self.editor.set_smart_checklists(choice, &core_spans(selection)).into()
     }
     fn done_sections(&self) -> Vec<DoneSection> {
         self.editor.done_sections().into_iter().map(|s| DoneSection {
@@ -362,11 +366,11 @@ impl NoteEditor {
 
     fn tag_names(&self) -> Vec<String> { self.editor.tag_names() }
 
-    fn copy(&self, selection: Span) -> Copied {
+    fn copy(&self, selection: &[Span]) -> Copied {
         let offset = self.editor.settings.utc_offset_minutes;
         let id = self.editor.content.to_note().get("id").and_then(|i| i.as_str()).unwrap_or("").to_string();
         // shortcut: stamps in ISO format, until the stamp format setting reaches Windows.
-        let c = self.editor.copy(CoreSpan::new(selection.location as usize, selection.length as usize), &id,
+        let c = self.editor.copy(&core_spans(selection), &id,
             &|s| stickler_core::editor::markdown::iso_stamp_text_at(s, offset), &|_| None);
         Copied { note: serde_json::Value::Object(c.note).to_string(), markdown: c.markdown, plain: c.plain }
     }
@@ -383,6 +387,12 @@ fn number_format(f: &serde_json::Map<String, serde_json::Value>) -> stickler_cor
 
 fn core_span(s: &Span) -> CoreSpan { CoreSpan::new(s.location as usize, s.length as usize) }
 
+fn core_spans(s: &[Span]) -> Vec<CoreSpan> { s.iter().map(core_span).collect() }
+
+fn merge_cursors(cursors: &[Span]) -> Vec<Span> { spans(stickler_core::editor::merged(&core_spans(cursors))) }
+
+fn spans(s: Vec<CoreSpan>) -> Vec<Span> { s.iter().map(|s| Span { location: s.location as u32, length: s.length as u32 }).collect() }
+
 fn core_input(i: &Input) -> Option<CoreInput> {
     let at = usize::try_from(i.at).ok();
     Some(match i.kind {
@@ -393,6 +403,7 @@ fn core_input(i: &Input) -> Option<CoreInput> {
         InputKind::Backtab => CoreInput::Backtab,
         InputKind::Backspace => CoreInput::Backspace,
         InputKind::Delete => CoreInput::Delete,
+        InputKind::DeleteSelection => CoreInput::DeleteSelection,
         InputKind::Indent => CoreInput::Indent,
         InputKind::Outdent => CoreInput::Outdent,
         InputKind::MoveLinesUp => CoreInput::MoveLinesUp,
@@ -466,7 +477,7 @@ impl From<Edit> for EditResult {
     fn from(e: Edit) -> Self {
         EditResult {
             changes: e.changes.iter().map(Into::into).collect(),
-            selection: e.selection.iter().map(|s| Span { location: s.location as u32, length: s.length as u32 }).collect(),
+            selection: spans(e.selection),
             beep: e.effects.contains(&Effect::Beep),
         }
     }

@@ -39,17 +39,17 @@ impl Editor {
         };
         if let Some(marker) = marker {
             let done = self.convert(line, start, caret, Some(marker), run);
-            if lead == "- " { self.dash_bullet = Some(start); }
+            if lead == "- " { self.dash_bullets = vec![start]; }
             return Some(done);
         }
 
-        // Markdown habits forgiven after a conversion: `-[ ] `, `-[] `, `-[x] `.
+        // Markdown habits forgiven after a conversion: `-[ ] `, `-[] `. (`x]` is just text:
+        // an item's checked by checking it.)
         if !data.has_marker() || !rest_empty { return None; }
         let checkbox = data.is_checkbox();
         match lead.as_str() {
             " " => Some(self.convert(line, start, caret, None, run)),
             "]" | " ]" if checkbox => Some(self.convert(line, start, caret, None, run)),
-            "x]" | "X]" if checkbox => Some(self.convert(line, start, caret, Some(json!({"style": "checklist", "checked": true})), run)),
             _ => None,
         }
     }
@@ -57,12 +57,15 @@ impl Editor {
     /// Ends the typing's undo step, then throws away what was typed from `start` to `caret` and gives the line
     /// `style` (none: it keeps its own), as a step of its own.
     fn convert(&mut self, line: usize, start: usize, caret: usize, style: Option<Json>, run: Run) -> (Span, Run) {
-        self.commit(run, vec![Span::new(caret, 0)]);
+        if !self.several { self.commit(run, vec![Span::new(caret, 0)]); }
+        else if let Some(carets) = self.held.take() { self.commit(run, carets); }
+        let from = self.pending.len();
         // What's typed next keeps the formatting the trigger's characters had.
         let kinds = if caret > start { self.content.kinds_at(start) } else { Vec::new() };
         self.delete(Span::new(start, caret - start));
         if !kinds.is_empty() { self.typing = Some((start, kinds)); }
         if let Some(style) = style { self.set_style(line, Some(style)); }
+        self.trigger_changes = self.pending.len() - from;
         (Span::new(start, 0), Run::Alone)
     }
 

@@ -73,15 +73,14 @@ impl Editor {
     /// sections; off, Done sections are taken apart. For when a note is opened, or the setting changes. Undo starts
     /// afresh if that changed anything.
     pub fn conform(&mut self, selection: &[Span]) -> Edit {
-        let sel = selection.first().copied().unwrap_or(Span::new(0, 0));
-        let sel = self.arrange(sel, if self.smart_checklists() { Arrange::Tidy(&[]) } else { Arrange::Dissolve }, None);
+        let selection = self.arrange(selection.to_vec(), if self.smart_checklists() { Arrange::Tidy(&[]) } else { Arrange::Dissolve }, None, false);
         if !self.pending.is_empty() {
             self.pending.clear();
             self.undo.clear();
             self.redo.clear();
             self.drop_stale_folds();
         }
-        Edit { changes: std::mem::take(&mut self.output), selection: vec![sel], effects: Vec::new() }
+        Edit { changes: std::mem::take(&mut self.output), selection: super::merged(&selection), effects: Vec::new() }
     }
 
     /// A copy, standing for an unchecked item: its id.
@@ -200,7 +199,7 @@ impl Editor {
 
     /// Checking checks everything under an item too, and moves it all to the Done section; checking a copy checks its
     /// item. Unchecking moves an item back, with what's under it when `nested`.
-    pub(super) fn toggle_smart(&mut self, sel: Span, boxes: Vec<usize>, nested: bool) -> Option<(Span, Run)> {
+    pub(super) fn toggle_smart(&mut self, sels: &[Span], boxes: Vec<usize>, nested: bool) -> Option<(Vec<Span>, Run)> {
         let c = &self.content;
         let copies: Vec<String> = boxes.iter().filter_map(|&k| self.copy_at(k).map(String::from)).collect();
         let items: Vec<usize> = boxes.into_iter().filter(|&k| self.copy_at(k).is_none()).collect();
@@ -215,7 +214,7 @@ impl Editor {
         targets.dedup();
         self.guarded.clear();
         for k in targets { self.set_checked(k, check); }
-        Some((self.arrange(sel, Arrange::Tidy(if check { &copies } else { &[] }), None), Run::Alone))
+        Some((self.arrange(sels.to_vec(), Arrange::Tidy(if check { &copies } else { &[] }), None, false), Run::Alone))
     }
 
     fn done_section_at(&self, at: usize) -> Option<DoneSection> {
@@ -355,10 +354,11 @@ impl Editor {
     // MARK: Tidying
 
     /// Puts the checklist groups in order after an edit, giving where the selection goes: it stays on the lines it was
-    /// on, unless they've gone into a Done section.
-    pub(super) fn tidy(&mut self, sel: Span) -> Span {
+    /// on, unless they've gone into a Done section. Then it stays where it was, or if the line was `pasted`, goes after
+    /// the section.
+    pub(super) fn tidy(&mut self, sels: Vec<Span>, pasted: bool) -> Vec<Span> {
         let near = self.touched_lines();
-        self.arrange(sel, Arrange::Tidy(&[]), near)
+        self.arrange(sels, Arrange::Tidy(&[]), near, pasted)
     }
 
     /// The lines the input's changes touched, and one either side: only the groups there can be out of order. None
@@ -378,15 +378,14 @@ impl Editor {
     }
 
     /// `near`: only the groups with lines in this range.
-    fn arrange(&mut self, sel: Span, how: Arrange, near: Option<(usize, usize)>) -> Span {
+    fn arrange(&mut self, mut sels: Vec<Span>, how: Arrange, near: Option<(usize, usize)>, pasted: bool) -> Vec<Span> {
         self.guarded.clear();
         let groups = self.groups();
-        if groups.is_empty() { return sel; }
+        if groups.is_empty() { return sels; }
         // An item's id is only ever on one line: a second line with it (a line split, or text copied) loses it.
         let mut seen = HashSet::new();
         let twice: HashSet<usize> = groups.iter().flat_map(|g| g.first..=g.last)
             .filter(|&k| item_id(&self.content.lines[k]).is_some_and(|id| !seen.insert(id))).collect();
-        let mut sel = sel;
         for g in groups.into_iter().rev() {
             if near.is_some_and(|(a, b)| g.last < a || g.first > b) { continue; }
             let c = &self.content;
@@ -396,12 +395,12 @@ impl Editor {
                     .all(|k| !is_checked(&c.lines[k]) && item_id(&c.lines[k]).is_none() && self.copy_at(k).is_none()),
                 Arrange::Dissolve => g.header.is_none(),
             };
-            if !in_order { sel = self.arrange_group(g, &twice, how, sel); }
+            if !in_order { sels = self.arrange_group(g, &twice, how, sels, pasted); }
         }
-        sel
+        sels
     }
 
-    fn arrange_group(&mut self, g: Group, twice: &HashSet<usize>, how: Arrange, sel: Span) -> Span {
+    fn arrange_group(&mut self, g: Group, twice: &HashSet<usize>, how: Arrange, sels: Vec<Span>, pasted: bool) -> Vec<Span> {
         let c = &self.content;
         let ends_note = g.last + 1 == c.line_count();
         let old: Vec<Row> = (g.first..=g.last).map(|k| Row {
@@ -430,7 +429,7 @@ impl Editor {
         let prefix = (0..shorter).take_while(|&k| same(&old[k], &new[k])).count();
         let suffix = (0..shorter - prefix).take_while(|&k| same(&old[old.len() - 1 - k], &new[new.len() - 1 - k])).count();
         let c = &self.content;
-        let moved = self.moved_selection(g, &new, header, sel);
+        let moved = sels.into_iter().map(|s| self.moved_selection(g, &new, header, s, pasted)).collect();
         if prefix == old.len() && prefix == new.len() { return moved; }
         let (first, after) = (g.first + prefix, g.last + 1 - suffix);
         let at = c.start(first);
@@ -447,7 +446,7 @@ impl Editor {
     }
 
     /// Where `sel` goes when the group's lines become `new` (its Done header, if any, the line `header` of them).
-    fn moved_selection(&self, g: Group, new: &[Row], header: Option<usize>, sel: Span) -> Span {
+    fn moved_selection(&self, g: Group, new: &[Row], header: Option<usize>, sel: Span, pasted: bool) -> Span {
         let c = &self.content;
         let group_start = c.start(g.first);
         let starts: Vec<usize> = new.iter().scan(group_start, |at, r| { let s = *at; *at += r.text.text.len(); Some(s) }).collect();
@@ -462,7 +461,7 @@ impl Editor {
             // A line that's gone into the Done section leaves the caret where it was.
             let was_done = g.header.is_some_and(|h| k > h);
             if let Some(h) = header && (row.is_none() || !was_done) && row.is_none_or(|r| r > h) {
-                return (p.min(starts[h].saturating_sub(1)), true);
+                return (if pasted { new_end } else { p.min(starts[h].saturating_sub(1)) }, true);
             }
             let Some(row) = row else { return (p.min(new_end), false) };
             let (column, indent) = (p - c.start(k), c.indent(k));

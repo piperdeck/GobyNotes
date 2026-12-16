@@ -4,11 +4,13 @@
 //!
 //! The rules are ports of the Mac's (`NoteTextView` and its extensions), one module per feature, tried in the Mac's
 //! order. Each takes the content and the selection and makes changes through `Editor::change`, which records them for
-//! undo. Phase 1 acts at the main selection only; several cursors come in phase 3.
+//! undo. At several cursors, each rule runs at every one (`cursors.rs`).
 
 pub mod content;
 pub use folding::FoldSection;
 mod checklists;
+mod cursors;
+pub use cursors::merged;
 mod editing;
 mod folding;
 mod formatting;
@@ -93,6 +95,8 @@ pub enum Input {
     Backspace,
     /// Forward delete.
     Delete,
+    /// Deletes what's selected, and nothing at a caret (Cut).
+    DeleteSelection,
     Indent,
     Outdent,
     MoveLinesUp,
@@ -180,8 +184,8 @@ pub struct Editor {
     pub settings: Settings,
     /// Closers put in by pairing, which typing the closer steps over.
     closers: BTreeSet<usize>,
-    /// Where a bullet made by typing `- ` left the caret: `[` typed there makes it a checklist item.
-    dash_bullet: Option<usize>,
+    /// Where bullets made by typing `- ` left their carets: `[` typed there makes one a checklist item.
+    dash_bullets: Vec<usize>,
     /// The formatting what's typed at a caret gets, when it's been set there (Ctrl+B with nothing selected).
     typing: Option<(usize, Vec<String>)>,
     undo: Vec<Step>,
@@ -196,14 +200,19 @@ pub struct Editor {
     /// The Done sections, which the input's changes may only leave be or take whole, and whether one didn't.
     guarded: Vec<Span>,
     refused: bool,
+    /// The input is acting at several cursors: what it types is one step, ended by the first list it starts, with the
+    /// carets `held`. `trigger_changes` is how many changes the last of those made.
+    several: bool,
+    held: Option<Vec<Span>>,
+    trigger_changes: usize,
 }
 
 impl Editor {
     pub fn new(content: Content, settings: Settings) -> Editor {
         Editor {
-            content, settings, closers: BTreeSet::new(), dash_bullet: None, typing: None, undo: Vec::new(), redo: Vec::new(),
+            content, settings, closers: BTreeSet::new(), dash_bullets: Vec::new(), typing: None, undo: Vec::new(), redo: Vec::new(),
             run_broken: false, output: Vec::new(), pending: Vec::new(), step_before: Vec::new(), effects: Vec::new(),
-            guarded: Vec::new(), refused: false,
+            guarded: Vec::new(), refused: false, several: false, held: None, trigger_changes: 0,
         }
     }
 
@@ -211,64 +220,35 @@ impl Editor {
     pub fn input(&mut self, input: Input, selection: &[Span]) -> Edit {
         let len = self.content.text.len();
         let clamp = |s: &Span| { let a = s.location.min(len); Span::new(a, s.length.min(len - a)) };
-        let selection: Vec<Span> = selection.iter().map(clamp).collect();
+        let selection = merged(&selection.iter().map(clamp).collect::<Vec<_>>());
         let Some(&sel) = selection.first() else { return Edit::default() };
+        // What's about one place only goes back to the main cursor.
+        let selection = if matches!(input, Input::MoveLinesUp | Input::MoveLinesDown | Input::DeleteLines | Input::ToggleCodeBlock | Input::Complete { .. })
+            || matches!(&input, Input::SetTextStyle(to) if to == "codeBlock" || self.text_style(sel.location) == "codeBlock") { vec![sel] } else { selection };
         self.step_before = selection.clone();
-        let dash_bullet = self.dash_bullet.take();
+        let dashes = std::mem::take(&mut self.dash_bullets);
         let typing = self.typing.take().filter(|(at, _)| sel.length == 0 && *at == sel.location).map(|(_, k)| k);
         let smart = self.smart_checklists();
         if smart {
             let sections = self.done_sections();
-            if self.refuses(&input, sel, &sections) { return Edit { selection, ..Default::default() }; }
+            if selection.iter().any(|s| self.refuses(&input, *s, &sections)) { return Edit { selection, ..Default::default() }; }
             self.guarded = sections.into_iter().map(|s| s.range).collect();
         }
-        let folds = match &input {
-            Input::ToggleFold { .. } | Input::Reveal => None,
-            input => self.at_folds(input, sel),
+        let pasted = matches!(input, Input::Paste { .. } | Input::PasteNote { .. });
+        let done = match input {
+            // Those about lines or formatting take every selection together.
+            Input::Tab | Input::Backtab if self.settings.tab_types_tab => self.at_cursors(input, selection.clone(), typing, &dashes),
+            Input::Tab | Input::Indent => { self.unfold_at(&input, &selection); self.shift_indent(&selection, 1) }
+            Input::Backtab | Input::Outdent => { self.unfold_at(&input, &selection); self.shift_indent(&selection, -1) }
+            Input::ToggleFormat(ref kind) => { self.unfold_at(&input, &selection); self.toggle_format(kind, &selection, typing) }
+            Input::ClearFormatting => { self.unfold_at(&input, &selection); self.clear_formatting(&selection, typing) }
+            Input::SetHeading(level) => { self.unfold_at(&input, &selection); self.set_heading(level.min(6), &selection) }
+            Input::ToggleList(ref kind) => { self.unfold_at(&input, &selection); self.toggle_list(kind, &selection) }
+            Input::SetTextStyle(ref style) => { self.unfold_at(&input, &selection); self.set_text_style(style, &selection) }
+            Input::ToggleChecked { nested, at } => { self.unfold_at(&input, &selection); self.toggle_checked(&selection, nested, at.map(|a| a.min(len))) }
+            Input::Reveal => { self.reveal(&selection.iter().flat_map(|s| [s.location, s.end()]).collect::<Vec<_>>()); Some((selection.clone(), Run::Alone)) }
+            input => self.at_cursors(input, selection.clone(), typing, &dashes),
         };
-        let done = if folds.is_some() { folds } else { match input {
-            Input::Type { text, kinds } => self.type_text(&text, kinds.or(typing), sel, dash_bullet),
-            Input::Return => self.newline(sel),
-            Input::LineBreak => {
-                let caret = self.insert(sel, &[content::LINE_BREAK], None, LineData::default());
-                Some((Span::new(caret, 0), Run::Typing))
-            }
-            Input::Tab if self.settings.tab_types_tab => {
-                let caret = self.insert(sel, &[content::TAB], None, LineData::default());
-                Some((Span::new(caret, 0), Run::Typing))
-            }
-            Input::Backtab if self.settings.tab_types_tab => None,
-            Input::Tab | Input::Indent => self.shift_indent(sel, 1),
-            Input::Backtab | Input::Outdent => self.shift_indent(sel, -1),
-            Input::Backspace => self.delete_backward(sel),
-            Input::Delete => self.delete_forward(sel),
-            Input::MoveLinesUp => self.move_lines(sel, true),
-            Input::MoveLinesDown => self.move_lines(sel, false),
-            Input::DeleteLines => self.delete_lines(sel),
-            Input::DeleteWordBackward => self.delete_word(sel, false),
-            Input::DeleteWordForward => self.delete_word(sel, true),
-            Input::ToggleFormat(kind) => self.toggle_format(&kind, sel, typing),
-            Input::ClearFormatting => self.clear_formatting(sel, typing),
-            Input::ToggleCode => self.toggle_code(sel),
-            Input::ToggleCodeBlock => self.toggle_code_block(sel),
-            Input::SetHeading(level) => self.set_heading(level.min(6), sel),
-            Input::ToggleList(kind) => self.toggle_list(&kind, sel),
-            Input::SetTextStyle(style) => self.set_text_style(&style, sel),
-            Input::ToggleChecked { nested, at } => self.toggle_checked(sel, nested, at.map(|a| a.min(len))),
-            Input::DeleteDoneItem { at } => self.delete_done_item(at, sel),
-            Input::UncheckDone { at } => self.uncheck_done(at, sel),
-            Input::DeleteDone { at } => self.delete_done(at, sel),
-            Input::ToggleFold { recursive } => self.toggle_fold(sel, recursive),
-            Input::Reveal => { self.reveal(&[sel.location, sel.end()]); Some((sel, Run::Alone)) }
-            Input::Complete { name } => self.complete(&name, sel),
-            Input::InsertObject { list, json } => self.insert_object(&list, json, sel),
-            Input::Paste { text, plain } => {
-                let kinds = typing.clone().unwrap_or_else(|| self.kinds_before(sel.location));
-                let offset = self.settings.utc_offset_minutes;
-                self.paste_text(&text, plain, sel, kinds, offset)
-            }
-            Input::PasteNote { note } => self.paste_note(note, sel),
-        } };
         self.guarded.clear();
         if std::mem::take(&mut self.refused) {
             // A Done section can't be cut into: what the input did is taken back.
@@ -277,9 +257,9 @@ impl Editor {
         }
         let edited = !self.pending.is_empty();
         // Putting the checklists in order is part of the edit's own step.
-        let done = done.map(|(after, run)| (if smart && edited { self.tidy(after) } else { after }, run));
+        let done = done.map(|(after, run)| (merged(&if smart && edited { self.tidy(after, pasted) } else { after }), run));
         let selection = match done {
-            Some((after, run)) => { self.commit(run, vec![after]); vec![after] }
+            Some((after, run)) => { self.commit(run, after.clone()); after }
             None => selection,
         };
         if edited {
@@ -289,6 +269,55 @@ impl Editor {
             self.reveal(&at);
         }
         Edit { changes: std::mem::take(&mut self.output), selection, effects: std::mem::take(&mut self.effects) }
+    }
+
+    fn at_cursors(&mut self, input: Input, selection: Vec<Span>, typing: Option<Vec<String>>, dashes: &[usize]) -> Option<(Vec<Span>, Run)> {
+        let [sel] = selection[..] else { return self.at_each(input, selection, typing, dashes) };
+        self.act(input, sel, typing, dashes.contains(&sel.location).then_some(sel.location)).map(|(after, run)| (vec![after], run))
+    }
+
+    fn unfold_at(&mut self, input: &Input, selection: &[Span]) { for s in selection { self.at_folds(input, *s); } }
+
+    /// Does an input that acts where the cursor is, at one.
+    fn act(&mut self, input: Input, sel: Span, typing: Option<Vec<String>>, dash_bullet: Option<usize>) -> Option<(Span, Run)> {
+        let folds = if matches!(input, Input::ToggleFold { .. }) { None } else { self.at_folds(&input, sel) };
+        if folds.is_some() { return folds; }
+        match input {
+            Input::Type { text, kinds } => self.type_text(&text, kinds.or(typing), sel, dash_bullet),
+            Input::Return => self.newline(sel),
+            Input::LineBreak => {
+                let caret = self.insert(sel, &[content::LINE_BREAK], None, LineData::default());
+                Some((Span::new(caret, 0), Run::Typing))
+            }
+            // (Indenting isn't done at one cursor at a time: this is the setting for typing tabs.)
+            Input::Tab => {
+                let caret = self.insert(sel, &[content::TAB], None, LineData::default());
+                Some((Span::new(caret, 0), Run::Typing))
+            }
+            Input::Backspace => self.delete_backward(sel),
+            Input::DeleteSelection if sel.length == 0 => None,
+            Input::Delete | Input::DeleteSelection => self.delete_forward(sel),
+            Input::MoveLinesUp => self.move_lines(sel, true),
+            Input::MoveLinesDown => self.move_lines(sel, false),
+            Input::DeleteLines => self.delete_lines(sel),
+            Input::DeleteWordBackward => self.delete_word(sel, false),
+            Input::DeleteWordForward => self.delete_word(sel, true),
+            Input::ToggleCode => self.toggle_code(sel),
+            Input::ToggleCodeBlock => self.toggle_code_block(sel),
+            Input::DeleteDoneItem { at } => self.delete_done_item(at, sel),
+            Input::UncheckDone { at } => self.uncheck_done(at, sel),
+            Input::DeleteDone { at } => self.delete_done(at, sel),
+            Input::ToggleFold { recursive } => self.toggle_fold(sel, recursive),
+            Input::Complete { name } => self.complete(&name, sel),
+            Input::InsertObject { list, json } => self.insert_object(&list, json, sel),
+            Input::Paste { text, plain } => {
+                let kinds = typing.unwrap_or_else(|| self.kinds_before(sel.location));
+                self.paste_text(&text, plain, sel, kinds)
+            }
+            Input::PasteNote { note } => self.paste_note(note, sel),
+            // The rest take every selection together (`input`).
+            _ => None,
+        }
     }
 
     /// The formatting a caret at `at` types with: what was set there, or the formatting before it.

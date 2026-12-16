@@ -17,11 +17,11 @@ pub struct Copied {
     pub plain: String,
 }
 
-impl Editor {
-    /// The selection as a note of its own: its text, formatting and objects, and each line's style when the selection
+impl Content {
+    /// What's in `sel` as a note of its own: its text, formatting and objects, and each line's style when the selection
     /// takes the line's text whole (a line copied only in part is body text).
-    pub fn copied_content(&self, sel: Span) -> Content {
-        let c = &self.content;
+    pub fn part(&self, sel: Span) -> Content {
+        let c = self;
         let frag = c.fragment(sel);
         let mut note = Note::new();
         note.insert("text".into(), String::from_utf16_lossy(&frag.text).into());
@@ -55,9 +55,17 @@ impl Editor {
         Content::from_note(note)
     }
 
-    /// What copying `sel` gives. `stamp_text` writes a stamp for other apps, in the format and zone the person chose.
-    pub fn copy(&self, sel: Span, note_id: &str, stamp_text: &dyn Fn(&Note) -> String, note_title: &dyn Fn(&str) -> Option<String>) -> Copied {
-        let part = self.copied_content(sel);
+    /// Whether it holds an object that keeps to a line of its own.
+    pub(super) fn has_line_objects(&self) -> bool { self.objects.values().any(super::objects::is_line_object) }
+}
+
+impl Editor {
+    /// What copying the selections gives, one per line. `stamp_text` writes a stamp for other apps, in the format and zone the person chose.
+    pub fn copy(&self, selection: &[Span], note_id: &str, stamp_text: &dyn Fn(&Note) -> String, note_title: &dyn Fn(&str) -> Option<String>) -> Copied {
+        let mut sels = selection.to_vec();
+        sels.sort();
+        if sels.len() > 1 { sels.retain(|s| s.length > 0); }
+        let part = super::cursors::joined(sels.into_iter().map(|s| self.content.part(s)).collect());
         let options = MarkdownOptions { note_id: note_id.into(), widget_char: char::from_u32(self.settings.widget_char as u32).unwrap_or(';'), stamp_text, note_title };
         let markdown = markdown::export(&part, &options);
         let markdown = if part.text.last() == Some(&NEWLINE) || markdown.is_empty() { markdown } else { markdown.strip_suffix('\n').unwrap_or(&markdown).to_string() };
@@ -81,18 +89,22 @@ impl Editor {
 
     /// Pastes text: Markdown made structure (`plain` false), with the formatting typing would have (`kinds`), or exactly
     /// as it is (Plain Paste).
-    pub(super) fn paste_text(&mut self, text: &str, plain: bool, sel: Span, kinds: Vec<String>, utc_offset_minutes: i32) -> Option<(Span, Run)> {
+    pub(super) fn paste_text(&mut self, text: &str, plain: bool, sel: Span, kinds: Vec<String>) -> Option<(Span, Run)> {
         let ends_line = text.ends_with('\n') || text.ends_with('\r');
         let (_, mode) = self.paste_place(sel, ends_line);
-        let wc = char::from_u32(self.settings.widget_char as u32).unwrap_or(';');
-        let aliases = self.settings.widget_aliases.clone();
-        let options = ImportOptions {
-            first_line: mode, in_code: plain || self.is_in_code_at(sel.location),
-            kinds: if plain { Vec::new() } else { kinds },
-            widget_chars: vec![':', wc], aliases: &aliases, note_title: &|_| None, utc_offset_minutes,
-        };
-        let incoming = markdown::import(text, &options);
+        let incoming = self.import(text, mode, plain || self.is_in_code_at(sel.location), if plain { Vec::new() } else { kinds });
         self.paste_content(incoming, sel, mode)
+    }
+
+    /// Pasted text as it would be on lines of its own.
+    pub(super) fn imported(&self, text: &str) -> Content { self.import(text, FirstLine::Convert, false, Vec::new()) }
+
+    fn import(&self, text: &str, first_line: FirstLine, in_code: bool, kinds: Vec<String>) -> Content {
+        let wc = char::from_u32(self.settings.widget_char as u32).unwrap_or(';');
+        markdown::import(text, &ImportOptions {
+            first_line, in_code, kinds, widget_chars: vec![':', wc], aliases: &self.settings.widget_aliases, note_title: &|_| None,
+            utc_offset_minutes: self.settings.utc_offset_minutes,
+        })
     }
 
     /// Pastes Stickler's own format (copied from a note or a table): everything kept.

@@ -240,7 +240,7 @@ fn markdown_at_the_start_of_a_line_makes_structure() {
     typing("|", "-[", "{c}|");
     typing("|", "- [ ] ", "{c}|");
     typing("|", "-[] ", "{c}|");
-    typing("|", "-[x] ", "{x}|");
+    typing("|", "-[x] ", "{c}x] |");
     typing("|", "> ", "{q}|");
     typing("|", "# ", "{h1}|");
     typing("|", "### ", "{h3}|");
@@ -439,19 +439,19 @@ fn mac_list_shortcuts() {
     typing("|", "- [eggs", "{c}eggs|");
     typing("|", "-[ ] task", "{c}task|");
     typing("|", "-[] task", "{c}task|");
-    typing("|", "-[x] done", "{x}done|");
+    typing("|", "-[x] done", "{c}x] done|");
     typing("|", "a * b -[c", "a * b -[c|]");
     typing("|", "* -[x", "{c}x|");
     typing("|", "- milk⏎eggs", "{b}milk\n{b}eggs|");
     typing("|", "- [ ] task", "{c}task|");
-    typing("|", "- [x] done", "{x}done|");
+    typing("|", "- [x] done", "{c}x] done|");
     typing("|", "- a⌫[", "{b}[|]");
 }
 
 #[test]
 fn mac_return_key() {
     typing("|", "* a⏎b", "{b}a\n{b}b|");
-    typing("|", "-[x] done⏎next", "{x}done\n{c}next|");
+    typing("|", "-[] done⏎next", "{c}done\n{c}next|");
     typing("|", "* a⏎⏎plain", "{b}a\nplain|");
     typing("|", "* a⏎⇥", "{b}a\n{b}\t|");
     typing("{b}a\n{b}\t|", "⏎", "{b}a\n{b}|");
@@ -1046,7 +1046,7 @@ fn mac_plain_paste_is_exactly_the_text() {
     assert_eq!(spans(&ed.content, "bold"), vec![(1, 2)]);
 }
 
-fn copy(ed: &Editor, sel: Span) -> Copied { ed.copy(sel, "6F9619FF-8B86-D011-B42D-00C04FC964FF", &super::markdown::iso_stamp_text, &|_| None) }
+fn copy(ed: &Editor, sel: Span) -> Copied { ed.copy(&[sel], "6F9619FF-8B86-D011-B42D-00C04FC964FF", &super::markdown::iso_stamp_text, &|_| None) }
 
 #[test]
 fn mac_copying() {
@@ -1249,7 +1249,7 @@ fn a_done_section_is_only_read_and_unchecked() {
     e.at(above).input(Input::Delete);
     assert_eq!(e.lines(), before);
     // It's copied, and goes with the lines around it.
-    let copied = e.ed.copy(Span::new(e.start(2), 1), "6F9619FF-8B86-D011-B42D-00C04FC964FF", &super::markdown::iso_stamp_text, &|_| None);
+    let copied = e.ed.copy(&[Span::new(e.start(2), 1)], "6F9619FF-8B86-D011-B42D-00C04FC964FF", &super::markdown::iso_stamp_text, &|_| None);
     assert_eq!(copied.markdown, "- [x] a");
     let all = e.ed.content.text.len();
     e.select(0, all).input(Input::ToggleFormat("bold".into()));
@@ -1404,13 +1404,13 @@ fn around_a_done_section() {
     e.at(at).input(Input::Tab).is(&["[ ] b", "Done", "[x] a", "", "\tafter"]);
     assert_eq!(e.sel.location, e.start(4) + 3);
     assert!(e.ed.content.lines[1].folded);
-    // A typed `-[x]` puts its item away.
+    // Pasted checked items go there, the caret after the section.
     let mut e = Smart::new(&["[ ] a", "", "b"]);
-    e.at(2);
-    // (Straight through: undoing between keys would forget the bracket pairing closed.)
-    for ch in "-[x]".chars() { let edit = e.ed.input(ty(&ch.to_string()), &[e.sel]); e.sel = edit.selection[0]; }
-    e.is(&["[ ] a", "Done", "[x] ", "b"]);
-    assert_eq!(e.sel.location, 1);
+    e.at(2).input(paste("- [x] c")).is(&["[ ] a", "Done", "[x] c", "b"]);
+    assert_eq!(e.sel.location, e.start(3));
+    let mut e = Smart::new(&[""]);
+    e.input(paste("- [ ] a\n- [x] b")).is(&["[ ] a", "Done", "[x] b", ""]);
+    assert_eq!(e.sel.location, e.start(3));
 }
 
 #[test]
@@ -1421,4 +1421,203 @@ fn the_caret_stays_off_done_items() {
     assert_eq!(e.ed.off_done_items(e.start(3), header_end), e.start(4));
     assert_eq!(e.ed.off_done_items(e.start(2), e.start(4)), header_end);
     for at in [0, header_end, e.start(4)] { assert_eq!(e.ed.off_done_items(at, 1), at); }
+}
+
+// MARK: Several cursors (the Mac's `MultiCursorTests` and `Bugs8Tests`)
+
+/// An editor with several cursors, the last given the main one, as clicks add them.
+struct Many { ed: Editor, at: Vec<Span> }
+
+fn carets(at: &[usize]) -> Vec<(usize, usize)> { at.iter().map(|a| (*a, 0)).collect() }
+
+impl Many {
+    /// A note in the notation's line tags, without a caret.
+    fn new(lines: &str, at: &[(usize, usize)]) -> Many {
+        let ed = editor(note(&format!("{lines}|")).0);
+        Many { ed, at: at.iter().rev().map(|(a, n)| Span::new(*a, *n)).collect() }
+    }
+
+    #[track_caller]
+    fn input(&mut self, input: Input) -> &mut Many {
+        let before = self.ed.content.clone();
+        let edit = self.ed.input(input, &self.at);
+        replays(&before, &edit, &self.ed.content);
+        self.at = edit.selection;
+        self
+    }
+
+    #[track_caller]
+    fn types(&mut self, s: &str) -> &mut Many { for ch in s.chars() { self.input(ty(&ch.to_string())); } self }
+
+    /// The note, its lines tagged, and its cursors in the text's order.
+    #[track_caller]
+    fn is(&mut self, lines: &str, at: &[(usize, usize)]) -> &mut Many {
+        assert_eq!(show(&self.ed.content, Span::new(usize::MAX, 0)), lines);
+        let mut mine: Vec<(usize, usize)> = self.at.iter().map(|s| (s.location, s.length)).collect();
+        mine.sort();
+        assert_eq!(mine, at);
+        self
+    }
+
+    /// Undoes `steps` steps, which must give the note back exactly, then does them again.
+    #[track_caller]
+    fn undoes(&mut self, steps: usize, lines: &str, at: &[(usize, usize)]) -> &mut Many {
+        let (done, cursors) = (self.ed.content.clone(), self.at.clone());
+        assert_eq!(self.ed.undo.len(), steps);
+        for _ in 0..steps { self.at = self.ed.undo().selection; }
+        self.is(lines, at);
+        for _ in 0..steps { self.at = self.ed.redo().selection; }
+        assert_eq!(self.ed.content, done);
+        assert_eq!(self.at, cursors);
+        self
+    }
+}
+
+#[test]
+fn mac_typing_and_deleting_at_every_cursor() {
+    let at = carets(&[3, 7, 13]);
+    let mut e = Many::new("one\ntwo\nthree", &at);
+    e.types("!?").is("one!?\ntwo!?\nthree!?", &carets(&[5, 11, 19]));
+    assert_eq!(e.at[0], Span::new(19, 0));
+    e.undoes(1, "one\ntwo\nthree", &at);
+    Many::new("cat dog cat", &[(0, 3), (8, 3)]).types("cow").is("cow dog cow", &carets(&[3, 11]));
+    // Selections that touch each other.
+    Many::new("abcd", &[(0, 2), (2, 2)]).types("x").is("xx", &carets(&[1, 2]));
+    let mut e = Many::new("abc\ndef", &carets(&[2, 6]));
+    e.input(Input::Backspace).is("ac\ndf", &carets(&[1, 4]));
+    e.input(Input::Backspace).input(Input::Delete).is("\n", &carets(&[0, 1]));
+    e.undoes(1, "abc\ndef", &carets(&[2, 6]));
+    // Deletions that overlap happen once, and cursors that meet become one.
+    Many::new("ab", &carets(&[1, 2])).input(Input::DeleteWordBackward).is("", &carets(&[0]));
+    Many::new("hello x", &carets(&[0, 2])).input(Input::DeleteWordForward).is("x", &carets(&[0]));
+    Many::new("{b}a\n{b}b", &carets(&[0, 2])).input(Input::Backspace).is("a\nb", &carets(&[0, 2]));
+    // Cut leaves carets be.
+    let mut e = Many::new("alpha beta gamma", &[(0, 5), (7, 0), (11, 5)]);
+    e.input(Input::DeleteSelection).is(" beta ", &carets(&[0, 2, 6]));
+    e.undoes(1, "alpha beta gamma", &[(0, 5), (7, 0), (11, 5)]);
+}
+
+#[test]
+fn mac_return_tab_and_lists_at_every_cursor() {
+    let mut e = Many::new("{b}a\n{b}b", &carets(&[1, 3]));
+    e.input(Input::Return).is("{b}a\n{b}\n{b}b\n{b}", &carets(&[2, 5]));
+    e.input(Input::Tab).is("{b}a\n{b}\t\n{b}b\n{b}\t", &carets(&[3, 7]));
+    e.input(Input::Backtab).is("{b}a\n{b}\n{b}b\n{b}", &carets(&[2, 5]));
+    e.undoes(3, "{b}a\n{b}b", &carets(&[1, 3]));
+    // Two cursors on a line indent it once.
+    Many::new("abc\nd", &carets(&[1, 2, 4])).input(Input::Tab).is("\tabc\n\td", &carets(&[2, 3, 6]));
+    Many::new("one\ntwo\nthree", &[(0, 1), (8, 1)]).input(Input::ToggleList("checklist".into())).is("{c}one\ntwo\n{c}three", &[(0, 1), (8, 1)]);
+    // Lines that don't all have it get it.
+    Many::new("{h1}one\ntwo", &carets(&[0, 4])).input(Input::SetHeading(1)).is("{h1}one\n{h1}two", &carets(&[0, 4]))
+        .input(Input::SetHeading(1)).is("one\ntwo", &carets(&[0, 4]));
+    Many::new("{c}a\n{x}b", &carets(&[0, 2])).input(Input::ToggleChecked { nested: false, at: None }).is("{x}a\n{x}b", &carets(&[0, 2]));
+}
+
+#[test]
+fn lists_start_at_every_cursor() {
+    let mut e = Many::new("a\nb", &carets(&[0, 2]));
+    e.types("- ").is("{b}a\n{b}b", &carets(&[0, 2]));
+    e.undoes(2, "a\nb", &carets(&[0, 2]));
+    e.types("[").is("{c}a\n{c}b", &carets(&[0, 2]));
+    e.types("x]").is("{c}x]a\n{c}x]b", &carets(&[2, 6]));
+    // Where only one starts a list, the other just types.
+    Many::new("a\nb", &carets(&[1, 2])).types("# ").is("a# \n{h1}b", &carets(&[3, 4]));
+    // The list of widgets stays out of the way.
+    Many::new("a\n", &carets(&[1, 2])).types(" ;sum ").is("a ;sum \n ;sum ", &carets(&[7, 14]));
+}
+
+#[test]
+fn mac_pairs_at_every_cursor() {
+    let mut e = Many::new("one two three", &[(0, 3), (8, 5)]);
+    e.types("(").is("(one) two (three)", &[(1, 3), (11, 5)]);
+    e.undoes(1, "one two three", &[(0, 3), (8, 5)]);
+    Many::new("one two three", &[(0, 3), (7, 0)]).types("`").is("`one` two` three", &[(1, 3), (10, 0)]);
+    Many::new("one two ", &[(0, 3), (8, 0)]).types("(").is("(one) two ()", &[(1, 3), (11, 0)]);
+    let mut e = Many::new("one two three", &[(0, 3), (8, 5)]);
+    e.ed.settings.auto_pairs.clear();
+    e.types("(").is("( two (", &carets(&[1, 7]));
+    let mut e = Many::new("a\nb", &carets(&[1, 3]));
+    e.types("(x)").is("a(x)\nb(x)", &carets(&[4, 9]));
+    e.types(" [").is("a(x) []\nb(x) []", &carets(&[6, 14]));
+    e.input(Input::Backspace).is("a(x) \nb(x) ", &carets(&[5, 11]));
+}
+
+#[test]
+fn mac_formatting_at_every_cursor() {
+    let mut e = Many::new("one two three", &[(0, 3), (8, 5)]);
+    let bold = || Input::ToggleFormat("bold".into());
+    e.input(bold());
+    assert_eq!(spans(&e.ed.content, "bold"), vec![(0, 3), (8, 5)]);
+    assert_eq!(e.at.len(), 2);
+    e.input(Input::ToggleFormat("italic".into())).input(bold());
+    assert!(spans(&e.ed.content, "bold").is_empty());
+    e.input(Input::ClearFormatting);
+    assert!(spans(&e.ed.content, "italic").is_empty());
+    // Turning it on takes the backticks off code at each, the others moving with it.
+    let mut e = Many::new("`ab` `cd`", &[(1, 2), (6, 2)]);
+    e.input(bold()).is("ab cd", &[(0, 2), (3, 2)]);
+    assert_eq!(spans(&e.ed.content, "bold"), vec![(0, 2), (3, 2)]);
+    // Every caret types as the main one does.
+    let mut e = Many::new("aaa bbb", &carets(&[3, 7]));
+    e.input(bold()).types("X").is("aaaX bbbX", &carets(&[4, 9]));
+    assert_eq!(spans(&e.ed.content, "bold"), vec![(3, 1), (8, 1)]);
+    let mut e = Many { ed: editor(content_with("aaa bbb", json!({"bold": [[4, 3]]}))), at: vec![Span::new(3, 0), Span::new(7, 0)] };
+    e.types("Y").is("aaaY bbbY", &carets(&[4, 9]));
+    assert_eq!(spans(&e.ed.content, "bold"), vec![(5, 3)]);
+    // Code.
+    let mut e = Many::new("one two three", &[(0, 3), (8, 5)]);
+    e.input(Input::ToggleCode).is("`one` two `three`", &[(1, 3), (11, 5)]);
+    e.input(Input::ToggleCode).is("one two three", &[(0, 3), (8, 5)]);
+    Many::new("ab cd", &carets(&[2, 5])).input(Input::ToggleCode).is("ab`` cd``", &carets(&[3, 8]));
+    // What's code already stays so when the rest isn't.
+    Many::new("`ab` cd", &[(1, 2), (5, 2)]).input(Input::ToggleCode).is("`ab` `cd`", &[(1, 2), (6, 2)]);
+}
+
+#[test]
+fn mac_copy_and_paste_at_every_cursor() {
+    let ed = editor(note("|alpha beta\n{b}gamma").0);
+    let copied = ed.copy(&[Span::new(11, 5), Span::new(7, 0), Span::new(0, 5)], "6F9619FF-8B86-D011-B42D-00C04FC964FF", &super::markdown::iso_stamp_text, &|_| None);
+    assert_eq!((copied.plain.as_str(), copied.markdown.as_str()), ("alpha\ngamma", "alpha\n- gamma"));
+    let mut e = Many::new("a\nb\nc", &carets(&[1, 3, 5]));
+    e.input(paste("1\n2")).is("a1\nb2\nc", &carets(&[2, 5, 7]));
+    e.undoes(1, "a\nb\nc", &carets(&[1, 3, 5]));
+    Many::new("a\nb", &carets(&[1, 3])).input(paste("1\n2\n3\n4\n")).is("a1\nb2\n3\n4", &carets(&[2, 9]));
+    Many::new("a\nb", &carets(&[1, 3])).input(paste("xy")).is("axy\nbxy", &carets(&[3, 7]));
+    // Stickler's own format, each line with its style.
+    Many::new("\nx\n", &carets(&[0, 3])).input(Input::PasteNote { note: copied.note }).is("alpha\nx\n{b}gamma", &carets(&[5, 13]));
+    // A table or an image goes in at the main cursor only.
+    let mut e = Many::new("a\nb", &carets(&[1, 3]));
+    e.input(paste("---\n"));
+    assert_eq!(e.ed.content.objects.len(), 1);
+    assert!(text(&e.ed.content).starts_with("a\nb"));
+}
+
+#[test]
+fn several_cursors_and_done_sections() {
+    let mut s = Smart::new(&["[ ] a", "[ ] b", "[x] c", "after"]);
+    s.is(&["[ ] a", "[ ] b", "Done", "[x] c", "after"]);
+    let steps = s.ed.undo.len();
+    let at = [Span::new(s.end(4), 0), Span::new(s.end(0), 0)];
+    let edit = s.ed.input(ty("!"), &at);
+    s.is(&["[ ] a!", "[ ] b", "Done", "[x] c", "after!"]);
+    assert_eq!(edit.selection, vec![Span::new(s.end(4), 0), Span::new(s.end(0), 0)]);
+    // Checking both puts both away, as one step.
+    let at = [Span::new(s.start(1), 0), Span::new(s.start(0), 0)];
+    s.ed.input(Input::ToggleChecked { nested: false, at: None }, &at);
+    s.is(&["Done", "[x] c", "[x] a!", "[x] b", "after!"]);
+    assert_eq!(s.ed.undo.len(), steps + 2);
+    // One cursor that may not type stops them all.
+    let before = s.lines();
+    let at = [Span::new(s.end(4), 0), Span::new(s.start(2), 0)];
+    s.ed.input(ty("!"), &at);
+    assert_eq!(s.lines(), before);
+}
+
+#[test]
+fn cursors_that_meet_become_one() {
+    let s = |a, n| Span::new(a, n);
+    assert_eq!(merged(&[s(9, 0), s(1, 0), s(5, 0)]), vec![s(9, 0), s(1, 0), s(5, 0)]);
+    assert_eq!(merged(&[s(5, 0), s(5, 0), s(1, 0)]), vec![s(5, 0), s(1, 0)]);
+    assert_eq!(merged(&[s(1, 0), s(0, 3), s(2, 4)]), vec![s(0, 6)]);
+    assert_eq!(merged(&[s(0, 3), s(3, 0), s(4, 2), s(6, 2)]), vec![s(0, 3), s(4, 2), s(6, 2)]);
 }

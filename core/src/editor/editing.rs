@@ -12,14 +12,14 @@ impl Editor {
         if typed.is_empty() && sel.length == 0 { return None; }
         let sel = self.off_object_lines(sel);
         // A space after a whole name (`;sum`, `;now`) makes it, rather than being typed.
-        if text == " " && sel.length == 0 && let Some(done) = self.typed_macro(sel.location) { return Some(done); }
+        if text == " " && sel.length == 0 && !self.several && let Some(done) = self.typed_macro(sel.location) { return Some(done); }
         if typed.len() == 1 && let Some(done) = self.pair(typed[0], sel, dash_bullet, kinds.clone()) { return Some(done); }
         let typed = self.curl(typed, sel.location);
         let run = if typed.contains(&NEWLINE) { Run::Alone } else { Run::Typing };
         let new_line = self.content.lines[self.content.line_of(sel.location)].style_only();
         let caret = self.insert(sel, &typed, kinds, new_line);
         self.plain_in_code(Span::new(sel.location, typed.len()));
-        if matches!(text, " " | "[" | "]") && let Some(done) = self.typed_trigger(text, caret, dash_bullet, run) {
+        if !self.several && matches!(text, " " | "[" | "]") && let Some(done) = self.typed_trigger(text, caret, dash_bullet, run) {
             return Some(done);
         }
         Some((Span::new(caret, 0), run))
