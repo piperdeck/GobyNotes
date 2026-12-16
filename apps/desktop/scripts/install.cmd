@@ -23,5 +23,7 @@ exit /b 1
 if not exist "%APP%" mkdir "%APP%"
 copy /y "%HERE%\build\arm64\stickler.exe" "%APP%\" >nul || exit /b 1
 "%QT%\bin\windeployqt.exe" --release --no-translations --no-system-d3d-compiler --no-opengl-sw --no-compiler-runtime "%APP%\stickler.exe" >nul || exit /b 1
+rem A Start menu shortcut, so Search finds it.
+powershell -NoProfile -Command "$s = (New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Programs') + '\Stickler.lnk'); $s.TargetPath = '%APP%\stickler.exe'; $s.WorkingDirectory = '%APP%'; $s.Save()" || exit /b 1
 schtasks /run /tn "Stickler" >nul || exit /b 1
 echo Installed in %APP% and started.
