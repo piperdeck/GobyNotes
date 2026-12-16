@@ -271,11 +271,15 @@ void NoteEdit::applyChange(const stickler::Change& change) {
     }
     // shortcut: objects are U+FFFC with no drawing of their own until phase 3; the core keeps them.
     QTextBlock block = document()->findBlock(at);
+    const int first = block.position();
     for (const auto& line : change.lines) {
         if (!block.isValid()) break;
         styleLine(block, line);
         block = block.next();
     }
+    // Lay the lines out again with their formats: an emptied line otherwise keeps a caret sized for no font.
+    const int end = block.isValid() ? block.position() : document()->characterCount();
+    document()->markContentsDirty(first, end - first);
 }
 
 void NoteEdit::styleLine(QTextBlock block, const stickler::Line& line) {
