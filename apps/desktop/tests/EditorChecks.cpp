@@ -255,6 +255,28 @@ private slots:
         QCOMPARE(e.documentText(), QString(QChar(0xFFFC)) + "\n");
         agree(e);
     }
+
+    void copyingGivesMarkdownAndPastingMakesStructure() {
+        NoteEdit e(note(""));
+        e.show();
+        QApplication::clipboard()->setText("# Trip\n- [x] book cabin\n- call sam");
+        QTest::keyClick(&e, Qt::Key_V, Qt::ControlModifier);
+        QCOMPARE(e.documentText(), QString("Trip\nbook cabin\ncall sam"));
+        QVERIFY(e.lineStyle(0).contains("heading") && e.lineStyle(5).contains("checklist") && e.lineStyle(16).contains("bullet"));
+        agree(e);
+        e.selectAll();
+        QTest::keyClick(&e, Qt::Key_C, Qt::ControlModifier);
+        QCOMPARE(QApplication::clipboard()->text(), QString("# Trip\n- [x] book cabin\n- call sam"));
+        QVERIFY(QApplication::clipboard()->mimeData()->hasFormat("application/x-stickler-note"));
+        QTest::keyClick(&e, Qt::Key_C, Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(QApplication::clipboard()->text(), QString("Trip\nbook cabin\ncall sam"));
+        // Plain Paste: exactly the text.
+        e.setTextCursor([&] { QTextCursor c(e.document()); c.movePosition(QTextCursor::End); return c; }());
+        QApplication::clipboard()->setText("\n- not a bullet");
+        QTest::keyClick(&e, Qt::Key_V, Qt::ControlModifier | Qt::ShiftModifier);
+        QVERIFY(e.documentText().endsWith("\n- not a bullet"));
+        agree(e);
+    }
 };
 
 QTEST_MAIN(EditorChecks)

@@ -40,6 +40,9 @@ pub enum EditInput {
     Complete { name: String },
     /// `json` is the object's JSON without `location`.
     InsertObject { list: String, json: String },
+    Paste { text: String, plain: bool },
+    /// `note` is Stickler's own format, as `NoteEditor::copy` gives it.
+    PasteNote { note: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -235,6 +238,10 @@ impl From<EditInput> for Input {
             EditInput::ToggleFold { recursive } => Input::ToggleFold { recursive },
             EditInput::Reveal => Input::Reveal,
             EditInput::Complete { name } => Input::Complete { name },
+            EditInput::Paste { text, plain } => Input::Paste { text, plain },
+            EditInput::PasteNote { note } => Input::PasteNote {
+                note: serde_json::from_str::<Json>(&note).ok().and_then(|j| j.as_object().cloned()).unwrap_or_default(),
+            },
             EditInput::InsertObject { list, json } => Input::InsertObject {
                 list, json: serde_json::from_str::<Json>(&json).ok().and_then(|j| j.as_object().cloned()).unwrap_or_default(),
             },

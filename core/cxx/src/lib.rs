@@ -99,6 +99,19 @@ mod ffi {
         Complete,
         /// `text` is the object's list (`links`, `images`, `stamps`, `widgets`…), `json` its JSON without `location`.
         InsertObject,
+        /// `text` is what's pasted: Markdown made structure.
+        Paste,
+        /// `text` is pasted exactly as it is.
+        PastePlain,
+        /// `json` is Stickler's own format, a note holding what was copied (`Copied::note`).
+        PasteNote,
+    }
+
+    /// What copying the selection gives: Stickler's own format (a note's JSON), Markdown, and plain text.
+    struct Copied {
+        note: String,
+        markdown: String,
+        plain: String,
     }
 
     /// What a list could complete at the caret: `kind` is `widgets`, `stamps`, `tags`, or empty for nothing. `range` is
@@ -163,6 +176,8 @@ mod ffi {
         tab_types_tab: bool,
         /// What starts the list of widgets (one character; empty: `;`).
         widget_char: String,
+        /// The device's offset from UTC, in minutes east: stamps copied are written in its time.
+        utc_offset_minutes: i32,
     }
 
     extern "Rust" {
@@ -193,6 +208,7 @@ mod ffi {
         fn macros(self: &NoteEditor, query: &str, stamps_only: bool) -> Vec<MacroName>;
         /// This note's tags' names, each once.
         fn tag_names(self: &NoteEditor) -> Vec<String>;
+        fn copy(self: &NoteEditor, selection: Span) -> Copied;
         /// Every widget as it's drawn, worked out.
         fn widgets(self: &NoteEditor) -> Vec<WidgetChip>;
     }
@@ -298,6 +314,15 @@ impl NoteEditor {
     }
 
     fn tag_names(&self) -> Vec<String> { self.editor.tag_names() }
+
+    fn copy(&self, selection: Span) -> Copied {
+        let offset = self.editor.settings.utc_offset_minutes;
+        let id = self.editor.content.to_note().get("id").and_then(|i| i.as_str()).unwrap_or("").to_string();
+        // shortcut: stamps in ISO format, until the stamp format setting reaches Windows.
+        let c = self.editor.copy(CoreSpan::new(selection.location as usize, selection.length as usize), &id,
+            &|s| stickler_core::editor::markdown::iso_stamp_text_at(s, offset), &|_| None);
+        Copied { note: serde_json::Value::Object(c.note).to_string(), markdown: c.markdown, plain: c.plain }
+    }
 }
 
 fn number_format(f: &serde_json::Map<String, serde_json::Value>) -> stickler_core::open_note::NumberFormat {
@@ -341,6 +366,11 @@ fn core_input(i: &Input) -> Option<CoreInput> {
         InputKind::InsertObject => CoreInput::InsertObject {
             list: i.text.clone(), json: serde_json::from_str::<serde_json::Value>(&i.json).ok().and_then(|j| j.as_object().cloned())?,
         },
+        InputKind::Paste => CoreInput::Paste { text: i.text.clone(), plain: false },
+        InputKind::PastePlain => CoreInput::Paste { text: i.text.clone(), plain: true },
+        InputKind::PasteNote => CoreInput::PasteNote {
+            note: serde_json::from_str::<serde_json::Value>(&i.json).ok().and_then(|j| j.as_object().cloned())?,
+        },
         _ => return None,
     })
 }
@@ -353,6 +383,7 @@ impl From<&EditSettings> for Settings {
             smart_quotes: (q.len() == 4).then(|| SmartQuotes { double: (q[0], q[1]), single: (q[2], q[3]) }),
             tab_types_tab: s.tab_types_tab,
             widget_char: { let mut c = s.widget_char.encode_utf16(); match (c.next(), c.next()) { (Some(ch), None) => ch, _ => ';' as u16 } },
+            utc_offset_minutes: s.utc_offset_minutes,
             ..Settings::default()
         }
     }
@@ -394,7 +425,7 @@ mod tests {
     #[test]
     fn a_note_is_edited_from_cpp_s_side() {
         let file = r#"{"id": "6F9619FF-8B86-D011-B42D-00C04FC964FF", "formatVersion": 2, "text": "one", "styles": [{"line": 0, "style": "bullet"}]}"#;
-        let settings = EditSettings { auto_pairs: "([".into(), smart_quotes: String::new(), tab_types_tab: false, widget_char: String::new() };
+        let settings = EditSettings { auto_pairs: "([".into(), smart_quotes: String::new(), tab_types_tab: false, widget_char: String::new(), utc_offset_minutes: 0 };
         let mut ed = open_editor(file, &settings).unwrap();
         let input = Input { kind: InputKind::Return, text: String::new(), kinds: vec![], has_kinds: false, json: String::new() };
         let e = ed.input(&input, &[Span { location: 3, length: 0 }]);
@@ -410,7 +441,7 @@ mod tests {
         let file = r#"{"id": "6F9619FF-8B86-D011-B42D-00C04FC964FF", "formatVersion": 2, "text": "a\u2028more\nb\n\tc\nd",
             "styles": [{"line": 0, "style": "numbered"}, {"line": 1, "style": "numbered"}, {"line": 2, "style": "numbered"},
                        {"line": 3, "style": "numbered"}]}"#;
-        let ed = open_editor(file, &EditSettings { auto_pairs: String::new(), smart_quotes: String::new(), tab_types_tab: false, widget_char: String::new() }).unwrap();
+        let ed = open_editor(file, &EditSettings { auto_pairs: String::new(), smart_quotes: String::new(), tab_types_tab: false, widget_char: String::new(), utc_offset_minutes: 0 }).unwrap();
         let labels: Vec<(u32, String)> = ed.numbering().into_iter().map(|l| (l.location, l.label)).collect();
         assert_eq!(labels, vec![(0, "1.".into()), (7, "2.".into()), (9, "a.".into()), (12, "3.".into())]);
     }
@@ -419,7 +450,7 @@ mod tests {
     fn widgets_show_what_they_work_out() {
         let file = r#"{"id": "6F9619FF-8B86-D011-B42D-00C04FC964FF", "formatVersion": 2, "text": "3\n4\n\uFFFC",
             "widgets": [{"location": 4, "kind": "sum", "direction": "up"}]}"#;
-        let ed = open_editor(file, &EditSettings { auto_pairs: String::new(), smart_quotes: String::new(), tab_types_tab: false, widget_char: String::new() }).unwrap();
+        let ed = open_editor(file, &EditSettings { auto_pairs: String::new(), smart_quotes: String::new(), tab_types_tab: false, widget_char: String::new(), utc_offset_minutes: 0 }).unwrap();
         let w = ed.widgets();
         assert_eq!((w[0].kind.as_str(), w[0].value.as_str(), w[0].direction.as_str()), ("sum", "7", "up"));
         assert_eq!(ed.completion(0).kind, "");

@@ -2,6 +2,7 @@
 
 #include <QAbstractTextDocumentLayout>
 #include <QApplication>
+#include <QDateTime>
 #include <QClipboard>
 #include <QContextMenuEvent>
 #include <QInputMethodEvent>
@@ -70,7 +71,8 @@ QTextCharFormat charFormat(const QFont& base, int level, const QStringList& kind
 
 stickler::EditSettings settings() {
     // shortcut: the defaults until Settings exists (decision 19's smart quotes, the pairs turned off one by one).
-    return stickler::EditSettings{rust::String("([{<\"'`"), rust::String(), false, rust::String()};
+    return stickler::EditSettings{rust::String("([{<\"'`"), rust::String(), false, rust::String(),
+                                  QDateTime::currentDateTime().offsetFromUtc() / 60};
 }
 
 } // namespace
@@ -230,6 +232,8 @@ void NoteEdit::keyPressEvent(QKeyEvent* e) {
         if (shift && key == Qt::Key_O) { send(K::ToggleList, "numbered"); return; }
         if (shift && key == Qt::Key_Q) { send(K::ToggleList, "quote"); return; }
         if (!shift && key == Qt::Key_K) { insertLink(); return; }
+        if (shift && key == Qt::Key_C) { plainCopy(); return; }
+        if (shift && key == Qt::Key_V) { plainPaste(); return; }
     }
     // Typed text; Ctrl+Alt is AltGr, which types on European keyboards.
     const QString text = e->text();
@@ -254,9 +258,39 @@ void NoteEdit::inputMethodEvent(QInputMethodEvent* e) {
     QTextEdit::inputMethodEvent(&rest);
 }
 
+namespace {
+// Stickler's own format on the clipboard: a note holding what was copied.
+const QString FragmentType = "application/x-stickler-note";
+}
+
 void NoteEdit::insertFromMimeData(const QMimeData* source) {
-    // shortcut: plain text only, until the core's paste (phase 3).
-    if (source->hasText()) send(stickler::InputKind::Type, source->text().replace("\r\n", "\n").replace('\r', '\n'));
+    // shortcut: images aren't pasted yet (they need the note's Images folder, which comes with All Notes).
+    const stickler::Span sel = selection();
+    if (source->hasFormat(FragmentType)) {
+        const stickler::Input input{stickler::InputKind::PasteNote, rust::String(), rust::Vec<rust::String>(), false,
+                                    rstr(QString::fromUtf8(source->data(FragmentType)))};
+        apply(m_core->input(input, rust::Slice<const stickler::Span>(&sel, 1)));
+    } else if (source->hasText()) {
+        send(stickler::InputKind::Paste, source->text());
+    }
+}
+
+QMimeData* NoteEdit::createMimeDataFromSelection() const {
+    auto* data = new QMimeData;
+    const auto copied = m_core->copy(selection());
+    data->setData(FragmentType, QByteArray(copied.note.data(), qsizetype(copied.note.size())));
+    data->setText(qstr(copied.markdown));
+    return data;
+}
+
+void NoteEdit::plainCopy() {
+    if (!textCursor().hasSelection()) { QApplication::beep(); return; }
+    QApplication::clipboard()->setText(qstr(m_core->copy(selection()).plain));
+}
+
+void NoteEdit::plainPaste() {
+    const QString text = QApplication::clipboard()->text();
+    if (!text.isEmpty()) send(stickler::InputKind::PastePlain, text);
 }
 
 void NoteEdit::contextMenuEvent(QContextMenuEvent* e) {

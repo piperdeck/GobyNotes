@@ -21,8 +21,11 @@ pub struct MarkdownOptions<'a> {
 }
 
 /// A stamp in the default ISO format, in UTC (as the conformance tests write them).
-pub fn iso_stamp_text(stamp: &Note) -> String {
-    let date = stamp.get("date").and_then(Json::as_str).and_then(crate::note::parse_iso_date).unwrap_or(0);
+pub fn iso_stamp_text(stamp: &Note) -> String { iso_stamp_text_at(stamp, 0) }
+
+/// A stamp in the default ISO format, in a zone `offset_minutes` east of UTC.
+pub fn iso_stamp_text_at(stamp: &Note, offset_minutes: i32) -> String {
+    let date = stamp.get("date").and_then(Json::as_str).and_then(crate::note::parse_iso_date).unwrap_or(0) + offset_minutes as i64 * 60;
     let iso = crate::note::iso_date(date);
     let text = if stamp.get("kind").and_then(Json::as_str) == Some("today") { iso[..10].to_string() } else { format!("{} {}", &iso[..10], &iso[11..16]) };
     format!("[{text}]")

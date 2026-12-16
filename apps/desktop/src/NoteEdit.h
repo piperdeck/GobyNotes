@@ -52,6 +52,8 @@ protected:
     void keyPressEvent(QKeyEvent* event) override;
     void inputMethodEvent(QInputMethodEvent* event) override;
     void insertFromMimeData(const QMimeData* source) override;
+    // What copying (and dragging out) gives: Stickler's own format, and Markdown as plain text.
+    QMimeData* createMimeDataFromSelection() const override;
     void contextMenuEvent(QContextMenuEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
@@ -79,6 +81,9 @@ private:
     // Shows, updates or hides the list of widgets or tags for what's typed at the caret.
     void updateList();
     void chooseFromList();
+    // Ctrl+Shift+C and Ctrl+Shift+V: the selection as plain text, and the clipboard's text exactly as it is.
+    void plainCopy();
+    void plainPaste();
     // Ctrl+K: a link chip in place of the selection.
     void insertLink();
     // What a widget shows: its kind, what it counts, its value.
