@@ -7,6 +7,7 @@
 #include <QInputMethodEvent>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QInputDialog>
 #include <QKeyEvent>
 #include <QListWidget>
 #include <QMenu>
@@ -228,6 +229,7 @@ void NoteEdit::keyPressEvent(QKeyEvent* e) {
         if (shift && key == Qt::Key_L) { send(K::ToggleList, "bullet"); return; }
         if (shift && key == Qt::Key_O) { send(K::ToggleList, "numbered"); return; }
         if (shift && key == Qt::Key_Q) { send(K::ToggleList, "quote"); return; }
+        if (!shift && key == Qt::Key_K) { insertLink(); return; }
     }
     // Typed text; Ctrl+Alt is AltGr, which types on European keyboards.
     const QString text = e->text();
@@ -658,4 +660,17 @@ void NoteEdit::chooseFromList() {
     const QString name = m_listNames[row];
     m_list->hide();
     send(stickler::InputKind::Complete, name);
+}
+
+void NoteEdit::insertLink() {
+    // shortcut: an address only, its title the address, until link chips' titles and icons are fetched (decision 18)
+    // and chips are edited in a flyout of their own.
+    const stickler::Span sel = selection();
+    bool ok = false;
+    const QString url = QInputDialog::getText(this, tr("Insert Link"), tr("Address:"), QLineEdit::Normal, {}, &ok).trimmed();
+    if (!ok || url.isEmpty()) return;
+    QJsonObject json{{"url", url}, {"title", url}};
+    const stickler::Input input{stickler::InputKind::InsertObject, rstr("links"), rust::Vec<rust::String>(), false,
+                                rstr(QString::fromUtf8(QJsonDocument(json).toJson(QJsonDocument::Compact)))};
+    apply(m_core->input(input, rust::Slice<const stickler::Span>(&sel, 1)));
 }

@@ -79,6 +79,8 @@ private:
     // Shows, updates or hides the list of widgets or tags for what's typed at the caret.
     void updateList();
     void chooseFromList();
+    // Ctrl+K: a link chip in place of the selection.
+    void insertLink();
     // What a widget shows: its kind, what it counts, its value.
     QString widgetText(const stickler::WidgetChip& chip) const;
     // The caret is the editor's own (Qt's only restarts its blink for keys it handles itself): shown steadily while
