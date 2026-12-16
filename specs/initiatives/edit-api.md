@@ -2,7 +2,7 @@
 
 **Goal:** what an edit does to a note is decided once, in the core, for every app. The editing rules are the core's: Enter in a list, Tab, auto-pairing, typing triggers, joining lines and the rest. So are undo and redo. A front end draws the note, reads the keyboard and the input method, and applies the changes the core gives back. It's the first part of the [Rust core](rust-core.md)'s step 7, so the Windows editor ([windows.md](../apps/windows.md), decision 1) is built on it instead of porting the rules to C++. iOS (step 8) is its second user, and Android and the Mac move onto it after Windows.
 
-**State (2026-12-16):** architecture decided; **phases 1 and 2 done** ("Phase 1: where it's got to", "Phase 2: where it's got to"). Branch `cross-platform/rust-core/changes-6` (worktree `.worktrees/edit-api`), which stays unmerged until Android and the Mac are on the editor (decision 4). **Next:** phase 3, the rest of the rules.
+**State (2026-12-16):** architecture decided; **phases 1 and 2 done** ("Phase 1: where it's got to", "Phase 2: where it's got to"). Branch `cross-platform/rust-core/changes-6` (worktree `.worktrees/edit-api`), which stays unmerged until Android and the Mac are on the editor (decision 4). **Next:** phase 3, the rest of the rules. Merge `main` in before any phase that builds the Mac app ("Phases").
 
 Today the rules exist twice: in the Mac's `NoteTextView` and its extensions (about 9,000 lines of Swift, the reference for behaviour), and Android's port in `NoteEditText`. Undo is `NSUndoManager` on the Mac and a stack of note snapshots on Android. The core's `OpenNote` mirrors each editor's text and line styles to answer questions about structure (code blocks, folds, numbering, widgets), but it decides nothing.
 
@@ -106,6 +106,8 @@ A keystroke's cost mustn't grow with the note ([editing](../features/editing.md)
 
 Each phase leaves every app building. Windows' editor waits for phase 2, and the apps on their own rules don't change until phase 5. All five happen on this initiative's branch, which is merged once phase 5 is done (decision 4).
 
+**Before any phase that builds the Mac app** (phase 5 at the latest, or any earlier one that runs the Mac's build or checks), merge `main` into this branch first: `main` has changes to the Mac's build process that this branch doesn't (Piper, 2026-12-16).
+
 1. **The model and the basics** (done 2026-12-16): `NoteEditor` (content, changes and their inverses, undo with grouping), the notation and its tests, and the rules for typing, Return, line breaks, Backspace and Delete, triggers, lists, indentation, moving lines and pairing. Exported through UniFFI, with `edit_speed.rs`.
 2. **Qt on it** (done 2026-12-16): the `cxx` bridge, and `apps/desktop/`'s first editor window: a `QTextDocument` that applies changes, sends input, and composes with the input method. Built and tried on the Windows VM.
 3. **The rest of the rules:** formatting, several cursors, objects, checklists and smart checklists, folding, math, paste, and tables. Windows grows with them.
@@ -164,3 +166,4 @@ Done 2026-12-16 on this branch. Nothing in the apps uses it yet.
 - 2026-12-16 — Phase 1 done: `NoteEditor` in the core, with its content, undo, the basic rules ported from the Mac with its checks, and a UniFFI API; 0.03 ms a keystroke.
 - 2026-12-16 — Planned for phase 3: the widget character becomes `;`, with a setting to choose another.
 - 2026-12-16 — Phase 2 done: the `cxx` bridge (`core/cxx`) and Qt's first editor on it (`apps/desktop`), built and checked in the Windows VM.
+- 2026-12-16 — `main` is merged into this branch before any phase that builds the Mac app, for the Mac's new build process.
