@@ -95,6 +95,36 @@ mod ffi {
         ToggleFoldRecursive,
         /// Unfolds whatever hides the selection.
         Reveal,
+        /// `text` is the name chosen from the list at the caret (a widget's, a stamp's, a tag's).
+        Complete,
+        /// `text` is the object's list (`links`, `images`, `stamps`, `widgets`…), `json` its JSON without `location`.
+        InsertObject,
+    }
+
+    /// What a list could complete at the caret: `kind` is `widgets`, `stamps`, `tags`, or empty for nothing. `range` is
+    /// what a choice replaces, `query` what's typed after the character or `#`.
+    struct CompletionInfo {
+        kind: String,
+        range: Span,
+        query: String,
+    }
+
+    /// A row of the widget list: the name it's offered as (its own, or an alias), and its own name.
+    struct MacroName {
+        offered: String,
+        name: String,
+    }
+
+    /// A widget as it's drawn (`open_note::WidgetDisplay`): its kind (`known` false for one this version doesn't
+    /// know), what it shows beside its name, its value, whether that's an error, and which way it looks (empty: none).
+    struct WidgetChip {
+        location: u32,
+        kind: String,
+        known: bool,
+        detail: String,
+        value: String,
+        error: bool,
+        direction: String,
     }
 
     /// A folded line (where it starts) and the whole lines it hides.
@@ -122,6 +152,7 @@ mod ffi {
         text: String,
         kinds: Vec<String>,
         has_kinds: bool,
+        json: String,
     }
 
     /// `auto_pairs`: the straight openers whose pairs close themselves. `smart_quotes`: empty, or the four curly
@@ -130,6 +161,8 @@ mod ffi {
         auto_pairs: String,
         smart_quotes: String,
         tab_types_tab: bool,
+        /// What starts the list of widgets (one character; empty: `;`).
+        widget_char: String,
     }
 
     extern "Rust" {
@@ -156,6 +189,12 @@ mod ffi {
         /// Every numbered item's label.
         fn numbering(self: &NoteEditor) -> Vec<NumberLabel>;
         fn folds(self: &NoteEditor) -> Folds;
+        fn completion(self: &NoteEditor, at: u32) -> CompletionInfo;
+        fn macros(self: &NoteEditor, query: &str, stamps_only: bool) -> Vec<MacroName>;
+        /// This note's tags' names, each once.
+        fn tag_names(self: &NoteEditor) -> Vec<String>;
+        /// Every widget as it's drawn, worked out.
+        fn widgets(self: &NoteEditor) -> Vec<WidgetChip>;
     }
 }
 
@@ -201,31 +240,72 @@ impl NoteEditor {
     fn typing_kinds(&self, at: u32) -> Vec<String> { self.editor.typing_kinds(at as usize) }
     fn text_style(&self, at: u32) -> String { self.editor.text_style(at as usize) }
 
-    /// shortcut: an `OpenNote` made for the whole note each time, a millisecond or so in a long one; keep one updated
-    /// by each change when it shows in typing.
-    fn numbering(&self) -> Vec<NumberLabel> {
-        use stickler_core::open_note::{NumberFormat, NumberingOptions, OpenNote, ParagraphStyle};
+    /// The note as an `OpenNote`, for what it works out (numbering, widgets): line breaks (U+2028) as spaces, so its
+    /// paragraphs are the note's lines.
+    /// shortcut: made for the whole note each time it's asked, a millisecond or so in a long one; keep one updated by
+    /// each change when it shows in typing.
+    fn open_note(&self) -> std::sync::Arc<stickler_core::open_note::OpenNote> {
+        use stickler_core::open_note::{NumberingOptions, OpenNote, ParagraphStyle};
         let c = &self.editor.content;
-        let format = |f: &serde_json::Map<String, serde_json::Value>| NumberFormat {
-            style: f.get("style").and_then(|v| v.as_str()).unwrap_or("numbers").into(),
-            punctuation: f.get("punctuation").and_then(|v| v.as_str()).unwrap_or("period").into(),
-            background: f.get("background").and_then(|v| v.as_bool()).unwrap_or(true),
-            background_color: f.get("backgroundColor").and_then(|v| v.as_i64()).map(|v| v as i32),
-        };
         let mut styles = Vec::new();
         for k in 0..c.line_count() {
-            let Some(style) = c.lines[k].style.as_ref().filter(|_| c.lines[k].name() == "numbered") else { continue };
+            let Some(style) = c.lines[k].style.as_ref() else { continue };
             let numbering = style.get("start").and_then(|v| v.as_str()).map(|start| NumberingOptions {
-                start: start.into(), format: style.get("format").and_then(|f| f.as_object()).map(format),
+                start: start.into(), format: style.get("format").and_then(|f| f.as_object()).map(number_format),
             });
-            styles.push(ParagraphStyle { location: c.start(k) as u32, style: "numbered".into(), level: 0, done: false, numbering, ends_lists: false });
+            let ends_lists = c.objects.get(&c.content_start(k)).is_some_and(|o| o.list == "widgets" && o.json.get("kind").and_then(|v| v.as_str()) == Some("end"));
+            styles.push(ParagraphStyle { location: c.start(k) as u32, style: c.lines[k].name().into(), level: c.lines[k].heading() as u32,
+                done: false, numbering, ends_lists });
         }
-        if styles.is_empty() { return Vec::new(); }
-        // Line breaks (U+2028) don't start items: as spaces, every paragraph is a line.
         let text: Vec<u16> = c.text.iter().map(|ch| if *ch == 0x2028 { 0x20 } else { *ch }).collect();
-        let note = OpenNote::new(String::from_utf16_lossy(&text), styles);
-        let defaults = self.editor.settings.numbered_formats.iter().map(format).collect();
-        note.numbering(defaults, Vec::new()).into_iter().map(|i| NumberLabel { location: i.location, label: i.label }).collect()
+        OpenNote::new(String::from_utf16_lossy(&text), styles)
+    }
+
+    fn numbering(&self) -> Vec<NumberLabel> {
+        let c = &self.editor.content;
+        if !c.lines.iter().any(|l| l.name() == "numbered") { return Vec::new(); }
+        let defaults = self.editor.settings.numbered_formats.iter().map(number_format).collect();
+        self.open_note().numbering(defaults, Vec::new()).into_iter().map(|i| NumberLabel { location: i.location, label: i.label }).collect()
+    }
+
+    fn widgets(&self) -> Vec<WidgetChip> {
+        use stickler_core::open_note::{TextSpan, WidgetInput};
+        let c = &self.editor.content;
+        let inputs: Vec<WidgetInput> = c.objects.iter().filter(|(_, o)| o.list == "widgets")
+            .map(|(at, o)| WidgetInput { location: *at as u32, json: serde_json::Value::Object(o.json.clone()).to_string() }).collect();
+        if inputs.is_empty() { return Vec::new(); }
+        let folded: Vec<TextSpan> = self.editor.fold_sections().iter().map(|s| s.hidden.into()).collect();
+        // shortcut: tables' cells and objects' text (for tables of contents) aren't passed yet: tables are step 3h.
+        self.open_note().widgets(inputs, Vec::new(), folded, Vec::new()).displays.into_iter().map(|d| WidgetChip {
+            location: d.location, kind: d.kind, known: d.known, detail: d.detail, value: d.value, error: d.error,
+            direction: d.direction.unwrap_or_default(),
+        }).collect()
+    }
+
+    fn completion(&self, at: u32) -> CompletionInfo {
+        use stickler_core::editor::CompletionKind;
+        match self.editor.completion(at as usize) {
+            Some(c) => CompletionInfo {
+                kind: match c.kind { CompletionKind::Widgets => "widgets", CompletionKind::Stamps => "stamps", CompletionKind::Tags => "tags" }.into(),
+                range: Span { location: c.range.location as u32, length: c.range.length as u32 }, query: c.query,
+            },
+            None => CompletionInfo { kind: String::new(), range: Span { location: at, length: 0 }, query: String::new() },
+        }
+    }
+
+    fn macros(&self, query: &str, stamps_only: bool) -> Vec<MacroName> {
+        self.editor.macros(query, stamps_only).into_iter().map(|(offered, name)| MacroName { offered, name }).collect()
+    }
+
+    fn tag_names(&self) -> Vec<String> { self.editor.tag_names() }
+}
+
+fn number_format(f: &serde_json::Map<String, serde_json::Value>) -> stickler_core::open_note::NumberFormat {
+    stickler_core::open_note::NumberFormat {
+        style: f.get("style").and_then(|v| v.as_str()).unwrap_or("numbers").into(),
+        punctuation: f.get("punctuation").and_then(|v| v.as_str()).unwrap_or("period").into(),
+        background: f.get("background").and_then(|v| v.as_bool()).unwrap_or(true),
+        background_color: f.get("backgroundColor").and_then(|v| v.as_i64()).map(|v| v as i32),
     }
 }
 
@@ -257,6 +337,10 @@ fn core_input(i: &Input) -> Option<CoreInput> {
         InputKind::ToggleFold => CoreInput::ToggleFold { recursive: false },
         InputKind::ToggleFoldRecursive => CoreInput::ToggleFold { recursive: true },
         InputKind::Reveal => CoreInput::Reveal,
+        InputKind::Complete => CoreInput::Complete { name: i.text.clone() },
+        InputKind::InsertObject => CoreInput::InsertObject {
+            list: i.text.clone(), json: serde_json::from_str::<serde_json::Value>(&i.json).ok().and_then(|j| j.as_object().cloned())?,
+        },
         _ => return None,
     })
 }
@@ -268,6 +352,7 @@ impl From<&EditSettings> for Settings {
             auto_pairs: s.auto_pairs.encode_utf16().collect(),
             smart_quotes: (q.len() == 4).then(|| SmartQuotes { double: (q[0], q[1]), single: (q[2], q[3]) }),
             tab_types_tab: s.tab_types_tab,
+            widget_char: { let mut c = s.widget_char.encode_utf16(); match (c.next(), c.next()) { (Some(ch), None) => ch, _ => ';' as u16 } },
             ..Settings::default()
         }
     }
@@ -309,9 +394,9 @@ mod tests {
     #[test]
     fn a_note_is_edited_from_cpp_s_side() {
         let file = r#"{"id": "6F9619FF-8B86-D011-B42D-00C04FC964FF", "formatVersion": 2, "text": "one", "styles": [{"line": 0, "style": "bullet"}]}"#;
-        let settings = EditSettings { auto_pairs: "([".into(), smart_quotes: String::new(), tab_types_tab: false };
+        let settings = EditSettings { auto_pairs: "([".into(), smart_quotes: String::new(), tab_types_tab: false, widget_char: String::new() };
         let mut ed = open_editor(file, &settings).unwrap();
-        let input = Input { kind: InputKind::Return, text: String::new(), kinds: vec![], has_kinds: false };
+        let input = Input { kind: InputKind::Return, text: String::new(), kinds: vec![], has_kinds: false, json: String::new() };
         let e = ed.input(&input, &[Span { location: 3, length: 0 }]);
         assert_eq!(e.selection, vec![Span { location: 4, length: 0 }]);
         assert_eq!(e.changes[0].lines[1].style, r#"{"style":"bullet"}"#);
@@ -325,8 +410,18 @@ mod tests {
         let file = r#"{"id": "6F9619FF-8B86-D011-B42D-00C04FC964FF", "formatVersion": 2, "text": "a\u2028more\nb\n\tc\nd",
             "styles": [{"line": 0, "style": "numbered"}, {"line": 1, "style": "numbered"}, {"line": 2, "style": "numbered"},
                        {"line": 3, "style": "numbered"}]}"#;
-        let ed = open_editor(file, &EditSettings { auto_pairs: String::new(), smart_quotes: String::new(), tab_types_tab: false }).unwrap();
+        let ed = open_editor(file, &EditSettings { auto_pairs: String::new(), smart_quotes: String::new(), tab_types_tab: false, widget_char: String::new() }).unwrap();
         let labels: Vec<(u32, String)> = ed.numbering().into_iter().map(|l| (l.location, l.label)).collect();
         assert_eq!(labels, vec![(0, "1.".into()), (7, "2.".into()), (9, "a.".into()), (12, "3.".into())]);
+    }
+
+    #[test]
+    fn widgets_show_what_they_work_out() {
+        let file = r#"{"id": "6F9619FF-8B86-D011-B42D-00C04FC964FF", "formatVersion": 2, "text": "3\n4\n\uFFFC",
+            "widgets": [{"location": 4, "kind": "sum", "direction": "up"}]}"#;
+        let ed = open_editor(file, &EditSettings { auto_pairs: String::new(), smart_quotes: String::new(), tab_types_tab: false, widget_char: String::new() }).unwrap();
+        let w = ed.widgets();
+        assert_eq!((w[0].kind.as_str(), w[0].value.as_str(), w[0].direction.as_str()), ("sum", "7", "up"));
+        assert_eq!(ed.completion(0).kind, "");
     }
 }

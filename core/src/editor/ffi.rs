@@ -59,6 +59,14 @@ pub struct EditSettings {
     pub widget_aliases: Vec<WidgetAlias>,
 }
 
+/// What a list could complete at the caret.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct CompletionInfo {
+    pub kind: String,
+    pub range: TextSpan,
+    pub query: String,
+}
+
 /// Another name for something in the list of widgets: `alias` for `name` (`total` for `sum`).
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct WidgetAlias {
@@ -143,6 +151,18 @@ impl NoteEditor {
     pub fn typing_kinds(&self, at: u32) -> Vec<String> { self.editor.lock().unwrap().typing_kinds(at as usize) }
     /// The text style of the line holding `at`, as `SetTextStyle` names them.
     pub fn text_style(&self, at: u32) -> String { self.editor.lock().unwrap().text_style(at as usize) }
+    /// What a list could complete at a caret at `at`: `widgets`, `stamps` or `tags`, what a choice replaces, and what's
+    /// typed after the character or `#`.
+    pub fn completion(&self, at: u32) -> Option<CompletionInfo> {
+        let c = self.editor.lock().unwrap().completion(at as usize)?;
+        let kind = match c.kind { super::CompletionKind::Widgets => "widgets", super::CompletionKind::Stamps => "stamps", super::CompletionKind::Tags => "tags" };
+        Some(CompletionInfo { kind: kind.into(), range: c.range.into(), query: c.query })
+    }
+    /// The widget list's rows for `query`: (the name offered, its own name).
+    pub fn macros(&self, query: String, stamps_only: bool) -> Vec<WidgetAlias> {
+        self.editor.lock().unwrap().macros(&query, stamps_only).into_iter().map(|(alias, name)| WidgetAlias { alias, name }).collect()
+    }
+    pub fn tag_names(&self) -> Vec<String> { self.editor.lock().unwrap().tag_names() }
     pub fn set_settings(&self, settings: EditSettings) { self.editor.lock().unwrap().settings = settings.into(); }
 
     /// The note as its file, to save.
