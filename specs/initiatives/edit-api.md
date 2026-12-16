@@ -2,7 +2,7 @@
 
 **Goal:** what an edit does to a note is decided once, in the core, for every app. The editing rules are the core's: Enter in a list, Tab, auto-pairing, typing triggers, joining lines and the rest. So are undo and redo. A front end draws the note, reads the keyboard and the input method, and applies the changes the core gives back. It's the first part of the [Rust core](rust-core.md)'s step 7, so the Windows editor ([windows.md](../apps/windows.md), decision 1) is built on it instead of porting the rules to C++. iOS (step 8) is its second user, and Android and the Mac move onto it after Windows.
 
-**State (2026-12-16):** architecture decided; **phases 1 and 2 done, and phase 3's steps 3a–3d** ("Step 3d: where it's got to"). Branch `cross-platform/rust-core/changes-6` (worktree `.worktrees/edit-api`), which stays unmerged until Android and the Mac are on the editor (decision 4). **Next:** step 3e, smart checklists. Merge `main` in before any phase that builds the Mac app ("Phases").
+**State (2026-12-16):** architecture decided; **phases 1 and 2 done, and phase 3's steps 3a–3e** ("Step 3e: where it's got to"). Branch `cross-platform/rust-core/changes-6` (worktree `.worktrees/edit-api`), which stays unmerged until Android and the Mac are on the editor (decision 4). **Next:** step 3f, several cursors. Merge `main` in before any phase that builds the Mac app ("Phases").
 
 Today the rules exist twice: in the Mac's `NoteTextView` and its extensions (about 9,000 lines of Swift, the reference for behaviour), and Android's port in `NoteEditText`. Undo is `NSUndoManager` on the Mac and a stack of note snapshots on Android. The core's `OpenNote` mirrors each editor's text and line styles to answer questions about structure (code blocks, folds, numbering, widgets), but it decides nothing.
 
@@ -10,14 +10,16 @@ Today the rules exist twice: in the Mac's `NoteTextView` and its extensions (abo
 
 **Where things are.** All of it is on `cross-platform/rust-core/changes-6`, in the worktree `.worktrees/edit-api` (run everything from there, never the main checkout). Nothing is merged, by decision 4: the branch is merged only once Android and the Mac are on the editor (phase 5), and `main` is merged *into* it before any phase that builds the Mac app.
 
-- `core/src/editor/`: `mod.rs` (`Editor`, `Input`, `Settings`, undo), `content.rs` (the model and `Change`), and one module per feature: `editing.rs`, `triggers.rs`, `lists.rs`, `indentation.rs`, `pairing.rs`, `formatting.rs`, `checklists.rs`, `folding.rs`, `objects.rs`, `markdown.rs` (export, import, plain), `paste.rs`; `ffi.rs` (UniFFI) and `tests.rs` (the notation and every test). `core/cxx/` is the `cxx` bridge for Qt. `core/tests/edit_speed.rs` measures a keystroke.
+- `core/src/editor/`: `mod.rs` (`Editor`, `Input`, `Settings`, undo), `content.rs` (the model and `Change`), and one module per feature: `editing.rs`, `triggers.rs`, `lists.rs`, `indentation.rs`, `pairing.rs`, `formatting.rs`, `checklists.rs`, `smart_checklists.rs`, `folding.rs`, `objects.rs`, `markdown.rs` (export, import, plain), `paste.rs`; `ffi.rs` (UniFFI) and `tests.rs` (the notation and every test). `core/cxx/` is the `cxx` bridge for Qt. `core/tests/edit_speed.rs` measures a keystroke.
 - `apps/desktop/`: `src/NoteEdit` (the Qt editor), `src/Objects` (objects drawn), `src/Bridge.h`, `src/main.cpp`, `tests/EditorChecks.cpp`, `scripts/` (setup, build, install). Its `CLAUDE.md` says how to build in the VM.
 
-**Checking it.** From `core/`: `cargo test --lib editor` (54 tests), `cargo test -p stickler-core-cxx` (3), `cargo test --release --test edit_speed -- --ignored --nocapture` (0.04 ms a keystroke; keep it under 1 ms). Windows: commit, then `ssh wvm "cd /d C:\src\stickler && git pull -q && apps\desktop\scripts\install.cmd"`, which builds, runs the 22 Qt checks and installs on the VM's desktop. **Install after every change to the Windows app** (Piper, for this whole initiative). The Mac and Android aren't built or installed from this worktree.
+**Checking it.** From `core/`: `cargo test --lib editor` (65 tests), `cargo test -p stickler-core-cxx` (3), `cargo test --release --test edit_speed -- --ignored --nocapture` (0.02 ms a keystroke; keep it under 1 ms). Windows: commit, then `ssh wvm "cd /d C:\src\stickler && git pull -q && apps\desktop\scripts\install.cmd"`, which builds, runs the 24 Qt checks and installs on the VM's desktop. **Install after every change to the Windows app** (Piper, for this whole initiative). The Mac and Android aren't built or installed from this worktree.
 
 **How each step has gone**, as a pattern for the next: read the feature's spec and the Mac's code for it (the reference), port the rules into a module of their own, port the Mac's checks for it into `tests.rs` (every `check` also undoes, redoes and replays), expose the inputs and queries through `ffi.rs` and `core/cxx`, then the Qt side with a check or two, install, and write "Step 3x: where it's got to" here with choices made without asking and what's not done.
 
-**Next: step 3e, smart checklists.** Read `specs/features/smart-checklists.md` and `checklists.md`; the Mac's `NoteTextView+SmartChecklists.swift` (about 535 lines) and its `SmartChecklistTests`; the format's `ChecklistMark` and a checklist line's `id` (`format/NoteFormat.md`). The core has what it needs to start: Done headers are recognised (`Editor::is_done_header`), and a Done section folds as the Mac's does (`folding.rs`). The tidying after an edit has to share the edit's undo step (`commit` happens after it). Then 3f (several cursors: the `Input` already takes a list of selections, of which the rules use the first), 3g (math), 3h (tables, decision 5), phase 4 (changes from elsewhere) and phase 5 (Android, then the Mac).
+**Seeing it.** The Qt checks run offscreen, with no fonts. For a picture, grab the widget in a throwaway check (`e.grab().save(…)`), run with `QT_QPA_FONTDIR=C:\Windows\Fonts`, and copy it back with `scp`. The checks don't catch how things look: the first picture, in step 3e, found unchecked circles drawn filled.
+
+**Next: step 3f, several cursors.** Read `specs/features/multi-cursor.md` and windows.md's section on it; the Mac's `NoteTextView+MultiCursor.swift` and its checks. `Input` already takes a list of selections, of which the rules use the first, and `Edit` gives back a list. Every input's rules work at one selection, so each has to run at every cursor as one undo step, moving the others through its changes, then `tidy` once (`smart_checklists.rs` takes one selection so far, as do `refuses` and `conform`). Then 3g (math), 3h (tables, decision 5), phase 4 (changes from elsewhere) and phase 5 (Android, then the Mac).
 
 **Waiting for Piper.** The choices made without asking, under each "where it's got to" below, are still to be confirmed; nothing depends on them yet. Decisions taken along the way are in "Decided (2026-12-16)" and widgets.md ("Planned: the widget character").
 
@@ -133,13 +135,34 @@ Each phase leaves every app building. Windows' editor waits for phase 2, and the
    - **3b** (done 2026-12-16, "Step 3b: where it's got to"): folding (folding and unfolding, Return and Backspace at folded lines, edits in folded sections, the caret kept out of hidden text).
    - **3c** (done 2026-12-16, "Step 3c: where it's got to"): objects (inserting and deleting tags, stamps, links, images, widgets; `:now`, `:today`, `---` and Return, the widget list and its character, below); Windows draws them.
    - **3d** (done 2026-12-16, "Step 3d: where it's got to"): paste (Markdown and rich text in, lines at the line's level, `:paste`'s writes) and copy.
-   - **3e:** smart checklists.
+   - **3e** (done 2026-12-16, "Step 3e: where it's got to"): smart checklists.
    - **3f:** several cursors.
    - **3g:** math (boxes, Tab between numbers, renaming, `@` operations).
    - **3h:** tables, each cell an editor of its own (decision 5).
    - **The widget character becomes `;`** (Piper, 2026-12-16), in place of `:`, with a setting to choose another character ([widgets](../features/widgets.md), "Planned"). The rules that start widgets, tables, numbered lists and date stamps read it from `Settings`. Settled 2026-12-16 (widgets.md, "Planned: the widget character"): everything in the list uses it (`;now`, `;today`, `;table` too), `:=` stays; Markdown is written with the current character and read with either; the setting takes punctuation no other trigger uses; it's per device, not synced.
 4. **Changes from elsewhere:** live editing and sync through the editor, with undo moved through others' changes.
 5. **Android, then the Mac, move onto it:** their rules and undo go, and so does `OpenNote`'s mirroring. Android goes first, since its rules are the port. Then iOS starts on it (step 8).
+
+### Step 3e: where it's got to
+
+Done 2026-12-16 on this branch; the Windows app installed on the VM with it.
+
+- **The core** (`smart_checklists.rs`): `tidy` runs after the rules and before `commit`, so it's in the edit's own undo step. It rebuilds each group as a tree of lines, as the Mac's `Work` does, and replaces only the lines that differ. Only groups at the lines the edit touched are looked at. `Settings::smart_checklists`, with the note's own `smartChecklists` winning (`set_smart_checklists`); `conform` brings a note in line when it's opened or the setting changes, as no undo step. `ToggleChecked` takes `at`, the item clicked, so the selection stays where it is and follows its line. `DeleteDoneItem`, `UncheckDone`, `DeleteDone`; `done_sections` (with their counts) and `off_done_items` (where a caret goes instead of a checked item).
+- **Edits are kept out of Done sections** in two places: `refuses`, before an input at or across one, and `guard`, which checks every change an input makes. If one cuts into a section, the whole input is taken back.
+- **The bridges:** all of it, through UniFFI and `cxx`.
+- **Windows:** "Done 2" faded, with its chevron and a ⋯ menu (Uncheck All Items, Delete Checked Items); copies and checked items faded; a ✕ at the right of the checked item under the pointer; the caret kept off checked items, and left alone by clicks on them; right-click ▸ Smart Checklists (Use Setting, On, Off). 24 Qt checks.
+- Tests: the Mac's `SmartChecklistTests`, ported, except those about the Mac's own view (65 in all).
+- **Speed:** unchanged in a note without Done sections (0.02 ms). With 400 Done sections in 44,000 characters, about 1.5 ms a keystroke, over the 1 ms budget; about 0.45 ms of it is folding's.
+
+**Fixed on the way:** deleting a selection of whole lines leaves the line after them its own style (it took the style of the first line deleted); on Windows, unchecked circles were drawn filled, and chevrons and quote bars black rather than faint.
+
+**Choices made without asking**, to confirm:
+- A Done section on its own can be moved by its header when it's open too. The Mac moves it only while it's collapsed.
+- Typing at a Done section does nothing, with no beep (as on the Mac).
+- On Windows the Done header's ⋯ always shows, rather than only under the pointer.
+- The note's own choice is in the right-click menu until the note window has its ⋯ menu.
+
+**Not done:** the setting itself (no Settings window yet, so on Windows it's off, and opening a note that doesn't choose for itself takes its Done sections apart, as the Mac does with the setting off; nothing is saved until an edit); a copy of a long item is cut short rather than wrapped, and shows no bold or italic; a date stamp in a copy is in ISO format until the stamp format setting reaches the core. Typing `-[x]` puts the still empty item away at once and leaves the caret on the line above, as the port of the Mac's rules does: worth deciding whether it should wait until the caret leaves the line.
 
 ### Step 3d: where it's got to
 
@@ -253,3 +276,4 @@ Done 2026-12-16 on this branch. Nothing in the apps uses it yet.
 - 2026-12-16 — Step 3c done: objects in the core (typed names, stamps, rules, the list's completions, tags, inserting objects), and on Windows drawn, with the widget and tag list and Ctrl+K.
 - 2026-12-16 — Step 3d done: Markdown export (matching every fixture), paste and copy in the core, and on Windows.
 - 2026-12-16 — A handover for the next session: where everything is, how to check it, how each step goes, and step 3e's starting points.
+- 2026-12-16 — Step 3e done: smart checklists in the core (Done sections, copies, tidying in the edit's undo step, edits kept out of Done sections), and on Windows.

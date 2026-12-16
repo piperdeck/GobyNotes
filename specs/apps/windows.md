@@ -8,7 +8,7 @@
 
 - **`NoteEdit`** (a `QTextEdit`) sends keys, typed text and an input method's finished text to the core's `NoteEditor` (`core/cxx`) and applies the changes it gives back, and nothing else changes its document: a stray change (a Qt default not caught) reloads it from the core. Its own undo is off. Each character's formatting kinds and each line's data are kept on the document's formats (`KindsProperty`, `StyleProperty`…), and objects' JSON on their U+FFFC (`Objects.h`).
 - **Learned:** Qt restarts its caret's blink only for keys it handles itself, so the editor draws its own caret (steady while typing, blinking after a pause). Lines a change touches are laid out again (`markContentsDirty`), or an emptied line keeps a caret sized for no font. Folded lines are invisible blocks, and the caret is kept out of them by hand (`skipHidden`), stopping past a ⋯ where it's drawn. `ring` needs clang for ARM64, and with clang on the path CMake must be told to use MSVC (`build.cmd`).
-- **Shortcuts built:** those proposed under Formatting, Highlights (yellow), Headings, Lists, Quotes, Code (inline), Checklists, Indentation (Alt+↑/↓, Ctrl+]/[), Copy and paste, Links (Ctrl+K, an address only), Editing (Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z, Ctrl+Shift+K, Ctrl+Backspace/Delete for words), plus clicks on checklist circles, fold chevrons and ⋯.
+- **Shortcuts built:** those proposed under Formatting, Highlights (yellow), Headings, Lists, Quotes, Code (inline), Checklists, Indentation (Alt+↑/↓, Ctrl+]/[), Copy and paste, Links (Ctrl+K, an address only), Editing (Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z, Ctrl+Shift+K, Ctrl+Backspace/Delete for words), plus clicks on checklist circles, fold chevrons and ⋯, and a Done section's ⋯ and ✕.
 
 Notes are windows, as on the Mac, with All Notes as the home window. Notes **behave** exactly as the features describe (they hold the same things, compute the same answers, and round-trip byte for byte), and **look and handle** like a Windows 11 app. Wherever the Mac follows a macOS convention, Windows follows Windows'.
 
@@ -158,6 +158,8 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 
 **Design.** As on the Mac: "Done (n)" with its chevron and ⋯, a ✕ beside each checked item, and ⋯ ▸ Smart Checklists (Use Setting, On, Off).
 
+**Implementation.** Built 2026-12-16, except the setting. The core does the work (`core/src/editor/smart_checklists.rs`); `NoteEdit` draws the header, its ⋯ menu and the ✕ (under the pointer), and keeps the caret off checked items (`keepOffDone`). The note's own choice is in the right-click menu until the note window has a ⋯ menu. Until there's a setting it's off, so a note that doesn't choose for itself has its Done sections taken apart when it's opened.
+
 ### Numbered lists ([features/numbered-lists.md](../features/numbered-lists.md))
 
 **Design.** Ctrl+Shift+O (for "ordered"). Click a number for a flyout with Sequence (Continue, Start Over) and Style, each choice drawn as it will look.
@@ -290,3 +292,4 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 - 2026-12-15 — The VM's clone pulls from the Mac; that needs full disk access for Remote Login, since macOS keeps SSH sessions out of `~/Documents`.
 - 2026-12-16 — A first editor window on the core's edit API, through `core/cxx`, built with `apps/desktop/scripts/build.cmd`; LLVM added to the VM's tools.
 - 2026-12-16 — `install.cmd` installs the app in the VM and starts it on its desktop.
+- 2026-12-16 — Smart checklists, on the core's; unchecked circles no longer drawn filled.
