@@ -277,6 +277,56 @@ private slots:
         QVERIFY(e.documentText().endsWith("\n- not a bullet"));
         agree(e);
     }
+
+    void smartChecklistsPutCheckedItemsAway() {
+        NoteEdit e(note("a\\nb\\nc\\nafter", R"(,"smartChecklists":true,"styles":[{"line":0,"style":"checklist","checked":false},
+            {"line":1,"style":"checklist","checked":false},{"line":2,"style":"checklist","checked":false}])"));
+        e.resize(420, 520);
+        e.show();
+        auto caretTo = [&](int at) { QTextCursor c(e.document()); c.setPosition(at); e.setTextCursor(c); };
+        // A circle clicked, the caret staying on its own line.
+        caretTo(5);
+        const QRect line = e.cursorRect([&] { QTextCursor c(e.document()); c.setPosition(0); return c; }());
+        QTest::mouseClick(e.viewport(), Qt::LeftButton, {}, QPoint(line.left() - 12, line.center().y()));
+        const QString done = QString("b\nc\n") + QChar(0xFFFC) + "\na\nafter";
+        QCOMPARE(e.documentText(), done);
+        QCOMPARE(e.textCursor().position(), 3);
+        QCOMPARE(e.objectLabel(4), QString("Done  1"));
+        QVERIFY(!e.isShown(6));
+        agree(e);
+        // Unfolded, the caret goes past its items, or back to the end of the header.
+        e.toggleFoldAt(4);
+        QVERIFY(e.isShown(6));
+        caretTo(5);
+        QTest::keyClick(&e, Qt::Key_Right);
+        QCOMPARE(e.textCursor().position(), 8);
+        QTest::keyClick(&e, Qt::Key_Left);
+        QCOMPARE(e.textCursor().position(), 5);
+        // A click on one leaves the caret be, and nothing's typed there.
+        const QRect item = e.cursorRect([&] { QTextCursor c(e.document()); c.setPosition(7); return c; }());
+        QTest::mouseClick(e.viewport(), Qt::LeftButton, {}, item.center());
+        QCOMPARE(e.textCursor().position(), 5);
+        QTest::keyClicks(&e, "z");
+        QCOMPARE(e.documentText(), done);
+        // Its ✕, under the pointer, deletes it.
+        QTest::mouseMove(e.viewport(), item.center());
+        QMouseEvent over(QEvent::MouseMove, item.center(), e.viewport()->mapToGlobal(item.center()), Qt::NoButton, Qt::NoButton, {});
+        QApplication::sendEvent(e.viewport(), &over);
+        QTest::mouseClick(e.viewport(), Qt::LeftButton, {}, e.deleteRect(6).center().toPoint());
+        QCOMPARE(e.documentText(), QString("b\nc\nafter"));
+        e.undo();
+        QCOMPARE(e.documentText(), done);
+        agree(e);
+        // The section's menu, and turning it off for the note.
+        e.uncheckDone(4);
+        QCOMPARE(e.documentText(), QString("b\nc\na\nafter"));
+        e.undo();
+        e.setSmartChoice(stickler::SmartChoice::Off);
+        QCOMPARE(e.documentText(), QString("b\nc\na\nafter"));
+        QVERIFY(e.lineStyle(4).contains("true"));
+        QVERIFY(e.file().contains("smartChecklists"));
+        agree(e);
+    }
 };
 
 QTEST_MAIN(EditorChecks)

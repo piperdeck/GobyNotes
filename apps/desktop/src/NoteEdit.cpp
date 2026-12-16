@@ -72,7 +72,7 @@ QTextCharFormat charFormat(const QFont& base, int level, const QStringList& kind
 stickler::EditSettings settings() {
     // shortcut: the defaults until Settings exists (decision 19's smart quotes, the pairs turned off one by one).
     return stickler::EditSettings{rust::String("([{<\"'`"), rust::String(), false, rust::String(),
-                                  QDateTime::currentDateTime().offsetFromUtc() / 60};
+                                  QDateTime::currentDateTime().offsetFromUtc() / 60, false};
 }
 
 } // namespace
@@ -89,6 +89,7 @@ NoteEdit::NoteEdit(const QString& file, QWidget* parent)
     m_objects = new ObjectRenderer([this](int at) { return m_widgets.value(at); },
                                    [this] { return viewport()->width() - 2 * document()->documentMargin() - 8; }, this);
     document()->documentLayout()->registerHandler(objects::ObjectType, m_objects);
+    viewport()->setMouseTracking(true);
     m_list = new QListWidget(viewport());
     m_list->setFocusPolicy(Qt::NoFocus);
     m_list->hide();
@@ -140,11 +141,17 @@ void NoteEdit::select(const stickler::Span& span) {
 
 bool NoteEdit::send(stickler::InputKind kind, const QString& text, const stickler::Span* at) {
     const stickler::Span sel = at ? *at : selection();
-    const stickler::Input input{kind, rstr(text), rust::Vec<rust::String>(), false, rust::String()};
+    const stickler::Input input{kind, rstr(text), rust::Vec<rust::String>(), false, rust::String(), -1};
     const auto result = m_core->input(input, rust::Slice<const stickler::Span>(&sel, 1));
     if (result.changes.empty() && result.selection.empty() && !result.beep) return false;
     apply(result);
     return true;
+}
+
+void NoteEdit::sendAt(stickler::InputKind kind, int at) {
+    const stickler::Span sel = selection();
+    const stickler::Input input{kind, rust::String(), rust::Vec<rust::String>(), false, rust::String(), at};
+    apply(m_core->input(input, rust::Slice<const stickler::Span>(&sel, 1)));
 }
 
 void NoteEdit::undo() { apply(m_core->undo()); }
@@ -245,6 +252,7 @@ void NoteEdit::keyPressEvent(QKeyEvent* e) {
     const int from = textCursor().position();
     QTextEdit::keyPressEvent(e);
     skipHidden(from);
+    keepOffDone(from);
 }
 
 void NoteEdit::inputMethodEvent(QInputMethodEvent* e) {
@@ -268,7 +276,7 @@ void NoteEdit::insertFromMimeData(const QMimeData* source) {
     const stickler::Span sel = selection();
     if (source->hasFormat(FragmentType)) {
         const stickler::Input input{stickler::InputKind::PasteNote, rust::String(), rust::Vec<rust::String>(), false,
-                                    rstr(QString::fromUtf8(source->data(FragmentType)))};
+                                    rstr(QString::fromUtf8(source->data(FragmentType))), -1};
         apply(m_core->input(input, rust::Slice<const stickler::Span>(&sel, 1)));
     } else if (source->hasText()) {
         send(stickler::InputKind::Paste, source->text());
@@ -302,6 +310,15 @@ void NoteEdit::contextMenuEvent(QContextMenuEvent* e) {
     menu.addAction(tr("Cut"), QKeySequence::Cut, this, [this] { copy(); send(stickler::InputKind::Backspace); })->setEnabled(selected);
     menu.addAction(tr("Copy"), QKeySequence::Copy, this, &QTextEdit::copy)->setEnabled(selected);
     menu.addAction(tr("Paste"), QKeySequence::Paste, this, &QTextEdit::paste)->setEnabled(canPaste());
+    menu.addSeparator();
+    // This note's own choice (shortcut: here until the note window's ⋯ menu exists).
+    QMenu* smart = menu.addMenu(tr("Smart Checklists"));
+    for (const auto& [title, choice] : {std::pair{tr("Use Setting"), stickler::SmartChoice::UseSetting},
+                                        std::pair{tr("On"), stickler::SmartChoice::On}, std::pair{tr("Off"), stickler::SmartChoice::Off}}) {
+        QAction* action = smart->addAction(title, this, [this, choice = choice] { setSmartChoice(choice); });
+        action->setCheckable(true);
+        action->setChecked(m_core->smart_choice() == choice);
+    }
     menu.addSeparator();
     menu.addAction(tr("Select All"), QKeySequence::SelectAll, this, &QTextEdit::selectAll);
     menu.exec(e->globalPos());
@@ -366,6 +383,7 @@ void NoteEdit::styleLine(QTextBlock block, const stickler::Line& line) {
     const QString json = qstr(line.style);
     const QJsonObject style = styleObject(json);
     const int level = headingLevel(style);
+    const bool checked = styleName(style) == "checklist" && style.value("checked").toBool();
     QTextBlockFormat bf = block.blockFormat();
     bf.setProperty(StyleProperty, json);
     bf.setProperty(AnchorProperty, qstr(line.anchor));
@@ -388,6 +406,7 @@ void NoteEdit::styleLine(QTextBlock block, const stickler::Line& line) {
         r.setPosition(runs[k].first);
         r.setPosition(runs[k].first + runs[k].second, QTextCursor::KeepAnchor);
         QTextCharFormat f = charFormat(m_font, level, old[k].property(KindsProperty).toStringList());
+        if (checked) f.setForeground(palette().color(QPalette::PlaceholderText));
         // An object keeps what it is.
         if (old[k].objectType() == objects::ObjectType) {
             f.setObjectType(objects::ObjectType);
@@ -411,6 +430,9 @@ void NoteEdit::reload() {
 
 void NoteEdit::refreshStructure() {
     refreshFolds();
+    m_done.clear();
+    for (const auto& s : m_core->done_sections()) m_done.append(s);
+    m_hovered = -1;
     refreshWidgets();
     m_labels.clear();
     for (const auto& label : m_core->numbering()) m_labels.insert(int(label.location), qstr(label.label));
@@ -448,7 +470,8 @@ void NoteEdit::paintEvent(QPaintEvent* e) {
         p.setPen(QPen(faint, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p.setBrush(Qt::NoBrush);
         p.drawPath(chevron);
-        if (folded) {
+        // A Done header's ⋯ is its menu, folded or not.
+        if (folded || isDoneHeader(block)) {
             const QRectF r = ellipsisRect(block);
             p.setPen(Qt::NoPen);
             p.setBrush(QColor(ink.red(), ink.green(), ink.blue(), 20));
@@ -457,7 +480,13 @@ void NoteEdit::paintEvent(QPaintEvent* e) {
             for (int i = 0; i < 3; ++i) p.drawEllipse(QPointF(r.left() + r.width() * (i + 1) / 4, r.center().y()), 1.3, 1.3);
         }
     }
-    if (hasFocus() && m_caretOn && !textCursor().hasSelection()) {
+    if (const QRectF cross = m_hovered < 0 ? QRectF() : deleteRect(document()->findBlock(m_hovered)); !cross.isEmpty()) {
+        const QRectF x = cross.adjusted(3, 3, -3, -3);
+        p.setPen(QPen(faint, 1.5, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(x.topLeft(), x.bottomRight());
+        p.drawLine(x.topRight(), x.bottomLeft());
+    }
+    if (hasFocus() && m_caretOn && !textCursor().hasSelection() && !onDoneItem(textCursor().position())) {
         QRectF caret = cursorRect();
         // Past a folded line's ⋯: drawn after it.
         const int section = sectionHiding(textCursor().position());
@@ -482,7 +511,8 @@ void NoteEdit::paintEvent(QPaintEvent* e) {
             p.drawEllipse(box.center(), 2.6, 2.6);
         } else if (name == "checklist") {
             const bool checked = style.value("checked").toBool();
-            p.setBrush(checked ? ink : Qt::NoBrush);
+            if (checked) p.setPen(QPen(faint, 1.3));
+            p.setBrush(checked ? faint : Qt::NoBrush);
             p.drawEllipse(box.center(), 6.5, 6.5);
         } else if (name == "quote") {
             c.setPosition(block.position() + block.length() - 1);
@@ -581,10 +611,83 @@ void NoteEdit::skipHidden(int from) {
     setTextCursor(c);
 }
 
+// MARK: Smart checklists
+
+int NoteEdit::doneSection(int position) const {
+    for (int k = 0; k < m_done.size(); ++k)
+        if (position >= int(m_done[k].range.location) && position < int(m_done[k].range.location + m_done[k].range.length)) return k;
+    return -1;
+}
+
+bool NoteEdit::isDoneHeader(const QTextBlock& block) const {
+    return std::any_of(m_done.begin(), m_done.end(), [&](const auto& s) { return int(s.range.location) == block.position(); });
+}
+
+bool NoteEdit::onDoneItem(int position) const {
+    const int k = doneSection(position);
+    return k >= 0 && document()->findBlock(position).position() != int(m_done[k].range.location);
+}
+
+QRectF NoteEdit::deleteRect(const QTextBlock& block) const {
+    if (!block.isValid() || !block.isVisible() || !onDoneItem(block.position())) return {};
+    const QRectF box = markerBox(block);
+    const qreal side = 16;
+    return QRectF(viewport()->width() - document()->documentMargin() / 2 - side, box.center().y() - side / 2, side, side);
+}
+
+void NoteEdit::setHovered(int line) {
+    if (line == m_hovered) return;
+    m_hovered = line;
+    viewport()->update();
+}
+
+void NoteEdit::keepOffDone(int from) {
+    QTextCursor c = textCursor();
+    if (c.hasSelection()) return;
+    const int to = int(m_core->off_done_items(uint32_t(c.position()), uint32_t(from)));
+    if (to == c.position()) return;
+    c.setPosition(to);
+    setTextCursor(c);
+}
+
+void NoteEdit::mouseMoveEvent(QMouseEvent* e) {
+    QTextEdit::mouseMoveEvent(e);
+    const QTextBlock block = document()->findBlock(cursorForPosition(e->position().toPoint()).position());
+    // A copy (its text an object) is unchecked, so it has no ✕.
+    const QJsonObject style = styleObject(block.blockFormat().property(StyleProperty).toString());
+    setHovered(onDoneItem(block.position()) && style.value("checked").toBool() ? block.position() : -1);
+    viewport()->setCursor(m_hovered >= 0 && deleteRect(block).contains(e->position()) ? Qt::ArrowCursor : Qt::IBeamCursor);
+}
+
+void NoteEdit::leaveEvent(QEvent* e) { QTextEdit::leaveEvent(e); setHovered(-1); }
+
+void NoteEdit::mouseReleaseEvent(QMouseEvent* e) {
+    QTextEdit::mouseReleaseEvent(e);
+    // A click on a Done section's item leaves the caret where it was; its text can still be selected.
+    QTextCursor c = textCursor();
+    if (c.hasSelection() || !onDoneItem(c.position())) return;
+    c.setPosition(std::min(m_caretBeforeClick, document()->characterCount() - 1));
+    setTextCursor(c);
+}
+
 void NoteEdit::mousePressEvent(QMouseEvent* e) {
+    m_caretBeforeClick = textCursor().position();
     // A checklist item's circle checks it (Shift: with the items nested under it), leaving the caret where it was.
     if (e->button() == Qt::LeftButton) {
         const QTextBlock block = document()->findBlock(cursorForPosition(e->position().toPoint()).position());
+        // A Done header's ⋯ is its menu, and a checked item's ✕ deletes it.
+        if (isDoneHeader(block) && ellipsisRect(block).adjusted(-3, -3, 3, 3).contains(e->position())) {
+            QMenu menu(this);
+            const int at = block.position();
+            menu.addAction(tr("Uncheck All Items"), this, [this, at] { uncheckDone(at); });
+            menu.addAction(tr("Delete Checked Items"), this, [this, at] { deleteDone(at); });
+            menu.exec(e->globalPosition().toPoint());
+            return;
+        }
+        if (m_hovered == block.position() && deleteRect(block).contains(e->position())) {
+            sendAt(stickler::InputKind::DeleteDoneItem, block.position());
+            return;
+        }
         // A chevron folds or unfolds its line (Shift: everything inside it too); a ⋯ unfolds it.
         const bool folded = std::any_of(m_folded.begin(), m_folded.end(), [&](const auto& f) { return f.first == block.position(); });
         if (m_foldable.contains(block.position())
@@ -594,10 +697,7 @@ void NoteEdit::mousePressEvent(QMouseEvent* e) {
         }
         const QJsonObject style = styleObject(block.blockFormat().property(StyleProperty).toString());
         if (styleName(style) == "checklist" && markerBox(block).adjusted(-4, -2, 4, 2).contains(e->position())) {
-            const stickler::Span caret = selection();
-            const stickler::Span line{uint32_t(block.position()), 0};
-            send(e->modifiers() & Qt::ShiftModifier ? stickler::InputKind::ToggleCheckedNested : stickler::InputKind::ToggleChecked, {}, &line);
-            select(caret);
+            sendAt(e->modifiers() & Qt::ShiftModifier ? stickler::InputKind::ToggleCheckedNested : stickler::InputKind::ToggleChecked, block.position());
             return;
         }
     }
@@ -622,6 +722,12 @@ QString NoteEdit::widgetText(const stickler::WidgetChip& chip) const {
 void NoteEdit::refreshWidgets() {
     QHash<int, QString> next;
     for (const auto& chip : m_core->widgets()) next.insert(int(chip.location), widgetText(chip));
+    // A Done header's label is the core's too: how many items it holds.
+    for (const auto& s : m_done) {
+        int at = int(s.range.location);
+        while (document()->characterAt(at) == QChar('\t')) ++at;
+        next.insert(at, tr("Done") + "  " + QString::number(s.count));
+    }
     if (next == m_widgets) return;
     // A chip whose text changed is laid out again, at its new size.
     QList<int> changed;
@@ -705,6 +811,6 @@ void NoteEdit::insertLink() {
     if (!ok || url.isEmpty()) return;
     QJsonObject json{{"url", url}, {"title", url}};
     const stickler::Input input{stickler::InputKind::InsertObject, rstr("links"), rust::Vec<rust::String>(), false,
-                                rstr(QString::fromUtf8(QJsonDocument(json).toJson(QJsonDocument::Compact)))};
+                                rstr(QString::fromUtf8(QJsonDocument(json).toJson(QJsonDocument::Compact))), -1};
     apply(m_core->input(input, rust::Slice<const stickler::Span>(&sel, 1)));
 }
