@@ -119,6 +119,8 @@ fn typing(before: &str, keys: &str, after: &str) -> Editor {
             '⏎' => Input::Return,
             '⌫' => Input::Backspace,
             '⇥' => Input::Tab,
+            '⇤' => Input::Backtab,
+            '⌦' => Input::Delete,
             c => Input::Type { text: c.to_string(), kinds: None },
         };
         let edit = ed.input(input, &[sel]);
@@ -408,4 +410,151 @@ fn smart_quotes_curl_and_pair_outside_code() {
     let s = ed.input(ty("\""), &[sel]).selection[0];
     let s = ed.input(ty("\""), &[s]).selection[0];
     assert_eq!(show(&ed.content, s), "“”|");
+}
+
+// MARK: The Mac's checks (apps/macos/Sources/SticklerChecks: EditorTests, IndentationTests), as they read there
+
+fn smart() -> Settings {
+    Settings { smart_quotes: Some(SmartQuotes { double: (0x201C, 0x201D), single: (0x2018, 0x2019) }), ..Default::default() }
+}
+
+fn typing_with(settings: Settings, before: &str, keys: &str) -> (Editor, Span) {
+    let (content, mut sel) = note(before);
+    let mut ed = Editor::new(content, settings);
+    for k in keys.chars() {
+        let input = match k { '⏎' => Input::Return, '⌫' => Input::Backspace, c => ty(&c.to_string()) };
+        sel = ed.input(input, &[sel]).selection[0];
+    }
+    (ed, sel)
+}
+
+#[test]
+fn mac_list_shortcuts() {
+    typing("|", "* hello", "{b}hello|");
+    typing("|", "-[buy milk", "{c}buy milk|");
+    typing("|", "- [eggs", "{c}eggs|");
+    typing("|", "-[ ] task", "{c}task|");
+    typing("|", "-[] task", "{c}task|");
+    typing("|", "-[x] done", "{x}done|");
+    typing("|", "a * b -[c", "a * b -[c|]");
+    typing("|", "* -[x", "{c}x|");
+    typing("|", "- milk⏎eggs", "{b}milk\n{b}eggs|");
+    typing("|", "- [ ] task", "{c}task|");
+    typing("|", "- [x] done", "{x}done|");
+    typing("|", "- a⌫[", "{b}[|]");
+}
+
+#[test]
+fn mac_return_key() {
+    typing("|", "* a⏎b", "{b}a\n{b}b|");
+    typing("|", "-[x] done⏎next", "{x}done\n{c}next|");
+    typing("|", "* a⏎⏎plain", "{b}a\nplain|");
+    typing("|", "* a⏎⇥", "{b}a\n{b}\t|");
+    typing("{b}a\n{b}\t|", "⏎", "{b}a\n{b}|");
+    typing("|", "x⇥⏎y", "\tx\n\ty|");
+    check("{b}ab|cd", Input::Return, "{b}ab\n{b}|cd");
+    check("{c}a\n{c}|", Input::Return, "{c}a\n|");
+    check("{h1}Title|", Input::Return, "{h1}Title\n|");
+    check("{q}a|", Input::Return, "{q}a\n{q}|");
+    check("{q}|", Input::Return, "|");
+    typing("|", "1. a⏎⏎", "{n}a\n|");
+    check("{b}A|\n{x}\ta1\nB", Input::Return, "{b}A\n{c}\t|\n{x}\ta1\nB");
+    check("Plain|\n\t\tdeep", Input::Return, "Plain\n\t\t|\n\t\tdeep");
+    check("{b}A|\nB", Input::Return, "{b}A\n{b}|\nB");
+}
+
+#[test]
+fn mac_caret_and_deleting() {
+    typing("he|llo world", "X", "heX|llo world");
+    typing("he|llo world", "X⌫", "he|llo world");
+    typing("{b}one\n{b}t|wo", "X", "{b}one\n{b}tX|wo");
+    typing("{b}\t|a", "⌫⌫", "|a");
+    check("a|\n{b}b", Input::Delete, "a|b");
+}
+
+#[test]
+fn mac_moving_lines() {
+    check("a\nb|b\nc", Input::MoveLinesUp, "b|b\na\nc");
+    check("a\nb|b\nc", Input::MoveLinesDown, "a\nc\nb|b");
+    check("x\n«a\nb\n»y", Input::MoveLinesUp, "«a\nb\n»x\ny");
+    check("|A\n\ta1\n\t\ta2\nB", Input::MoveLinesDown, "B\n|A\n\ta1\n\t\ta2");
+    check("A\n\ta1\n|B\nC\n\tc1", Input::MoveLinesUp, "|B\nA\n\ta1\nC\n\tc1");
+    check("A\n\ta1\n|B\nC\n\tc1", Input::MoveLinesDown, "A\n\ta1\nC\n\tc1\n|B");
+    check("P\n\tp1\n\t\tp1a\n\t|p2", Input::MoveLinesUp, "P\n\t|p2\n\tp1\n\t\tp1a");
+    check("P\n\t|p2\n\tp1\n\t\tp1a", Input::MoveLinesDown, "P\n\tp1\n\t\tp1a\n\t|p2");
+    // Formatting comes along.
+    let note = json!({"text": "x\na\nb\ny", "bold": [[2, 1]]});
+    let mut ed = editor(Content::from_note(note.as_object().unwrap().clone()));
+    let e = ed.input(Input::MoveLinesUp, &[Span::new(2, 4)]);
+    assert_eq!(String::from_utf16_lossy(&ed.content.text), "a\nb\nx\ny");
+    assert_eq!(e.selection, vec![Span::new(0, 4)]);
+    assert_eq!(ed.content.marks["bold"], vec![Span::new(0, 1)]);
+}
+
+#[test]
+fn mac_indenting() {
+    check("{b}|A\n{b}\ta1\n{b}\t\ta2\n{b}B", Input::Tab, "{b}\t|A\n{b}\t\ta1\n{b}\t\t\ta2\n{b}B");
+    check("{b}\t|A\n{b}\t\ta1\n{b}\t\t\ta2\n{b}B", Input::Backtab, "{b}|A\n{b}\ta1\n{b}\t\ta2\n{b}B");
+    check("A\n\t|a1\n\t\ta2\n\ta3", Input::Backtab, "A\n|a1\n\ta2\n\ta3");
+    let chain: Vec<String> = (0..=10).map(|k| format!("{}a{k}", "\t".repeat(k))).collect();
+    let chain = chain.join("\n");
+    check(&format!("|{chain}"), Input::Tab, &format!("|{chain}"));
+    typing("{b}a|", "⇥", "{b}\ta|");
+    typing("{b}a|", "⇥⇥⇤⇤", "{b}a|");
+    check("{b}«a\n{b}b\n{b}c»", Input::Tab, "{b}\t«a\n{b}\tb\n{b}\tc»");
+    check("he|llo", Input::Tab, "\the|llo");
+    check("|A\n\ta1\n\t\t\tdeep\n\t\t\t\tdeeper\n\ta2\n\t\ta2a", Input::Tab,
+        "\t|A\n\t\ta1\n\t\t\tdeep\n\t\t\t\tdeeper\n\t\ta2\n\t\t\ta2a");
+    check("\t|A\n\t\ta1\n\t\t\tdeep\n\t\t\t\tdeeper\n\t\ta2\n\t\t\ta2a", Input::Backtab,
+        "|A\n\ta1\n\t\tdeep\n\t\t\tdeeper\n\ta2\n\t\ta2a");
+    let tabs = Settings { tab_types_tab: true, ..Default::default() };
+    check_with(tabs.clone(), "a|b", Input::Backtab, "a|b");
+    check_with(tabs, "a|b", Input::Indent, "\ta|b");
+}
+
+#[test]
+fn mac_pairs() {
+    typing("|", "f(", "f(|)");
+    typing("|", "f(x", "f(x|)");
+    typing("|", "(a)", "(a)|");
+    typing("|", "(a))", "(a))|");
+    typing("|", "don't say \"hi\"", "don't say \"hi\"|");
+    typing("|word", "(", "(|word");
+    check("hello «world»", ty("\""), "hello \"«world»\"");
+    check("hello \"«world»\"", ty("("), "hello \"(«world»)\"");
+    typing("|", "a{⌫", "a|");
+    let (mut ed, _) = typing_with(Settings::default(), "x |", "[");
+    ed.undo();
+    assert_eq!(show(&ed.content, Span::new(2, 0)), "x |");
+    let (ed, s) = typing_with(Settings { auto_pairs: vec![], ..Default::default() }, "|", "(\"");
+    assert_eq!(show(&ed.content, s), "(\"|");
+    typing("|", "run `ls`", "run `ls`|");
+    check("«a\nb»", ty("`"), "```\n«a\nb»\n```");
+}
+
+#[test]
+fn mac_smart_quotes() {
+    let (ed, s) = typing_with(smart(), "|", "say \"");
+    assert_eq!(show(&ed.content, s), "say “|”");
+    let (ed, s) = typing_with(smart(), "|", "say \"hi\"");
+    assert_eq!(show(&ed.content, s), "say “hi”|");
+    // An empty pair goes with one Backspace.
+    let (ed, s) = typing_with(smart(), "|", "say \"hi\" \"⌫");
+    assert_eq!(show(&ed.content, s), "say “hi” |");
+    let (ed, s) = typing_with(smart(), "|", "`x \"");
+    assert_eq!(show(&ed.content, s), "`x \"|\"`");
+    check_with(smart(), "say “«hi»”", ty("'"), "say “‘«hi»’”");
+}
+
+#[test]
+fn mac_code_fences() {
+    let (mut ed, s) = typing_with(Settings::default(), "|", "```");
+    assert_eq!(show(&ed.content, s), "```|");
+    let s = ed.input(Input::Return, &[s]).selection[0];
+    assert_eq!(show(&ed.content, s), "```\n|\n```");
+    let mut s = s;
+    for k in "* not a bullet".chars() { s = ed.input(ty(&k.to_string()), &[s]).selection[0]; }
+    s = ed.input(Input::Return, &[s]).selection[0];
+    s = ed.input(ty("x"), &[s]).selection[0];
+    assert_eq!(show(&ed.content, s), "```\n* not a bullet\nx|\n```");
 }
