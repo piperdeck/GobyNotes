@@ -68,8 +68,10 @@ fn is_word(c: char) -> bool { c.is_alphanumeric() || c == '_' }
 impl Editor {
     /// What the note's math works out: answers, variables, terms (numbers, names and empty boxes) and areas. Nothing
     /// when it has no math.
-    /// shortcut: worked out for the whole note each time it's asked; keep it until a change when that shows in typing.
-    pub fn math(&self) -> Results {
+    /// shortcut: worked out for the whole note after each change; only what a change touched, when that shows in typing.
+    pub fn math(&self) -> Results { self.worked_out.borrow_mut().get_or_insert_with(|| self.work_out()).clone() }
+
+    fn work_out(&self) -> Results {
         let c = &self.content;
         let found: Vec<Widget> = c.objects.iter().filter(|(_, o)| o.list == "widgets")
             .map(|(at, o)| Widget::from_json(*at, &Json::Object(o.json.clone())))

@@ -186,6 +186,8 @@ struct Step {
 pub struct Editor {
     pub content: Content,
     pub settings: Settings,
+    /// What math works out (`math`), kept until a change.
+    worked_out: std::cell::RefCell<Option<crate::widgets::Results>>,
     /// Closers put in by pairing, which typing the closer steps over.
     closers: BTreeSet<usize>,
     /// Where bullets made by typing `- ` left their carets: `[` typed there makes one a checklist item.
@@ -214,7 +216,7 @@ pub struct Editor {
 impl Editor {
     pub fn new(content: Content, settings: Settings) -> Editor {
         Editor {
-            content, settings, closers: BTreeSet::new(), dash_bullets: Vec::new(), typing: None, undo: Vec::new(), redo: Vec::new(),
+            content, settings, worked_out: Default::default(), closers: BTreeSet::new(), dash_bullets: Vec::new(), typing: None, undo: Vec::new(), redo: Vec::new(),
             run_broken: false, output: Vec::new(), pending: Vec::new(), step_before: Vec::new(), effects: Vec::new(),
             guarded: Vec::new(), refused: false, several: false, held: None, trigger_changes: 0,
         }
@@ -382,6 +384,7 @@ impl Editor {
 
     fn apply(&mut self, c: &Change) -> Change {
         let inverse = self.content.apply(c);
+        *self.worked_out.borrow_mut() = None;
         let end = c.at + c.removed;
         self.closers = std::mem::take(&mut self.closers).into_iter()
             .filter(|p| *p < c.at || *p >= end).map(|p| c.map(p)).collect();
