@@ -20,7 +20,7 @@ corrosion_import_crate(MANIFEST_PATH ${CMAKE_CURRENT_SOURCE_DIR}/../../core/cxx/
 corrosion_set_env_vars(stickler_core_cxx STICKLER_CXX_INCLUDE=${STICKLER_CXX_INCLUDE})
 
 # The editor, shared by the app and the checks.
-add_library(stickler_editor STATIC src/NoteEdit.cpp src/NoteEdit.h src/Bridge.h)
+add_library(stickler_editor STATIC src/NoteEdit.cpp src/NoteEdit.h src/Bridge.h src/Objects.cpp src/Objects.h)
 target_include_directories(stickler_editor PUBLIC src ${STICKLER_CXX_INCLUDE})
 target_link_libraries(stickler_editor PUBLIC Qt6::Widgets stickler_core_cxx)
 # The headers come from the Rust build, so it goes first.

@@ -213,6 +213,48 @@ private slots:
         QCOMPARE(e.cursorRect().height(), typed);
         QCOMPARE(empty, typed);
     }
+
+    void typedNamesMakeWidgetsAndStamps() {
+        NoteEdit e(note("3\\n4\\n"));
+        e.show();
+        e.setTextCursor([&] { QTextCursor c(e.document()); c.movePosition(QTextCursor::End); return c; }());
+        QTest::keyClicks(&e, ";su");
+        QCOMPARE(e.listRows(), QStringList{";sum"});
+        QTest::keyClicks(&e, "m ");
+        QCOMPARE(e.objectLabel(4), QString("Sum  7"));
+        QVERIFY(e.listRows().isEmpty());
+        agree(e);
+        QTest::keyClicks(&e, "Due ;today ");
+        QVERIFY(!e.objectLabel(10).isEmpty());
+        agree(e);
+    }
+
+    void tagsAreChosenFromTheList() {
+        NoteEdit e(note(""));
+        e.show();
+        QTest::keyClicks(&e, "a #pl");
+        QCOMPARE(e.listRows(), QStringList{QString::fromUtf8("Create \u201Cpl\u201D")});
+        QTest::keyClick(&e, Qt::Key_Return);
+        QCOMPARE(e.objectLabel(2), QString("#pl"));
+        QCOMPARE(e.textCursor().position(), 3);
+        agree(e);
+        // Escape puts the list away until what's typed changes.
+        QTest::keyClicks(&e, " #p");
+        QCOMPARE(e.listRows(), QStringList{"#pl"});
+        QTest::keyClick(&e, Qt::Key_Escape);
+        QVERIFY(e.listRows().isEmpty());
+        QTest::keyClicks(&e, "l");
+        QCOMPARE(e.listRows(), QStringList{"#pl"});
+    }
+
+    void dashesMakeARule() {
+        NoteEdit e(note(""));
+        e.show();
+        QTest::keyClicks(&e, "---");
+        QTest::keyClick(&e, Qt::Key_Return);
+        QCOMPARE(e.documentText(), QString(QChar(0xFFFC)) + "\n");
+        agree(e);
+    }
 };
 
 QTEST_MAIN(EditorChecks)

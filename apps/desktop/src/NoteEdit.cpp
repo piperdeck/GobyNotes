@@ -1,5 +1,6 @@
 #include "NoteEdit.h"
 
+#include <QAbstractTextDocumentLayout>
 #include <QApplication>
 #include <QClipboard>
 #include <QContextMenuEvent>
@@ -7,6 +8,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QKeyEvent>
+#include <QListWidget>
 #include <QMenu>
 #include <QMimeData>
 #include <QMouseEvent>
@@ -67,7 +69,7 @@ QTextCharFormat charFormat(const QFont& base, int level, const QStringList& kind
 
 stickler::EditSettings settings() {
     // shortcut: the defaults until Settings exists (decision 19's smart quotes, the pairs turned off one by one).
-    return stickler::EditSettings{rust::String("([{<\"'`"), rust::String(), false};
+    return stickler::EditSettings{rust::String("([{<\"'`"), rust::String(), false, rust::String()};
 }
 
 } // namespace
@@ -81,6 +83,13 @@ NoteEdit::NoteEdit(const QString& file, QWidget* parent)
     document()->setDefaultFont(m_font);
     document()->setDocumentMargin(16);
     setTabStopDistance(24);
+    m_objects = new ObjectRenderer([this](int at) { return m_widgets.value(at); },
+                                   [this] { return viewport()->width() - 2 * document()->documentMargin() - 8; }, this);
+    document()->documentLayout()->registerHandler(objects::ObjectType, m_objects);
+    m_list = new QListWidget(viewport());
+    m_list->setFocusPolicy(Qt::NoFocus);
+    m_list->hide();
+    connect(m_list, &QListWidget::itemClicked, this, [this] { chooseFromList(); });
     reload();
     setCursorWidth(0);
     const int flash = QApplication::cursorFlashTime();
@@ -128,7 +137,7 @@ void NoteEdit::select(const stickler::Span& span) {
 
 bool NoteEdit::send(stickler::InputKind kind, const QString& text, const stickler::Span* at) {
     const stickler::Span sel = at ? *at : selection();
-    const stickler::Input input{kind, rstr(text), rust::Vec<rust::String>(), false};
+    const stickler::Input input{kind, rstr(text), rust::Vec<rust::String>(), false, rust::String()};
     const auto result = m_core->input(input, rust::Slice<const stickler::Span>(&sel, 1));
     if (result.changes.empty() && result.selection.empty() && !result.beep) return false;
     apply(result);
@@ -147,6 +156,30 @@ void NoteEdit::keyPressEvent(QKeyEvent* e) {
     if (e == QKeySequence::Cut) {
         if (textCursor().hasSelection()) { copy(); send(K::Backspace); }
         return;
+    }
+    // While the list is up, it takes the arrows, Return, Tab and Escape.
+    if (m_list->isVisible() && !ctrl && !alt) {
+        switch (e->key()) {
+        case Qt::Key_Up:
+        case Qt::Key_Down: {
+            const int n = m_list->count();
+            m_list->setCurrentRow((m_list->currentRow() + (e->key() == Qt::Key_Down ? 1 : n - 1)) % n);
+            return;
+        }
+        case Qt::Key_Return:
+        case Qt::Key_Enter:
+        case Qt::Key_Tab:
+            chooseFromList();
+            return;
+        case Qt::Key_Escape: {
+            const auto info = m_core->completion(uint32_t(textCursor().position()));
+            m_dismissed = QString("%1:%2").arg(info.range.location).arg(qstr(info.query));
+            m_list->hide();
+            return;
+        }
+        default:
+            break;
+        }
     }
     switch (e->key()) {
     case Qt::Key_Return:
@@ -247,6 +280,7 @@ void NoteEdit::apply(const stickler::EditResult& result) {
     if (!result.selection.empty()) select(result.selection[0]);
     if (result.beep) QApplication::beep();
     if (!result.changes.empty()) { refreshStructure(); emit edited(); }
+    updateList();
     wakeCaret();
     ensureCursorVisible();
     viewport()->update();
@@ -269,7 +303,17 @@ void NoteEdit::applyChange(const stickler::Change& change) {
         c.insertText(text.mid(start, end - start), charFormat(m_font, 0, kinds[size_t(start)]));
         start = end;
     }
-    // shortcut: objects are U+FFFC with no drawing of their own until phase 3; the core keeps them.
+    // Each object's JSON on its character, which the renderer draws from.
+    for (const auto& object : change.objects) {
+        QTextCursor o(document());
+        o.setPosition(at + int(object.location));
+        o.setPosition(at + int(object.location) + 1, QTextCursor::KeepAnchor);
+        QTextCharFormat f;
+        f.setObjectType(objects::ObjectType);
+        f.setProperty(objects::ListProperty, qstr(object.list));
+        f.setProperty(objects::JsonProperty, qstr(object.json));
+        o.mergeCharFormat(f);
+    }
     QTextBlock block = document()->findBlock(at);
     const int first = block.position();
     for (const auto& line : change.lines) {
@@ -297,17 +341,24 @@ void NoteEdit::styleLine(QTextBlock block, const stickler::Line& line) {
     c.setBlockCharFormat(charFormat(m_font, level, {}));
     // Its characters take the line's size, keeping their own formatting.
     std::vector<std::pair<int, int>> runs;
-    std::vector<QStringList> runKinds;
+    std::vector<QTextCharFormat> old;
     for (auto it = block.begin(); !it.atEnd(); ++it) {
         const QTextFragment f = it.fragment();
         runs.emplace_back(f.position(), f.length());
-        runKinds.push_back(f.charFormat().property(KindsProperty).toStringList());
+        old.push_back(f.charFormat());
     }
     for (size_t k = 0; k < runs.size(); ++k) {
         QTextCursor r(document());
         r.setPosition(runs[k].first);
         r.setPosition(runs[k].first + runs[k].second, QTextCursor::KeepAnchor);
-        r.setCharFormat(charFormat(m_font, level, runKinds[k]));
+        QTextCharFormat f = charFormat(m_font, level, old[k].property(KindsProperty).toStringList());
+        // An object keeps what it is.
+        if (old[k].objectType() == objects::ObjectType) {
+            f.setObjectType(objects::ObjectType);
+            f.setProperty(objects::ListProperty, old[k].property(objects::ListProperty));
+            f.setProperty(objects::JsonProperty, old[k].property(objects::JsonProperty));
+        }
+        r.setCharFormat(f);
     }
 }
 
@@ -324,6 +375,7 @@ void NoteEdit::reload() {
 
 void NoteEdit::refreshStructure() {
     refreshFolds();
+    refreshWidgets();
     m_labels.clear();
     for (const auto& label : m_core->numbering()) m_labels.insert(int(label.location), qstr(label.label));
 }
@@ -514,4 +566,96 @@ void NoteEdit::mousePressEvent(QMouseEvent* e) {
         }
     }
     QTextEdit::mousePressEvent(e);
+}
+
+// MARK: Objects and the list
+
+QString NoteEdit::widgetText(const stickler::WidgetChip& chip) const {
+    const QString kind = qstr(chip.kind);
+    if (!chip.known) return tr("Unknown Widget: %1").arg(kind);
+    static const QHash<QString, QString> names{{"sum", tr("Sum")}, {"count", tr("Count")}, {"math", tr("Math")},
+        {"end", tr("End")}, {"paste", tr("Paste")}, {"toc", tr("Contents")}, {"numlist", tr("Number")}};
+    QString text = names.value(kind, kind);
+    if (!chip.detail.empty()) text += " " + qstr(chip.detail);
+    if (!chip.value.empty()) text += "  " + qstr(chip.value);
+    const QString direction = qstr(chip.direction);
+    if (direction == "up") text += "  ↑"; else if (direction == "down" && kind != "paste" && kind != "end" && kind != "toc") text += "  ↓";
+    return text;
+}
+
+void NoteEdit::refreshWidgets() {
+    QHash<int, QString> next;
+    for (const auto& chip : m_core->widgets()) next.insert(int(chip.location), widgetText(chip));
+    if (next == m_widgets) return;
+    // A chip whose text changed is laid out again, at its new size.
+    QList<int> changed;
+    for (auto it = next.begin(); it != next.end(); ++it) if (m_widgets.value(it.key()) != it.value()) changed << it.key();
+    m_widgets = next;
+    const bool wasApplying = m_applying;
+    m_applying = true;
+    for (int at : changed) document()->markContentsDirty(at, 1);
+    m_applying = wasApplying;
+}
+
+QString NoteEdit::objectLabel(int position) const {
+    QTextCursor c(document());
+    c.setPosition(position + 1);
+    const QTextCharFormat f = c.charFormat();
+    if (f.objectType() != objects::ObjectType) return {};
+    return m_objects->label(position, f.property(objects::ListProperty).toString(),
+                            QJsonDocument::fromJson(f.property(objects::JsonProperty).toString().toUtf8()).object());
+}
+
+QStringList NoteEdit::listRows() const {
+    QStringList rows;
+    if (m_list->isVisible()) for (int k = 0; k < m_list->count(); ++k) rows << m_list->item(k)->text();
+    return rows;
+}
+
+void NoteEdit::updateList() {
+    const QTextCursor cursor = textCursor();
+    const auto info = m_core->completion(uint32_t(cursor.position()));
+    const QString kind = qstr(info.kind);
+    const QString key = QString("%1:%2").arg(info.range.location).arg(qstr(info.query));
+    if (cursor.hasSelection() || kind.isEmpty() || key == m_dismissed) { m_list->hide(); return; }
+    m_dismissed.clear();
+    const QString query = qstr(info.query);
+    QStringList rows;
+    m_listNames.clear();
+    if (kind == "tags") {
+        // Making a new one named what's typed, then this note's tags that start with it.
+        QStringList tags;
+        for (const auto& name : m_core->tag_names()) {
+            const QString tag = qstr(name);
+            if (tag.startsWith(query, Qt::CaseInsensitive)) tags << tag;
+        }
+        const bool exact = std::any_of(tags.begin(), tags.end(), [&](const QString& t) { return t.compare(query, Qt::CaseInsensitive) == 0; });
+        if (!exact && std::any_of(query.begin(), query.end(), [](QChar ch) { return ch.isLetter(); })) {
+            rows << tr("Create \u201C%1\u201D").arg(query);
+            m_listNames << query;
+        }
+        for (const QString& t : tags) { rows << "#" + t; m_listNames << t; }
+    } else {
+        for (const auto& m : m_core->macros(rstr(query), kind == "stamps")) {
+            rows << ";" + qstr(m.offered);
+            m_listNames << qstr(m.name);
+        }
+    }
+    if (rows.isEmpty()) { m_list->hide(); return; }
+    m_list->clear();
+    m_list->addItems(rows);
+    m_list->setCurrentRow(0);
+    const QRect caret = cursorRect();
+    const int height = std::min(8, int(rows.size())) * (m_list->sizeHintForRow(0) + 1) + 6;
+    m_list->setGeometry(caret.left(), caret.bottom() + 4, std::max(180, m_list->sizeHintForColumn(0) + 30), height);
+    m_list->show();
+    m_list->raise();
+}
+
+void NoteEdit::chooseFromList() {
+    const int row = m_list->currentRow();
+    if (row < 0 || row >= m_listNames.size()) return;
+    const QString name = m_listNames[row];
+    m_list->hide();
+    send(stickler::InputKind::Complete, name);
 }

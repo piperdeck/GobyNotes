@@ -11,6 +11,9 @@
 #include <QTimer>
 #include <QTextEdit>
 #include "Bridge.h"
+#include "Objects.h"
+
+class QListWidget;
 
 class NoteEdit : public QTextEdit {
     Q_OBJECT
@@ -34,6 +37,10 @@ public:
     void redo();
     // Folds or unfolds the line holding `position`, as its chevron does.
     void toggleFoldAt(int position, bool recursive = false) { toggleFold(document()->findBlock(position), recursive); }
+    // The text the object at `position` shows (empty if there's none).
+    QString objectLabel(int position) const;
+    // The rows of the list under the caret (empty when it's hidden).
+    QStringList listRows() const;
     // Whether the line holding `position` is shown (not hidden by a fold).
     bool isShown(int position) const { return document()->findBlock(position).isVisible(); }
 
@@ -67,6 +74,13 @@ private:
     // Keeps the caret out of hidden lines after the view moved it from `from` (it may stop past a ⋯).
     void skipHidden(int from);
     void toggleFold(const QTextBlock& block, bool recursive);
+    // The widgets' text, from the core after each change.
+    void refreshWidgets();
+    // Shows, updates or hides the list of widgets or tags for what's typed at the caret.
+    void updateList();
+    void chooseFromList();
+    // What a widget shows: its kind, what it counts, its value.
+    QString widgetText(const stickler::WidgetChip& chip) const;
     // The caret is the editor's own (Qt's only restarts its blink for keys it handles itself): shown steadily while
     // typing or moving, blinking after a pause.
     void wakeCaret();
@@ -85,6 +99,13 @@ private:
     QSet<int> m_foldable;
     QVector<QPair<int, stickler::Span>> m_folded;
     QFont m_font;
+    ObjectRenderer* m_objects = nullptr;
+    QHash<int, QString> m_widgets;
+    // The list under the caret: its rows' names (what choosing one sends), and the completion it was shown for, so
+    // Escape keeps it away until what's typed changes.
+    QListWidget* m_list = nullptr;
+    QStringList m_listNames;
+    QString m_dismissed;
     QTimer m_blink;
     bool m_caretOn = true;
 };
