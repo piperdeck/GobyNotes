@@ -1,0 +1,281 @@
+//! The edit API (specs/initiatives/edit-api.md): a note's content, owned by the core while it's open, the editing rules
+//! that decide what each input does to it, and undo. A front end sends an `Input` with its selection and applies the
+//! `Edit` that comes back; nothing else changes its text.
+//!
+//! The rules are ports of the Mac's (`NoteTextView` and its extensions), one module per feature, tried in the Mac's
+//! order. Each takes the content and the selection and makes changes through `Editor::change`, which records them for
+//! undo. Phase 1 acts at the main selection only; several cursors come in phase 3.
+
+pub mod content;
+mod editing;
+mod indentation;
+mod lists;
+mod pairing;
+mod triggers;
+#[cfg(test)]
+mod tests;
+
+use crate::note::Note;
+use crate::parse::Span;
+use content::{Change, Content, LineData};
+use std::collections::BTreeSet;
+
+/// What the rules read from the app's settings (format/Settings.md, specs/features/settings.md).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Settings {
+    /// The openers whose pairs close themselves, as their straight characters: `(`, `[`, `{`, `<`, `"`, `'`, `` ` ``.
+    pub auto_pairs: Vec<u16>,
+    /// Curly quotes for typed `"` and `'` outside code, for the language the platform has: (opening, closing).
+    pub smart_quotes: Option<SmartQuotes>,
+    /// Tab types a tab character, rather than indenting.
+    pub tab_types_tab: bool,
+    /// The default format of a numbered list at each indent (deeper indents take turns), as `format` JSON
+    /// (format/NoteFormat.md, "Widget", `numlist`).
+    pub numbered_formats: Vec<Note>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SmartQuotes {
+    pub double: (u16, u16),
+    pub single: (u16, u16),
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        let format = |style: &str| serde_json::json!({"style": style, "punctuation": "period", "background": true})
+            .as_object().cloned().unwrap();
+        Settings {
+            auto_pairs: "([{<\"'`".encode_utf16().collect(),
+            smart_quotes: None,
+            tab_types_tab: false,
+            numbered_formats: vec![format("numbers"), format("lowerLetters"), format("lowerRoman")],
+        }
+    }
+}
+
+/// What the person did.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Input {
+    /// Typed text, an input method's finished text, an autocorrection: replaces the selection. `kinds` is the
+    /// formatting the text gets when the front end has set it (with nothing selected); otherwise it takes the
+    /// formatting of the character before it on its line.
+    Type { text: String, kinds: Option<Vec<String>> },
+    Return,
+    /// ⇧⏎: a line break that doesn't end the line.
+    LineBreak,
+    Tab,
+    Backtab,
+    Backspace,
+    /// Forward delete.
+    Delete,
+    Indent,
+    Outdent,
+    MoveLinesUp,
+    MoveLinesDown,
+    /// Deletes the lines the selection touches with everything nested under them.
+    DeleteLines,
+}
+
+/// Something for the front end to do besides changing its text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Effect {
+    /// Nothing could be done (indenting past the deepest level, moving the first line up).
+    Beep,
+}
+
+/// What an input did: the changes to apply, in order, each in the coordinates the one before left; the selection
+/// afterwards; and anything else to do. No changes and no effects: the input did nothing.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Edit {
+    pub changes: Vec<Change>,
+    pub selection: Vec<Span>,
+    pub effects: Vec<Effect>,
+}
+
+/// Which run of inputs a step belongs to: a run of typing, or of deleting, is undone together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Run { Alone, Typing, Deleting }
+
+/// One undo step: its changes, the changes that undo them (in the order to apply them), and the selection either side.
+#[derive(Debug, Clone)]
+struct Step {
+    forward: Vec<Change>,
+    inverse: Vec<Change>,
+    before: Vec<Span>,
+    after: Vec<Span>,
+    run: Run,
+}
+
+pub struct Editor {
+    pub content: Content,
+    pub settings: Settings,
+    /// Closers put in by pairing, which typing the closer steps over.
+    closers: BTreeSet<usize>,
+    /// Where a bullet made by typing `- ` left the caret: `[` typed there makes it a checklist item.
+    dash_bullet: Option<usize>,
+    undo: Vec<Step>,
+    redo: Vec<Step>,
+    /// The last step can't be added to (undo, redo, or the front end said so).
+    run_broken: bool,
+    // The input being worked out:
+    output: Vec<Change>,
+    pending: Vec<(Change, Change)>,
+    step_before: Vec<Span>,
+    effects: Vec<Effect>,
+}
+
+impl Editor {
+    pub fn new(content: Content, settings: Settings) -> Editor {
+        Editor {
+            content, settings, closers: BTreeSet::new(), dash_bullet: None, undo: Vec::new(), redo: Vec::new(),
+            run_broken: false, output: Vec::new(), pending: Vec::new(), step_before: Vec::new(), effects: Vec::new(),
+        }
+    }
+
+    /// Does what `input` does at `selection` (the main selection first).
+    pub fn input(&mut self, input: Input, selection: &[Span]) -> Edit {
+        let len = self.content.text.len();
+        let clamp = |s: &Span| { let a = s.location.min(len); Span::new(a, s.length.min(len - a)) };
+        let selection: Vec<Span> = selection.iter().map(clamp).collect();
+        let Some(&sel) = selection.first() else { return Edit::default() };
+        self.step_before = selection.clone();
+        let dash_bullet = self.dash_bullet.take();
+        let done = match input {
+            Input::Type { text, kinds } => self.type_text(&text, kinds, sel, dash_bullet),
+            Input::Return => self.newline(sel),
+            Input::LineBreak => {
+                let caret = self.insert(sel, &[content::LINE_BREAK], None, LineData::default());
+                Some((Span::new(caret, 0), Run::Typing))
+            }
+            Input::Tab if self.settings.tab_types_tab => {
+                let caret = self.insert(sel, &[content::TAB], None, LineData::default());
+                Some((Span::new(caret, 0), Run::Typing))
+            }
+            Input::Backtab if self.settings.tab_types_tab => None,
+            Input::Tab | Input::Indent => self.shift_indent(sel, 1),
+            Input::Backtab | Input::Outdent => self.shift_indent(sel, -1),
+            Input::Backspace => self.delete_backward(sel),
+            Input::Delete => self.delete_forward(sel),
+            Input::MoveLinesUp => self.move_lines(sel, true),
+            Input::MoveLinesDown => self.move_lines(sel, false),
+            Input::DeleteLines => self.delete_lines(sel),
+        };
+        let selection = match done {
+            Some((after, run)) => { self.commit(run, vec![after]); vec![after] }
+            None => selection,
+        };
+        Edit { changes: std::mem::take(&mut self.output), selection, effects: std::mem::take(&mut self.effects) }
+    }
+
+    pub fn can_undo(&self) -> bool { !self.undo.is_empty() }
+    pub fn can_redo(&self) -> bool { !self.redo.is_empty() }
+
+    /// Takes back the last step, putting the selection back as it was before it.
+    pub fn undo(&mut self) -> Edit {
+        let Some(step) = self.undo.pop() else { return Edit::default() };
+        for c in &step.inverse { self.apply(c); }
+        self.run_broken = true;
+        let selection = step.before.clone();
+        self.redo.push(step);
+        Edit { changes: std::mem::take(&mut self.output), selection, effects: Vec::new() }
+    }
+
+    pub fn redo(&mut self) -> Edit {
+        let Some(step) = self.redo.pop() else { return Edit::default() };
+        for c in &step.forward { self.apply(c); }
+        self.run_broken = true;
+        let selection = step.after.clone();
+        self.undo.push(step);
+        Edit { changes: std::mem::take(&mut self.output), selection, effects: Vec::new() }
+    }
+
+    /// Ends the run of typing or deleting, so the next input starts a step of its own (the front end calls it after a
+    /// pause, or when the caret is moved and back again).
+    pub fn break_run(&mut self) { self.run_broken = true; }
+
+    // MARK: For the rules
+
+    /// Applies `c`, recording it for the front end and for undo.
+    fn change(&mut self, c: Change) {
+        let inverse = self.apply(&c);
+        self.pending.push((c, inverse));
+    }
+
+    fn apply(&mut self, c: &Change) -> Change {
+        let inverse = self.content.apply(c);
+        let end = c.at + c.removed;
+        self.closers = std::mem::take(&mut self.closers).into_iter()
+            .filter(|p| *p < c.at || *p >= end).map(|p| c.map(p)).collect();
+        self.output.push(c.clone());
+        inverse
+    }
+
+    /// Ends the step the changes since the last one make, joining it to the step before when both are the same run
+    /// and nothing happened between them. `after` is the selection it leaves.
+    fn commit(&mut self, run: Run, after: Vec<Span>) {
+        let pending = std::mem::take(&mut self.pending);
+        let before = std::mem::replace(&mut self.step_before, after.clone());
+        if pending.is_empty() {
+            // Stepping over a closer moves the caret without a change, and the run of typing carries on past it.
+            if run != Run::Alone && let Some(last) = self.undo.last_mut() && last.run == run && last.after == before {
+                last.after = after;
+            }
+            return;
+        }
+        self.redo.clear();
+        let (forward, mut inverse): (Vec<Change>, Vec<Change>) = pending.into_iter().unzip();
+        inverse.reverse();
+        if run != Run::Alone && !self.run_broken
+            && let Some(last) = self.undo.last_mut()
+            && last.run == run && last.after == before {
+            last.forward.extend(forward);
+            inverse.append(&mut last.inverse);
+            last.inverse = inverse;
+            last.after = after;
+            return;
+        }
+        self.run_broken = false;
+        self.undo.push(Step { forward, inverse, before, after, run });
+    }
+
+    /// Replaces `sel` with `text`, which takes `kinds` (or, if none, the formatting before it on its line). The line
+    /// `sel` starts in keeps its data, and lines the text makes get `new_line`'s. Gives the caret after it.
+    fn insert(&mut self, sel: Span, text: &[u16], kinds: Option<Vec<String>>, new_line: LineData) -> usize {
+        let kinds = kinds.unwrap_or_else(|| self.kinds_before(sel.location));
+        let marks = if text.is_empty() { Vec::new() } else { kinds.into_iter().map(|k| (k, Span::new(0, text.len()))).collect() };
+        let added = text.iter().filter(|c| **c == content::NEWLINE).count();
+        let mut lines = vec![self.content.lines[self.content.line_of(sel.location)].clone()];
+        lines.extend(std::iter::repeat_n(new_line, added));
+        self.change(Change { at: sel.location, removed: sel.length, text: text.to_vec(), marks, objects: Vec::new(), lines });
+        sel.location + text.len()
+    }
+
+    /// The formatting typed text takes at `at`: the character before's, on the same line.
+    fn kinds_before(&self, at: usize) -> Vec<String> {
+        if at == 0 || self.content.text[at - 1] == content::NEWLINE { return Vec::new(); }
+        self.content.kinds_at(at - 1)
+    }
+
+    fn delete(&mut self, range: Span) {
+        if range.length > 0 { self.insert(range, &[], Some(Vec::new()), LineData::default()); }
+    }
+
+    /// Gives line `line` the data `data`.
+    fn set_line(&mut self, line: usize, data: LineData) {
+        if self.content.lines[line] == data { return; }
+        let at = self.content.start(line);
+        self.change(Change { at, removed: 0, text: Vec::new(), marks: Vec::new(), objects: Vec::new(), lines: vec![data] });
+    }
+
+    /// Gives line `line` the style `style` (JSON), keeping its anchor and fold.
+    fn set_style(&mut self, line: usize, style: Option<serde_json::Value>) {
+        let mut data = self.content.lines[line].clone();
+        data.style = style.and_then(|s| s.as_object().cloned());
+        self.set_line(line, data);
+    }
+
+    fn beep(&mut self) { self.effects.push(Effect::Beep); }
+}
+
+/// A style's JSON.
+fn style(name: &str) -> serde_json::Value { serde_json::json!({"style": name}) }
