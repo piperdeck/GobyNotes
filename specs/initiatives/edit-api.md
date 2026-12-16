@@ -2,7 +2,7 @@
 
 **Goal:** what an edit does to a note is decided once, in the core, for every app. The editing rules are the core's: Enter in a list, Tab, auto-pairing, typing triggers, joining lines and the rest. So are undo and redo. A front end draws the note, reads the keyboard and the input method, and applies the changes the core gives back. It's the first part of the [Rust core](rust-core.md)'s step 7, so the Windows editor ([windows.md](../apps/windows.md), decision 1) is built on it instead of porting the rules to C++. iOS (step 8) is its second user, and Android and the Mac move onto it after Windows.
 
-**State (2026-12-16):** architecture decided; **phases 1 and 2 done, and phase 3's steps 3a–3c** ("Step 3c: where it's got to"). Branch `cross-platform/rust-core/changes-6` (worktree `.worktrees/edit-api`), which stays unmerged until Android and the Mac are on the editor (decision 4). **Next:** step 3d, paste and copy. Merge `main` in before any phase that builds the Mac app ("Phases").
+**State (2026-12-16):** architecture decided; **phases 1 and 2 done, and phase 3's steps 3a–3d** ("Step 3d: where it's got to"). Branch `cross-platform/rust-core/changes-6` (worktree `.worktrees/edit-api`), which stays unmerged until Android and the Mac are on the editor (decision 4). **Next:** step 3e, smart checklists. Merge `main` in before any phase that builds the Mac app ("Phases").
 
 Today the rules exist twice: in the Mac's `NoteTextView` and its extensions (about 9,000 lines of Swift, the reference for behaviour), and Android's port in `NoteEditText`. Undo is `NSUndoManager` on the Mac and a stack of note snapshots on Android. The core's `OpenNote` mirrors each editor's text and line styles to answer questions about structure (code blocks, folds, numbering, widgets), but it decides nothing.
 
@@ -117,7 +117,7 @@ Each phase leaves every app building. Windows' editor waits for phase 2, and the
    - **3a** (done 2026-12-16, "Step 3a: where it's got to"): deleting by word; formatting (toggling kinds, Clear Formatting, inline code, typing formatting, which the core keeps); text styles (headings, lists, quotes, code blocks, the text style picker); checking items (smart checklists wait for 3e); and the structure Windows draws from (numbered items' labels).
    - **3b** (done 2026-12-16, "Step 3b: where it's got to"): folding (folding and unfolding, Return and Backspace at folded lines, edits in folded sections, the caret kept out of hidden text).
    - **3c** (done 2026-12-16, "Step 3c: where it's got to"): objects (inserting and deleting tags, stamps, links, images, widgets; `:now`, `:today`, `---` and Return, the widget list and its character, below); Windows draws them.
-   - **3d:** paste (Markdown and rich text in, lines at the line's level, `:paste`'s writes) and copy.
+   - **3d** (done 2026-12-16, "Step 3d: where it's got to"): paste (Markdown and rich text in, lines at the line's level, `:paste`'s writes) and copy.
    - **3e:** smart checklists.
    - **3f:** several cursors.
    - **3g:** math (boxes, Tab between numbers, renaming, `@` operations).
@@ -125,6 +125,19 @@ Each phase leaves every app building. Windows' editor waits for phase 2, and the
    - **The widget character becomes `;`** (Piper, 2026-12-16), in place of `:`, with a setting to choose another character ([widgets](../features/widgets.md), "Planned"). The rules that start widgets, tables, numbered lists and date stamps read it from `Settings`. Settled 2026-12-16 (widgets.md, "Planned: the widget character"): everything in the list uses it (`;now`, `;today`, `;table` too), `:=` stays; Markdown is written with the current character and read with either; the setting takes punctuation no other trigger uses; it's per device, not synced.
 4. **Changes from elsewhere:** live editing and sync through the editor, with undo moved through others' changes.
 5. **Android, then the Mac, move onto it:** their rules and undo go, and so does `OpenNote`'s mirroring. Android goes first, since its rules are the port. Then iOS starts on it (step 8).
+
+### Step 3d: where it's got to
+
+Done 2026-12-16 on this branch; the Windows app installed on the VM with it.
+
+- **Markdown out** (`markdown.rs`, `export`): the Mac's Markdown export, ported by way of Android's: line styles as markers (numbered items counted, nested quotes as `> > `, nothing in code), formatting as `==`, `**`, `*` and `~~` hugging words, tags, links (a lone chip as its address, links to the note's own headings as `#slug`), widgets by name with the widget character, tables as Markdown tables, stamps through the app's format (`iso_stamp_text` in UTC for the fixtures), images left out. **It matches every shared fixture's `.expected.md` byte for byte**, so it's ready to replace the apps' own exports. `plain`, for Plain Copy.
+- **Markdown in** (`markdown.rs`, `import`): pasted text cleaned (line endings, U+2028, U+FFFC), with the formatting typing would have; then, outside code: `==highlights==`, a lone web address or note link as a chip, `[title](url)` chips, bracketed stamps (ISO, with a weekday, RFC 3339; local times in `Settings::utc_offset_minutes`), widget names (`:` or the widget character, aliases, arrows) and rules on lines of their own, Markdown tables, list markers, checkboxes, numbers and quotes (spaces as levels, in units of 2–4), and headings.
+- **Paste** (`paste.rs`): `Input::Paste` (Markdown, or exactly as it is with `plain`) and `Input::PasteNote` (Stickler's own format, everything kept), with the Mac's rules: the first line's markers make the line's style at its start, are dropped on an item's text, and stay text mid-line; whole lines pasted after a line's tabs go above it; lines take the level of the line they're pasted on, keeping how much deeper each was; anchors already in the note aren't duplicated. **Copy** (`Editor::copy`): Stickler's own format (a note holding the selection, each line's style kept when its text is taken whole), Markdown, and plain text.
+- **The bridges:** the inputs, and `copy`, through UniFFI and `cxx`.
+- **Windows:** Ctrl+C and Ctrl+X give Stickler's own format (`application/x-stickler-note`) and Markdown as text (dragging out too); Ctrl+V pastes Stickler's format or Markdown; Ctrl+Shift+C and Ctrl+Shift+V are Plain Copy and Plain Paste. 22 Qt checks.
+- Tests: the Mac's `PasteTests`, `pasteAsIs`, `plainCopy`, `pastedLinesGoAtTheLevelOfTheLine`, `pastedMarkdownQuotesBecomeQuoteLines` and `copyAndPasteRoundTrips`, ported, with the fixtures' export (54 in all).
+
+**Not done:** rich text in (HTML from other apps, reduced to bold, italic and strikethrough) and out (Windows' `HTML Format`); pasting images (they need the note's `Images` folder, with All Notes); the system stamp formats (short, medium, long), which are the platform's to write and read; links in pasted Markdown tables' cells (they stay text); a numbered item copied out of a list keeps counting from 1, where the Mac keeps its number; `:paste`'s writes (`paste_edit` is the core's already; watching the clipboard is Windows' front end); pasting at several cursors (3f).
 
 ### Step 3c: where it's got to
 
@@ -223,3 +236,4 @@ Done 2026-12-16 on this branch. Nothing in the apps uses it yet.
 - 2026-12-16 — Step 3b done: folding in the core (what folds hide, folding, the ⋯'s caret stop, unfolding what edits and undo reveal, moving folded lines), and on Windows.
 - 2026-12-16 — The widget character's details settled with Piper: it starts everything in the list, Markdown reads `:` too, punctuation only, per device.
 - 2026-12-16 — Step 3c done: objects in the core (typed names, stamps, rules, the list's completions, tags, inserting objects), and on Windows drawn, with the widget and tag list and Ctrl+K.
+- 2026-12-16 — Step 3d done: Markdown export (matching every fixture), paste and copy in the core, and on Windows.
