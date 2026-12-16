@@ -4,7 +4,6 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QContextMenuEvent>
-#include <QFontInfo>
 #include <QInputDialog>
 #include <QKeyEvent>
 #include <QMenu>
@@ -27,7 +26,8 @@ TableView::TableView(NoteEdit* note, int at) : QWidget(note->viewport()), m_note
     m_clip->hide();
     // The only widget a cell holds is a paste.
     m_objects = new ObjectRenderer([](int) { return tr("Paste"); }, [] { return 40.0; }, this);
-    const qreal size = QFontInfo(note->noteFont()).pixelSize();
+    // (The line's height rather than the font's pixel size, which a font may not say.)
+    const qreal size = QFontMetricsF(note->noteFont()).height() * 0.75;
     m_padX = std::round(size * 0.45);
     m_padY = std::max(2.0, std::round(size * 0.2));
     m_minWidth = std::round(size * 3);
