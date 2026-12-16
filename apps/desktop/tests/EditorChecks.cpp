@@ -7,6 +7,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include "NoteEdit.h"
+#include "TableView.h"
 
 static QString note(const QString& text, const QString& extra = {}) {
     return QString(R"({"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","formatVersion":2,"text":"%1"%2})").arg(text, extra);
@@ -466,6 +467,156 @@ private slots:
         QVERIFY(e.documentText().endsWith(QString::fromUtf8("\ncarrots × sqrt(9^2) =")));
         QCOMPARE(e.answer(int(e.documentText().size()) - 1), QString("36"));
         QVERIFY(e.listRows().isEmpty());
+        agree(e);
+    }
+
+    // The first table's cells, a line per row.
+    static QString cells(NoteEdit& e) {
+        QStringList rows;
+        const TableView* t = e.tables().value(0);
+        for (int r = 0; t && r < t->rows(); ++r) {
+            QStringList row;
+            for (int c = 0; c < t->columns(); ++c) row << t->cellText(r, c);
+            rows << row.join("|");
+        }
+        return rows.join("/");
+    }
+    static QString tableNote(const QString& above, const QString& table, const QString& below) {
+        return note(above + "\\uFFFC" + below, QString(R"(,"tables":[{"location":%1,%2}])").arg(QString(above).replace("\\n", "\n").size()).arg(table));
+    }
+
+    void tablesAreTypedIn() {
+        NoteEdit e(note(""));
+        e.resize(420, 520);
+        e.show();
+        QTest::keyClicks(&e, ";table ");
+        QCOMPARE(e.tables().size(), 1);
+        TableView* t = e.tables()[0];
+        QVERIFY(t->active() && t->editor());
+        const auto type = [&](const char* keys) { QTest::keyClicks(t->editor(), keys); };
+        const auto press = [&](int key, Qt::KeyboardModifiers m = Qt::NoModifier) { QTest::keyClick(t->editor(), Qt::Key(key), m); };
+        // Tab adds a column, and Return a row, under the column Tab started from.
+        type("Item");
+        press(Qt::Key_Tab);
+        type("Cost");
+        press(Qt::Key_Return);
+        QCOMPARE(cells(e), QString("Item|Cost/|"));
+        QCOMPARE(*t->active(), (TableView::Cell{1, 0}));
+        // A cell takes the note's typing: pairs, triggers for its styles, formatting.
+        type("-[tea (hot)");
+        press(Qt::Key_Return, Qt::ControlModifier);
+        press(Qt::Key_Tab);
+        type("3");
+        press(Qt::Key_A, Qt::ControlModifier);
+        press(Qt::Key_B, Qt::ControlModifier);
+        QCOMPARE(cells(e), QString("Item|Cost/tea (hot)|3"));
+        QVERIFY(e.file().contains("\"checked\" : true"));
+        QVERIFY(e.file().contains("\"bold\" : ["));
+        agree(e);
+        // Undo takes back a cell's whole edit, then the one before.
+        press(Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(cells(e), QString("Item|Cost/tea (hot)|"));
+        press(Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(cells(e), QString("Item|Cost/|"));
+        press(Qt::Key_Y, Qt::ControlModifier);
+        QCOMPARE(cells(e), QString("Item|Cost/tea (hot)|"));
+        agree(e);
+    }
+
+    void tablesAreMovedThroughAndLeft() {
+        NoteEdit e(tableNote("above\\n", R"("cells":[["ab","cd"],["ef","gh"]])", "\\nbelow"));
+        e.resize(420, 520);
+        e.show();
+        TableView* t = e.tables()[0];
+        const auto press = [&](int key, Qt::KeyboardModifiers m = Qt::NoModifier) {
+            QTest::keyClick(t->editor() ? static_cast<QWidget*>(t->editor()) : t->hasSelection() ? static_cast<QWidget*>(t) : &e, Qt::Key(key), m);
+        };
+        const auto at = [&](int r, int c) { return t->active() && *t->active() == TableView::Cell{r, c}; };
+        e.setTextCursor([&] { QTextCursor c(e.document()); c.setPosition(5); return c; }());
+        press(Qt::Key_Right);
+        QVERIFY(at(0, 0));
+        // Through the cells as one text, wrapping between rows, and out of the last.
+        for (int k = 0; k < 3; ++k) press(Qt::Key_Right);
+        QVERIFY(at(0, 1));
+        for (int k = 0; k < 3; ++k) press(Qt::Key_Right);
+        QVERIFY(at(1, 0));
+        press(Qt::Key_Up);
+        QVERIFY(at(0, 0));
+        press(Qt::Key_Down, Qt::ControlModifier);
+        press(Qt::Key_Down, Qt::ControlModifier);
+        QVERIFY(!t->active());
+        QCOMPARE(e.textCursor().position(), 8);
+        press(Qt::Key_Up);
+        QVERIFY(at(1, 0));
+        // Lines moved, added and deleted.
+        press(Qt::Key_Up, Qt::AltModifier | Qt::ShiftModifier);
+        QCOMPARE(cells(e), QString("ef|gh/ab|cd"));
+        QVERIFY(at(0, 0));
+        press(Qt::Key_Return, Qt::AltModifier | Qt::ShiftModifier);
+        QCOMPARE(cells(e), QString("ef||gh/ab||cd"));
+        QTest::keyClicks(t->editor(), "x");
+        QCOMPARE(cells(e), QString("ef|x|gh/ab||cd"));
+        // Shift and an arrow go on from a cell's text into cells.
+        press(Qt::Key_A, Qt::ControlModifier);
+        press(Qt::Key_Down, Qt::ShiftModifier);
+        QVERIFY(t->hasSelection());
+        press(Qt::Key_B, Qt::ControlModifier);
+        QTest::keyClick(t, Qt::Key_Delete, Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(cells(e), QString("ef|gh/ab|cd"));
+        agree(e);
+        // Escape selects the table, and Backspace deletes it.
+        press(Qt::Key_Escape);
+        QVERIFY(e.hasTableSelected(6));
+        QTest::keyClick(&e, Qt::Key_Backspace);
+        QCOMPARE(e.tables().size(), 0);
+        agree(e);
+        e.undo();
+        QCOMPARE(e.tables().size(), 1);
+        QCOMPARE(cells(e), QString("ef|gh/ab|cd"));
+    }
+
+    void tablesAreSelectedCopiedAndDragged() {
+        NoteEdit e(tableNote("", R"("cells":[["a","b","c"],["d","e","f"],["g","h","i"]],"styles":[[{},{},{}],[{"style":"checklist","checked":false},{},{}],[{},{},{}]])", "\\n"));
+        e.resize(420, 520);
+        e.show();
+        TableView* t = e.tables()[0];
+        const auto middle = [&](int r, int c) { return t->cellRect(r, c).center().toPoint(); };
+        const auto drag = [&](QPoint from, QPoint to) {
+            QTest::mousePress(t, Qt::LeftButton, {}, from);
+            for (const QPoint& p : {(from + to) / 2, to}) {
+                QMouseEvent move(QEvent::MouseMove, p, t->mapToGlobal(p), Qt::NoButton, Qt::LeftButton, {});
+                QApplication::sendEvent(t, &move);
+            }
+            QTest::mouseRelease(t, Qt::LeftButton, {}, to);
+        };
+        // A click goes into a cell, its text selected; a drag selects cells.
+        QTest::mouseClick(t, Qt::LeftButton, {}, middle(0, 1));
+        QCOMPARE(t->editor()->textCursor().selectedText(), QString("b"));
+        drag(middle(0, 1), middle(1, 2));
+        QVERIFY(t->hasSelection());
+        QTest::keyClick(t, Qt::Key_C, Qt::ControlModifier);
+        QCOMPARE(QApplication::clipboard()->text(), QString("b\tc\ne\tf"));
+        // Put in at the last cell, adding a row and a column.
+        QTest::mouseClick(t, Qt::LeftButton, {}, middle(2, 2));
+        QTest::keyClick(t->editor(), Qt::Key_V, Qt::ControlModifier);
+        QCOMPARE(cells(e), QString("a|b|c|/d|e|f|/g|h|b|c/||e|f"));
+        QTest::keyClick(t, Qt::Key_Delete);
+        QCOMPARE(cells(e), QString("a|b|c|/d|e|f|/g|h||/|||"));
+        agree(e);
+        // A checkbox ticks with a click, without going into its cell.
+        t->deactivate();
+        QCOMPARE(cells(e), QString("a|b|c/d|e|f/g|h|"));
+        QTest::mouseClick(t, Qt::LeftButton, {}, (t->cellRect(1, 0).topLeft() + QPointF(16, 12)).toPoint());
+        QVERIFY(!t->active());
+        QVERIFY(e.file().contains("\"checked\" : true"));
+        // A column dragged by its handle, and its edge to make it wider.
+        drag(t->handleRect(true, 0).center().toPoint(), t->handleRect(true, 2).center().toPoint());
+        QCOMPARE(cells(e), QString("b|c|a/e|f|d/h||g"));
+        e.undo();
+        QCOMPARE(cells(e), QString("a|b|c/d|e|f/g|h|"));
+        const QPoint edge(qRound(t->handleRect(true, 1).right()) - 2, qRound(t->handleRect(true, 1).center().y()));
+        drag(edge, edge + QPoint(60, 0));
+        QVERIFY(e.file().contains("columnWidths"));
         agree(e);
     }
 };

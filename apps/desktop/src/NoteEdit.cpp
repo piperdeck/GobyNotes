@@ -1,4 +1,6 @@
 #include "NoteEdit.h"
+#include "TableView.h"
+#include "Text.h"
 
 #include <QAbstractTextDocumentLayout>
 #include <QApplication>
@@ -17,57 +19,12 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QTextBlock>
+#include <QScrollBar>
 #include <QTimer>
 
+using namespace notetext;
+
 namespace {
-
-// What the view keeps beside the text, for drawing and for checks: each character's formatting kinds, and each line's
-// data as the core gave it.
-constexpr int KindsProperty = QTextFormat::UserProperty + 1;
-constexpr int StyleProperty = QTextFormat::UserProperty + 2;
-constexpr int AnchorProperty = QTextFormat::UserProperty + 3;
-constexpr int FoldedProperty = QTextFormat::UserProperty + 4;
-
-constexpr QChar ParagraphSeparator(0x2029);
-constexpr int MarkerWidth = 26;
-
-QJsonObject styleObject(const QString& json) { return QJsonDocument::fromJson(json.toUtf8()).object(); }
-
-QString styleName(const QJsonObject& style) { return style.value("style").toString("body"); }
-
-int headingLevel(const QJsonObject& style) {
-    return styleName(style) == "heading" ? std::clamp(style.value("level").toInt(1), 1, 6) : 0;
-}
-
-bool hasMarker(const QString& name) { return name == "bullet" || name == "checklist" || name == "quote" || name == "numbered"; }
-
-QColor highlight(const QString& color) {
-    if (color == "green") return QColor(0xc8, 0xf2, 0xc0);
-    if (color == "blue") return QColor(0xcd, 0xe4, 0xff);
-    if (color == "pink") return QColor(0xff, 0xd3, 0xe6);
-    if (color == "purple") return QColor(0xe5, 0xd4, 0xff);
-    return QColor(0xff, 0xf3, 0xa0);
-}
-
-// How a character looks: the line's heading level, then its formatting kinds. Kinds this version doesn't draw are kept
-// on it all the same.
-QTextCharFormat charFormat(const QFont& base, int level, const QStringList& kinds) {
-    static const double scale[] = {1.8, 1.5, 1.3, 1.15, 1.05, 1.0};
-    QFont font = base;
-    if (level > 0) {
-        font.setPointSizeF(base.pointSizeF() * scale[level - 1]);
-        font.setBold(true);
-    }
-    if (kinds.contains("bold")) font.setBold(true);
-    font.setItalic(kinds.contains("italic"));
-    font.setStrikeOut(kinds.contains("strikethrough"));
-    QTextCharFormat f;
-    f.setFont(font);
-    for (const QString& kind : kinds)
-        if (kind.startsWith("highlight-")) f.setBackground(highlight(kind.mid(10)));
-    f.setProperty(KindsProperty, kinds);
-    return f;
-}
 
 stickler::EditSettings settings() {
     // shortcut: the defaults until Settings exists (decision 19's smart quotes, the pairs turned off one by one).
@@ -96,18 +53,45 @@ bool isMove(const QKeyEvent* e) {
 
 NoteEdit::NoteEdit(const QString& file, QWidget* parent)
     : QTextEdit(parent), m_core(stickler::open_editor(rstr(file), settings())) {
+    m_font = QFont("Segoe UI Variable Text", 11);
+    document()->setDocumentMargin(16);
+    setUp();
+}
+
+NoteEdit::NoteEdit(rust::Box<stickler::NoteEditor> cell, NoteEdit* note, QWidget* parent)
+    : QTextEdit(parent), m_core(std::move(cell)), m_note(note) {
+    m_font = note->m_font;
+    setFrameShape(QFrame::NoFrame);
+    setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    document()->setDocumentMargin(0);
+    setUp();
+}
+
+NoteEdit::~NoteEdit() {
+    // (A cell's list is the note's child, so that it isn't cut off by the cell.)
+    if (m_note) delete m_list;
+    for (TableView* table : m_tables) { table->blockSignals(true); delete table; }
+    m_tables.clear();
+}
+
+void NoteEdit::setUp() {
     setUndoRedoEnabled(false);
     setAcceptRichText(false);
-    m_font = QFont("Segoe UI Variable Text", 11);
     setFont(m_font);
     document()->setDefaultFont(m_font);
-    document()->setDocumentMargin(16);
     setTabStopDistance(24);
     m_objects = new ObjectRenderer([this](int at) { return m_widgets.value(at); },
                                    [this] { return viewport()->width() - 2 * document()->documentMargin() - 8; }, this);
+    m_objects->tableSize = [this](int at) {
+        const TableView* table = tableAt(at);
+        return table ? table->fullSize() : QSizeF(40, 20);
+    };
     document()->documentLayout()->registerHandler(objects::ObjectType, m_objects);
+    connect(document()->documentLayout(), &QAbstractTextDocumentLayout::documentSizeChanged, this, &NoteEdit::placeTables, Qt::QueuedConnection);
+    connect(this, &QTextEdit::selectionChanged, this, [this] { for (TableView* table : m_tables) table->update(); });
     viewport()->setMouseTracking(true);
-    m_list = new QListWidget(viewport());
+    m_list = new QListWidget(m_note ? m_note->viewport() : viewport());
     m_list->setFocusPolicy(Qt::NoFocus);
     m_list->hide();
     connect(m_list, &QListWidget::itemClicked, this, [this] { chooseFromList(); });
@@ -232,6 +216,10 @@ bool NoteEdit::send(stickler::InputKind kind, const QString& text, const stickle
     const auto result = m_core->input(input, slice(sel));
     if (result.changes.empty() && result.selection.empty() && !result.beep) return false;
     apply(result);
+    // A table just made is gone into.
+    if (kind == stickler::InputKind::Type || kind == stickler::InputKind::Complete)
+        for (const auto& change : result.changes) for (const auto& object : change.objects)
+            if (qstr(object.list) == "tables") if (TableView* table = tableAt(int(change.location + object.location))) table->activate({0, 0});
     return true;
 }
 
@@ -241,11 +229,12 @@ void NoteEdit::sendAt(stickler::InputKind kind, int at) {
     apply(m_core->input(input, slice(sel)));
 }
 
-void NoteEdit::undo() { apply(m_core->undo()); }
-void NoteEdit::redo() { apply(m_core->redo()); }
+void NoteEdit::undo() { if (m_note) m_note->undo(); else apply(m_core->undo()); }
+void NoteEdit::redo() { if (m_note) m_note->redo(); else apply(m_core->redo()); }
 
 void NoteEdit::keyPressEvent(QKeyEvent* e) {
     using K = stickler::InputKind;
+    if (onKey && !m_list->isVisible() && onKey(e)) return;
     const bool modifier = e->key() == Qt::Key_Control || e->key() == Qt::Key_Shift || e->key() == Qt::Key_Alt || e->key() == Qt::Key_Meta;
     if (m_selectedAnswer >= 0 && !modifier) {
         // A selected answer isn't text: Copy copies it, and Backspace and Delete only let go of it.
@@ -325,20 +314,9 @@ void NoteEdit::keyPressEvent(QKeyEvent* e) {
     default:
         break;
     }
-    // Formatting and text styles (specs/apps/windows.md: Formatting, Highlights, Headings, Lists, Quotes, Code).
+    if (const auto format = formatFor(e)) { send(format->first, format->second); return; }
     if (ctrl && !alt) {
         const int key = e->key();
-        if (!shift && key == Qt::Key_B) { send(K::ToggleFormat, "bold"); return; }
-        if (!shift && key == Qt::Key_I) { send(K::ToggleFormat, "italic"); return; }
-        if (shift && key == Qt::Key_X) { send(K::ToggleFormat, "strikethrough"); return; }
-        if (shift && key == Qt::Key_H) { send(K::ToggleFormat, "highlight-yellow"); return; }
-        if (!shift && key == Qt::Key_Backslash) { send(K::ClearFormatting); return; }
-        if (shift && key == Qt::Key_E) { send(K::ToggleCode); return; }
-        if (!shift && key >= Qt::Key_1 && key <= Qt::Key_6) { send(K::SetHeading, QString::number(key - Qt::Key_0)); return; }
-        if (shift && key == Qt::Key_N) { send(K::SetTextStyle, "body"); return; }
-        if (shift && key == Qt::Key_L) { send(K::ToggleList, "bullet"); return; }
-        if (shift && key == Qt::Key_O) { send(K::ToggleList, "numbered"); return; }
-        if (shift && key == Qt::Key_Q) { send(K::ToggleList, "quote"); return; }
         if (!shift && key == Qt::Key_K) { insertLink(); return; }
         if (!shift && key == Qt::Key_Period) {
             if (!m_extra.isEmpty() || !m_core->takes_operation(selection())) { QApplication::beep(); return; }
@@ -362,8 +340,31 @@ void NoteEdit::keyPressEvent(QKeyEvent* e) {
     QTextEdit::keyPressEvent(e);
     skipHidden(from);
     keepOffDone(from);
+    if (enterTable(from, e->key())) return;
     // The list is about what's typed at the caret, so moving away from it puts it away.
     if (textCursor().position() != from) closeList();
+}
+
+// Formatting and text styles (specs/apps/windows.md: Formatting, Highlights, Headings, Lists, Quotes, Code).
+std::optional<std::pair<stickler::InputKind, QString>> NoteEdit::formatFor(const QKeyEvent* e) {
+    using K = stickler::InputKind;
+    const auto mods = e->modifiers() & ~Qt::KeypadModifier;
+    const int key = e->key();
+    if (mods == Qt::ControlModifier) {
+        if (key == Qt::Key_B) return {{K::ToggleFormat, "bold"}};
+        if (key == Qt::Key_I) return {{K::ToggleFormat, "italic"}};
+        if (key == Qt::Key_Backslash) return {{K::ClearFormatting, ""}};
+        if (key >= Qt::Key_1 && key <= Qt::Key_6) return {{K::SetHeading, QString::number(key - Qt::Key_0)}};
+    } else if (mods == (Qt::ControlModifier | Qt::ShiftModifier)) {
+        if (key == Qt::Key_X) return {{K::ToggleFormat, "strikethrough"}};
+        if (key == Qt::Key_H) return {{K::ToggleFormat, "highlight-yellow"}};
+        if (key == Qt::Key_E) return {{K::ToggleCode, ""}};
+        if (key == Qt::Key_N) return {{K::SetTextStyle, "body"}};
+        if (key == Qt::Key_L) return {{K::ToggleList, "bullet"}};
+        if (key == Qt::Key_O) return {{K::ToggleList, "numbered"}};
+        if (key == Qt::Key_Q) return {{K::ToggleList, "quote"}};
+    }
+    return std::nullopt;
 }
 
 void NoteEdit::inputMethodEvent(QInputMethodEvent* e) {
@@ -377,13 +378,11 @@ void NoteEdit::inputMethodEvent(QInputMethodEvent* e) {
     QTextEdit::inputMethodEvent(&rest);
 }
 
-namespace {
-// Stickler's own format on the clipboard: a note holding what was copied.
-const QString FragmentType = "application/x-stickler-note";
-}
+const QString NoteEdit::FragmentType = "application/x-stickler-note";
 
 void NoteEdit::insertFromMimeData(const QMimeData* source) {
     // shortcut: images aren't pasted yet (they need the note's Images folder, which comes with All Notes).
+    if (onPaste && onPaste(source)) return;
     const auto sel = selections();
     if (source->hasFormat(FragmentType)) {
         const stickler::Input input{stickler::InputKind::PasteNote, rust::String(), rust::Vec<rust::String>(), false,
@@ -432,6 +431,12 @@ void NoteEdit::contextMenuEvent(QContextMenuEvent* e) {
     menu.addAction(tr("Copy"), QKeySequence::Copy, this, &NoteEdit::copySelections)->setEnabled(selected);
     menu.addAction(tr("Paste"), QKeySequence::Paste, this, &QTextEdit::paste)->setEnabled(canPaste());
     menu.addSeparator();
+    if (m_note) {
+        menu.addAction(tr("Select All"), QKeySequence::SelectAll, this, &QTextEdit::selectAll);
+        if (onMenu) onMenu(menu);
+        menu.exec(e->globalPos());
+        return;
+    }
     // This note's own choice (shortcut: here until the note window's ⋯ menu exists).
     QMenu* smart = menu.addMenu(tr("Smart Checklists"));
     for (const auto& [title, choice] : {std::pair{tr("Use Setting"), stickler::SmartChoice::UseSetting},
@@ -466,81 +471,7 @@ void NoteEdit::apply(const stickler::EditResult& result) {
 }
 
 void NoteEdit::applyChange(const stickler::Change& change) {
-    const int at = int(change.location);
-    QTextCursor c(document());
-    c.setPosition(at);
-    c.setPosition(at + int(change.length), QTextCursor::KeepAnchor);
-    c.removeSelectedText();
-    // The text in runs of the same formatting, as the core gives it.
-    const QString text = qstr(change.text);
-    std::vector<QStringList> kinds(size_t(text.size()));
-    for (const auto& mark : change.marks)
-        for (uint32_t k = mark.location; k < mark.location + mark.length && k < kinds.size(); ++k) kinds[k] << qstr(mark.kind);
-    for (qsizetype start = 0; start < text.size();) {
-        qsizetype end = start + 1;
-        while (end < text.size() && kinds[size_t(end)] == kinds[size_t(start)]) ++end;
-        c.insertText(text.mid(start, end - start), charFormat(m_font, 0, kinds[size_t(start)]));
-        start = end;
-    }
-    // Each object's JSON on its character, which the renderer draws from.
-    for (const auto& object : change.objects) {
-        QTextCursor o(document());
-        o.setPosition(at + int(object.location));
-        o.setPosition(at + int(object.location) + 1, QTextCursor::KeepAnchor);
-        QTextCharFormat f;
-        f.setObjectType(objects::ObjectType);
-        f.setProperty(objects::ListProperty, qstr(object.list));
-        f.setProperty(objects::JsonProperty, qstr(object.json));
-        o.mergeCharFormat(f);
-    }
-    QTextBlock block = document()->findBlock(at);
-    const int first = block.position();
-    for (const auto& line : change.lines) {
-        if (!block.isValid()) break;
-        styleLine(block, line);
-        block = block.next();
-    }
-    // Lay the lines out again with their formats: an emptied line otherwise keeps a caret sized for no font.
-    const int end = block.isValid() ? block.position() : document()->characterCount();
-    document()->markContentsDirty(first, end - first);
-}
-
-void NoteEdit::styleLine(QTextBlock block, const stickler::Line& line) {
-    const QString json = qstr(line.style);
-    const QJsonObject style = styleObject(json);
-    const int level = headingLevel(style);
-    const bool checked = styleName(style) == "checklist" && style.value("checked").toBool();
-    QTextBlockFormat bf = block.blockFormat();
-    bf.setProperty(StyleProperty, json);
-    bf.setProperty(AnchorProperty, qstr(line.anchor));
-    bf.setProperty(FoldedProperty, line.folded);
-    bf.setLeftMargin(hasMarker(styleName(style)) ? MarkerWidth : 0);
-    bf.setTopMargin(level > 0 ? 6 : 0);
-    QTextCursor c(block);
-    c.setBlockFormat(bf);
-    c.setBlockCharFormat(charFormat(m_font, level, {}));
-    // Its characters take the line's size, keeping their own formatting.
-    std::vector<std::pair<int, int>> runs;
-    std::vector<QTextCharFormat> old;
-    for (auto it = block.begin(); !it.atEnd(); ++it) {
-        const QTextFragment f = it.fragment();
-        runs.emplace_back(f.position(), f.length());
-        old.push_back(f.charFormat());
-    }
-    for (size_t k = 0; k < runs.size(); ++k) {
-        QTextCursor r(document());
-        r.setPosition(runs[k].first);
-        r.setPosition(runs[k].first + runs[k].second, QTextCursor::KeepAnchor);
-        QTextCharFormat f = charFormat(m_font, level, old[k].property(KindsProperty).toStringList());
-        if (checked) f.setForeground(palette().color(QPalette::PlaceholderText));
-        // An object keeps what it is.
-        if (old[k].objectType() == objects::ObjectType) {
-            f.setObjectType(objects::ObjectType);
-            f.setProperty(objects::ListProperty, old[k].property(objects::ListProperty));
-            f.setProperty(objects::JsonProperty, old[k].property(objects::JsonProperty));
-        }
-        r.setCharFormat(f);
-    }
+    notetext::apply(document(), change, {m_font, palette().color(QPalette::PlaceholderText), m_note != nullptr});
 }
 
 void NoteEdit::reload() {
@@ -557,6 +488,7 @@ void NoteEdit::reload() {
 
 void NoteEdit::refreshStructure() {
     refreshFolds();
+    refreshTables();
     m_done.clear();
     for (const auto& s : m_core->done_sections()) m_done.append(s);
     m_hovered = -1;
@@ -574,7 +506,12 @@ void NoteEdit::wakeCaret() {
     viewport()->update();
 }
 
-void NoteEdit::focusInEvent(QFocusEvent* e) { QTextEdit::focusInEvent(e); wakeCaret(); }
+void NoteEdit::focusInEvent(QFocusEvent* e) {
+    QTextEdit::focusInEvent(e);
+    // Back in the note's text: no cell's being edited.
+    if (e->reason() != Qt::ActiveWindowFocusReason && e->reason() != Qt::PopupFocusReason) for (TableView* table : m_tables) table->deactivate();
+    wakeCaret();
+}
 void NoteEdit::focusOutEvent(QFocusEvent* e) { QTextEdit::focusOutEvent(e); m_blink.stop(); viewport()->update(); }
 
 void NoteEdit::paintEvent(QPaintEvent* e) {
@@ -634,21 +571,12 @@ void NoteEdit::paintEvent(QPaintEvent* e) {
         if (!hasMarker(name)) continue;
         const QRectF box = markerBox(block);
         if (box.isEmpty() || box.bottom() < 0 || box.top() > viewport()->height()) continue;
-        QTextCursor c(document());
-        p.setPen(QPen(ink, 1.3));
-        if (name == "bullet") {
-            p.setBrush(ink);
-            p.drawEllipse(box.center(), 2.6, 2.6);
-        } else if (name == "checklist") {
-            const bool checked = style.value("checked").toBool();
-            if (checked) p.setPen(QPen(faint, 1.3));
-            p.setBrush(checked ? QBrush(faint) : QBrush(Qt::NoBrush));
-            p.drawEllipse(box.center(), 6.5, 6.5);
-        } else if (name == "quote") {
+        if (name != "numbered") {
+            QTextCursor c(document());
             c.setPosition(block.position() + block.length() - 1);
-            const int bottom = cursorRect(c).bottom();
-            p.fillRect(QRectF(box.center().x() - 1.5, box.top(), 3, bottom - box.top()), faint);
+            drawMarker(p, style, box, name == "quote" ? cursorRect(c).bottom() : 0, ink, faint);
         } else {
+            p.setPen(ink);
             p.drawText(box.adjusted(-20, 0, 0, 0), Qt::AlignVCenter | Qt::AlignRight, m_labels.value(block.position()));
         }
     }
@@ -776,6 +704,174 @@ bool NoteEdit::pickOperation(QKeyEvent* e) {
     const int key = e->key();
     if (key != Qt::Key_Up && key != Qt::Key_Down && key != Qt::Key_Return && key != Qt::Key_Enter && key != Qt::Key_Tab && key != Qt::Key_Escape) closeList();
     return false;
+}
+
+// MARK: Tables
+
+TableView* NoteEdit::tableAt(int position) const {
+    for (TableView* table : m_tables) if (table->at() == position) return table;
+    return nullptr;
+}
+
+void NoteEdit::refreshTables() {
+    if (m_note) return;
+    const auto places = m_core->tables();
+    if (places.empty() && m_tables.isEmpty()) return;
+    // Each table keeps its view: by its place among them while there are as many, else by what it holds.
+    QVector<TableView*> old = m_tables, next(qsizetype(places.size()), nullptr);
+    if (old.size() == next.size()) {
+        next = old;
+        old.clear();
+    } else {
+        for (qsizetype k = 0; k < next.size(); ++k) {
+            const QString key = qstr(m_core->table(places[size_t(k)]).key);
+            const auto same = std::find_if(old.begin(), old.end(), [&](TableView* t) { return t->key() == key; });
+            if (same != old.end()) { next[k] = *same; old.erase(same); }
+        }
+    }
+    m_tables = next;
+    m_tables.removeAll(nullptr);
+    for (TableView* gone : old) {
+        if (gone->active() || gone->hasSelection()) setFocus();
+        gone->hide();
+        gone->deleteLater();
+    }
+    QVector<int> resized;
+    for (qsizetype k = 0; k < next.size(); ++k) {
+        const int at = int(places[size_t(k)]);
+        const QSizeF was = next[k] ? next[k]->fullSize() : QSizeF();
+        if (next[k]) next[k]->refresh(at); else next[k] = new TableView(this, at);
+        if (next[k]->fullSize() != was) resized << at;
+    }
+    m_tables = next;
+    const bool wasApplying = m_applying;
+    m_applying = true;
+    for (int at : resized) document()->markContentsDirty(at, 1);
+    m_applying = wasApplying;
+    placeTables();
+}
+
+void NoteEdit::placeTables() {
+    const int scrolled = verticalScrollBar()->value();
+    for (TableView* table : m_tables) {
+        const QTextBlock block = document()->findBlock(table->at());
+        if (!block.isValid() || !block.isVisible()) { table->hide(); continue; }
+        const QRectF line = document()->documentLayout()->blockBoundingRect(block);
+        const qreal left = document()->documentMargin();
+        const QSizeF size = table->fullSize();
+        table->place(QRect(qRound(left), qRound(line.top() - scrolled), qRound(std::min(size.width(), viewport()->width() - 2 * left - 8)), qCeil(size.height())));
+        table->show();
+    }
+}
+
+void NoteEdit::resizeEvent(QResizeEvent* e) { QTextEdit::resizeEvent(e); placeTables(); }
+void NoteEdit::scrollContentsBy(int dx, int dy) { QTextEdit::scrollContentsBy(dx, dy); placeTables(); }
+
+void NoteEdit::reveal(const QRectF& rect) {
+    QScrollBar* bar = verticalScrollBar();
+    if (rect.bottom() + 4 > viewport()->height()) bar->setValue(bar->value() + qCeil(rect.bottom() + 4 - viewport()->height()));
+    else if (rect.top() - 4 < 0) bar->setValue(bar->value() + qFloor(rect.top() - 4));
+}
+
+rust::Slice<const stickler::Span> NoteEdit::spans() { m_spans = selections(); return slice(m_spans); }
+
+void NoteEdit::setCore(rust::Box<stickler::NoteEditor> core) {
+    m_core = std::move(core);
+    closeList();
+    m_dismissed.clear();
+    reload();
+}
+
+void NoteEdit::applyTable(const stickler::EditResult& result) {
+    if (result.beep) QApplication::beep();
+    if (result.changes.empty()) return;
+    m_applying = true;
+    for (const auto& change : result.changes) applyChange(change);
+    m_applying = false;
+    if (!result.selection.empty()) {
+        QVector<QTextCursor> next;
+        for (const auto& span : result.selection) {
+            QTextCursor c(document());
+            c.setPosition(int(span.location));
+            c.setPosition(int(span.location + span.length), QTextCursor::KeepAnchor);
+            next.append(c);
+        }
+        const int scrolled = verticalScrollBar()->value();
+        setCursors(next);
+        verticalScrollBar()->setValue(scrolled);
+    }
+    refreshStructure();
+    emit edited();
+}
+
+void NoteEdit::tableActivated(TableView* table) {
+    closeList();
+    for (TableView* other : m_tables) if (other != table) other->deactivate();
+    // The note's own cursor waits at the table, where undo finds it.
+    const int scrolled = verticalScrollBar()->value();
+    QTextCursor c(document());
+    c.setPosition(table->at());
+    if (!m_extra.isEmpty() || textCursor() != c) setCursors({c});
+    verticalScrollBar()->setValue(scrolled);
+}
+
+bool NoteEdit::hasTableSelected(int at) const {
+    const QTextCursor c = textCursor();
+    return c.selectionStart() <= at && c.selectionEnd() > at;
+}
+
+void NoteEdit::leaveTable(TableView* table, bool below, bool byArrow) {
+    using K = stickler::InputKind;
+    const int column = table->active() ? table->active()->column : 0;
+    table->deactivate();
+    setFocus();
+    const int at = table->at();
+    const QTextBlock block = document()->findBlock(at), beside = below ? block.next() : block.previous();
+    const auto holds = [this](const QTextBlock& b) {
+        const QTextCharFormat f = b.begin().atEnd() ? QTextCharFormat() : b.begin().fragment().charFormat();
+        return b.text().startsWith(QChar(0xFFFC)) && QStringList{"tables", "images", "widgets"}.contains(f.property(objects::ListProperty).toString());
+    };
+    if (byArrow && beside.isValid()) if (TableView* next = tableAt(beside.position())) {
+        next->activate({below ? 0 : next->rows() - 1, column}, below ? TableView::Caret::Start : TableView::Caret::End);
+        return;
+    }
+    const stickler::Span after{uint32_t(at + 1), 0}, before{uint32_t(at), 0};
+    if (below) {
+        if (!beside.isValid() || holds(beside)) send(K::Return, {}, &after); else select({uint32_t(beside.position()), 0});
+    } else {
+        if (!beside.isValid() || holds(beside)) { send(K::Return, {}, &before); select({uint32_t(at), 0}); }
+        else select({uint32_t(at - 1), 0});
+    }
+    ensureCursorVisible();
+}
+
+void NoteEdit::selectTable(TableView* table) {
+    table->deactivate();
+    setFocus();
+    select({uint32_t(table->at()), 1});
+}
+
+void NoteEdit::deleteTable(TableView* table) {
+    const int at = table->at();
+    table->deactivate();
+    setFocus();
+    // Its line goes with it.
+    const stickler::Span whole{uint32_t(at), uint32_t(document()->findBlock(at).next().isValid() ? 2 : 1)};
+    send(stickler::InputKind::DeleteSelection, {}, &whole);
+}
+
+bool NoteEdit::enterTable(int from, int key) {
+    const QTextCursor c = textCursor();
+    if (m_tables.isEmpty() || !m_extra.isEmpty() || c.hasSelection() || c.position() == from) return false;
+    const QTextBlock block = c.block();
+    TableView* table = tableAt(block.position());
+    if (!table || document()->findBlock(from) == block) return false;
+    const bool down = from < block.position();
+    const bool sideways = key == Qt::Key_Left || key == Qt::Key_Right;
+    if (key != Qt::Key_Up && key != Qt::Key_Down && !sideways) return false;
+    table->activate(down ? TableView::Cell{0, 0} : TableView::Cell{table->rows() - 1, sideways ? table->columns() - 1 : 0},
+                    !sideways ? TableView::Caret::All : down ? TableView::Caret::Start : TableView::Caret::End);
+    return true;
 }
 
 // MARK: Folds
@@ -1132,7 +1228,8 @@ void NoteEdit::showList(const QStringList& rows) {
     m_list->clear();
     m_list->addItems(rows);
     m_list->setCurrentRow(0);
-    const QRect caret = cursorRect();
+    QRect caret = cursorRect();
+    if (m_note) caret.moveTopLeft(viewport()->mapTo(m_note->viewport(), caret.topLeft()));
     const int height = std::min(8, int(rows.size())) * (m_list->sizeHintForRow(0) + 1) + 6;
     m_list->setGeometry(caret.left(), caret.bottom() + 4, std::max(180, m_list->sizeHintForColumn(0) + 30), height);
     m_list->show();

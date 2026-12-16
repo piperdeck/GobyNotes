@@ -51,7 +51,12 @@ QSizeF ObjectRenderer::intrinsicSize(QTextDocument*, int position, const QTextFo
     if (isRule(list, j)) return QSizeF(std::max(40.0, m_lineWidth()), fm.height());
     // shortcut: a copy's text is one line, cut short where it doesn't fit; wrap it when long items need it.
     if (isFaded(list)) return QSizeF(std::min(fm.horizontalAdvance(label(position, list, j)) + 2, std::max(40.0, m_lineWidth() - 40)), fm.height());
-    // shortcut: tables and images are a chip with their size or file until tables (step 3h) and images are drawn.
+    if (list == "tables" && tableSize) {
+        // One wider than the note scrolls sideways in its view.
+        const QSizeF size = tableSize(position);
+        return QSizeF(std::min(size.width(), std::max(40.0, m_lineWidth())), size.height());
+    }
+    // shortcut: images are a chip with their file until they're drawn.
     return QSizeF(fm.horizontalAdvance(label(position, list, j)) + 14, fm.height());
 }
 
@@ -76,6 +81,7 @@ void ObjectRenderer::drawObject(QPainter* p, const QRectF& rect, QTextDocument*,
         p->restore();
         return;
     }
+    if (list == "tables" && tableSize) { p->restore(); return; }
     QColor fill = QColor(0x7a, 0x86, 0x99, 40);
     if (list == "tags") fill = QColor(0x3d, 0x7d, 0xd8, 40);
     else if (list == "links") fill = QColor(0x2f, 0x9e, 0x8f, 40);

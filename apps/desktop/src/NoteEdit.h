@@ -15,13 +15,48 @@
 #include "Bridge.h"
 #include "Objects.h"
 
+#include <functional>
+#include <optional>
+
 class QListWidget;
+class TableView;
 
 class NoteEdit : public QTextEdit {
     Q_OBJECT
 public:
     // The note in `file` (its JSON). Throws `rust::Error` when it isn't a note.
     explicit NoteEdit(const QString& file, QWidget* parent = nullptr);
+
+    // The editor for a table's cell, in the note `note`: the core's for that cell, with no margins or scroll bars.
+    NoteEdit(rust::Box<stickler::NoteEditor> cell, NoteEdit* note, QWidget* parent);
+    ~NoteEdit() override;
+
+    // Stickler's own format on the clipboard: a note holding what was copied.
+    static const QString FragmentType;
+    // The formatting or text style a key gives (none for any other key).
+    static std::optional<std::pair<stickler::InputKind, QString>> formatFor(const QKeyEvent* event);
+
+    // In a cell, the table's say first: keys, what's pasted, and more for the right-click menu.
+    std::function<bool(QKeyEvent*)> onKey;
+    std::function<bool(const QMimeData*)> onPaste;
+    std::function<void(QMenu&)> onMenu;
+    // Shows another cell.
+    void setCore(rust::Box<stickler::NoteEditor> core);
+
+    // For the note's tables (TableView).
+    QFont noteFont() const { return m_font; }
+    QVector<TableView*> tables() const { return m_tables; }
+    rust::Slice<const stickler::Span> spans();
+    // Applies a change to a table, the note's own cursor and scrolling left alone.
+    void applyTable(const stickler::EditResult& result);
+    void tableActivated(TableView* table);
+    // Leaves a table for the line after or before it, made if there's none; by an arrow, into a table that's there.
+    void leaveTable(TableView* table, bool below, bool byArrow);
+    void selectTable(TableView* table);
+    void deleteTable(TableView* table);
+    bool hasTableSelected(int at) const;
+    // Scrolls so that `rect` (in the viewport) shows.
+    void reveal(const QRectF& rect);
 
     stickler::NoteEditor& core() { return *m_core; }
     // The note as its file, to save.
@@ -77,6 +112,8 @@ protected:
     void leaveEvent(QEvent* event) override;
     void mouseDoubleClickEvent(QMouseEvent* event) override;
     void dropEvent(QDropEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
+    void scrollContentsBy(int dx, int dy) override;
     void focusInEvent(QFocusEvent* event) override;
     void focusOutEvent(QFocusEvent* event) override;
 
@@ -132,7 +169,13 @@ private:
     void wakeCaret();
     void apply(const stickler::EditResult& result);
     void applyChange(const stickler::Change& change);
-    void styleLine(QTextBlock block, const stickler::Line& line);
+    void setUp();
+    // A view over each of the note's tables, and where they go.
+    void refreshTables();
+    void placeTables();
+    TableView* tableAt(int position) const;
+    // After the caret moved onto a table's line from `from`: into the table, at the side it came from.
+    bool enterTable(int from, int key);
     void reload();
     stickler::Span selection() const;
     // Several cursors: the view's own is the main one, and m_extra the others. All of them, the main one first.
@@ -151,6 +194,10 @@ private:
     void select(const stickler::Span& span);
 
     rust::Box<stickler::NoteEditor> m_core;
+    // The note a cell's editor is in (none: this is the note's).
+    NoteEdit* m_note = nullptr;
+    QVector<TableView*> m_tables;
+    std::vector<stickler::Span> m_spans;
     bool m_applying = false;
     // Numbered items' labels from the core, by where their lines start.
     QHash<int, QString> m_labels;

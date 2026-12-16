@@ -24,6 +24,9 @@ public:
     QSizeF intrinsicSize(QTextDocument* doc, int position, const QTextFormat& format) override;
     void drawObject(QPainter* painter, const QRectF& rect, QTextDocument* doc, int position, const QTextFormat& format) override;
 
+    // How big the table at a position is drawn; its own view draws it.
+    std::function<QSizeF(int)> tableSize;
+
     // What an object shows, as text: a tag's `#name`, a stamp's date, a link's title…
     QString label(int position, const QString& list, const QJsonObject& json) const;
 
