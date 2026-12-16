@@ -1,0 +1,19 @@
+# The core for C++ (the Qt front end in apps/desktop): a `cxx` bridge over the core, built as a static library by
+# CMake through corrosion (specs/apps/windows.md, decision 3; specs/initiatives/edit-api.md, "Bindings").
+[package]
+name = "stickler-core-cxx"
+version = "0.0.1"
+edition = "2024"
+publish = false
+
+[lib]
+name = "stickler_core_cxx"
+crate-type = ["staticlib"]
+
+[dependencies]
+stickler-core = { path = ".." }
+cxx = "1.0.206"
+serde_json = "1"
+
+[build-dependencies]
+cxx-build = "1.0.206"

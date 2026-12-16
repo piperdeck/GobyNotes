@@ -1,0 +1,52 @@
+// A note's text, edited through the core's edit API (specs/initiatives/edit-api.md). The core owns the note: this view
+// sends it what the person typed or pressed, with the selection, and applies the changes it gives back. Nothing else
+// changes the document; if something does (a Qt default this view doesn't catch), the view is reloaded from the core.
+// Text being composed in an input method stays the view's until it's committed.
+#pragma once
+
+#include <QTextEdit>
+#include "Bridge.h"
+
+class NoteEdit : public QTextEdit {
+    Q_OBJECT
+public:
+    // The note in `file` (its JSON). Throws `rust::Error` when it isn't a note.
+    explicit NoteEdit(const QString& file, QWidget* parent = nullptr);
+
+    stickler::NoteEditor& core() { return *m_core; }
+    // The note as its file, to save.
+    QString file() const;
+    // The document's text as the core counts it: lines separated by \n, line breaks as U+2028.
+    QString documentText() const;
+    // The style JSON of the line holding `position` (empty: body).
+    QString lineStyle(int position) const;
+    // Whether the character at `position` has the formatting `kind`.
+    bool hasKind(int position, const QString& kind) const;
+
+    void undo();
+    void redo();
+
+signals:
+    // The note changed; save it.
+    void edited();
+
+protected:
+    void keyPressEvent(QKeyEvent* event) override;
+    void inputMethodEvent(QInputMethodEvent* event) override;
+    void insertFromMimeData(const QMimeData* source) override;
+    void contextMenuEvent(QContextMenuEvent* event) override;
+    void paintEvent(QPaintEvent* event) override;
+
+private:
+    bool send(stickler::InputKind kind, const QString& text = {}, const stickler::Span* selection = nullptr);
+    void apply(const stickler::EditResult& result);
+    void applyChange(const stickler::Change& change);
+    void styleLine(QTextBlock block, const stickler::Line& line);
+    void reload();
+    stickler::Span selection() const;
+    void select(const stickler::Span& span);
+
+    rust::Box<stickler::NoteEditor> m_core;
+    bool m_applying = false;
+    QFont m_font;
+};
