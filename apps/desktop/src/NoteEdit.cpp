@@ -455,7 +455,7 @@ void NoteEdit::paintEvent(QPaintEvent* e) {
     p.setRenderHint(QPainter::Antialiasing);
     const QColor ink = palette().color(QPalette::Text);
     // Folds: a chevron beside each line that can fold, and a ⋯ after each folded one.
-    const QColor faint = ink.lighter(220);
+    const QColor faint(ink.red(), ink.green(), ink.blue(), 115);
     for (QTextBlock block = document()->begin(); block.isValid(); block = block.next()) {
         if (!block.isVisible() || !m_foldable.contains(block.position())) continue;
         QTextCursor c(document());
@@ -512,12 +512,12 @@ void NoteEdit::paintEvent(QPaintEvent* e) {
         } else if (name == "checklist") {
             const bool checked = style.value("checked").toBool();
             if (checked) p.setPen(QPen(faint, 1.3));
-            p.setBrush(checked ? faint : Qt::NoBrush);
+            p.setBrush(checked ? QBrush(faint) : QBrush(Qt::NoBrush));
             p.drawEllipse(box.center(), 6.5, 6.5);
         } else if (name == "quote") {
             c.setPosition(block.position() + block.length() - 1);
             const int bottom = cursorRect(c).bottom();
-            p.fillRect(QRectF(box.center().x() - 1.5, box.top(), 3, bottom - box.top()), ink.lighter(250));
+            p.fillRect(QRectF(box.center().x() - 1.5, box.top(), 3, bottom - box.top()), faint);
         } else {
             p.drawText(box.adjusted(-20, 0, 0, 0), Qt::AlignVCenter | Qt::AlignRight, m_labels.value(block.position()));
         }

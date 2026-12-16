@@ -327,6 +327,21 @@ private slots:
         QVERIFY(e.file().contains("smartChecklists"));
         agree(e);
     }
+
+    void onlyCheckedCirclesAreFilled() {
+        NoteEdit e(note("a\\nb", R"(,"styles":[{"line":0,"style":"checklist","checked":false},{"line":1,"style":"checklist","checked":true}])"));
+        e.resize(420, 520);
+        e.show();
+        const QImage image = e.viewport()->grab().toImage();
+        auto middle = [&](int at) {
+            QTextCursor c(e.document());
+            c.setPosition(at);
+            const QRect line = e.cursorRect(c);
+            return image.pixelColor(QPoint(line.left() - 12, line.center().y()) * image.devicePixelRatio());
+        };
+        QCOMPARE(middle(0), e.palette().color(QPalette::Base));
+        QVERIFY(middle(2) != e.palette().color(QPalette::Base));
+    }
 };
 
 QTEST_MAIN(EditorChecks)
