@@ -5,6 +5,8 @@
 #pragma once
 
 #include <QHash>
+#include <QSet>
+#include <QVector>
 #include <QTimer>
 #include <QTextEdit>
 #include "Bridge.h"
@@ -29,6 +31,10 @@ public:
 
     void undo();
     void redo();
+    // Folds or unfolds the line holding `position`, as its chevron does.
+    void toggleFoldAt(int position, bool recursive = false) { toggleFold(document()->findBlock(position), recursive); }
+    // Whether the line holding `position` is shown (not hidden by a fold).
+    bool isShown(int position) const { return document()->findBlock(position).isVisible(); }
 
 signals:
     // The note changed; save it.
@@ -48,7 +54,18 @@ private:
     bool send(stickler::InputKind kind, const QString& text = {}, const stickler::Span* selection = nullptr);
     // Where a line's marker is drawn, in the viewport; empty for a line without one.
     QRectF markerBox(const QTextBlock& block) const;
-    void refreshLabels();
+    // Numbered labels and folds, from the core, after each change.
+    void refreshStructure();
+    void refreshFolds();
+    // The folded section hiding `position` (its index in m_folded), or -1.
+    int sectionHiding(int position) const;
+    // Where the caret past a folded section's ⋯ is: the end of its last hidden line.
+    int pastEllipsis(const stickler::Span& hidden) const;
+    // The ⋯ after a folded line, in the viewport.
+    QRectF ellipsisRect(const QTextBlock& block) const;
+    // Keeps the caret out of hidden lines after the view moved it from `from` (it may stop past a ⋯).
+    void skipHidden(int from);
+    void toggleFold(const QTextBlock& block, bool recursive);
     // The caret is the editor's own (Qt's only restarts its blink for keys it handles itself): shown steadily while
     // typing or moving, blinking after a pause.
     void wakeCaret();
@@ -63,6 +80,9 @@ private:
     bool m_applying = false;
     // Numbered items' labels from the core, by where their lines start.
     QHash<int, QString> m_labels;
+    // The lines that can fold, by where they start; and the folded ones, with what they hide.
+    QSet<int> m_foldable;
+    QVector<QPair<int, stickler::Span>> m_folded;
     QFont m_font;
     QTimer m_blink;
     bool m_caretOn = true;

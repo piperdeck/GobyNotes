@@ -11,6 +11,7 @@
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QTextBlock>
 #include <QTimer>
 
@@ -201,8 +202,10 @@ void NoteEdit::keyPressEvent(QKeyEvent* e) {
         send(K::Type, text);
         return;
     }
-    // Moving the caret, selecting, copying: the view's own.
+    // Moving the caret, selecting, copying: the view's own, kept out of folded lines.
+    const int from = textCursor().position();
     QTextEdit::keyPressEvent(e);
+    skipHidden(from);
 }
 
 void NoteEdit::inputMethodEvent(QInputMethodEvent* e) {
@@ -243,7 +246,7 @@ void NoteEdit::apply(const stickler::EditResult& result) {
     m_applying = false;
     if (!result.selection.empty()) select(result.selection[0]);
     if (result.beep) QApplication::beep();
-    if (!result.changes.empty()) { refreshLabels(); emit edited(); }
+    if (!result.changes.empty()) { refreshStructure(); emit edited(); }
     wakeCaret();
     ensureCursorVisible();
     viewport()->update();
@@ -311,11 +314,12 @@ void NoteEdit::reload() {
     applyChange(m_core->whole());
     m_applying = false;
     select(sel);
-    refreshLabels();
+    refreshStructure();
     viewport()->update();
 }
 
-void NoteEdit::refreshLabels() {
+void NoteEdit::refreshStructure() {
+    refreshFolds();
     m_labels.clear();
     for (const auto& label : m_core->numbering()) m_labels.insert(int(label.location), qstr(label.label));
 }
@@ -336,8 +340,41 @@ void NoteEdit::paintEvent(QPaintEvent* e) {
     QPainter p(viewport());
     p.setRenderHint(QPainter::Antialiasing);
     const QColor ink = palette().color(QPalette::Text);
+    // Folds: a chevron beside each line that can fold, and a ⋯ after each folded one.
+    const QColor faint = ink.lighter(220);
+    for (QTextBlock block = document()->begin(); block.isValid(); block = block.next()) {
+        if (!block.isVisible() || !m_foldable.contains(block.position())) continue;
+        QTextCursor c(document());
+        c.setPosition(block.position());
+        const QRect line = cursorRect(c);
+        if (line.bottom() < 0 || line.top() > viewport()->height()) continue;
+        const bool folded = std::any_of(m_folded.begin(), m_folded.end(), [&](const auto& f) { return f.first == block.position(); });
+        const QPointF mid(8, line.center().y());
+        QPainterPath chevron;
+        if (folded) { chevron.moveTo(mid + QPointF(-2, -4)); chevron.lineTo(mid + QPointF(2, 0)); chevron.lineTo(mid + QPointF(-2, 4)); }
+        else { chevron.moveTo(mid + QPointF(-4, -2)); chevron.lineTo(mid + QPointF(0, 2)); chevron.lineTo(mid + QPointF(4, -2)); }
+        p.setPen(QPen(faint, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(Qt::NoBrush);
+        p.drawPath(chevron);
+        if (folded) {
+            const QRectF r = ellipsisRect(block);
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(ink.red(), ink.green(), ink.blue(), 20));
+            p.drawRoundedRect(r, r.height() / 2, r.height() / 2);
+            p.setBrush(QColor(ink.red(), ink.green(), ink.blue(), 115));
+            for (int i = 0; i < 3; ++i) p.drawEllipse(QPointF(r.left() + r.width() * (i + 1) / 4, r.center().y()), 1.3, 1.3);
+        }
+    }
     if (hasFocus() && m_caretOn && !textCursor().hasSelection()) {
-        const QRect caret = cursorRect();
+        QRectF caret = cursorRect();
+        // Past a folded line's ⋯: drawn after it.
+        const int section = sectionHiding(textCursor().position());
+        if (section >= 0) {
+            const QTextBlock owner = document()->findBlock(m_folded[section].first);
+            QTextCursor c(document());
+            c.setPosition(owner.position() + owner.length() - 1);
+            caret = QRectF(ellipsisRect(owner).right() + 3, cursorRect(c).top(), 1, cursorRect(c).height());
+        }
         p.fillRect(QRectF(caret.left(), caret.top(), 1.5, caret.height()), ink);
     }
     for (QTextBlock block = document()->begin(); block.isValid(); block = block.next()) {
@@ -377,10 +414,92 @@ QRectF NoteEdit::markerBox(const QTextBlock& block) const {
     return QRectF(caret.left() - MarkerWidth + 6, caret.top(), MarkerWidth - 10, caret.height());
 }
 
+void NoteEdit::toggleFold(const QTextBlock& block, bool recursive) {
+    const stickler::Span caret = selection();
+    const stickler::Span line{uint32_t(block.position()), 0};
+    send(recursive ? stickler::InputKind::ToggleFoldRecursive : stickler::InputKind::ToggleFold, {}, &line);
+    // The caret stays where it was, unless that's hidden now: then it's at the end of the folded line.
+    if (sectionHiding(int(caret.location)) >= 0 || sectionHiding(int(caret.location + caret.length)) >= 0) {
+        select(stickler::Span{uint32_t(block.position() + block.length() - 1), 0});
+    } else {
+        select(caret);
+    }
+}
+
+// MARK: Folds
+
+void NoteEdit::refreshFolds() {
+    const auto folds = m_core->folds();
+    m_foldable.clear();
+    for (uint32_t at : folds.foldable) m_foldable.insert(int(at));
+    m_folded.clear();
+    for (const auto& f : folds.folded) m_folded.append({int(f.location), f.hidden});
+    // Hidden lines are invisible blocks; their layout is redone where that changes.
+    bool changed = false;
+    const bool wasApplying = m_applying;
+    m_applying = true;
+    for (QTextBlock block = document()->begin(); block.isValid(); block = block.next()) {
+        const int at = block.position();
+        const bool hidden = std::any_of(m_folded.begin(), m_folded.end(), [&](const auto& f) {
+            return at >= int(f.second.location) && at < int(f.second.location + f.second.length);
+        });
+        if (block.isVisible() == hidden) { block.setVisible(!hidden); changed = true; }
+    }
+    if (changed) document()->markContentsDirty(0, document()->characterCount());
+    m_applying = wasApplying;
+    viewport()->update();
+}
+
+int NoteEdit::sectionHiding(int position) const {
+    const int length = document()->characterCount() - 1;
+    for (int k = 0; k < m_folded.size(); ++k) {
+        const int start = int(m_folded[k].second.location), end = start + int(m_folded[k].second.length);
+        if ((position >= start && position < end) || (position == end && end == length && end > start)) return k;
+    }
+    return -1;
+}
+
+int NoteEdit::pastEllipsis(const stickler::Span& hidden) const {
+    const QTextBlock last = document()->findBlock(int(hidden.location + hidden.length) - 1);
+    return last.position() + last.length() - 1;
+}
+
+QRectF NoteEdit::ellipsisRect(const QTextBlock& block) const {
+    QTextCursor c(document());
+    c.setPosition(block.position() + block.length() - 1);
+    const QRect end = cursorRect(c);
+    const qreal h = std::max(8.0, end.height() * 0.5), w = h * 1.9;
+    return QRectF(end.left() + 5, end.center().y() - h / 2, w, h);
+}
+
+void NoteEdit::skipHidden(int from) {
+    QTextCursor c = textCursor();
+    const int at = c.position();
+    const int k = sectionHiding(at);
+    if (k < 0) return;
+    const stickler::Span hidden = m_folded[k].second;
+    const int past = pastEllipsis(hidden);
+    if (at == past) return;
+    const QTextBlock owner = document()->findBlock(m_folded[k].first);
+    const int ownerEnd = owner.position() + owner.length() - 1;
+    int to;
+    if (at > from) to = from == ownerEnd ? past : std::min(int(hidden.location + hidden.length), document()->characterCount() - 1);
+    else to = from == past ? ownerEnd : past;
+    c.setPosition(to, c.hasSelection() ? QTextCursor::KeepAnchor : QTextCursor::MoveAnchor);
+    setTextCursor(c);
+}
+
 void NoteEdit::mousePressEvent(QMouseEvent* e) {
     // A checklist item's circle checks it (Shift: with the items nested under it), leaving the caret where it was.
     if (e->button() == Qt::LeftButton) {
         const QTextBlock block = document()->findBlock(cursorForPosition(e->position().toPoint()).position());
+        // A chevron folds or unfolds its line (Shift: everything inside it too); a ⋯ unfolds it.
+        const bool folded = std::any_of(m_folded.begin(), m_folded.end(), [&](const auto& f) { return f.first == block.position(); });
+        if (m_foldable.contains(block.position())
+            && (e->position().x() < 16 || (folded && ellipsisRect(block).adjusted(-3, -3, 3, 3).contains(e->position())))) {
+            toggleFold(block, e->modifiers() & Qt::ShiftModifier);
+            return;
+        }
         const QJsonObject style = styleObject(block.blockFormat().property(StyleProperty).toString());
         if (styleName(style) == "checklist" && markerBox(block).adjusted(-4, -2, 4, 2).contains(e->position())) {
             const stickler::Span caret = selection();

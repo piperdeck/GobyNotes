@@ -35,6 +35,8 @@ pub enum EditInput {
     ToggleList { kind: String },
     SetTextStyle { style: String },
     ToggleChecked { nested: bool },
+    ToggleFold { recursive: bool },
+    Reveal,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -194,6 +196,8 @@ impl From<EditInput> for Input {
             EditInput::ToggleList { kind } => Input::ToggleList(kind),
             EditInput::SetTextStyle { style } => Input::SetTextStyle(style),
             EditInput::ToggleChecked { nested } => Input::ToggleChecked { nested },
+            EditInput::ToggleFold { recursive } => Input::ToggleFold { recursive },
+            EditInput::Reveal => Input::Reveal,
         }
     }
 }

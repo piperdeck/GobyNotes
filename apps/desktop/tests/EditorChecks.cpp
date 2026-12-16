@@ -172,6 +172,36 @@ private slots:
         QCOMPARE(e.documentText(), QString("hello "));
         agree(e);
     }
+
+    void foldingHidesAndTheCaretSkipsIt() {
+        NoteEdit e(note("A\\n\\ta1\\nB", R"(,"styles":[{"line":0,"style":"bullet"},{"line":1,"style":"bullet"},{"line":2,"style":"bullet"}])"));
+        e.show();
+        e.toggleFoldAt(0);
+        QVERIFY(e.isShown(0) && !e.isShown(3) && e.isShown(6));
+        QVERIFY(e.file().contains("\"collapsed\""));
+        // → from the end of the folded line stops past its ⋯ (the end of what's hidden), then goes on to the next line.
+        e.setTextCursor([&] { QTextCursor c(e.document()); c.setPosition(1); return c; }());
+        QTest::keyClick(&e, Qt::Key_Right);
+        QCOMPARE(e.textCursor().position(), 5);
+        QTest::keyClick(&e, Qt::Key_Right);
+        QCOMPARE(e.textCursor().position(), 6);
+        QTest::keyClick(&e, Qt::Key_Left);
+        QCOMPARE(e.textCursor().position(), 5);
+        QTest::keyClick(&e, Qt::Key_Left);
+        QCOMPARE(e.textCursor().position(), 1);
+        // Return at the folded line starts a line after what it hides, still folded.
+        QTest::keyClick(&e, Qt::Key_Return);
+        QCOMPARE(e.documentText(), QString("A\n\ta1\n\nB"));
+        QVERIFY(!e.isShown(3));
+        QCOMPARE(e.textCursor().position(), 6);
+        agree(e);
+        // Typing past the ⋯ unfolds it and goes on from the end of what it hid.
+        e.setTextCursor([&] { QTextCursor c(e.document()); c.setPosition(5); return c; }());
+        QTest::keyClicks(&e, "!");
+        QCOMPARE(e.documentText(), QString("A\n\ta1!\n\nB"));
+        QVERIFY(e.isShown(3));
+        agree(e);
+    }
 };
 
 QTEST_MAIN(EditorChecks)

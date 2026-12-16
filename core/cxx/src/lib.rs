@@ -90,6 +90,23 @@ mod ffi {
         SetTextStyle,
         ToggleChecked,
         ToggleCheckedNested,
+        /// The line holding the selection's start.
+        ToggleFold,
+        ToggleFoldRecursive,
+        /// Unfolds whatever hides the selection.
+        Reveal,
+    }
+
+    /// A folded line (where it starts) and the whole lines it hides.
+    struct FoldedLine {
+        location: u32,
+        hidden: Span,
+    }
+
+    /// The lines that can be folded (where they start), and the folded ones with what they hide.
+    struct Folds {
+        foldable: Vec<u32>,
+        folded: Vec<FoldedLine>,
     }
 
     /// A numbered item's label (`3.`, `c)`…), by where its line starts.
@@ -138,6 +155,7 @@ mod ffi {
         fn text_style(self: &NoteEditor, at: u32) -> String;
         /// Every numbered item's label.
         fn numbering(self: &NoteEditor) -> Vec<NumberLabel>;
+        fn folds(self: &NoteEditor) -> Folds;
     }
 }
 
@@ -171,6 +189,15 @@ impl NoteEditor {
         (&CoreChange { at: 0, removed: 0, text: all.text, marks: all.marks, objects: all.objects, lines: c.lines.clone() }).into()
     }
     fn text(&self) -> String { String::from_utf16_lossy(&self.editor.content.text) }
+    fn folds(&self) -> Folds {
+        let c = &self.editor.content;
+        Folds {
+            foldable: self.editor.foldable_lines().into_iter().map(|k| c.start(k) as u32).collect(),
+            folded: self.editor.fold_sections().into_iter().map(|s| FoldedLine {
+                location: c.start(s.line) as u32, hidden: Span { location: s.hidden.location as u32, length: s.hidden.length as u32 },
+            }).collect(),
+        }
+    }
     fn typing_kinds(&self, at: u32) -> Vec<String> { self.editor.typing_kinds(at as usize) }
     fn text_style(&self, at: u32) -> String { self.editor.text_style(at as usize) }
 
@@ -227,6 +254,9 @@ fn core_input(i: &Input) -> Option<CoreInput> {
         InputKind::SetTextStyle => CoreInput::SetTextStyle(i.text.clone()),
         InputKind::ToggleChecked => CoreInput::ToggleChecked { nested: false },
         InputKind::ToggleCheckedNested => CoreInput::ToggleChecked { nested: true },
+        InputKind::ToggleFold => CoreInput::ToggleFold { recursive: false },
+        InputKind::ToggleFoldRecursive => CoreInput::ToggleFold { recursive: true },
+        InputKind::Reveal => CoreInput::Reveal,
         _ => return None,
     })
 }
