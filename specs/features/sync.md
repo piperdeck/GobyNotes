@@ -29,7 +29,7 @@ A device has one account on one server. **Encrypted connections only**, unless t
 
 ## While connected
 
-- Settings show the server, the person's **profile** (display name, photo, color), **this device's name**, the connection state (Connected, Connecting…, Offline · changes saved here, or an error), when it last synced, storage used against any quota, the person's **devices** (each can be signed out), Sync Now, Change Password and Sign Out. And, plainly: "Stickler does not have at-rest encryption. All notes can be read by the server admin. Do not use Stickler to store sensitive information."
+- Settings show the server, the person's **profile** (display name, photo, color), **this device's name**, the connection state (Connected, Connecting…, Offline · changes saved here, or an error), when it last synced, storage used against any quota, the person's **devices** (each can be signed out), Sync Now, Change Password and Sign Out. And, plainly: "Beta: Your notes are encrypted on their way to the server. Whoever runs the server can read them, so don't store anything you wouldn't want them to see."
 - **Changes go up** each time a note saves (and every 100 ms while someone else is in the note). Offline, they wait on the device, surviving quits and restarts, and go up when it reconnects.
 - **Changes come down** as they happen, and the device catches up on launch, on waking and on reconnecting. An open note takes others' changes in place, keeping the caret and scroll, and keeping undo for the person's own edits where it can.
 - Edits on two devices at once merge without losing either: notes are Automerge documents.
@@ -74,3 +74,4 @@ The encryption would live in the Rust core ([initiatives/rust-core.md](../initia
 - 2026-12-13 — 0.6.1: a device that has a note rewrites it from mapping 1 even when unchanged, and makes again a document the server has nothing for; one unreadable note no longer stops a catch-up ([long/2026-12-13-sync-fixes-after-deploying.md](../long/2026-12-13-sync-fixes-after-deploying.md)).
 - 2026-12-14 — The server-sync initiative finished and moved to `old/`; what it left open (finding servers, self-signed certificates, with how to pin one) is in this spec.
 - 2026-12-15 — Presence carries the note's version its ranges are measured in, and the core places others' cursors from it; rendering a change from elsewhere reads the note under the same locks as its heads, so it isn't written back ([long/2026-12-15-live-editing-typing-and-cursors.md](../long/2026-12-15-live-editing-typing-and-cursors.md)).
+- 2026-12-16 — The Settings notice about privacy now says notes are encrypted on their way to the server and that whoever runs it can read them, marked Beta (`cross-platform/sync/tweaks-2`).

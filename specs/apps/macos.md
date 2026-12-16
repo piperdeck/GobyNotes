@@ -344,3 +344,4 @@ Hovering a chip shows its address as a tooltip, in tables' cells too.
 - 2026-12-15 — Presence is sent in the saved text (`reportPresence` maps the selection with `keptOffset`), and again after each save and each change received ([long/2026-12-15-live-editing-typing-and-cursors.md](../long/2026-12-15-live-editing-typing-and-cursors.md)).
 - 2026-12-16 — `scripts/build.sh release`: Developer ID signing, notarization and stapling, for builds other Macs can open.
 - 2026-12-16 — `build.sh release` makes a laid-out disk image instead of a zip.
+- 2026-12-16 — The Settings notice about privacy now says notes are encrypted on their way to the server and that whoever runs it can read them, marked Beta (`cross-platform/sync/tweaks-2`).
