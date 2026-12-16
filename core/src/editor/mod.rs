@@ -19,6 +19,8 @@ pub mod ffi;
 mod indentation;
 mod lists;
 pub mod markdown;
+mod math;
+pub use math::operations;
 mod objects;
 pub use objects::{Completion, CompletionKind, MACROS};
 mod pairing;
@@ -140,6 +142,8 @@ pub enum Input {
     /// Chooses `name` from the list at the caret (`Editor::completion`): a widget, table, numbered item or stamp by
     /// its name or an alias, or a tag's name.
     Complete { name: String },
+    /// Puts one of math's operations (by its name) in place of the selection, which goes in its first box.
+    InsertOperation { name: String },
     /// Puts an object (its list, `links`, `images`, `stamps`, `widgets`…, and its JSON without `location`) in place of
     /// the selection.
     InsertObject { list: String, json: Note },
@@ -223,7 +227,7 @@ impl Editor {
         let selection = merged(&selection.iter().map(clamp).collect::<Vec<_>>());
         let Some(&sel) = selection.first() else { return Edit::default() };
         // What's about one place only goes back to the main cursor.
-        let selection = if matches!(input, Input::MoveLinesUp | Input::MoveLinesDown | Input::DeleteLines | Input::ToggleCodeBlock | Input::Complete { .. })
+        let selection = if matches!(input, Input::MoveLinesUp | Input::MoveLinesDown | Input::DeleteLines | Input::ToggleCodeBlock | Input::Complete { .. } | Input::InsertOperation { .. })
             || matches!(&input, Input::SetTextStyle(to) if to == "codeBlock" || self.text_style(sel.location) == "codeBlock") { vec![sel] } else { selection };
         self.step_before = selection.clone();
         let dashes = std::mem::take(&mut self.dash_bullets);
@@ -235,7 +239,13 @@ impl Editor {
             self.guarded = sections.into_iter().map(|s| s.range).collect();
         }
         let pasted = matches!(input, Input::Paste { .. } | Input::PasteNote { .. });
+        // Tab goes between the numbers of a math area.
+        let term = match (&input, &selection[..]) {
+            (Input::Tab | Input::Backtab, [sel]) => self.next_math_term(*sel, input == Input::Tab),
+            _ => None,
+        };
         let done = match input {
+            Input::Tab | Input::Backtab if term.is_some() => term.map(|t| (vec![t], Run::Alone)),
             // Those about lines or formatting take every selection together.
             Input::Tab | Input::Backtab if self.settings.tab_types_tab => self.at_cursors(input, selection.clone(), typing, &dashes),
             Input::Tab | Input::Indent => { self.unfold_at(&input, &selection); self.shift_indent(&selection, 1) }
@@ -309,6 +319,7 @@ impl Editor {
             Input::DeleteDone { at } => self.delete_done(at, sel),
             Input::ToggleFold { recursive } => self.toggle_fold(sel, recursive),
             Input::Complete { name } => self.complete(&name, sel),
+            Input::InsertOperation { name } => self.insert_operation(&name, sel, true),
             Input::InsertObject { list, json } => self.insert_object(&list, json, sel),
             Input::Paste { text, plain } => {
                 let kinds = typing.unwrap_or_else(|| self.kinds_before(sel.location));

@@ -17,7 +17,7 @@ pub const MACROS: [&str; 11] = ["sum", "count", "math", "end", "hr", "paste", "n
 const STAMPS: [&str; 2] = ["now", "today"];
 
 /// What's being typed that a list can complete: the widget list (a line holding only the widget character and a
-/// name), the stamps (`;now` where a word starts mid-line), or tags (`#name`). `range` is what a choice replaces (the
+/// name), the stamps (`;now` where a word starts mid-line), math's operations (`@root`) and variables, or tags (`#name`). `range` is what a choice replaces (the
 /// character and the name, the `#` and the name); `query` what's typed after it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Completion {
@@ -27,7 +27,17 @@ pub struct Completion {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CompletionKind { Widgets, Stamps, Tags }
+pub enum CompletionKind { Widgets, Stamps, Operations, Variables, Tags }
+
+impl CompletionKind {
+    /// Its name, as the bridges give it.
+    pub fn name(self) -> &'static str {
+        match self {
+            CompletionKind::Widgets => "widgets", CompletionKind::Stamps => "stamps", CompletionKind::Operations => "operations",
+            CompletionKind::Variables => "variables", CompletionKind::Tags => "tags",
+        }
+    }
+}
 
 /// An object that keeps to a line of its own.
 pub(super) fn is_line_object(o: &Placed) -> bool {
@@ -81,6 +91,8 @@ impl Editor {
                 return Some(Completion { kind: CompletionKind::Stamps, range: Span::new(mark, at - mark), query });
             }
         }
+        if let Some((range, query)) = self.typed_operation(at) { return Some(Completion { kind: CompletionKind::Operations, range, query }); }
+        if let Some((range, query, _)) = self.typed_variable(at) { return Some(Completion { kind: CompletionKind::Variables, range, query }); }
         // A tag: `#` and name characters back from the caret, with only spaces (or the line's end) after it.
         if at < end && !char::from_u32(text[at] as u32).is_some_and(char::is_whitespace) { return None; }
         let mut hash = at;
@@ -108,6 +120,12 @@ impl Editor {
         let comp = self.completion(sel.location)?;
         self.commit(Run::Typing, vec![sel]);
         match comp.kind {
+            CompletionKind::Operations => self.insert_operation(name, comp.range, false),
+            CompletionKind::Variables => {
+                let name: Vec<u16> = name.encode_utf16().collect();
+                let caret = self.insert(comp.range, &name, None, LineData::default());
+                Some((Span::new(caret, 0), Run::Alone))
+            }
             CompletionKind::Tags => {
                 let valid = !name.is_empty() && name.encode_utf16().all(tag_parser::is_name_character) && name.chars().any(char::is_alphabetic);
                 if !valid { self.beep(); return Some((sel, Run::Alone)); }
@@ -124,7 +142,7 @@ impl Editor {
     /// a word starts makes a stamp, as an undo step of its own (undo gives back the name), the space not typed.
     pub(super) fn typed_macro(&mut self, caret: usize) -> Option<(Span, Run)> {
         let comp = self.completion(caret)?;
-        if comp.kind == CompletionKind::Tags || comp.range.end() != caret { return None; }
+        if !matches!(comp.kind, CompletionKind::Widgets | CompletionKind::Stamps) || comp.range.end() != caret { return None; }
         let m = self.macro_named(&comp.query)?;
         if comp.kind == CompletionKind::Stamps && !STAMPS.contains(&m) { return None; }
         self.commit(Run::Typing, vec![Span::new(caret, 0)]);

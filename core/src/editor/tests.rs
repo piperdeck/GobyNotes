@@ -1621,3 +1621,189 @@ fn cursors_that_meet_become_one() {
     assert_eq!(merged(&[s(1, 0), s(0, 3), s(2, 4)]), vec![s(0, 6)]);
     assert_eq!(merged(&[s(0, 3), s(3, 0), s(4, 2), s(6, 2)]), vec![s(0, 3), s(4, 2), s(6, 2)]);
 }
+
+// MARK: Math (the Mac's `MathHelperTests`, and the `:=` checks of `Bugs7Tests` and `WidgetEditorTests`)
+
+/// A note with each `;math` and `;end` line a widget, its selection where `|` or `«…»` is.
+struct Maths { ed: Editor, sel: Span }
+
+impl Maths {
+    fn new(s: &str) -> Maths {
+        let (c, sel) = note(&s.replace(";math", "\u{FFFC}").replace(";end", "\u{FFFB}"));
+        let text = text(&c);
+        let at = text.encode_utf16().enumerate().filter_map(|(i, u)| match u {
+            0xFFFC => Some(json!({"location": i, "kind": "math", "direction": "both"})),
+            0xFFFB => Some(json!({"location": i, "kind": "end", "direction": "down"})),
+            _ => None,
+        }).collect::<Vec<_>>();
+        Maths { ed: editor(content_with(&text.replace('\u{FFFB}', "\u{FFFC}"), json!({"widgets": at}))), sel }
+    }
+
+    #[track_caller]
+    fn input(&mut self, input: Input) -> &mut Maths {
+        let before = self.ed.content.clone();
+        let edit = self.ed.input(input, &[self.sel]);
+        replays(&before, &edit, &self.ed.content);
+        self.sel = edit.selection[0];
+        self
+    }
+
+    #[track_caller]
+    fn types(&mut self, s: &str) -> &mut Maths { for ch in s.chars() { self.input(ty(&ch.to_string())); } self }
+
+    /// The text after the first line, with the selection.
+    #[track_caller]
+    fn is(&mut self, s: &str) -> &mut Maths { assert_eq!(show(&self.ed.content, self.sel).split_once('\n').unwrap().1, s); self }
+
+    fn answers(&self) -> Vec<String> { self.ed.math().answers.into_iter().map(|a| a.text).collect() }
+    fn offers(&self) -> Option<(CompletionKind, Vec<String>)> {
+        let c = self.ed.completion(self.sel.location)?;
+        Some((c.kind, match c.kind {
+            CompletionKind::Operations => operations(&c.query).into_iter().map(|o| o.1.to_string()).collect(),
+            _ => self.ed.variables(self.sel.location).into_iter().map(|v| v.0).collect(),
+        }))
+    }
+    #[track_caller]
+    fn chooses(&mut self, name: &str) -> &mut Maths { self.input(Input::Complete { name: name.into() }) }
+}
+
+#[test]
+fn mac_colon_equals_puts_in_a_box_for_each_name() {
+    let mut e = Maths::new(";math\n|");
+    e.types("width, height :=").is("width, height := «□», □");
+    // A comma before the next value goes on to it, and the space after it is there already.
+    e.types("3, ").is("width, height := 3, «□»");
+    e.types("4").is("width, height := 3, 4|");
+    assert_eq!(e.ed.variables(0), vec![]);
+    assert_eq!(e.ed.math().variables.len(), 2);
+    assert_eq!(e.ed.undo.len(), 1, "one run of typing");
+    e.ed.undo();
+    e.is("");
+    // Not with more on the line after it, nor with no name before it, nor outside a math area.
+    Maths::new(";math\nx :| 5").types("=").is("x :=| 5");
+    Maths::new(";math\n:|").types("=").is(":=|");
+    Maths::new("a\nx :|").types("=").is("x :=|");
+}
+
+#[test]
+fn mac_commas_among_the_names_keep_the_values_in_step() {
+    let mut e = Maths::new(";math\na|, b := 1, 2");
+    e.types(",").is("a, «□», b := 1, □, 2");
+    e.types(" c").is("a, c|, b := 1, □, 2");
+    Maths::new(";math\na,| c, b := 1, □, 2").input(Input::Backspace).is("a| c, b := 1, 2");
+    // With both values filled in, both stay, and the line says so.
+    let mut e = Maths::new(";math\na c,| b := 1, 2");
+    e.input(Input::Backspace).is("a c| b := 1, 2");
+    assert_eq!(e.answers(), ["err"]);
+    let mut e = Maths::new(";math\nx := 1|");
+    e.types(", 2").is("x := 1, 2|");
+    assert_eq!(e.answers(), ["err"]);
+    // An empty box among the names goes with its comma and its value's box.
+    let mut e = Maths::new(";math\nx| := 1");
+    e.types(",").is("x, «□» := 1, □");
+    e.input(Input::Backspace).is("x| := 1");
+    e.ed.undo();
+    assert!(text(&e.ed.content).ends_with("x, □ := 1, □"));
+    Maths::new(";math\na|, b := □, 2").input(Input::Delete).is("a| b := 2");
+    // Fewer values than names, or none yet, is no trouble.
+    for line in ["a,| b :=", "a, b,| c := 1", "a, b,| c :=", "«a, b», c := 1"] {
+        Maths::new(&format!(";math\n{line}")).input(Input::Backspace);
+        Maths::new(&format!(";math\n{line}")).input(Input::DeleteSelection).types(",");
+    }
+}
+
+#[test]
+fn mac_tab_goes_between_the_numbers() {
+    let mut e = Maths::new(";math\n«width», height := 3, 4");
+    e.input(Input::Tab).is("width, «height» := 3, 4").input(Input::Tab).is("width, height := «3», 4");
+    e.input(Input::Backtab).input(Input::Backtab).input(Input::Backtab).is("width, height := 3, «4»");
+    e.input(Input::Tab).is("«width», height := 3, 4");
+    assert!(!e.ed.can_undo());
+    // While there are boxes, it only goes to them.
+    Maths::new(";math\n1 + |2 + □ =\n□ =").input(Input::Tab).is("1 + 2 + «□» =\n□ =").input(Input::Tab).is("1 + 2 + □ =\n«□» =");
+    // Elsewhere it indents.
+    Maths::new(";math\n2 + 2 =\nwords|").input(Input::Tab).is("2 + 2 =\n\twords|");
+    Maths::new("a\n1 + |2 =").input(Input::Tab).is("\t1 + |2 =");
+}
+
+#[test]
+fn mac_at_offers_operations() {
+    let mut e = Maths::new("outside\n;math\n|");
+    let all = e.types("@").offers().unwrap();
+    assert_eq!((all.0, all.1.len()), (CompletionKind::Operations, 21));
+    assert_eq!(e.types("sq").offers().unwrap().1, ["Square", "Square root"]);
+    assert_eq!(e.types("x").offers(), None);
+    assert_eq!(operations("root"), [("sqrt(□)", "Square root")]);
+    // Not outside a math area, nor in an email address, nor at several cursors.
+    assert_eq!(Maths::new("outside|\n;end\n;math\n").types(" @").offers(), None);
+    assert_eq!(Maths::new(";math\n|").types("me@").offers(), None);
+
+    let mut e = Maths::new(";math\n|");
+    e.types("@").chooses("Add").is("«□» + □ =");
+    assert!(e.answers().is_empty());
+    e.types("3").input(Input::Tab).is("3 + «□» =").types("4").is("3 + 4| =");
+    assert_eq!(e.answers(), ["7"]);
+    e.input(Input::Tab).is("«3» + 4 =");
+    // A number before it takes the first box; one undo gives back what was typed.
+    let mut e = Maths::new(";math\n|");
+    e.types("12 @plu").chooses("Add").is("12 + «□» =");
+    e.ed.undo();
+    assert!(text(&e.ed.content).ends_with("12 @plu"));
+    let mut e = Maths::new(";math\n|");
+    e.types("5 @fact").chooses("Factorial").is("5!| =");
+    assert_eq!(e.answers(), ["120"]);
+    Maths::new(";math\nx := 2 @sqrt|").chooses("Square root").is("x := 2 × sqrt(«□»)");
+    Maths::new(";math\n2 × @|").chooses("Add").is("2 × («□» + □) =");
+}
+
+#[test]
+fn mac_operations_keep_their_place_in_the_expression() {
+    for (name, line, made) in [
+        ("Square root", "«9» =", "sqrt(9)| ="),
+        ("Add", "«□» ^ 2 =", "(«□» + □) ^ 2 ="), ("Add", "«4» ^ 2 =", "(4 + «□») ^ 2 ="),
+        ("Square root", "«□» ^ 2 =", "sqrt(«□») ^ 2 ="), ("Factorial", "«□» ^ 2 =", "«□»! ^ 2 ="),
+        ("Add", "10 − «□» =", "10 − («□» + □) ="), ("Multiply", "10 − «□» =", "10 − «□» × □ ="),
+        ("Add", "10 + «□» =", "10 + «□» + □ ="), ("Multiply", "8 ÷ «□» =", "8 ÷ («□» × □) ="),
+        ("Subtract", "2 × «□» + 1 =", "2 × («□» − □) + 1 ="), ("Add", "«□»! =", "(«□» + □)! ="),
+        ("Add", "x = «□» × 3", "x = («□» + □) × 3"), ("Add", "(«□») × 3 =", "(«□» + □) × 3 ="),
+        ("Add", "sqrt(«□») =", "sqrt(«□» + □) ="), ("Add", "|", "«□» + □ ="),
+    ] {
+        Maths::new(&format!(";math\n{line}")).input(Input::InsertOperation { name: name.into() }).is(made);
+    }
+    let mut e = Maths::new("plain\n«9»");
+    assert!(!e.ed.takes_operation(e.sel));
+    e.input(Input::InsertOperation { name: "Add".into() }).is("«9»");
+}
+
+#[test]
+fn mac_variables_are_offered() {
+    let mut e = Maths::new(";math\ncarrots := 4\nCarrot price := 2.5\n|");
+    assert_eq!(e.types("car").offers().unwrap(), (CompletionKind::Variables, vec!["carrots".into(), "Carrot price".into()]));
+    e.types("rot p");
+    assert_eq!(e.ed.variables(e.sel.location), vec![("Carrot price".to_string(), "2.5".to_string())]);
+    e.chooses("Carrot price").types(" * 2 =");
+    assert_eq!(e.answers(), ["5"]);
+    e.is("carrots := 4\nCarrot price := 2.5\nCarrot price * 2 =|");
+    // Only those set on earlier lines of the area, and not a name that's typed whole.
+    assert_eq!(Maths::new("total := 3\n;end\n;math\nx := 1\nto|").offers(), None);
+    assert_eq!(Maths::new(";math\nx := 1\nx|").offers(), None);
+    assert_eq!(Maths::new(";math\nx|\nxylophone := 1").offers(), None);
+}
+
+#[test]
+fn mac_renaming_a_variable_everywhere() {
+    let mut e = Maths::new(";math\n«rate» := 5\nunit price := 2\ntotal := rate * unit price =\nrate := rate + 1\nrate + 1 =\n;end\nrate := 9\nrate =");
+    let uses = e.ed.variable_uses(e.sel);
+    assert_eq!((uses.len(), uses[0]), (5, e.sel));
+    let edit = e.ed.input(ty("r"), &uses);
+    assert_eq!(edit.selection.len(), 5);
+    assert!(text(&e.ed.content).starts_with("\u{FFFC}\nr := 5\nunit price := 2\ntotal := r * unit price =\nr := r + 1\nr + 1 =\n"));
+    assert!(text(&e.ed.content).ends_with("rate := 9\nrate ="));
+    // Part of a name, or a use of it, doesn't.
+    for line in ["unit «price» := 2\nunit price * 2 =", "unit price := 2\n«unit price» * 2 ="] {
+        let e = Maths::new(&format!(";math\n{line}"));
+        assert!(e.ed.variable_uses(e.sel).is_empty());
+    }
+    let e = Maths::new(";math\n«unit price» := 2\nunit price * 2 =");
+    assert_eq!(e.ed.variable_uses(e.sel).len(), 2);
+}

@@ -13,6 +13,7 @@ impl Editor {
         let sel = self.off_object_lines(sel);
         // A space after a whole name (`;sum`, `;now`) makes it, rather than being typed.
         if text == " " && sel.length == 0 && !self.several && let Some(done) = self.typed_macro(sel.location) { return Some(done); }
+        if typed.len() == 1 && let Some(done) = self.type_in_math(typed[0], sel) { return Some(done); }
         if typed.len() == 1 && let Some(done) = self.pair(typed[0], sel, dash_bullet, kinds.clone()) { return Some(done); }
         let typed = self.curl(typed, sel.location);
         let run = if typed.contains(&NEWLINE) { Run::Alone } else { Run::Typing };
@@ -29,6 +30,7 @@ impl Editor {
     /// marker, then an indent; otherwise it deletes the character before (joining the line to the one above, which
     /// keeps its own style, even when it was empty).
     pub(super) fn delete_backward(&mut self, sel: Span) -> Option<(Span, Run)> {
+        if let Some(done) = self.delete_in_math(sel, false) { return Some(done); }
         if sel.length > 0 { return Some(self.delete_selection(sel)); }
         if let Some(done) = self.backspace_at_done(sel) { return Some(done); }
         if let Some(object) = self.select_object_before(sel) { return Some((object, Run::Alone)); }
@@ -76,6 +78,7 @@ impl Editor {
     /// Delete: at the end of a line, joining the next takes its indent away with its line break; otherwise it deletes
     /// the character after.
     pub(super) fn delete_forward(&mut self, sel: Span) -> Option<(Span, Run)> {
+        if let Some(done) = self.delete_in_math(sel, true) { return Some(done); }
         if sel.length > 0 { return Some(self.delete_selection(sel)); }
         let at = sel.location;
         let c = &self.content;

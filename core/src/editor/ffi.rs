@@ -47,6 +47,8 @@ pub enum EditInput {
     ToggleFold { recursive: bool },
     Reveal,
     Complete { name: String },
+    /// One of math's operations, by its name, in place of the selection (which goes in its first box).
+    InsertOperation { name: String },
     /// `json` is the object's JSON without `location`.
     InsertObject { list: String, json: String },
     Paste { text: String, plain: bool },
@@ -95,6 +97,27 @@ pub struct CompletionInfo {
 pub struct WidgetAlias {
     pub alias: String,
     pub name: String,
+}
+
+/// A row of math's lists.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ListRow {
+    pub title: String,
+    pub detail: String,
+}
+
+/// A math line's answer, drawn after the character at `location`.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct MathAnswer {
+    pub location: u32,
+    pub text: String,
+    pub error: bool,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct MathInfo {
+    pub answers: Vec<MathAnswer>,
+    pub terms: Vec<TextSpan>,
 }
 
 /// A formatting kind's range in a change's text.
@@ -179,16 +202,36 @@ impl NoteEditor {
     pub fn typing_kinds(&self, at: u32) -> Vec<String> { self.editor.lock().unwrap().typing_kinds(at as usize) }
     /// The text style of the line holding `at`, as `SetTextStyle` names them.
     pub fn text_style(&self, at: u32) -> String { self.editor.lock().unwrap().text_style(at as usize) }
-    /// What a list could complete at a caret at `at`: `widgets`, `stamps` or `tags`, what a choice replaces, and what's
+    /// What a list could complete at a caret at `at`: `widgets`, `stamps`, `operations` (math's), `variables` or `tags`, what a choice replaces, and what's
     /// typed after the character or `#`.
     pub fn completion(&self, at: u32) -> Option<CompletionInfo> {
         let c = self.editor.lock().unwrap().completion(at as usize)?;
-        let kind = match c.kind { super::CompletionKind::Widgets => "widgets", super::CompletionKind::Stamps => "stamps", super::CompletionKind::Tags => "tags" };
-        Some(CompletionInfo { kind: kind.into(), range: c.range.into(), query: c.query })
+        Some(CompletionInfo { kind: c.kind.name().into(), range: c.range.into(), query: c.query })
     }
     /// The widget list's rows for `query`: (the name offered, its own name).
     pub fn macros(&self, query: String, stamps_only: bool) -> Vec<WidgetAlias> {
         self.editor.lock().unwrap().macros(&query, stamps_only).into_iter().map(|(alias, name)| WidgetAlias { alias, name }).collect()
+    }
+    /// The rows for `operations` (what each puts in, with `□` for each number, and its name, which chooses it).
+    pub fn operations(&self, query: String) -> Vec<ListRow> { super::operations(&query).into_iter().map(|(t, n)| ListRow { title: t.into(), detail: n.into() }).collect() }
+    /// The rows for `variables` at a caret at `at` (each name, which chooses it, and its value).
+    pub fn variables(&self, at: u32) -> Vec<ListRow> {
+        self.editor.lock().unwrap().variables(at as usize).into_iter().map(|(title, detail)| ListRow { title, detail }).collect()
+    }
+    /// Whether `InsertOperation` can put one in place of `selection`.
+    pub fn takes_operation(&self, selection: TextSpan) -> bool { self.editor.lock().unwrap().takes_operation(spans(&[selection])[0]) }
+    /// Where the variable whose name is selected where it's set is set and used, `selection` first; empty when that's not
+    /// what's selected. A cursor at each renames it.
+    pub fn variable_uses(&self, selection: TextSpan) -> Vec<TextSpan> {
+        self.editor.lock().unwrap().variable_uses(spans(&[selection])[0]).into_iter().map(Into::into).collect()
+    }
+    /// What math draws: its answers, and the numbers, names and empty boxes it outlines.
+    pub fn math(&self) -> MathInfo {
+        let m = self.editor.lock().unwrap().math();
+        MathInfo {
+            answers: m.answers.into_iter().map(|a| MathAnswer { location: a.location as u32, error: a.text == "err", text: a.text }).collect(),
+            terms: m.terms.into_iter().map(|t| t.range.into()).collect(),
+        }
     }
     pub fn tag_names(&self) -> Vec<String> { self.editor.lock().unwrap().tag_names() }
     /// Gives what changes in the note for the new settings (smart checklists turned on or off).
@@ -287,6 +330,7 @@ impl From<EditInput> for Input {
             EditInput::ToggleFold { recursive } => Input::ToggleFold { recursive },
             EditInput::Reveal => Input::Reveal,
             EditInput::Complete { name } => Input::Complete { name },
+            EditInput::InsertOperation { name } => Input::InsertOperation { name },
             EditInput::Paste { text, plain } => Input::Paste { text, plain },
             EditInput::PasteNote { note } => Input::PasteNote {
                 note: serde_json::from_str::<Json>(&note).ok().and_then(|j| j.as_object().cloned()).unwrap_or_default(),

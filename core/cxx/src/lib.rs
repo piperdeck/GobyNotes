@@ -105,6 +105,8 @@ mod ffi {
         Reveal,
         /// `text` is the name chosen from the list at the caret (a widget's, a stamp's, a tag's).
         Complete,
+        /// `text` is the name of one of math's operations, put in place of the selection (which goes in its first box).
+        InsertOperation,
         /// `text` is the object's list (`links`, `images`, `stamps`, `widgets`…), `json` its JSON without `location`.
         InsertObject,
         /// `text` is what's pasted: Markdown made structure.
@@ -122,7 +124,7 @@ mod ffi {
         plain: String,
     }
 
-    /// What a list could complete at the caret: `kind` is `widgets`, `stamps`, `tags`, or empty for nothing. `range` is
+    /// What a list could complete at the caret: `kind` is `widgets`, `stamps`, `operations`, `variables`, `tags`, or empty for nothing. `range` is
     /// what a choice replaces, `query` what's typed after the character or `#`.
     struct CompletionInfo {
         kind: String,
@@ -134,6 +136,26 @@ mod ffi {
     struct MacroName {
         offered: String,
         name: String,
+    }
+
+    /// A row of math's lists: an operation (what it puts in, and its name, which chooses it), or a variable (its name,
+    /// which chooses it, and its value).
+    struct ListRow {
+        title: String,
+        detail: String,
+    }
+
+    /// A math line's answer, drawn after the character at `location`.
+    struct MathAnswer {
+        location: u32,
+        text: String,
+        error: bool,
+    }
+
+    /// What math draws: its answers, and the numbers, names and empty boxes it outlines.
+    struct MathInfo {
+        answers: Vec<MathAnswer>,
+        terms: Vec<Span>,
     }
 
     /// A widget as it's drawn (`open_note::WidgetDisplay`): its kind (`known` false for one this version doesn't
@@ -245,6 +267,14 @@ mod ffi {
         fn merge_cursors(cursors: &[Span]) -> Vec<Span>;
         /// Every widget as it's drawn, worked out.
         fn widgets(self: &NoteEditor) -> Vec<WidgetChip>;
+        fn math(self: &NoteEditor) -> MathInfo;
+        fn operations(query: &str) -> Vec<ListRow>;
+        fn variables(self: &NoteEditor, at: u32) -> Vec<ListRow>;
+        /// Whether `InsertOperation` can put one in place of `selection`.
+        fn takes_operation(self: &NoteEditor, selection: Span) -> bool;
+        /// Where the variable whose name is selected where it's set is set and used, `selection` first; empty when
+        /// that's not what's selected.
+        fn variable_uses(self: &NoteEditor, selection: Span) -> Vec<Span>;
     }
 }
 
@@ -349,11 +379,23 @@ impl NoteEditor {
         }).collect()
     }
 
+    fn math(&self) -> MathInfo {
+        let m = self.editor.math();
+        MathInfo {
+            answers: m.answers.into_iter().map(|a| MathAnswer { location: a.location as u32, error: a.text == "err", text: a.text }).collect(),
+            terms: spans(m.terms.into_iter().map(|t| t.range).collect()),
+        }
+    }
+    fn variables(&self, at: u32) -> Vec<ListRow> {
+        self.editor.variables(at as usize).into_iter().map(|(title, detail)| ListRow { title, detail }).collect()
+    }
+    fn takes_operation(&self, selection: Span) -> bool { self.editor.takes_operation(core_span(&selection)) }
+    fn variable_uses(&self, selection: Span) -> Vec<Span> { spans(self.editor.variable_uses(core_span(&selection))) }
+
     fn completion(&self, at: u32) -> CompletionInfo {
-        use stickler_core::editor::CompletionKind;
         match self.editor.completion(at as usize) {
             Some(c) => CompletionInfo {
-                kind: match c.kind { CompletionKind::Widgets => "widgets", CompletionKind::Stamps => "stamps", CompletionKind::Tags => "tags" }.into(),
+                kind: c.kind.name().into(),
                 range: Span { location: c.range.location as u32, length: c.range.length as u32 }, query: c.query,
             },
             None => CompletionInfo { kind: String::new(), range: Span { location: at, length: 0 }, query: String::new() },
@@ -383,6 +425,10 @@ fn number_format(f: &serde_json::Map<String, serde_json::Value>) -> stickler_cor
         background: f.get("background").and_then(|v| v.as_bool()).unwrap_or(true),
         background_color: f.get("backgroundColor").and_then(|v| v.as_i64()).map(|v| v as i32),
     }
+}
+
+fn operations(query: &str) -> Vec<ListRow> {
+    stickler_core::editor::operations(query).into_iter().map(|(t, n)| ListRow { title: t.into(), detail: n.into() }).collect()
 }
 
 fn core_span(s: &Span) -> CoreSpan { CoreSpan::new(s.location as usize, s.length as usize) }
@@ -427,6 +473,7 @@ fn core_input(i: &Input) -> Option<CoreInput> {
         InputKind::ToggleFoldRecursive => CoreInput::ToggleFold { recursive: true },
         InputKind::Reveal => CoreInput::Reveal,
         InputKind::Complete => CoreInput::Complete { name: i.text.clone() },
+        InputKind::InsertOperation => CoreInput::InsertOperation { name: i.text.clone() },
         InputKind::InsertObject => CoreInput::InsertObject {
             list: i.text.clone(), json: serde_json::from_str::<serde_json::Value>(&i.json).ok().and_then(|j| j.as_object().cloned())?,
         },
