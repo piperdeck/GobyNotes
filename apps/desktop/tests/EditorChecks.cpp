@@ -389,6 +389,10 @@ private slots:
         QCOMPARE(e.cursorRanges(), (Ranges{{8, 3}, {18, 0}}));
         QTest::mouseDClick(e.viewport(), Qt::LeftButton, Qt::AltModifier, spot(e, 5));
         QCOMPARE(e.cursorRanges(), (Ranges{{4, 3}, {8, 3}, {18, 0}}));
+        // A click elsewhere straight after isn't a triple-click.
+        click(1);
+        QCOMPARE(e.cursorRanges(), (Ranges{{1, 0}, {4, 3}, {8, 3}, {18, 0}}));
+        click(1);
         // Cut takes the selections, pasted back a line each.
         QTest::keyClick(&e, Qt::Key_X, Qt::ControlModifier);
         QCOMPARE(e.documentText(), QString("one \nee\nfour"));

@@ -765,9 +765,10 @@ bool NoteEdit::addCursorPress(QMouseEvent* e) {
     m_adding = true;
     if (onDoneItem(at) || sectionHiding(at) >= 0) return true;
     const bool twice = e->type() == QEvent::MouseButtonDblClick;
-    if (twice || (m_sinceDoubleClick.isValid() && m_sinceDoubleClick.elapsed() < QApplication::doubleClickInterval())) {
+    if (twice || (m_sinceDoubleClick.isValid() && m_sinceDoubleClick.elapsed() < QApplication::doubleClickInterval()
+        && (e->position().toPoint() - m_doubleClickAt).manhattanLength() < QApplication::startDragDistance())) {
         // A double-click adds the word, and a triple-click the paragraph, in place of the caret the first click added.
-        if (twice) { added.select(QTextCursor::WordUnderCursor); m_sinceDoubleClick.start(); }
+        if (twice) { added.select(QTextCursor::WordUnderCursor); m_sinceDoubleClick.start(); m_doubleClickAt = e->position().toPoint(); }
         else {
             m_sinceDoubleClick.invalidate();
             added.setPosition(added.block().position());

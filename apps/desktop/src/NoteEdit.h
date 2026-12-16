@@ -165,6 +165,7 @@ private:
     bool m_addDragged = false;
     QVector<QTextCursor> m_before;
     QElapsedTimer m_sinceDoubleClick;
+    QPoint m_doubleClickAt;
     QTimer m_blink;
     bool m_caretOn = true;
 };
