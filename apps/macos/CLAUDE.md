@@ -1,6 +1,7 @@
 The macOS app. Run everything from this folder (apps/macos).
 
 - Build and install: `scripts/build.sh install`. It quits Stickler first if it's running; otherwise quit it with `osascript -e 'quit app "Stickler"'`. Then relaunch it with `open /Applications/Stickler.app`.
+- To share with other Macs: `scripts/build.sh release` signs with Developer ID and writes a notarized, stapled `build/Stickler-<version>.dmg`. It doesn't install.
 - Checks: `swift run SticklerChecks` (add a name to run just the checks whose names contain it). A few read where the real pointer is (`AppTests` title bar and pointer checks, `NoteChromeTests` hot zones and pinning, `SettingsTests.titleBarCanStayUp`): they can fail while someone's using the Mac. Run a failing one alone before believing it.
 - After changing `core/`, rebuild the Mac's copy before running checks or building: `../../core/scripts/build.sh mac` (SwiftPM links the prebuilt `Sources/SticklerRust` and doesn't rebuild it). `cargo` is rustup's: `export PATH="/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:$PATH"` (as `scripts/check-all.sh` does).
 - The shared note fixtures in `../../format/fixtures/notes` are checked by `FormatConformanceTests`. After changing what a note saves or exports, `swift run SticklerChecks fixtures` rewrites them from this app; review the diff, and update `format/NoteFormat.md` in the same commit.

@@ -191,7 +191,7 @@ private struct ConnectedSection: View {
         } header: {
             Text("Stickler Server")
         } footer: {
-            Text("Stickler does not have at-rest encryption. All notes can be read by the server admin. Do not use Stickler to store sensitive information.")
+            Text("Beta: Your notes are encrypted on their way to the server. Whoever runs the server can read them, so don’t store anything you wouldn’t want them to see.")
                 .font(.callout).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }

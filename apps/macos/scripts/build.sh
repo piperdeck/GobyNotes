@@ -1,6 +1,7 @@
 #!/bin/bash
-# Builds build/Stickler.app.  Usage: scripts/build.sh [install]
+# Builds build/Stickler.app.  Usage: scripts/build.sh [install|release]
 #   install  also copies the app to /Applications
+#   release  signs with Developer ID and makes a notarized, stapled disk image to share (specs/apps/macos.md)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -62,7 +63,7 @@ mv "$APP/Contents/Resources/LICENSE" "$APP/Contents/Resources/highlight.js-LICEN
 # SwiftPM records the deployment target as the SDK version, and AppKit uses that version to
 # decide which look to give the app: anything before 26 gets the old, pre-Liquid Glass look,
 # with an awkward toolbar and sidebar. Record the SDK it was really built with.
-SDK_VERSION="$(xcrun --show-sdk-version)"
+SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
 BIN_OUT="$APP/Contents/MacOS/Stickler"
 vtool -set-build-version macos 14.0 "$SDK_VERSION" -replace -output "$BIN_OUT" "$BIN_OUT"
 # The Keychain lets a build read the sync token without asking only if it's signed by the same team:
@@ -77,6 +78,44 @@ if [ -z "$IDENTITY" ]; then
     security find-identity -p codesigning | grep -q "\"$IDENTITY\"" || IDENTITY=-
 fi
 codesign --force --sign "$IDENTITY" "$APP"
+
+if [ "${1:-}" = "release" ]; then
+    # Other Macs open only a Developer ID build that Apple has notarized. Notarizing needs the
+    # hardened runtime and a secure timestamp, and the credentials stored once as the "notary"
+    # profile (xcrun notarytool store-credentials notary --apple-id … --team-id G54YJVMJZ9).
+    IDENTITY="$(echo "$CERTS" | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)"
+    if [ -z "$IDENTITY" ]; then
+        echo "✗ No Developer ID Application certificate in the keychain (specs/apps/macos.md, Signing)" >&2
+        exit 1
+    fi
+    echo "▸ Signing with $IDENTITY"
+    codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
+    # The disk image opens on the app beside a link to Applications. Their window layout is a
+    # .DS_Store arranged once in Finder and kept as Resources/dmg-DS_Store (specs/apps/macos.md).
+    VERSION="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Contents/Info.plist")"
+    DMG="build/Stickler-$VERSION.dmg"
+    echo "▸ Making $DMG"
+    rm -rf build/dmg "$DMG" && mkdir build/dmg
+    ditto "$APP" build/dmg/Stickler.app
+    ln -s /Applications build/dmg/Applications
+    [ -f Resources/dmg-DS_Store ] && cp Resources/dmg-DS_Store build/dmg/.DS_Store
+    hdiutil create -quiet -volname Stickler -srcfolder build/dmg -format UDZO "$DMG"
+    rm -rf build/dmg
+    codesign --sign "$IDENTITY" --timestamp "$DMG"
+    # Notarizing the image covers the app inside it too.
+    echo "▸ Notarizing (this takes a few minutes)"
+    RESULT="$(xcrun notarytool submit "$DMG" --keychain-profile notary --wait 2>&1)" || true
+    echo "$RESULT"
+    if ! echo "$RESULT" | grep -q "status: Accepted"; then
+        ID="$(echo "$RESULT" | sed -n 's/^ *id: //p' | head -1)"
+        [ -n "$ID" ] && xcrun notarytool log "$ID" --keychain-profile notary >&2
+        echo "✗ Notarization failed" >&2
+        exit 1
+    fi
+    xcrun stapler staple "$DMG"
+    echo "✓ Built $DMG, signed, notarized and stapled: share that"
+    exit 0
+fi
 
 if [ "${1:-}" = "install" ]; then
     echo "▸ Installing to /Applications"
