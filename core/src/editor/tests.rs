@@ -1995,3 +1995,83 @@ fn styled_cells_in_markdown() {
     assert_eq!(t.cells[0][0].style.clone().unwrap()["checked"], true);
     assert_eq!(String::from_utf16_lossy(&t.cells[1][0].text.text), "a | b");
 }
+
+// MARK: Several cursors in a table (the Mac's `TableMultiCursorTests` that aren't its view)
+
+struct ManyCells { ed: Editor, at: usize, many: CellCursors, cursors: Vec<CellCursor> }
+
+impl ManyCells {
+    /// The last of `places` (row, column, location, length) is the main cursor.
+    fn new(cells: Json, places: &[(usize, usize, usize, usize)]) -> ManyCells {
+        let (ed, at) = with_table(json!({"cells": cells}));
+        let cursors: Vec<CellCursor> = places.iter().rev().map(|&(row, column, a, n)| CellCursor { row, column, span: Span::new(a, n) }).collect();
+        let many = ed.cell_cursors(at, &cursors).unwrap();
+        ManyCells { ed, at, many, cursors }
+    }
+
+    #[track_caller]
+    fn input(&mut self, input: Input) -> &mut ManyCells {
+        let before = self.ed.content.clone();
+        let (edit, cursors) = self.ed.input_at_cells(&mut self.many, input, &self.cursors, &[Span::new(0, 0)]);
+        replays(&before, &edit, &self.ed.content);
+        self.cursors = cursors;
+        self
+    }
+
+    #[track_caller]
+    fn is(&mut self, expected: Json, places: &[(usize, usize, usize, usize)]) -> &mut ManyCells {
+        assert_eq!(json!(cells(&self.ed, self.at)), expected);
+        let mut mine: Vec<_> = self.cursors.iter().map(|c| (c.row, c.column, c.span.location, c.span.length)).collect();
+        mine.sort();
+        assert_eq!(mine, places);
+        self
+    }
+}
+
+#[test]
+fn mac_typing_and_deleting_at_several_cells() {
+    let start = [(0, 0, 3, 0), (0, 1, 0, 0), (1, 0, 5, 0), (1, 0, 2, 0)];
+    let mut e = ManyCells::new(json!([["one", "two"], ["three", "four"]]), &start);
+    e.input(ty("!")).input(ty("?")).is(json!([["one!?", "!?two"], ["th!?ree!?", "four"]]), &[(0, 0, 5, 0), (0, 1, 2, 0), (1, 0, 4, 0), (1, 0, 9, 0)]);
+    assert_eq!((e.cursors[0].row, e.cursors[0].span), (1, Span::new(4, 0)));
+    // One undo takes back the typing and puts the cursors back; redo does it again.
+    assert_eq!(e.ed.undo.len(), 1);
+    e.cursors = e.ed.undo().cells;
+    e.is(json!([["one", "two"], ["three", "four"]]), &[(0, 0, 3, 0), (0, 1, 0, 0), (1, 0, 2, 0), (1, 0, 5, 0)]);
+    assert_eq!(e.ed.redo().cells[0].span, Span::new(4, 0));
+    // A caret at the start (or end) of its text has nothing to take; cells never join.
+    let mut e = ManyCells::new(json!([["one", "two"], ["three", ""]]), &[(0, 0, 3, 0), (0, 1, 0, 0), (1, 0, 5, 0)]);
+    e.input(Input::Backspace).is(json!([["on", "two"], ["thre", ""]]), &[(0, 0, 2, 0), (0, 1, 0, 0), (1, 0, 4, 0)]);
+    e.input(Input::Delete).is(json!([["on", "wo"], ["thre", ""]]), &[(0, 0, 2, 0), (0, 1, 0, 0), (1, 0, 4, 0)]);
+    e.input(Input::DeleteWordBackward).is(json!([["", "wo"], ["", ""]]), &[(0, 0, 0, 0), (0, 1, 0, 0), (1, 0, 0, 0)]);
+    assert_eq!(e.ed.undo.len(), 1);
+    // Typing after deleting is a step of its own.
+    e.input(ty("x"));
+    assert_eq!(e.ed.undo.len(), 2);
+    let mut e = ManyCells::new(json!([["ab", "cd"]]), &[(0, 0, 1, 0), (0, 1, 1, 0)]);
+    e.input(Input::LineBreak).is(json!([["a\u{2028}b", "c\u{2028}d"]]), &[(0, 0, 2, 0), (0, 1, 2, 0)]);
+}
+
+#[test]
+fn several_cells_take_what_a_note_does() {
+    // Pairs, styles and formatting, at every cursor.
+    let mut e = ManyCells::new(json!([["", "x y"], ["```", "```"]]), &[(0, 0, 0, 0), (0, 1, 0, 3), (1, 0, 3, 0), (1, 1, 3, 0)]);
+    e.input(ty("(")).is(json!([["()", "(x y)"], ["```()", "```()"]]), &[(0, 0, 1, 0), (0, 1, 1, 3), (1, 0, 4, 0), (1, 1, 4, 0)]);
+    e.input(Input::SetTextStyle("checklist".into()));
+    e.input(Input::ToggleChecked { nested: false, at: None });
+    assert!(e.ed.table(e.at).unwrap().cells.iter().flatten().all(|c| c.style.as_ref().unwrap()["checked"] == true));
+    let mut e = ManyCells::new(json!([["", ""]]), &[(0, 0, 0, 0), (0, 1, 0, 0)]);
+    for ch in "-[a".chars() { e.input(ty(&ch.to_string())); }
+    e.is(json!([["a", "a"]]), &[(0, 0, 1, 0), (0, 1, 1, 0)]);
+    // Copied one a line; pasted lines, or cells, shared out.
+    let e = ManyCells::new(json!([["one", "two", "three"]]), &[(0, 0, 0, 3), (0, 2, 0, 2)]);
+    assert_eq!(e.many.copy(&e.cursors, &super::markdown::iso_stamp_text).plain, "one\nth");
+    let mut e = ManyCells::new(json!([["one", "two", "three"]]), &[(0, 0, 0, 0), (0, 1, 0, 0), (0, 2, 0, 0)]);
+    e.input(paste("A\nB\nC\nD")).is(json!([["Aone", "Btwo", "C\u{2028}Dthree"]]), &[(0, 0, 1, 0), (0, 1, 1, 0), (0, 2, 3, 0)]);
+    e.input(paste("x")).is(json!([["Axone", "Bxtwo", "C\u{2028}Dxthree"]]), &[(0, 0, 2, 0), (0, 1, 2, 0), (0, 2, 4, 0)]);
+    let (from, at) = with_table(json!({"cells": [["1", "2"], ["3", "4"]]}));
+    let options = super::markdown::MarkdownOptions { note_id: String::new(), widget_char: ';', stamp_text: &super::markdown::iso_stamp_text, note_title: &|_| None };
+    let note = from.copy_cells(at, range(0, 0, 0, 1), &options).unwrap().note;
+    let mut e = ManyCells::new(json!([["a", "b"]]), &[(0, 0, 1, 0), (0, 1, 1, 0)]);
+    e.input(Input::PasteNote { note }).is(json!([["a1", "b2"]]), &[(0, 0, 2, 0), (0, 1, 2, 0)]);
+}

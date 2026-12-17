@@ -57,6 +57,49 @@ pub enum TableOp {
     /// Does `input` (formatting, a text style, checking) to all of each cell's text, as it does to a selection's lines:
     /// taken off only when every cell has it.
     Format { range: CellRange, input: Box<Input> },
+    /// Puts back the cells edited together at several cursors: one a line of the note that editor holds.
+    SetCells { cells: Vec<(usize, usize)>, note: Note },
+}
+
+/// A cursor in a table's cell: a caret or a selection in its text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CellCursor {
+    pub row: usize,
+    pub column: usize,
+    pub span: Span,
+}
+
+/// The editor for several cursors in a table: each cell with one is a line of its content, so what an input does at
+/// several cursors in a note (`cursors.rs`) is what it does here. Kept while the cursors stay in the same cells.
+pub struct CellCursors {
+    at: usize,
+    cells: Vec<(usize, usize)>,
+    editor: Editor,
+}
+
+impl CellCursors {
+    /// Where the cursors are in the editor's content, the main one first.
+    fn spans(&self, cursors: &[CellCursor]) -> Vec<Span> {
+        cursors.iter().filter_map(|c| {
+            let k = self.cells.iter().position(|s| *s == (c.row, c.column))?;
+            let (start, end) = (self.editor.content.start(k), self.editor.content.end(k));
+            let a = (start + c.span.location).min(end);
+            Some(Span::new(a, c.span.length.min(end - a)))
+        }).collect()
+    }
+
+    fn cursors(&self, spans: &[Span]) -> Vec<CellCursor> {
+        spans.iter().map(|s| {
+            let k = self.editor.content.line_of(s.location);
+            let (row, column) = self.cells[k];
+            CellCursor { row, column, span: Span::new(s.location - self.editor.content.start(k), s.length) }
+        }).collect()
+    }
+
+    /// What copying the cursors' selections gives, one a line.
+    pub fn copy(&self, cursors: &[CellCursor], stamp_text: &dyn Fn(&Note) -> String) -> super::Copied {
+        self.editor.copy(&self.spans(cursors), "", stamp_text, &|_| None)
+    }
 }
 
 /// What a table holds.
@@ -331,6 +374,35 @@ impl Editor {
         Some(ed)
     }
 
+    /// An editor for the cells `cursors` are in.
+    pub fn cell_cursors(&self, at: usize, cursors: &[CellCursor]) -> Option<CellCursors> {
+        let t = self.table(at)?;
+        let mut cells: Vec<(usize, usize)> = cursors.iter().map(|c| (c.row, c.column)).filter(|(r, c)| *r < t.rows() && *c < t.columns()).collect();
+        cells.sort();
+        cells.dedup();
+        let mut content = super::cursors::joined(cells.iter().map(|&(r, c)| t.cells[r][c].content()).collect());
+        content.cells = true;
+        let mut editor = Editor::new(content, self.settings.clone());
+        editor.is_cell = true;
+        Some(CellCursors { at, cells, editor })
+    }
+
+    /// Does `input` at every one of `cursors` (the main one first) in a table's cells, giving the change to the note and
+    /// where the cursors go. A run of typing or of deleting is one undo step, and undo puts the cursors back.
+    pub fn input_at_cells(&mut self, many: &mut CellCursors, input: Input, cursors: &[CellCursor], selection: &[Span]) -> (Edit, Vec<CellCursor>) {
+        let steps = many.editor.undo.len();
+        let done = many.editor.input(input, &many.spans(cursors));
+        let after = many.cursors(&done.selection);
+        if done.changes.is_empty() { return (Edit { effects: done.effects, ..Default::default() }, after); }
+        if many.editor.undo.len() > steps { self.break_run(); }
+        self.cell_cursors = Some((cursors.to_vec(), after.clone()));
+        let op = TableOp::SetCells { cells: many.cells.clone(), note: many.editor.content.to_note() };
+        let mut edit = self.input(Input::Table { at: many.at, op }, selection);
+        self.cell_cursors = None;
+        edit.effects.extend(done.effects);
+        (edit, after)
+    }
+
     /// What an input is in a cell; none when it's nothing there.
     pub(super) fn cell_input(&self, input: Input) -> Option<Input> {
         let one_line = |s: String| s.replace("\r\n", "\n").replace(['\r', '\n'], "\u{2028}");
@@ -344,11 +416,13 @@ impl Editor {
                 if !(list == "links" || list == "stamps" || paste) { return None; }
                 Input::InsertObject { list, json }
             }
-            Input::Paste { text, plain: true } => Input::PasteNote { note: Content::plain(&one_line(text).replace('\t', " ")).to_note() },
+            Input::Paste { text, plain: true } => Input::PasteNote { note: Content::plain(&text.replace("\r\n", "\n").replace('\r', "\n").replace('\t', " ")).to_note() },
             Input::PasteNote { note } => {
-                let c = Content::from_note(note);
-                let cell = lone_table(&c).map(|t| t.cells[0][0].clone()).unwrap_or_else(|| Cell::of(&c));
-                Input::PasteNote { note: cell.content().to_note() }
+                // (Made one line by `paste_note`, once several cursors have shared the lines out.)
+                match lone_table(&Content::from_note(note.clone())) {
+                    Some(t) => Input::PasteNote { note: super::cursors::joined(t.cells.iter().flatten().map(Cell::content).collect()).to_note() },
+                    None => Input::PasteNote { note },
+                }
             }
             input @ (Input::Paste { .. } | Input::LineBreak | Input::Backspace | Input::Delete | Input::DeleteSelection | Input::DeleteWordBackward
                 | Input::DeleteWordForward | Input::ToggleFormat(_) | Input::ClearFormatting | Input::ToggleCode | Input::SetHeading(_)
@@ -404,6 +478,17 @@ impl Editor {
                 // An image stays until something's typed in its place.
                 let image = spot.image.take().filter(|_| new.text.text.is_empty());
                 *spot = Cell { image, ..new };
+                run = Run::Cell;
+            }
+            TableOp::SetCells { cells, note } => {
+                let c = Content::from_note(note);
+                for (k, (row, column)) in cells.into_iter().enumerate() {
+                    if k >= c.line_count() { break; }
+                    let Some(spot) = t.cells.get_mut(row).and_then(|r| r.get_mut(column)) else { continue };
+                    let new = Cell::of(&c.part(Span::new(c.start(k), c.end(k) - c.start(k))));
+                    let image = spot.image.take().filter(|_| new.text.text.is_empty());
+                    *spot = Cell { image, ..new };
+                }
                 run = Run::Cell;
             }
             TableOp::InsertRow { at } => t.insert_row(at),

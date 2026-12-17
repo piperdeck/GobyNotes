@@ -114,6 +114,8 @@ pub struct Content {
     strays: Vec<Stray>,
     /// The rest of the note, kept as it was.
     rest: Note,
+    /// Each line is a table's cell, so none makes a code block with another.
+    pub(super) cells: bool,
     /// The fenced blocks, worked out once per change.
     blocks: BlockCache,
 }
@@ -184,7 +186,7 @@ impl Content {
             let Json::Object(mut a) = a else { continue };
             if let Some(k) = line(&a) { a.remove("line"); lines[k].anchor = Some(a); }
         }
-        Content { text, marks, objects, lines, starts, strays, rest: note, blocks: BlockCache::default() }
+        Content { text, marks, objects, lines, starts, strays, rest: note, cells: false, blocks: BlockCache::default() }
     }
 
     /// The note, with this content.
@@ -267,6 +269,7 @@ impl Content {
 
     fn find_fenced_blocks(&self) -> Vec<(usize, usize)> {
         let mut blocks = Vec::new();
+        if self.cells { return blocks; }
         let mut open = None;
         for k in 0..self.line_count() {
             if self.is_fence(k) {

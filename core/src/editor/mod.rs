@@ -27,7 +27,7 @@ mod pairing;
 mod paste;
 mod smart_checklists;
 mod tables;
-pub use tables::{Cell, CellRange, Table, TableOp};
+pub use tables::{Cell, CellCursor, CellCursors, CellRange, Table, TableOp};
 pub use smart_checklists::DoneSection;
 pub use paste::Copied;
 mod triggers;
@@ -171,6 +171,8 @@ pub struct Edit {
     pub changes: Vec<Change>,
     pub selection: Vec<Span>,
     pub effects: Vec<Effect>,
+    /// Where the cursors in the table at the selection go (the main one first), when undo or redo puts several back.
+    pub cells: Vec<CellCursor>,
 }
 
 /// Which run of inputs a step belongs to: a run of typing, or of deleting, is undone together.
@@ -185,6 +187,8 @@ struct Step {
     before: Vec<Span>,
     after: Vec<Span>,
     run: Run,
+    /// The cursors in a table's cells either side, for an edit made at several.
+    cells: Option<(Vec<CellCursor>, Vec<CellCursor>)>,
 }
 
 pub struct Editor {
@@ -217,6 +221,8 @@ pub struct Editor {
     several: bool,
     held: Option<Vec<Span>>,
     trigger_changes: usize,
+    /// What the next step's `cells` are.
+    cell_cursors: Option<(Vec<CellCursor>, Vec<CellCursor>)>,
 }
 
 impl Editor {
@@ -224,7 +230,7 @@ impl Editor {
         Editor {
             content, settings, is_cell: false, worked_out: Default::default(), closers: BTreeSet::new(), dash_bullets: Vec::new(), typing: None, undo: Vec::new(), redo: Vec::new(),
             run_broken: false, output: Vec::new(), pending: Vec::new(), step_before: Vec::new(), effects: Vec::new(),
-            guarded: Vec::new(), refused: false, several: false, held: None, trigger_changes: 0,
+            guarded: Vec::new(), refused: false, several: false, held: None, trigger_changes: 0, cell_cursors: None,
         }
     }
 
@@ -276,7 +282,7 @@ impl Editor {
         if std::mem::take(&mut self.refused) {
             // A Done section can't be cut into: what the input did is taken back.
             for (_, inverse) in std::mem::take(&mut self.pending).iter().rev() { self.apply(inverse); }
-            return Edit { changes: std::mem::take(&mut self.output), selection, effects: Vec::new() };
+            return Edit { changes: std::mem::take(&mut self.output), selection, ..Default::default() };
         }
         let edited = !self.pending.is_empty();
         // Putting the checklists in order is part of the edit's own step.
@@ -291,7 +297,7 @@ impl Editor {
             let at: Vec<usize> = selection.iter().flat_map(|s| [s.location, s.end()]).collect();
             self.reveal(&at);
         }
-        Edit { changes: std::mem::take(&mut self.output), selection, effects: std::mem::take(&mut self.effects) }
+        Edit { changes: std::mem::take(&mut self.output), selection, effects: std::mem::take(&mut self.effects), ..Default::default() }
     }
 
     fn at_cursors(&mut self, input: Input, selection: Vec<Span>, typing: Option<Vec<String>>, dashes: &[usize]) -> Option<(Vec<Span>, Run)> {
@@ -359,8 +365,9 @@ impl Editor {
         self.run_broken = true;
         let selection = step.before.clone();
         self.reveal_changes(&step.inverse, &selection);
+        let cells = step.cells.as_ref().map(|c| c.0.clone()).unwrap_or_default();
         self.redo.push(step);
-        Edit { changes: std::mem::take(&mut self.output), selection, effects: Vec::new() }
+        Edit { changes: std::mem::take(&mut self.output), selection, cells, ..Default::default() }
     }
 
     pub fn redo(&mut self) -> Edit {
@@ -369,8 +376,9 @@ impl Editor {
         self.run_broken = true;
         let selection = step.after.clone();
         self.reveal_changes(&step.forward, &selection);
+        let cells = step.cells.as_ref().map(|c| c.1.clone()).unwrap_or_default();
         self.undo.push(step);
-        Edit { changes: std::mem::take(&mut self.output), selection, effects: Vec::new() }
+        Edit { changes: std::mem::take(&mut self.output), selection, cells, ..Default::default() }
     }
 
     /// Unfolds what hides the selection undo or redo puts back, which is where its edit was, so it can be seen (a caret
@@ -407,6 +415,7 @@ impl Editor {
     /// and nothing happened between them. `after` is the selection it leaves.
     fn commit(&mut self, run: Run, after: Vec<Span>) {
         let pending = std::mem::take(&mut self.pending);
+        let cells = self.cell_cursors.take();
         let before = std::mem::replace(&mut self.step_before, after.clone());
         if pending.is_empty() {
             // Stepping over a closer moves the caret without a change, and the run of typing carries on past it.
@@ -425,10 +434,11 @@ impl Editor {
             inverse.append(&mut last.inverse);
             last.inverse = inverse;
             last.after = after;
+            if let (Some(last), Some((_, after))) = (last.cells.as_mut(), cells) { last.1 = after; }
             return;
         }
         self.run_broken = false;
-        self.undo.push(Step { forward, inverse, before, after, run });
+        self.undo.push(Step { forward, inverse, before, after, run, cells });
     }
 
     /// Replaces `sel` with `text`, which takes `kinds` (or, if none, the formatting before it on its line). The line

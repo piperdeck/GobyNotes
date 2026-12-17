@@ -60,6 +60,23 @@ mod ffi {
         changes: Vec<Change>,
         selection: Vec<Span>,
         beep: bool,
+        /// Where the cursors in the table at the selection go (the main one first), when undo or redo puts several back.
+        cells: Vec<CellCursor>,
+    }
+
+    /// A cursor in a table's cell: a caret or a selection in its text.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    struct CellCursor {
+        row: u32,
+        column: u32,
+        location: u32,
+        length: u32,
+    }
+
+    /// What an input did at several cells' cursors, and where those go.
+    struct CellsEdit {
+        edit: EditResult,
+        cursors: Vec<CellCursor>,
     }
 
     enum InputKind {
@@ -345,6 +362,13 @@ mod ffi {
         /// goes into one cell, through its own editor.
         fn clipboard_cells(self: &NoteEditor, note: &str, text: &str) -> String;
         fn paste_cells(self: &mut NoteEditor, at: u32, row: u32, column: u32, cells: &str, selection: &[Span]) -> PastedCells;
+        /// The editor for several cursors in a table's cells, kept while they stay in the same ones.
+        type CellCursors;
+        fn cell_cursors(self: &NoteEditor, at: u32, cursors: &[CellCursor]) -> Box<CellCursors>;
+        /// Does `input` at every one of `cursors` (the main one first).
+        fn input_at_cells(self: &mut NoteEditor, many: &mut CellCursors, input: &Input, cursors: &[CellCursor], selection: &[Span]) -> CellsEdit;
+        /// What the cursors' selections hold, one a line.
+        fn copy_at_cells(self: &NoteEditor, many: &CellCursors, cursors: &[CellCursor]) -> Copied;
         /// Every widget as it's drawn, worked out.
         fn widgets(self: &NoteEditor) -> Vec<WidgetChip>;
         fn math(self: &NoteEditor) -> MathInfo;
@@ -364,6 +388,9 @@ pub struct NoteEditor {
     editor: Editor,
 }
 
+/// (None: there was no such table.)
+pub struct CellCursors(Option<stickler_core::editor::CellCursors>);
+
 fn open_editor(file: &str, settings: &EditSettings) -> Result<Box<NoteEditor>, String> {
     let note = stickler_core::note::load(file).map_err(|e| e.0)?;
     let mut editor = Editor::new(Content::from_note(note), settings.into());
@@ -373,7 +400,7 @@ fn open_editor(file: &str, settings: &EditSettings) -> Result<Box<NoteEditor>, S
 
 impl NoteEditor {
     fn input(&mut self, input: &Input, selection: &[Span]) -> EditResult {
-        let Some(input) = core_input(input) else { return EditResult { changes: vec![], selection: vec![], beep: false } };
+        let Some(input) = core_input(input) else { return EditResult { changes: vec![], selection: vec![], beep: false, cells: vec![] } };
         self.editor.input(input, &core_spans(selection)).into()
     }
     fn undo(&mut self) -> EditResult { self.editor.undo().into() }
@@ -536,7 +563,7 @@ impl NoteEditor {
     }
     fn clear_cells(&mut self, at: u32, range: CellRange, selection: &[Span]) -> EditResult { self.table_op(at, TableOp::Clear { range: core_range(&range) }, selection) }
     fn format_cells(&mut self, at: u32, range: CellRange, input: &Input, selection: &[Span]) -> EditResult {
-        let Some(input) = core_input(input) else { return EditResult { changes: vec![], selection: vec![], beep: false } };
+        let Some(input) = core_input(input) else { return EditResult { changes: vec![], selection: vec![], beep: false, cells: vec![] } };
         self.table_op(at, TableOp::Format { range: core_range(&range), input: Box::new(input) }, selection)
     }
     fn prune_table(&mut self, at: u32, keep_row: i32, keep_column: i32) -> EditResult {
@@ -561,6 +588,25 @@ impl NoteEditor {
         let size = stickler_core::editor::Table::from_json(&table);
         let edit = self.table_op(at, TableOp::Paste { row: row as usize, column: column as usize, table }, selection);
         PastedCells { edit, rows: size.rows() as u32, columns: size.columns() as u32 }
+    }
+
+    fn cell_cursors(&self, at: u32, cursors: &[CellCursor]) -> Box<CellCursors> {
+        Box::new(CellCursors(self.editor.cell_cursors(at as usize, &core_cursors(cursors))))
+    }
+    fn input_at_cells(&mut self, many: &mut CellCursors, input: &Input, cursors: &[CellCursor], selection: &[Span]) -> CellsEdit {
+        let (Some(many), Some(input)) = (many.0.as_mut(), core_input(input)) else {
+            return CellsEdit { edit: Edit::default().into(), cursors: cursors.to_vec() };
+        };
+        let (edit, after) = self.editor.input_at_cells(many, input, &core_cursors(cursors), &core_spans(selection));
+        CellsEdit { edit: edit.into(), cursors: after.iter().map(cell_cursor).collect() }
+    }
+    fn copy_at_cells(&self, many: &CellCursors, cursors: &[CellCursor]) -> Copied {
+        let offset = self.editor.settings.utc_offset_minutes;
+        let stamp = |s: &serde_json::Map<String, serde_json::Value>| stickler_core::editor::markdown::iso_stamp_text_at(s, offset);
+        match many.0.as_ref().map(|m| m.copy(&core_cursors(cursors), &stamp)) {
+            Some(c) => Copied { note: serde_json::Value::Object(c.note).to_string(), markdown: c.markdown, plain: c.plain },
+            None => Copied { note: String::new(), markdown: String::new(), plain: String::new() },
+        }
     }
 
     fn tag_names(&self) -> Vec<String> { self.editor.tag_names() }
@@ -597,6 +643,16 @@ fn object(json: &str) -> Option<serde_json::Map<String, serde_json::Value>> { se
 
 fn core_range(r: &CellRange) -> stickler_core::editor::CellRange {
     stickler_core::editor::CellRange { rows: (r.top as usize, r.bottom as usize), columns: (r.left as usize, r.right as usize) }
+}
+
+fn cell_cursor(c: &stickler_core::editor::CellCursor) -> CellCursor {
+    CellCursor { row: c.row as u32, column: c.column as u32, location: c.span.location as u32, length: c.span.length as u32 }
+}
+
+fn core_cursors(c: &[CellCursor]) -> Vec<stickler_core::editor::CellCursor> {
+    c.iter().map(|c| stickler_core::editor::CellCursor {
+        row: c.row as usize, column: c.column as usize, span: CoreSpan::new(c.location as usize, c.length as usize),
+    }).collect()
 }
 
 fn core_span(s: &Span) -> CoreSpan { CoreSpan::new(s.location as usize, s.length as usize) }
@@ -694,6 +750,7 @@ impl From<Edit> for EditResult {
             changes: e.changes.iter().map(Into::into).collect(),
             selection: spans(e.selection),
             beep: e.effects.contains(&Effect::Beep),
+            cells: e.cells.iter().map(cell_cursor).collect(),
         }
     }
 }

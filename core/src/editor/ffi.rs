@@ -211,6 +211,33 @@ pub struct EditResult {
     pub changes: Vec<TextChange>,
     pub selection: Vec<TextSpan>,
     pub effects: Vec<EditEffect>,
+    /// Where the cursors in the table at the selection go (the main one first), when undo or redo puts several back.
+    pub cells: Vec<CellCaret>,
+}
+
+/// A cursor in a table's cell: a caret or a selection in its text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct CellCaret {
+    pub row: u32,
+    pub column: u32,
+    pub span: TextSpan,
+}
+
+/// What an input did at several cells' cursors, and where those go.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CellsEdit {
+    pub edit: EditResult,
+    pub cursors: Vec<CellCaret>,
+}
+
+/// The editor for several cursors in a table's cells, kept while they stay in the same ones.
+#[derive(uniffi::Object)]
+pub struct CellCursorsEditor(Mutex<super::CellCursors>);
+
+fn caret(c: &super::CellCursor) -> CellCaret { CellCaret { row: c.row as u32, column: c.column as u32, span: c.span.into() } }
+
+fn core_carets(c: &[CellCaret]) -> Vec<super::CellCursor> {
+    c.iter().map(|c| super::CellCursor { row: c.row as usize, column: c.column as usize, span: spans(&[c.span.clone()])[0] }).collect()
 }
 
 /// Cursors that overlap or meet made one: the main one first (as given), then the rest in the text's order.
@@ -335,6 +362,16 @@ impl NoteEditor {
     /// Drops the empty rows and columns at a table's edges, up to the ones given (where the cursor is), as no undo step.
     pub fn prune_table(&self, at: u32, keep_row: Option<u32>, keep_column: Option<u32>) -> EditResult {
         self.editor.lock().unwrap().prune_table(at as usize, keep_row.map(|k| k as usize), keep_column.map(|k| k as usize)).into()
+    }
+    pub fn cell_cursors(&self, at: u32, cursors: Vec<CellCaret>) -> Option<Arc<CellCursorsEditor>> {
+        let many = self.editor.lock().unwrap().cell_cursors(at as usize, &core_carets(&cursors))?;
+        Some(Arc::new(CellCursorsEditor(Mutex::new(many))))
+    }
+    /// Does `input` at every one of `cursors` (the main one first).
+    pub fn input_at_cells(&self, many: Arc<CellCursorsEditor>, input: EditInput, cursors: Vec<CellCaret>, selection: Vec<TextSpan>) -> CellsEdit {
+        let mut many = many.0.lock().unwrap();
+        let (edit, after) = self.editor.lock().unwrap().input_at_cells(&mut many, input.into(), &core_carets(&cursors), &spans(&selection));
+        CellsEdit { edit: edit.into(), cursors: after.iter().map(caret).collect() }
     }
     /// The cells as a table of their own (its JSON), for the clipboard.
     pub fn cells_json(&self, at: u32, range: CellArea) -> Option<String> {
@@ -482,6 +519,7 @@ impl From<Edit> for EditResult {
         EditResult {
             changes: e.changes.iter().map(Into::into).collect(),
             selection: e.selection.into_iter().map(Into::into).collect(),
+            cells: e.cells.iter().map(caret).collect(),
             effects: e.effects.into_iter().map(|e| match e { Effect::Beep => EditEffect::Beep }).collect(),
         }
     }

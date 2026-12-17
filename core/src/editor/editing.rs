@@ -56,7 +56,8 @@ impl Editor {
                 return Some((Span::new(at - 1, 0), Run::Alone));
             }
         }
-        if at == 0 { return None; }
+        // (A cell's text ends where it starts.)
+        if at == 0 || (self.is_cell && self.content.text[at - 1] == NEWLINE) { return None; }
         let from = self.previous_character(at);
         self.delete(Span::new(from, at - from));
         Some((Span::new(from, 0), Run::Deleting))
@@ -83,6 +84,7 @@ impl Editor {
         let at = sel.location;
         let c = &self.content;
         let line = c.line_of(at);
+        if self.is_cell && at == c.end(line) { return None; }
         if at == c.end(line) && line + 1 < c.line_count() && c.indent(line + 1) > 0 {
             let end = c.content_start(line + 1);
             self.delete(Span::new(at, end - at));

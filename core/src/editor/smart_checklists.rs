@@ -80,7 +80,7 @@ impl Editor {
             self.redo.clear();
             self.drop_stale_folds();
         }
-        Edit { changes: std::mem::take(&mut self.output), selection: super::merged(&selection), effects: Vec::new() }
+        Edit { changes: std::mem::take(&mut self.output), selection: super::merged(&selection), ..Default::default() }
     }
 
     /// A copy, standing for an unchecked item: its id.
