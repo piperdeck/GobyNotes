@@ -11,54 +11,21 @@ extension NoteTextView {
     /// Brings the text in line with the setting, outside the undo history: with smart
     /// checklists on, checked items go into Done sections; off, Done sections are taken apart.
     func conformChecklists() {
-        guard ownedStorage.length > 0 else { return }
-        let sel = selectedRange()
-        var range = NSRange(location: 0, length: ownedStorage.length)
-        let replacement: NSAttributedString
-        var selection = NSRange(location: min(sel.location, ownedStorage.length), length: 0)
-        if smartChecklistsEnabled {
-            guard let change = SmartChecklists.normalized(ownedStorage, selection: [sel]) else { return refreshChecklistDisplay() }
-            range = change.range
-            replacement = change.replacement
-            selection = change.selection.first ?? selection
-        } else {
-            guard let dissolved = SmartChecklists.dissolved(ownedStorage) else { return }
-            replacement = dissolved
-            selection.location = min(selection.location, dissolved.length)
-        }
-        isTidyingChecklists = true
-        ownedStorage.beginEditing()
-        ownedStorage.replaceCharacters(in: range, with: replacement)
-        ownedStorage.endEditing()
-        didChangeText()
-        isTidyingChecklists = false
-        undoManager?.removeAllActions()
-        setSelectedRange(NSRange(location: min(selection.location, ns.length), length: min(selection.length, ns.length - min(selection.location, ns.length))))
+        sentSettings = nil
+        updateCoreSettings()
     }
 
     /// Puts the note's checklist groups in order as one undoable change, keeping the selection
     /// on the lines it was on. `checkingCopies` are copies (by id) to check, with their items.
-    func tidyChecklists(checkingCopies: Set<String> = []) {
-        checklistTidyScheduled = false
-        guard smartChecklistsEnabled, !isTidyingChecklists, !hasMarkedText(), ownedStorage.length > 0 else { return }
-        guard let change = SmartChecklists.normalized(ownedStorage, selection: selectedRanges.map(\.rangeValue),
-                                                      checkingCopies: checkingCopies) else { return }
-        isTidyingChecklists = true
-        defer { isTidyingChecklists = false }
-        guard shouldChangeText(in: change.range, replacementString: change.replacement.string) else { return }
-        ownedStorage.beginEditing()
-        ownedStorage.replaceCharacters(in: change.range, with: change.replacement)
-        ownedStorage.endEditing()
-        didChangeText()
-        let selection = change.selection.isEmpty ? [NSRange(location: min(selectedRange().location, ns.length), length: 0)] : change.selection
-        setSelectedRanges(selection.map { NSValue(range: $0) }, affinity: .downstream, stillSelecting: false)
+    func tidyChecklists() {
+        settleNativeEdits()
     }
 
     /// After an edit, the checklists are put in order once it's settled, in the same undo step
     /// as the edit: undone on its own, putting them in order would leave its groups half
     /// joined (a Done section in the middle of a group, swallowing the lines after it).
     func scheduleChecklistTidy() {
-        guard smartChecklistsEnabled, !checklistTidyScheduled, !isTidyingChecklists, !isChangingHistory else { return }
+        guard !checklistTidyScheduled else { return }
         checklistTidyScheduled = true
         // At the end of this pass of the run loop, just before the undo manager closes the
         // event's undo group.
@@ -66,29 +33,11 @@ extension NoteTextView {
                              order: Self.checklistTidyOrdering, modes: [.default, .eventTracking, .modalPanel])
     }
 
-    /// Puts the checklists in order now, if an edit has left that to do: straight after the
-    /// key press, click or menu command that made the edit, so it's in the same undo group.
-    /// (The run loop can close the event's group before the scheduled tidy gets its turn.)
-    func flushChecklistTidy() {
-        guard checklistTidyScheduled else { return }
-        runScheduledChecklistTidy()
-    }
-
     /// Before `NSUndoCloseGroupingRunLoopOrdering` (350000), which ends the event's undo group.
     static let checklistTidyOrdering = 340_000
 
     @objc func runScheduledChecklistTidy() {
-        guard checklistTidyScheduled else { return }
-        let undo = undoManager
-        // Outside an event there's no group open to join, so it's a step of its own.
-        let opened = undo.map { $0.groupingLevel == 0 } ?? false
-        if opened { undo?.beginUndoGrouping() }
-        breakUndoCoalescing()
-        signpost("Checklist tidy") { tidyChecklists() }
-        breakUndoCoalescing()
-        if opened { undo?.endUndoGrouping() }
-        // Collapsed lines left alone while the tidy was waiting are seen to now.
-        refreshFolds()
+        if checklistTidyScheduled, composing == nil { settleNativeEdits() }
     }
 
     /// Copies follow their items, and headers count their items.
@@ -118,7 +67,7 @@ extension NoteTextView {
     /// Whether an edit may go ahead: it may not cut into a Done section, only leave it be or
     /// take it all, and the header has to stay at the start of its line.
     func allowsChecklistEdit(_ ranges: [NSRange], _ strings: [String]?) -> Bool {
-        guard smartChecklistsEnabled, !isTidyingChecklists, !isChangingHistory, ownedStorage.length > 0 else { return true }
+        guard smartChecklistsEnabled, !isTidyingChecklists, ownedStorage.length > 0 else { return true }
         let sections = doneSections
         guard !sections.isEmpty else { return true }
         let ns = self.ns
@@ -146,7 +95,10 @@ extension NoteTextView {
     }
 
     public override func shouldChangeText(inRanges affectedRanges: [NSValue], replacementStrings: [String]?) -> Bool {
+        if nativeEdit == nil { selectionBeforeEdit = coreSelection }
         // Like text that can't be edited on a web page, a Done section just doesn't change: no beep.
+        isAskingAppKit = true
+        defer { isAskingAppKit = false }
         guard allowsChecklistEdit(affectedRanges.map(\.rangeValue), replacementStrings),
               super.shouldChangeText(inRanges: affectedRanges, replacementStrings: replacementStrings) else { return false }
         proposeTextEdit(affectedRanges.map(\.rangeValue), replacementStrings)
@@ -155,79 +107,14 @@ extension NoteTextView {
     }
 
     public override func shouldChangeText(in affectedCharRange: NSRange, replacementString: String?) -> Bool {
+        if nativeEdit == nil { selectionBeforeEdit = coreSelection }
+        isAskingAppKit = true
+        defer { isAskingAppKit = false }
         guard allowsChecklistEdit([affectedCharRange], replacementString.map { [$0] }),
               super.shouldChangeText(in: affectedCharRange, replacementString: replacementString) else { return false }
         proposeTextEdit([affectedCharRange], replacementString.map { [$0] })
         keepAnchors([affectedCharRange], replacementString.map { [$0] })
         return true
-    }
-
-    /// A move of `block` past `neighbor` that keeps Done sections with their groups: a group's
-    /// lines all moving together bring its Done section along, a line moving up from below a
-    /// group hops over all of it, the last item moving down hops out over the Done section (and an
-    /// item coming back up hops in over it), and a
-    /// Done section on its own is hopped over whole. Nil when the move would part a Done section
-    /// from its group, or split one.
-    func checklistMove(_ block: NSRange, past neighbor: NSRange, up: Bool) -> (block: NSRange, neighbor: NSRange)? {
-        guard smartChecklistsEnabled else { return (block, neighbor) }
-        let lines = SmartChecklists.lines(in: ownedStorage, code: fencedBlocks)
-        var block = block, neighbor = neighbor
-        for group in SmartChecklists.groups(lines) {
-            guard let h = group.lines.first(where: { lines[$0].isHeader }) else { continue }
-            let start = lines[group.lines.lowerBound].range.location
-            let whole = NSRange(location: start, length: NSMaxRange(lines[group.lines.upperBound - 1].range) - start)
-            let done = NSRange(location: lines[h].range.location, length: NSMaxRange(whole) - lines[h].range.location)
-            let active = NSRange(location: start, length: done.location - start)
-            // All of a group's items moving bring its Done section with them.
-            if active.length > 0, block.location <= active.location, NSMaxRange(block) >= NSMaxRange(active),
-               NSMaxRange(block) < NSMaxRange(done) {
-                block = NSUnionRange(block, done)
-                if !up {
-                    guard NSMaxRange(block) < ns.length else { return nil }
-                    neighbor = ns.paragraphRange(for: NSRange(location: NSMaxRange(block), length: 0))
-                }
-            }
-        }
-        for group in SmartChecklists.groups(lines) {
-            guard let h = group.lines.first(where: { lines[$0].isHeader }) else { continue }
-            let start = lines[group.lines.lowerBound].range.location
-            let whole = NSRange(location: start, length: NSMaxRange(lines[group.lines.upperBound - 1].range) - start)
-            let done = NSRange(location: lines[h].range.location, length: NSMaxRange(whole) - lines[h].range.location)
-            let blockInside = NSIntersectionRange(block, whole).length > 0
-            if blockInside {
-                // Inside a group, lines move among its items, but never into or out of its Done section.
-                let containsDone = block.location <= done.location && NSMaxRange(block) >= NSMaxRange(done)
-                if NSIntersectionRange(block, done).length > 0, !containsDone { return nil }
-                if !containsDone, NSIntersectionRange(neighbor, done).length > 0 {
-                    // The last of the group's items moving down leaves the checklist: it hops over the
-                    // Done section and the line after it (with whatever's nested under that), since
-                    // an item just under the Done section would still be part of the group, and be
-                    // tidied back above it. Nested items stay in; there's nowhere out at the note's end.
-                    guard !up, LineParser.parse(ownedStorage, paragraphContaining: block.location).indent == group.base,
-                          NSMaxRange(whole) < ns.length else { return nil }
-                    let next = ns.paragraphRange(for: NSRange(location: NSMaxRange(whole), length: 0))
-                    let end = indentChildrenEnd(of: next)
-                    neighbor = NSRange(location: NSMaxRange(block), length: end - NSMaxRange(block))
-                    return (block, neighbor)
-                }
-                continue
-            }
-            // An item moving up to just under a Done section would be part of its group, so it
-            // hops over the Done section too, back among the group's items (as it left them).
-            let first = LineParser.parse(ownedStorage, paragraphContaining: block.location)
-            if up, neighbor.location == NSMaxRange(whole), first.marker?.isCheckbox == true, first.indent == group.base {
-                neighbor = NSRange(location: done.location, length: block.location - done.location)
-                continue
-            }
-            guard NSIntersectionRange(neighbor, done).length > 0 || (done.location == whole.location && NSIntersectionRange(neighbor, whole).length > 0) else { continue }
-            // From outside, a group with a Done section (or a Done section on its own) is hopped over whole.
-            if up {
-                neighbor = NSRange(location: whole.location, length: block.location - whole.location)
-            } else {
-                neighbor = NSRange(location: NSMaxRange(block), length: NSMaxRange(whole) - NSMaxRange(block))
-            }
-        }
-        return (block, neighbor)
     }
 
     // MARK: Checking
@@ -237,31 +124,6 @@ extension NoteTextView {
     func copyBlock(of prefix: LinePrefix) -> CopyBlock? {
         guard prefix.marker?.isCheckbox == true, prefix.contentRange.length > 0 else { return nil }
         return (ownedStorage.attribute(.attachment, at: prefix.contentStart, effectiveRange: nil) as? CopyAttachment)?.block
-    }
-
-    /// Checking always checks everything under an item too, and moves it all to the Done
-    /// section. Checking a copy checks its item. Unchecking (from the Done section) moves an item
-    /// back, with only what's under it too when `withChildren`.
-    func toggleSmartCheckboxes(_ boxes: [LinePrefix], withChildren: Bool) {
-        let copies = boxes.compactMap { copyBlock(of: $0)?.id }
-        let items = boxes.filter { !isCopy($0) }
-        let checkAll = !copies.isEmpty || items.contains { $0.marker == .unchecked }
-        var targets = items
-        if checkAll || withChildren {
-            var seen = Set(targets.map(\.start))
-            for box in items {
-                for child in descendants(of: box) where child.marker?.isCheckbox == true && !isCopy(child) && seen.insert(child.start).inserted {
-                    targets.append(child)
-                }
-            }
-        }
-        targets = targets.filter { $0.marker != (checkAll ? .checked : .unchecked) }.sorted { $0.start < $1.start }
-        isTidyingChecklists = true
-        let edits = markerChanges(targets, to: checkAll ? .checked : .unchecked)
-        if !edits.isEmpty { applyEdits(edits, selection: selectedRange()) }
-        isTidyingChecklists = false
-        tidyChecklists(checkingCopies: checkAll ? Set(copies) : [])
-        undoManager?.setActionName(checkAll ? "Check" : "Uncheck")
     }
 
     // MARK: Done headers
@@ -346,24 +208,11 @@ extension NoteTextView {
     }
 
     func uncheckAll(in section: SmartChecklists.DoneSection) {
-        let checked = LineParser.paragraphStarts(ns, covering: section.range)
-            .map { LineParser.parse(ownedStorage, paragraphContaining: $0) }.filter { $0.marker == .checked }
-        guard !checked.isEmpty else { return }
-        isTidyingChecklists = true
-        applyEdits(markerChanges(checked, to: .unchecked), selection: selectedRange())
-        isTidyingChecklists = false
-        tidyChecklists()
-        undoManager?.setActionName("Uncheck All Items")
+        perform(.uncheckDone(at: UInt32(section.header)), name: "Uncheck All Items")
     }
 
     func deleteChecked(in section: SmartChecklists.DoneSection) {
-        let sel = selectedRange()
-        let caret = NSLocationInRange(sel.location, section.range) ? section.range.location : nil
-        isTidyingChecklists = true
-        applyEdits([(section.range, "")], selection: caret.map { NSRange(location: max(0, $0 - 1), length: 0) })
-        isTidyingChecklists = false
-        tidyChecklists()
-        undoManager?.setActionName("Delete Checked Items")
+        perform(.deleteDone(at: UInt32(section.header)), name: "Delete Checked Items")
     }
 }
 
@@ -432,31 +281,9 @@ extension NoteTextView {
 
     /// Deletes the checked item on the line starting at `start`, with everything under it.
     func deleteDoneItem(at start: Int) {
-        let prefix = LineParser.parse(ownedStorage, paragraphContaining: start)
-        var range = prefix.paragraphRange
-        if let last = descendants(of: prefix).last { range = NSUnionRange(range, last.paragraphRange) }
-        // The last line of the note takes the line break before it along.
-        if NSMaxRange(range) == ns.length, range.location > 0, !LineParser.isNewline(ns.character(at: ns.length - 1)) {
-            range = NSRange(location: range.location - 1, length: range.length + 1)
-        }
         hoveredDoneItem = nil
-        isTidyingChecklists = true
-        applyEdits([(range, "")], selection: selectedRange().location >= range.location ? nil : selectedRange())
-        isTidyingChecklists = false
-        tidyChecklists()
-        undoManager?.setActionName("Delete Item")
+        perform(.deleteDoneItem(at: UInt32(start)), name: "Delete Item")
         needsDisplay = true
-    }
-
-    /// Whether `line`, outside any Done section, would be taken into the one just above it once
-    /// indented by `delta`: it starts right where the section ends and would then be nested in it.
-    func wouldJoinDoneSection(_ line: LinePrefix, indentedBy delta: Int) -> Bool {
-        guard smartChecklistsEnabled, line.start > 0,
-              let section = doneSections.first(where: { NSMaxRange($0.range) == line.start })
-        else { return false }
-        if FoldParser.isBlank(ns, line) { return false }
-        let base = LineParser.parse(ownedStorage, paragraphContaining: section.header).indent
-        return line.indent + delta > base
     }
 
     /// A caret can't sit on a Done section's items: one that would goes past the section, or
@@ -510,26 +337,4 @@ extension NoteTextView {
         setSelectedRange(NSRange(location: line.contentEnd, length: 0))
     }
 
-    /// Delete at the end of a Done header deletes the whole section; on an empty line just
-    /// after one, it deletes that line and goes to the end of the header. True when handled.
-    func deleteBackwardAroundDone() -> Bool {
-        let sel = selectedRange()
-        guard smartChecklistsEnabled, sel.length == 0, selectedRanges.count == 1, !hasMarkedText() else { return false }
-        let sections = doneSections
-        let prefix = linePrefix(containing: sel.location)
-        if let section = sections.first(where: { $0.header == prefix.start }), sel.location == prefix.contentEnd {
-            deleteChecked(in: section)
-            return true
-        }
-        guard prefix.length == 0, prefix.isContentEmpty, sel.location == prefix.start,
-              let section = sections.first(where: { NSMaxRange($0.range) == prefix.start }) else { return false }
-        let headerEnd = LineParser.parse(ownedStorage, paragraphContaining: section.header).contentEnd
-        if prefix.paragraphRange.length > 0 {
-            applyEdits([(prefix.paragraphRange, "")], selection: NSRange(location: headerEnd, length: 0), actionName: "Delete Line")
-        } else {
-            // The note's last line stays, so there's always somewhere to type below a Done section.
-            setSelectedRange(NSRange(location: headerEnd, length: 0))
-        }
-        return true
-    }
 }

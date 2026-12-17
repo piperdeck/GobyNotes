@@ -746,8 +746,9 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
 
     // MARK: Undo
 
-    /// The note's undo history: the window's, shared by the text and its tables' cells.
-    private var noteUndoManager: UndoManager? { window?.undoManager ?? textView.undoManager }
+    /// The note's undo history: its text's (and its tables' cells'), which is the window's too.
+    private var noteUndoManager: UndoManager? { textView.undoManager }
+    public func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { noteUndoManager }
     var canUndo: Bool { noteUndoManager?.canUndo ?? false }
     var undoTitle: String { noteUndoManager?.undoMenuItemTitle ?? "Undo" }
 
@@ -1977,7 +1978,7 @@ final class NoteWindow: NSWindow {
         super.sendEvent(event)
         // Checklists an edit left out of order are put in order while the event's undo group
         // is still open, so undo takes back both at once.
-        (firstResponder as? NoteTextView)?.flushChecklistTidy()
+        (firstResponder as? NoteTextView)?.settleNativeEdits()
     }
 
     override func performClose(_ sender: Any?) {

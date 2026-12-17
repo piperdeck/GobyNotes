@@ -707,8 +707,10 @@ final class TableView: NSView {
         cellEditRun = nil
         guard let cell = active, let textView, cell.row < content.rowCount, cell.column < content.columnCount else { return }
         if !sessionRegistered, let start = sessionStart {
-            textView.registerTableUndo(block, restoring: start, actionName: "Typing")
+            textView.registerTableUndo(actionName: "Typing")
             sessionRegistered = true
+        } else {
+            textView.tableStep = (.joined, "")
         }
         let replacesImage = activeImage != nil
         block.content.setText(editor.textStorage ?? NSAttributedString(), row: cell.row, column: cell.column)
@@ -751,7 +753,7 @@ final class TableView: NSView {
         change(&new)
         new.normalize()
         guard new != old else { return }
-        textView.registerTableUndo(block, restoring: old, actionName: actionName)
+        textView.registerTableUndo(actionName: actionName)
         block.content = new
         textView.tableDidChange(block)
         commitSession()
@@ -1438,7 +1440,7 @@ final class TableView: NSView {
         resizeGuide = nil
         needsDisplay = true
         guard moved, content != original else { return }
-        textView.registerTableUndo(block, restoring: original, actionName: column != nil ? "Column Width" : "Row Height")
+        textView.registerTableUndo(actionName: column != nil ? "Column Width" : "Row Height")
         textView.tableDidChange(block)
         commitSession()
     }

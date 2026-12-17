@@ -31,6 +31,8 @@ pub use tables::{Cell, CellCursor, CellCursors, CellRange, Table, TableOp};
 pub use smart_checklists::DoneSection;
 pub use paste::Copied;
 mod received;
+mod recorded;
+pub use recorded::Recorded;
 mod triggers;
 #[cfg(test)]
 mod tests;
@@ -366,6 +368,8 @@ impl Editor {
 
     pub fn can_undo(&self) -> bool { !self.undo.is_empty() }
     pub fn can_redo(&self) -> bool { !self.redo.is_empty() }
+    /// How many steps can be undone (a front end that names them keeps the names by this).
+    pub fn undo_count(&self) -> usize { self.undo.len() }
 
     /// Takes back the last step, putting the selection back as it was before it.
     pub fn undo(&mut self) -> Edit {

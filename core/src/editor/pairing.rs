@@ -43,6 +43,8 @@ impl Editor {
         let open = smart.map_or(c, |s| s.0);
         if sel.length > 0 { return Some(self.wrap(sel, open, close)); }
         if !self.pairs_at_caret(c, at, dash_bullet) { return None; }
+        // Undo takes the pair back on its own, not the typing before it.
+        self.run_broken = true;
         self.insert(sel, &[open, close], kinds, LineData::default());
         self.plain_in_code(Span::new(at, 2));
         self.closers.insert(at + 1);

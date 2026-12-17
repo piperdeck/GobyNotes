@@ -148,6 +148,7 @@ extension NoteTextView {
         }
         ownedStorage.endEditing()
         isRestyling = wasRestyling
+        for para in stale { recordLine(at: para.location) }
         guard desired != current, let layoutManager else { return }
         let changed = (current + desired).reduce(nil as NSRange?) { acc, r in acc.map { NSUnionRange($0, r) } ?? r }
         if let changed {
@@ -191,6 +192,7 @@ extension NoteTextView {
         }
         ownedStorage.endEditing()
         isRestyling = wasRestyling
+        for range in paragraphs { recordLine(at: range.location) }
         refreshFolds()
         if collapsed {
             // A caret or selection end that just got hidden moves up to the collapsed line.
@@ -355,6 +357,7 @@ extension NoteTextView {
             isRestyling = true
             ownedStorage.removeAttribute(.stCollapsed, range: hit.paragraph)
             isRestyling = wasRestyling
+            recordLine(at: hit.paragraph.location)
             expanded = true
         }
         if expanded {

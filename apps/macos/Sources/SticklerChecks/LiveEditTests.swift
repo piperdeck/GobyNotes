@@ -29,7 +29,7 @@ enum LiveEditTests {
         expect(e.text == "one\ntwo and more")
     }
 
-    static func aChangeAboveMovesTheCaretAndClearsUndo() {
+    static func aChangeAboveMovesTheCaretAndUndo() {
         let e = Editor()
         e.view.setContent(content("one\ntwo"))
         e.select(7)
@@ -37,11 +37,10 @@ enum LiveEditTests {
         e.view.applyChange(from: content("zero\none\ntwo!"))
         expect(e.text == "zero\none\ntwo!")
         expect(e.caret == 13)
-        expect(!e.undo.canUndo)
-        // Typing after it is undoable again, on its own.
         e.type("?")
         e.undo.undo()
-        expect(e.text == "zero\none\ntwo!")
+        // Undo takes back only what was typed here.
+        expect(e.text == "zero\none\ntwo")
     }
 
     static func aChangeInsideTheSelectionKeepsItsEnds() {
@@ -79,7 +78,7 @@ enum LiveEditTests {
 let liveEditChecks: [(String, () throws -> Void)] = [
     ("LiveEditTests.cursorsAreSentInTheSavedText", { LiveEditTests.cursorsAreSentInTheSavedText() }),
     ("LiveEditTests.aChangeBelowKeepsUndoAndTheCaret", { LiveEditTests.aChangeBelowKeepsUndoAndTheCaret() }),
-    ("LiveEditTests.aChangeAboveMovesTheCaretAndClearsUndo", { LiveEditTests.aChangeAboveMovesTheCaretAndClearsUndo() }),
+    ("LiveEditTests.aChangeAboveMovesTheCaretAndUndo", { LiveEditTests.aChangeAboveMovesTheCaretAndUndo() }),
     ("LiveEditTests.aChangeInsideTheSelectionKeepsItsEnds", { LiveEditTests.aChangeInsideTheSelectionKeepsItsEnds() }),
     ("LiveEditTests.formattingStaysOnTheTextAround", { LiveEditTests.formattingStaysOnTheTextAround() }),
     ("LiveEditTests.othersCursorsDraw", { LiveEditTests.othersCursorsDraw() }),

@@ -2303,3 +2303,31 @@ fn steps_fit_whatever_comes_from_elsewhere() {
     println!("{kept} steps kept, {dropped} dropped");
     assert!(kept > dropped);
 }
+
+// MARK: Edits the view made itself
+
+#[test]
+fn a_recorded_edit_is_undone_like_any_other() {
+    let (start, sel) = note("teh cat|");
+    let mut ed = editor(start.clone());
+    let change = |at: usize, removed: usize, text: &str| Change { at, removed, text: text.encode_utf16().collect(), marks: vec![], objects: vec![], lines: vec![LineData::default()] };
+    ed.record(change(0, 3, "the"), &[sel], &[sel], Recorded::Step, None);
+    ed.record(change(4, 3, "dog"), &[sel], &[sel], Recorded::Joined, None);
+    ed.record(change(7, 0, "!"), &[sel], &[Span::new(8, 0)], Recorded::Unrecorded, None);
+    assert_eq!((String::from_utf16_lossy(&ed.content.text).as_str(), ed.undo_count()), ("the dog!", 1));
+    ed.undo();
+    assert_eq!(String::from_utf16_lossy(&ed.content.text), "teh cat!");
+    // What follows from one does: a checked item is put away.
+    let (start, sel) = note("{c}a\n{c}b|");
+    let mut ed = Editor::new(start.clone(), Settings { smart_checklists: true, ..Default::default() });
+    let mut checked = change(0, 0, "");
+    checked.lines = vec![LineData::styled(json!({"style": "checklist", "checked": true}))];
+    ed.record(checked.clone(), &[sel], &[sel], Recorded::Step, None);
+    let edit = ed.settle(&[sel]);
+    let mut view = start.clone();
+    view.apply(&checked);
+    replays(&view, &edit, &ed.content);
+    assert_eq!(ed.done_sections().len(), 1);
+    ed.undo();
+    assert_eq!(ed.content, start);
+}

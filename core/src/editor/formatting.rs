@@ -120,7 +120,20 @@ impl Editor {
                 sels[k] = after;
             }
         }
-        let ranges = self.all_outside_code(&sels);
+        let mut ranges = self.all_outside_code(&sels);
+        // Tags can't be bold or italic.
+        if matches!(kind, "bold" | "italic") {
+            let tags: Vec<usize> = self.content.objects.iter().filter(|(_, o)| o.list == "tags").map(|(at, _)| *at).collect();
+            ranges = ranges.into_iter().flat_map(|r| {
+                let mut at = r.location;
+                let mut parts = Vec::new();
+                for t in tags.iter().copied().filter(|t| r.contains(*t)).chain([r.end()]) {
+                    if t > at { parts.push(Span::new(at, t - at)); }
+                    at = t + 1;
+                }
+                parts
+            }).collect();
+        }
         if ranges.is_empty() { self.beep(); return Some((sels, Run::Alone)); }
         let on = !self.is_applied(kind, &ranges);
         for r in ranges.into_iter().rev() {

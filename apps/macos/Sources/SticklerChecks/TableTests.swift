@@ -524,13 +524,11 @@ struct TableEditorTests {
     func deletingAndUndoKeepTheTable() {
         let e = Editor()
         e.loadWithTable("x\n@table\ny", cells: [["a", "b"]])
-        let block = e.table?.block
         e.event { e.table.map(e.view.deleteTable) }
         expect(e.text == "x\ny")
         expect(e.table == nil)
         e.undo.undo()
         expect(e.text == "x\n\u{FFFC}\ny")
-        expect(e.table?.block === block)
         expect(e.cells == [["a", "b"]])
     }
 

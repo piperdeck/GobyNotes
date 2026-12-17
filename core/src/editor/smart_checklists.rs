@@ -378,7 +378,7 @@ impl Editor {
     }
 
     /// `near`: only the groups with lines in this range.
-    fn arrange(&mut self, mut sels: Vec<Span>, how: Arrange, near: Option<(usize, usize)>, pasted: bool) -> Vec<Span> {
+    pub(super) fn arrange(&mut self, mut sels: Vec<Span>, how: Arrange, near: Option<(usize, usize)>, pasted: bool) -> Vec<Span> {
         self.guarded.clear();
         let groups = self.groups();
         if groups.is_empty() { return sels; }
@@ -479,7 +479,7 @@ impl Editor {
 /// What to do with the groups: put them in order (checking the copies with these ids, and their items), or take their
 /// Done sections apart.
 #[derive(Clone, Copy)]
-enum Arrange<'a> { Tidy(&'a [String]), Dissolve }
+pub(super) enum Arrange<'a> { Tidy(&'a [String]), Dissolve }
 
 /// One line of a group (its text with its tabs and line break), the line of the note it was, and the lines nested
 /// under it.

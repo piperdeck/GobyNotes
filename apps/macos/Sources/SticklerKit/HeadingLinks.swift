@@ -349,6 +349,7 @@ extension NoteTextView {
         isRestyling = true
         ownedStorage.addAttribute(.stAnchor, value: id, range: NSRange(location: location, length: contentEnd - location))
         isRestyling = wasRestyling
+        recordLine(at: location)
         headingCache = nil
         onAnchorChange?()
         return id

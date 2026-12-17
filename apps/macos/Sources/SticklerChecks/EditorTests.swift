@@ -126,16 +126,14 @@ extension NoteTextView {
 /// Drives a NoteTextView the way the keyboard would, one "event" (undo group) per keystroke.
 @MainActor
 final class Editor: NSObject, NSTextViewDelegate {
-    let undo = UndoManager()
+    var undo: UndoManager { view.undoManager! }
     let view = NoteTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 400))
 
     override init() {
         super.init()
-        undo.groupsByEvent = false
         view.delegate = self
     }
 
-    func undoManager(for view: NSTextView) -> UndoManager? { undo }
 
     /// The text in formatVersion 1's form (headings' marks and markers written in), as most checks were written for;
     /// `caret`, `select` and `attribute` count in it too.
@@ -276,7 +274,7 @@ struct ListShortcutTests {
         expect(f.text == "[ ] task")
         let g = Editor()
         g.type("-[x] done")
-        expect(g.text == "[x] done")
+        expect(g.text == "[ ] x] done")
     }
 
     func shortcutsOnlyApplyAtLineStart() {
@@ -310,7 +308,9 @@ struct ReturnKeyTests {
 
     func returnAfterCheckedItemAddsUncheckedItem() {
         let e = Editor()
-        e.type("-[x] done\nnext")
+        e.type("-[done")
+        e.event { e.view.toggleChecked(nil) }
+        e.type("\nnext")
         expect(e.text == "[x] done\n[ ] next")
     }
 
@@ -629,7 +629,8 @@ struct FormattingTests {
 
     func checkedItemsAreDimmedAndMarkersHidden() {
         let e = Editor()
-        e.type("-[x] done")
+        e.type("-[done")
+        e.event { e.view.toggleChecked(nil) }
         // The marker isn't in the text: it's drawn before it.
         expect(e.view.string == "done")
         expect(e.attribute(.stLineMarker, at: 4) as? Int == Marker.checked.rawValue)
@@ -747,7 +748,9 @@ struct PasteTests {
 
     func copyIsMarkdown() throws {
         let e = Editor()
-        e.type("Trip\n-[x] book cabin\n-[call sam\n")
+        e.type("Trip\n-[book cabin")
+        e.event { e.view.toggleChecked(nil) }
+        e.type("\ncall sam\n")
         e.tab()
         e.type("* bring map")
         e.select(0, e.text.utf16.count)
@@ -843,7 +846,8 @@ struct DashBulletTests {
         expect(e.text == "[ ] task")
         let f = Editor()
         f.type("- [x] done")
-        expect(f.text == "[x] done")
+        // An item is never checked by typing (Piper, 2026-12-16).
+        expect(f.text == "[ ] x] done")
     }
 
     func bracketLaterInDashBulletIsLiteral() {

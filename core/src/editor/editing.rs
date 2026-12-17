@@ -1,7 +1,7 @@
 //! Typing, Backspace and Delete, joining lines, and deleting whole lines (specs/features/editing.md): the Mac's
 //! `insertText`, `deleteBackward` and `deleteForward` (`NoteTextView.swift`).
 
-use super::content::{NEWLINE, TAB};
+use super::content::{LineData, NEWLINE, TAB};
 use super::{Editor, Run};
 use crate::parse::Span;
 use unicode_segmentation::UnicodeSegmentation;
@@ -17,8 +17,8 @@ impl Editor {
         if typed.len() == 1 && let Some(done) = self.pair(typed[0], sel, dash_bullet, kinds.clone()) { return Some(done); }
         let typed = self.curl(typed, sel.location);
         let run = if typed.contains(&NEWLINE) { Run::Alone } else { Run::Typing };
-        let new_line = self.content.lines[self.content.line_of(sel.location)].style_only();
-        let caret = self.insert(sel, &typed, kinds, new_line);
+        // (Lines in what's typed, a dictation's say, are body text: carrying a list on is Return's.)
+        let caret = self.insert(sel, &typed, kinds, LineData::default());
         self.plain_in_code(Span::new(sel.location, typed.len()));
         if !self.several && matches!(text, " " | "[" | "]") && let Some(done) = self.typed_trigger(text, caret, dash_bullet, run) {
             return Some(done);

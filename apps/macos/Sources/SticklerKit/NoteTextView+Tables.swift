@@ -1,5 +1,6 @@
 import AppKit
 import SticklerCore
+import SticklerRust
 
 extension NoteTextView {
     // MARK: Finding tables
@@ -97,6 +98,7 @@ extension NoteTextView {
             needsDisplay = true
         }
         tableView(for: block)?.contentDidChange()
+        if notify, tableView(for: block)?.isEditingAtCellCursors != true { recordTable(block) }
         // An animated image may have come into the table, or gone.
         updateImageAnimation()
         // So may a `:paste`.
@@ -108,19 +110,19 @@ extension NoteTextView {
         }
     }
 
-    /// Records the table's contents before a change, so undo puts them back (and redo the change).
-    func registerTableUndo(_ block: TableBlock, restoring old: TableContent, actionName: String) {
-        guard let undo = undoManager else { return }
-        breakUndoCoalescing()
-        undo.registerUndo(withTarget: self) { view in
-            let current = block.content
-            view.registerTableUndo(block, restoring: current, actionName: actionName)
-            block.content = old
-            view.tableDidChange(block)
-            // That can bring back empty rows or columns the cursor isn't in.
-            if let table = view.tableView(for: block), table.active == nil, table.cellSelection == nil { table.pruneEmptyEdges() }
-        }
-        undo.setActionName(actionName)
+    /// The table's next change is an undo step called `actionName`. (Other changes to it are none.)
+    func registerTableUndo(actionName: String) {
+        noteUndo.part()
+        tableStep = (.step, actionName)
+    }
+
+    /// Gives the core the table as it now is.
+    func recordTable(_ block: TableBlock, cellsBefore: [CellCaret] = [], cellsAfter: [CellCaret] = []) {
+        guard let index = location(of: block) else { return }
+        let step = tableStep ?? (.unrecorded, "")
+        tableStep = nil
+        flushRestyle()
+        recordObject(at: index, how: step.how, name: step.name, cellsBefore: cellsBefore, cellsAfter: cellsAfter)
     }
 
     /// Before a table starts editing a cell, any other table stops.

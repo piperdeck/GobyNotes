@@ -1,5 +1,6 @@
 import AppKit
 import SticklerCore
+import SticklerRust
 
 /// One of several cursors in a table: a caret (or selection) in a cell's text.
 struct CellCursor: Equatable {
@@ -673,7 +674,8 @@ extension TableView: ExtraCaretsHost {
         } else {
             run = CellEditRun(kind: kind, content: content, cursors: cursors, primary: primary)
         }
-        textView.registerUndo(of: run, in: block)
+        textView.tableStep = (run === cellEditRun ? .joined : .step, kind.actionName)
+        let before = coreCursors
         isEditingAtCellCursors = true
         block.content = new
         textView.tableDidChange(block)
@@ -688,6 +690,7 @@ extension TableView: ExtraCaretsHost {
                                                  head: NoteTextView.map(c.cursor.head, through: edits)))
         }
         setCellCursors(after, primary: primary)
+        textView.recordTable(block, cellsBefore: before, cellsAfter: coreCursors)
         commitSession()
         cellEditRun = run
         return true
@@ -819,28 +822,20 @@ final class CellEditRun: NSObject {
     }
 }
 
-extension NoteTextView {
-    /// Makes `run` the latest undo step, moving it up from an earlier keystroke of the same run.
-    func registerUndo(of run: CellEditRun, in block: TableBlock) {
-        guard let undo = undoManager else { return }
-        undo.removeAllActions(withTarget: run)
-        breakUndoCoalescing()
-        // The undo manager doesn't keep its targets, so the step itself holds on to the run.
-        undo.registerUndo(withTarget: run) { [weak self, run] _ in self?.revert(run, in: block) }
-        undo.setActionName(run.kind.actionName)
+extension TableView {
+    /// Every cursor as the core has them, the main one first.
+    var coreCursors: [CellCaret] {
+        let (cursors, primary) = cellCursorsWithPrimary()
+        guard cursors.indices.contains(primary) else { return [] }
+        return ([cursors[primary]] + cursors.enumerated().filter { $0.offset != primary }.map(\.element)).map {
+            CellCaret(row: UInt32($0.cell.row), column: UInt32($0.cell.column), span: $0.range.span)
+        }
     }
 
-    /// Puts back the table and cursors `run` started from, recording the reverse for redo.
-    private func revert(_ run: CellEditRun, in block: TableBlock) {
-        let table = tableView(for: block)
-        let now = table?.cellCursorsWithPrimary() ?? (cursors: [], primary: 0)
-        registerUndo(of: CellEditRun(kind: run.kind, content: block.content, cursors: now.cursors, primary: now.primary), in: block)
-        block.content = run.content
-        tableDidChange(block)
-        // The cursors come back too, if the table is still being typed in.
-        if let table, table.active != nil, !run.cursors.isEmpty {
-            table.setCellCursors(run.cursors, primary: run.primary)
-        }
-        table?.cellEditRun = nil
+    /// Puts the cursors where the core says, the main one first.
+    func placeCursors(_ cells: [CellCaret]) {
+        guard active != nil, !cells.isEmpty else { return }
+        setCellCursors(cells.map { CellCursor(Cell(row: Int($0.row), column: Int($0.column)), TextCursor(NSRange($0.span))) }, primary: 0)
+        cellEditRun = nil
     }
 }

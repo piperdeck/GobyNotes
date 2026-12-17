@@ -2,7 +2,7 @@
 //! inputs and edits (specs/initiatives/edit-api.md, "The wire"). The `cxx` bridge for Qt carries the same records.
 
 use super::content::{Change, Content, LineData, Placed};
-use super::{CellRange, Edit, Editor, Effect, Input, Settings, SmartQuotes, Table, TableOp};
+use super::{CellRange, Edit, Editor, Effect, Input, Recorded, Settings, SmartQuotes, Table, TableOp};
 use crate::CoreError;
 use crate::open_note::{NumberFormat, TextSpan};
 use crate::parse::Span;
@@ -223,6 +223,10 @@ pub struct CellCaret {
     pub span: TextSpan,
 }
 
+/// How an edit the text view made counts for undo: a step of its own, part of the last one, or no step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum RecordedEdit { Step, Joined, Unrecorded }
+
 /// What an input did at several cells' cursors, and where those go.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct CellsEdit {
@@ -278,6 +282,22 @@ impl NoteEditor {
         let cells = core_carets(&cells);
         Ok(self.editor.lock().unwrap().receive(note, &spans(&selection), table.map(|at| (at as usize, &cells[..]))).into())
     }
+    /// Takes in an edit the text view made itself: the `length` characters at `location` are now what the note `with`
+    /// holds (its text, formatting and objects), and the lines from the one holding `location` on have the data `lines`.
+    /// `cells`: the cursors in a table's cells, before and after. `settle` gives what follows from it.
+    pub fn record(&self, location: u32, length: u32, with: String, lines: Vec<LineInfo>, before: Vec<TextSpan>, after: Vec<TextSpan>,
+                  how: RecordedEdit, cells_before: Vec<CellCaret>, cells_after: Vec<CellCaret>) {
+        let change = change_from(location, length, &with, lines);
+        let cells = (!cells_after.is_empty()).then(|| (core_carets(&cells_before), core_carets(&cells_after)));
+        let how = match how { RecordedEdit::Step => Recorded::Step, RecordedEdit::Joined => Recorded::Joined, RecordedEdit::Unrecorded => Recorded::Unrecorded };
+        self.editor.lock().unwrap().record(change, &spans(&before), &spans(&after), how, cells);
+    }
+    /// What follows from the edits recorded since the last input, to apply, once the selection is at `after`.
+    pub fn settle(&self, after: Vec<TextSpan>) -> EditResult { self.editor.lock().unwrap().settle(&spans(&after)).into() }
+    pub fn forget_undo(&self) { self.editor.lock().unwrap().forget_undo() }
+    /// Starts again with the text, formatting and objects of the note `with` and its lines' data, with nothing to undo.
+    pub fn load(&self, with: String, lines: Vec<LineInfo>) { self.editor.lock().unwrap().load(&change_from(0, 0, &with, lines)); }
+    pub fn undo_count(&self) -> u32 { self.editor.lock().unwrap().undo_count() as u32 }
     /// Ends the run of typing or deleting, so the next input is undone on its own.
     pub fn break_run(&self) { self.editor.lock().unwrap().break_run() }
     /// The formatting a caret at `at` types with.
@@ -391,6 +411,16 @@ impl NoteEditor {
     pub fn clipboard_cells(&self, note: Option<String>, text: String) -> Option<String> {
         self.editor.lock().unwrap().clipboard_cells(note.and_then(|n| object(&n)), &text).map(|t| Json::Object(t).to_string())
     }
+}
+
+/// Changes from the parts a front end has them in (`record`).
+fn change_from(location: u32, length: u32, with: &str, lines: Vec<LineInfo>) -> Change {
+    let c = Content::from_note(object(with).unwrap_or_default());
+    let all = c.fragment(Span::new(0, c.text.len()));
+    let data = |json: Option<String>| json.and_then(|j| object(&j)).map(|mut o| { o.remove("line"); o });
+    let mut lines: Vec<LineData> = lines.into_iter().map(|l| LineData { style: data(l.style), anchor: data(l.anchor), folded: l.folded }).collect();
+    lines.resize(all.text.iter().filter(|c| **c == super::content::NEWLINE).count() + 1, LineData::default());
+    Change { at: location as usize, removed: length as usize, text: all.text, marks: all.marks, objects: all.objects, lines }
 }
 
 impl NoteEditor {
