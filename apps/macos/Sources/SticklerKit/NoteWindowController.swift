@@ -834,7 +834,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     func textStyleMenu() -> NSMenu {
         let menu = NSMenu(title: "Text Style")
         let current = textView.currentTextStyle
-        for style in NoteTextView.TextStyle.allCases {
+        for style in NoteTextView.TextStyle.allCases where textView.editingTable == nil || style.fitsCell {
             let item = NSMenuItem(title: style.rawValue, action: #selector(chooseTextStyle(_:)), keyEquivalent: "")
             item.representedObject = style.rawValue
             item.state = style == current ? .on : .off

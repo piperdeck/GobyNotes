@@ -253,19 +253,18 @@ struct TableFormattingTests {
         defer { window.close() }
         let table = try require(e.table)
         table.activate(e.cell(0, 0))
-        // ⇧⌘X strikes the selection through, but never its code.
+        // ⇧⌘X strikes the selection through, and turns its code back into text.
         let item = NSMenuItem(title: "Strikethrough", action: #selector(NoteTextView.toggleStrikethrough(_:)), keyEquivalent: "")
         expect(e.view.validateUserInterfaceItem(item) && item.state == .off)
         e.event { e.view.toggleStrikethrough(nil) }
-        expect(table.content.formatting[0][0] == CellFormatting(["strikethrough": [Span(0, 5), Span(11, 5)]]))
+        expect(table.content.formatting[0][0] == CellFormatting(["strikethrough": [Span(0, 14)]]))
         expect(e.view.isActive(.stStrikethrough))
         expect(e.view.validateUserInterfaceItem(item) && item.state == .on)
-        // It's drawn lined through and quieter, as in a note (code isn't), and written as `~~`.
+        // It's drawn lined through and quieter, as in a note and written as `~~`.
         let styled = table.layout.styledCells[0][0]
         expect(styled.attribute(.strikethroughStyle, at: 1, effectiveRange: nil) != nil)
         expect(styled.attribute(.foregroundColor, at: 1, effectiveRange: nil) as? NSColor == Theme.struckText)
-        expect(styled.attribute(.strikethroughStyle, at: 7, effectiveRange: nil) == nil)
-        expect(table.content.markdownCell(row: 0, column: 0) == "~~gone~~ `code` ~~here~~")
+        expect(table.content.markdownCell(row: 0, column: 0) == "~~gone code here~~")
         // Undo takes it off again.
         e.undo.undo()
         expect(table.content.formatting[0][0].isEmpty)
@@ -364,6 +363,116 @@ struct TableFormattingTests {
         editor.setSelectedRange(NSRange(location: 0, length: 2))
         expect(editor.caretShape == NoteTextView.CaretShape())
     }
+
+    private func style(_ name: String, _ rest: [String: JSONValue] = [:]) -> CellStyle {
+        CellStyle(rest.merging(["style": .string(name)]) { $1 })
+    }
+
+    /// A cell's line can be a heading, a checklist item or a quote, made as they are in a note.
+    func textStylesInCells() throws {
+        let (e, window) = editor([["", "b"], ["c", "d"]])
+        defer { window.close() }
+        let table = try require(e.table)
+        func type(_ text: String) { for ch in text { e.typeInCell(String(ch)) } }
+        table.activate(e.cell(0, 0))
+        let plainHeight = table.layout.rowHeights[0]
+        type("# Trip")
+        expect(e.cells[0][0] == "Trip" && table.content.styles[0][0] == style("heading", ["level": .int(1)]))
+        expect(e.view.currentTextStyle == .h1 && table.layout.rowHeights[0] > plainHeight)
+        expect(table.editor.string == "Trip" && table.editor.selectedRange() == NSRange(location: 4, length: 0))
+        let font = table.editor.textStorage?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
+        expect(font == e.view.style.headingFont(level: 1, italic: false))
+        expect(table.content.headingCells.count == 1)
+        // The Format menu and the title bar's picker set them, each an undoable step.
+        table.activate(e.cell(0, 1), caret: .end)
+        e.event { e.view.applyTextStyle(.checklist) }
+        expect(table.content.styles[0][1] == style("checklist", ["checked": .bool(false)]))
+        expect(e.undo.undoActionName == "Checklist")
+        e.event { e.view.toggleChecked(nil) }
+        expect(table.content.styles[0][1].stored.marker == .checked)
+        e.undo.undo()
+        e.undo.undo()
+        expect(table.content.styles[0][1] == CellStyle() && table.content.styles[0][0].stored.heading == 1)
+        // A cell can't be a bullet, and typing one leaves it as typed.
+        let before = table.content
+        e.event { e.view.applyTextStyle(.bullet); e.view.toggleBulletList(nil) }
+        expect(table.content == before)
+        table.activate(e.cell(1, 0))
+        type("- x")
+        expect(e.cells[1][0] == "- x" && table.content.styles[1][0] == CellStyle())
+        // Selected cells take a style together; deleting at the start of a cell takes it off.
+        table.selectCells(TableView.CellRange(anchor: e.cell(1, 0), head: e.cell(1, 1)))
+        e.event { e.view.toggleQuote(nil) }
+        expect(table.content.styles[1] == [style("quote"), style("quote")])
+        expect(e.view.currentTextStyle == .quote)
+        table.activate(e.cell(1, 1))
+        e.pressInCell(#selector(NSResponder.deleteBackward(_:)))
+        e.pressInCell(#selector(NSResponder.deleteBackward(_:)))
+        expect(table.content.styles[1][1] == CellStyle())
+    }
+
+    func clickingACheckboxTicksItsCell() throws {
+        let (e, window) = editor([["a", "b"]]) { $0.styles[0][1] = .checklist(checked: false) }
+        defer { window.close() }
+        let table = try require(e.table)
+        let r = table.rect(of: e.cell(0, 1)), m = table.layout.metrics
+        let box = NSPoint(x: r.minX + m.padX + 4, y: r.minY + m.padY + m.lineHeight / 2)
+        expect(table.checkbox(at: box) == e.cell(0, 1))
+        expect(table.checkbox(at: NSPoint(x: r.maxX - 2, y: box.y)) == nil)
+        // The text starts after the box.
+        expect(CellText.caretRect(in: table.layout.styledCells[0][1], width: 100, at: 0, fonts: table.fonts).minX > table.fonts.checkboxDiameter)
+        e.event { table.toggleChecked(e.cell(0, 1)) }
+        expect(table.content.styles[0][1].stored.marker == .checked && table.active == nil)
+        e.undo.undo()
+        expect(table.content.styles[0][1].stored.marker == .unchecked)
+    }
+
+    func textStylesMoveSaveAndExport() throws {
+        var t = TableContent(cells: [["Trip", "x"], ["cabin", "said"]],
+                             styles: [[style("heading", ["level": .int(2)]), CellStyle()], [.checklist(checked: true), style("quote", ["future": .int(1)])]])
+        let saved = try JSONDecoder().decode(NoteTable.self, from: JSONEncoder().encode(NoteTable(location: 0, content: t))).content
+        expect(saved == t)
+        expect(t.markdown == "| **Trip** | x |\n| --- | --- |\n| [x] cabin | said |")
+        let back = try require(TableContent.parseMarkdown(t.markdown.components(separatedBy: "\n")))
+        expect(back.cells[1][0] == "cabin" && back.styles[1][0] == .checklist(checked: true))
+        // They go with their cells, in and out of the clipboard too.
+        t.insertRow(at: 0)
+        t.moveColumn(0, to: 1)
+        expect(t.styles[2][1] == .checklist(checked: true) && t.styles[0] == [CellStyle(), CellStyle()])
+        let (e, window) = editor(saved.cells) { $0.styles = saved.styles }
+        defer { window.close() }
+        let table = try require(e.table)
+        table.selectCells(TableView.CellRange(anchor: e.cell(0, 0), head: e.cell(1, 1)))
+        let pb = pasteboard()
+        TableClip.write(try require(table.selectedCells), to: pb, fontSize: 14)
+        guard case .cells(let cells)? = TableClip.read(from: pb) else { return expect(false) }
+        e.event { table.pasteCells(cells, at: e.cell(1, 0)) }
+        expect(table.content.styles[2] == saved.styles[1] && table.content.styles[1] == saved.styles[0])
+        // Emptied cells are plain again.
+        e.event { table.clearSelectedCells() }
+        expect(table.content.styles[2] == [CellStyle(), CellStyle()])
+    }
+
+    /// The note's typing rules work in a cell, and everything done in it is one undo step.
+    func typingInACellFollowsTheNotesRules() throws {
+        let (e, window) = editor([["", "b"]])
+        defer { window.close() }
+        let table = try require(e.table)
+        table.activate(e.cell(0, 0))
+        e.typeInCell("a")
+        e.typeInCell("(")
+        expect(e.cells[0][0] == "a()" && table.editor.selectedRange() == NSRange(location: 2, length: 0))
+        e.typeInCell("b")
+        e.typeInCell(")")
+        expect(e.cells[0][0] == "a(b)" && table.editor.selectedRange() == NSRange(location: 4, length: 0))
+        e.pressInCell(#selector(NSResponder.deleteBackward(_:)))
+        e.typeInCell("!")
+        expect(e.cells[0][0] == "a(b!")
+        e.undo.undo()
+        expect(e.cells[0][0] == "")
+        e.undo.redo()
+        expect(e.cells[0][0] == "a(b!")
+    }
 }
 
 @MainActor
@@ -380,4 +489,8 @@ let tableFormattingChecks: [(String, () throws -> Void)] = [
     ("TableFormattingTests.strikethroughInCells", { try TableFormattingTests().strikethroughInCells() }),
     ("TableFormattingTests.clearFormattingInCells", { try TableFormattingTests().clearFormattingInCells() }),
     ("TableFormattingTests.caretShowsFormattingInCells", { try TableFormattingTests().caretShowsFormattingInCells() }),
+    ("TableFormattingTests.textStylesInCells", { try TableFormattingTests().textStylesInCells() }),
+    ("TableFormattingTests.clickingACheckboxTicksItsCell", { try TableFormattingTests().clickingACheckboxTicksItsCell() }),
+    ("TableFormattingTests.textStylesMoveSaveAndExport", { try TableFormattingTests().textStylesMoveSaveAndExport() }),
+    ("TableFormattingTests.typingInACellFollowsTheNotesRules", { try TableFormattingTests().typingInACellFollowsTheNotesRules() }),
 ]

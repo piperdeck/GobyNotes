@@ -180,6 +180,19 @@ enum ExportStyles {
           position: absolute;
           left: calc(-1 * var(--indent-step) + 0.1em);
           top: 0.22em;
+        }
+      }
+
+      /* In a table's cell, it's before the text. */
+      & :is(td, th).task > .checkbox {
+        display: inline-block;
+        position: relative;
+        margin-right: 0.4em;
+        vertical-align: -0.1em;
+      }
+
+      & .task {
+        & > .checkbox {
           width: 0.82em;
           height: 0.82em;
           border: 0.09em solid currentColor;
@@ -532,8 +545,8 @@ enum ExportStyles {
           & li.bullet { list-style-type: circle; }
         }
 
-        /* Checklist items. */
-        & li.task {
+        /* Checklist items, in lists and in tables' cells. */
+        & .task {
           & > .checkbox {
             color: var(--ink-soft);
           }

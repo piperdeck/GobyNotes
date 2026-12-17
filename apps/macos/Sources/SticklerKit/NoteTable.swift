@@ -131,6 +131,31 @@ struct CellFonts: Equatable {
     let italic: NSFont
     let boldItalic: NSFont
     let mono: NSFont
+    /// Headings' faces, level by level, upright then italic.
+    private let headings: [NSFont]
+    /// The text's color, and how far it's set in for a checkbox or a quote's bar (`styled`).
+    private(set) var color = Theme.text
+    private(set) var indent: CGFloat = 0
+
+    private init(regular: NSFont, italic: NSFont, mono: NSFont) {
+        (self.regular, bold, self.italic, boldItalic, self.mono, headings) = (regular, regular, italic, italic, mono, [])
+    }
+
+    /// The faces of a cell with a text style: a heading's, or with room for its marker.
+    func styled(_ style: StoredLineStyle) -> CellFonts {
+        if style.heading > 0, headings.count >= style.heading * 2 {
+            return CellFonts(regular: headings[style.heading * 2 - 2], italic: headings[style.heading * 2 - 1], mono: mono)
+        }
+        guard let marker = style.marker else { return self }
+        var out = self
+        out.indent = (checkboxDiameter + regular.pointSize * 0.5).rounded()
+        if marker == .checked { out.color = Theme.checkedText }
+        if marker == .quote { out.color = Theme.quoteText }
+        return out
+    }
+
+    /// As wide as a checkbox in the note's text.
+    var checkboxDiameter: CGFloat { (regular.capHeight * 1.45).rounded() }
 
     init(_ style: NoteStyle) {
         regular = style.regular
@@ -138,6 +163,7 @@ struct CellFonts: Equatable {
         italic = style.italic
         boldItalic = style.boldItalic
         mono = style.monoFont(bold: false, italic: false)
+        headings = (1...HeadingParser.maxLevel).flatMap { [style.headingFont(level: $0, italic: false), style.headingFont(level: $0, italic: true)] }
     }
 
     /// Faces derived from `font`, for a table outside a note.
@@ -148,6 +174,11 @@ struct CellFonts: Equatable {
         italic = manager.convert(font, toHaveTrait: .italicFontMask)
         boldItalic = manager.convert(bold, toHaveTrait: .italicFontMask)
         mono = .monospacedSystemFont(ofSize: (font.pointSize * 0.9).rounded(), weight: .regular)
+        let faces = (bold, boldItalic)
+        headings = (1...HeadingParser.maxLevel).flatMap { level -> [NSFont] in
+            let size = (font.pointSize * (NoteStyle.headingScale[level] ?? 1)).rounded()
+            return [manager.convert(faces.0, toSize: size), manager.convert(faces.1, toSize: size)]
+        }
     }
 
     func font(bold isBold: Bool, italic isItalic: Bool) -> NSFont {
@@ -214,7 +245,7 @@ struct TableLayout {
         metrics = m
         let styled = (0..<content.rowCount).map { r in
             (0..<content.columnCount).map { c in
-                CellText.styled(content.attributedText(row: r, column: c), fonts: m.fonts)
+                content.displayText(row: r, column: c, fonts: m.fonts)
             }
         }
         var widths: [CGFloat] = []
@@ -236,6 +267,8 @@ struct TableLayout {
                     natural = max(natural, ceil(Self.imageSize(image, columnWidth: widths[c], metrics: m).height) + Self.border)
                 } else if !content.cells[r][c].isEmpty {
                     natural = max(natural, ceil(CellText.size(styled[r][c], width: widths[c] - 2 * m.padX).height) + 2 * m.padY)
+                } else {
+                    natural = max(natural, CellText.lineHeight(m.fonts.styled(content.styles[r][c].stored).regular) + 2 * m.padY)
                 }
             }
             let limit = content.rowHeights[r].map { max(CGFloat($0), m.minRowHeight) } ?? .greatestFiniteMagnitude
@@ -273,9 +306,10 @@ struct TableLayout {
         NSSize(width: gridOrigin.x + gridSize.width + 1, height: gridOrigin.y + gridSize.height + 1 + metrics.bottomPad)
     }
 
-    /// The natural height of a cell's styled text (without padding), wrapped at its column's width.
-    func contentHeight(_ text: NSAttributedString, column: Int) -> CGFloat {
-        guard text.length > 0 else { return metrics.lineHeight }
+    /// The natural height of a cell's styled text (without padding), wrapped at its column's width. `style`: the cell's,
+    /// for one that's empty.
+    func contentHeight(_ text: NSAttributedString, column: Int, style: CellStyle) -> CGFloat {
+        guard text.length > 0 else { return CellText.lineHeight(metrics.fonts.styled(style.stored).regular) }
         return ceil(CellText.size(text, width: columnWidths[column] - 2 * metrics.padX).height)
     }
 }
@@ -304,8 +338,8 @@ enum CellText {
         .strikethroughStyle: NSUnderlineStyle.single.rawValue, .foregroundColor: Theme.struckText,
     ]
 
-    static func attributes(_ font: NSFont, color: NSColor = Theme.text) -> [NSAttributedString.Key: Any] {
-        [.font: font, .foregroundColor: color, .paragraphStyle: paragraphStyle(font)]
+    static func attributes(_ font: NSFont, color: NSColor = Theme.text, indent: CGFloat = 0) -> [NSAttributedString.Key: Any] {
+        [.font: font, .foregroundColor: color, .paragraphStyle: paragraphStyle(font, indent: indent)]
     }
 
     /// A cell's text (with its formatting flags) set in its fonts and colors.
@@ -315,15 +349,17 @@ enum CellText {
         return out
     }
 
-    nonisolated(unsafe) private static var paragraphStyles: [NSFont: NSParagraphStyle] = [:]
+    nonisolated(unsafe) private static var paragraphStyles: [NSFont: [CGFloat: NSParagraphStyle]] = [:]
 
     /// Every line at least as tall as a line of the regular face, so a line of nothing but
-    /// (smaller) code doesn't come out shorter.
-    private static func paragraphStyle(_ font: NSFont) -> NSParagraphStyle {
-        if let cached = paragraphStyles[font] { return cached }
+    /// (smaller) code doesn't come out shorter, and set in by `indent`.
+    private static func paragraphStyle(_ font: NSFont, indent: CGFloat) -> NSParagraphStyle {
+        if let cached = paragraphStyles[font]?[indent] { return cached }
         let style = NSMutableParagraphStyle()
         style.minimumLineHeight = lineHeight(font)
-        paragraphStyles[font] = style
+        style.firstLineHeadIndent = indent
+        style.headIndent = indent
+        paragraphStyles[font, default: [:]][indent] = style
         return style
     }
 
@@ -341,7 +377,7 @@ enum CellText {
         s.beginEditing()
         s.removeAttribute(.stInlineCode, range: all)
         s.removeAttribute(.strikethroughStyle, range: all)
-        s.addAttributes([.foregroundColor: Theme.text, .paragraphStyle: paragraphStyle(fonts.regular)], range: all)
+        s.addAttributes([.foregroundColor: fonts.color, .paragraphStyle: paragraphStyle(fonts.regular, indent: fonts.indent)], range: all)
         for (range, font, struck) in runs {
             s.addAttribute(.font, value: font, range: range)
             if struck { s.addAttributes(struckAttributes, range: range) }
@@ -349,7 +385,7 @@ enum CellText {
         let ns = s.string as NSString
         for span in CodeParser.inlineSpans(ns, in: all) {
             s.removeAttribute(.strikethroughStyle, range: span)
-            s.addAttributes([.stInlineCode: true, .font: fonts.mono, .foregroundColor: Theme.text], range: span)
+            s.addAttributes([.stInlineCode: true, .font: fonts.mono, .foregroundColor: fonts.color], range: span)
             var ticks = 0
             while ticks < span.length, ns.character(at: span.location + ticks) == 0x60 { ticks += 1 }
             s.addAttribute(.foregroundColor, value: Theme.codeDelimiter, range: NSRange(location: span.location, length: ticks))
@@ -372,7 +408,7 @@ enum CellText {
         _ = set(text, width: width)
         let used = layoutManager.usedRect(for: container)
         let font = text.length > 0 ? text.attribute(.font, at: 0, effectiveRange: nil) as? NSFont : nil
-        return NSSize(width: used.width, height: max(used.height, font.map(lineHeight) ?? 0))
+        return NSSize(width: used.maxX, height: max(used.height, font.map(lineHeight) ?? 0))
     }
 
     /// The size of plain `text` set in `font`, wrapped at `width` (nil: on one line).
@@ -430,16 +466,15 @@ enum CellText {
 
     /// Where the cell editor would draw a caret at `index` in `text` (wrapped at `width`),
     /// relative to where the text starts, with no width. An empty cell's caret is a line of
-    /// `font` tall.
-    static func caretRect(in text: NSAttributedString, width: CGFloat, at index: Int, font: NSFont) -> NSRect {
-        guard text.length > 0 else { return NSRect(x: 0, y: 0, width: 0, height: lineHeight(font)) }
+    /// `fonts` tall.
+    static func caretRect(in text: NSAttributedString, width: CGFloat, at index: Int, fonts: CellFonts) -> NSRect {
+        let empty = NSRect(x: fonts.indent, y: 0, width: 0, height: lineHeight(fonts.regular))
+        guard text.length > 0 else { return empty }
         _ = set(text, width: width)
         let caret = NSRange(location: min(max(index, 0), text.length), length: 0)
         var count = 0
         guard let rects = layoutManager.rectArray(forCharacterRange: caret, withinSelectedCharacterRange: caret,
-                                                  in: container, rectCount: &count), count > 0 else {
-            return NSRect(x: 0, y: 0, width: 0, height: lineHeight(font))
-        }
+                                                  in: container, rectCount: &count), count > 0 else { return empty }
         return rects[0]
     }
 

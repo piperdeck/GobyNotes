@@ -1,5 +1,6 @@
 import AppKit
 import SticklerCore
+import SticklerRust
 
 // Date stamps and `:paste` widgets in table cells. A stamp works as it does in a note's text:
 // click it to pick another day, right-click it for its menu. A `:paste` is clicked for its
@@ -76,9 +77,11 @@ extension TableView {
         }
     }
 
-    /// Whether a click at `point` would act on a stamp or widget (so the pointer is a hand).
+    /// Whether a click at `point` would act on a stamp, widget or checkbox (so the pointer is a hand).
     func isOverCellWidgetOrStamp(_ point: NSPoint) -> Bool {
-        guard textView?.isEditable == true, let hit = cellObject(at: point) else { return false }
+        guard textView?.isEditable == true else { return false }
+        if checkbox(at: point) != nil { return true }
+        guard let hit = cellObject(at: point) else { return false }
         return hit.kind != .chip
     }
 
@@ -89,8 +92,9 @@ extension TableView {
     /// whether it did.
     func handleCellObjectClick(at point: NSPoint, event: NSEvent) -> Bool {
         guard textView?.isEditable == true, event.clickCount == 1,
-              event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,
-              let hit = cellObject(at: point) else { return false }
+              event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty else { return false }
+        if handleCheckboxClick(at: point, event: event) { return true }
+        guard let hit = cellObject(at: point) else { return false }
         switch hit.kind {
         case .chip:
             return false
@@ -426,31 +430,10 @@ extension TableCellEditor: CompletionMenuHost {
     func insertMacro(_ macro: NoteMacro, replacing range: NSRange) {
         dismissedCellCompletion = nil
         hideCellCompletion()
-        guard let table, let storage = textStorage else { return }
-        let out: NSMutableAttributedString
-        let actionName: String
-        switch macro {
-        case .stamp(let kind):
-            out = StampAttachment.string(for: StampBlock(kind: kind, date: Date()))
-            let end = NSMaxRange(range)
-            if !(end < storage.length && (storage.string as NSString).character(at: end) == 0x20) {
-                out.append(NSAttributedString(string: " "))
-            }
-            actionName = kind.showsTime ? "Insert Date and Time" : "Insert Date"
-        case .widget(let kind) where TableContent.cellWidgetKinds.contains(kind):
-            out = WidgetAttachment.string(for: WidgetBlock(kind: kind))
-            actionName = "Insert Widget"
-        default:
-            return
+        let actionName = switch macro {
+        case .stamp(let kind): kind.showsTime ? "Insert Date and Time" : "Insert Date"
+        default: "Insert Widget"
         }
-        // Not bold or italic, whatever's around it.
-        var attrs = typingAttributes
-        for key in CellFormatting.keys { attrs[key] = nil }
-        out.addAttributes(attrs, range: NSRange(location: 0, length: out.length))
-        table.commitSession()
-        insertText(out, replacementRange: range)
-        setSelectedRange(NSRange(location: range.location + out.length, length: 0))
-        table.textView?.undoManager?.setActionName(actionName)
-        table.commitSession()
+        table?.perform(.complete(name: macro.name), at: NSRange(location: NSMaxRange(range), length: 0), name: actionName, alone: true)
     }
 }

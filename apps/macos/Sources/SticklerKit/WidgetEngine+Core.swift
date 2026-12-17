@@ -17,16 +17,16 @@ extension WidgetEngine {
         return evaluate(coreNote(of: source), widgets: widgets, tables: tables, folded: folded)
     }
 
-    /// What every widget shows in the note `core` keeps. `objects` is the text of the objects in headings (tags, date
+    /// What every widget shows in the note `core` keeps. `headingCells` are the tables' cells that are headings; `objects` is the text of the objects in headings (tags, date
     /// stamps, link chips) by location, for tables of contents.
-    public static func evaluate(_ core: OpenNote, widgets: [Widget], tables: [Int: [[String]]] = [:], folded: [NSRange] = [],
+    public static func evaluate(_ core: OpenNote, widgets: [Widget], tables: [Int: [[String]]] = [:], headingCells: [Int: [CellSpot]] = [:], folded: [NSRange] = [],
                                 objects: [Int: String] = [:]) -> Results {
-        Results(core.widgets(widgets: widgets.map(\.coreInput), tables: coreTables(tables), folded: coreRanges(folded),
+        Results(core.widgets(widgets: widgets.map(\.coreInput), tables: coreTables(tables, headingCells), folded: coreRanges(folded),
                              objects: objects.map { ObjectText(location: UInt32($0.key), text: $0.value) }))
     }
 
-    private static func coreTables(_ tables: [Int: [[String]]]) -> [TableCells] {
-        tables.map { TableCells(location: UInt32($0.key), cells: $0.value) }
+    private static func coreTables(_ tables: [Int: [[String]]], _ headings: [Int: [CellSpot]] = [:]) -> [TableCells] {
+        tables.map { TableCells(location: UInt32($0.key), cells: $0.value, headings: headings[$0.key] ?? []) }
     }
 
     private static func coreRanges(_ ranges: [NSRange]) -> [TextSpan] {

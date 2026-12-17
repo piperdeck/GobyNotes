@@ -1511,6 +1511,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 
     @objc public func toggleChecked(_ sender: Any?) {
+        if let table = editingTable { return table.setStyle(.toggleChecked(nested: false, at: nil), name: table.currentStyle.marker == .checked ? "Uncheck" : "Check") }
         let boxes = selectedPrefixes.filter { $0.marker?.isCheckbox == true }
         if boxes.isEmpty { NSSound.beep(); return }
         toggleCheckboxes(at: boxes)
@@ -1531,7 +1532,13 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     func toggleList(_ kind: Marker) {
         let input = kind.isCheckbox ? "checklist" : kind == .bullet ? "bullet" : kind == .quote ? "quote" : "numbered"
-        perform(.toggleList(kind: input), name: kind == .bullet ? "Bulleted List" : kind == .quote ? "Quote" : kind == .numbered ? "Numbered List" : "Checklist")
+        let name = kind == .bullet ? "Bulleted List" : kind == .quote ? "Quote" : kind == .numbered ? "Numbered List" : "Checklist"
+        if let table = editingTable {
+            // A cell has no bullets or numbers.
+            guard kind == .quote || kind.isCheckbox else { return NSSound.beep() }
+            return table.setStyle(.toggleList(kind: input), name: name)
+        }
+        perform(.toggleList(kind: input), name: name)
     }
 
     @objc public func toggleBold(_ sender: Any?) { toggle(.stBold, actionName: "Bold") }
@@ -1766,10 +1773,16 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
         /// The heading level this style sets, or nil for anything but a heading.
         var headingLevel: Int? { rawValue.first == "H" ? Int(rawValue.dropFirst()) : nil }
+
+        /// Whether a table's cell can have it.
+        var fitsCell: Bool { ![.bullet, .numlist, .codeBlock].contains(self) }
     }
 
     /// The text style of the caret's line (or the selection's first line).
     var currentTextStyle: TextStyle {
+        if let style = editingTable?.currentStyle {
+            return style.marker == .quote ? .quote : style.marker != nil ? .checklist : [.body, .h1, .h2, .h3, .h4, .h5, .h6][style.heading]
+        }
         let prefix = linePrefix(containing: selectedRange().location)
         if isInCodeBlock(prefix) { return .codeBlock }
         switch prefix.marker {
@@ -1783,9 +1796,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     /// Gives the selected lines `style`, by way of body text, so a heading doesn't become a bullet starting "# ".
     func applyTextStyle(_ style: TextStyle) {
-        guard isEditable, editingTable == nil, style != currentTextStyle else { return }
+        guard isEditable, style != currentTextStyle else { return }
         let names: [TextStyle: String] = [.body: "body", .bullet: "bullet", .numlist: "numbered", .checklist: "checklist", .codeBlock: "codeBlock", .quote: "quote"]
-        perform(.setTextStyle(style: names[style] ?? "heading\(style.headingLevel!)"), name: style.rawValue)
+        let input = EditInput.setTextStyle(style: names[style] ?? "heading\(style.headingLevel!)")
+        if let table = editingTable { return style.fitsCell ? table.setStyle(input, name: style.rawValue) : NSSound.beep() }
+        perform(input, name: style.rawValue)
     }
 
     /// Puts the selected lines in a fenced code block, or takes the fences off the block the caret is in.
@@ -1804,6 +1819,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// the lines already have turns them back into body text. List markers are replaced.
     public func applyHeading(level: Int) {
         guard (0...HeadingParser.maxLevel).contains(level) else { return }
+        if let table = editingTable {
+            return table.setStyle(.setHeading(level: UInt8(level)), name: level == 0 || table.currentStyle.heading == level ? "Body Text" : "Heading")
+        }
         let prefixes = selectedPrefixes.filter { !isInCodeBlock($0) && !CodeParser.isFence(ns, $0) }
         guard !prefixes.isEmpty else { NSSound.beep(); return }
         let off = level == 0 || prefixes.allSatisfy { $0.heading == level }

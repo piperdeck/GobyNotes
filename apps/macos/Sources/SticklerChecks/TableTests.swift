@@ -385,17 +385,21 @@ struct TableEditorTests {
         table.activate(e.cell(0, 1), caret: .end)
         table.editor.setSelectedRange(NSRange(location: 1, length: 0))
         expect(!table.arrowOutOfText(.right))
+        // Down and up go through a cell's own lines first.
+        e.event { table.update("Text") { $0.setText("ab" + CellText.softBreak + "cd", row: 0, column: 1) } }
+        table.editor.setSelectedRange(NSRange(location: 1, length: 0))
         expect(!table.arrowOutOfText(.down))
-        // Down from the end goes to the start of the cell below; left from the start to the end of the cell before.
-        table.editor.setSelectedRange(NSRange(location: 2, length: 0))
+        table.editor.setSelectedRange(NSRange(location: 4, length: 0))
+        expect(!table.arrowOutOfText(.up))
+        // Down from anywhere on the last one goes to the start of the cell below; left from the start to the end of the cell before.
         e.keyInCell(Key.down)
         expect(e.active == e.cell(1, 1))
         expect(table.editor.selectedRange() == NSRange(location: 0, length: 0))
         e.keyInCell(Key.left)
         expect(e.active == e.cell(1, 0))
         expect(table.editor.selectedRange() == NSRange(location: 2, length: 0))
-        // Up from the start goes to the end of the cell above.
-        table.editor.setSelectedRange(NSRange(location: 0, length: 0))
+        // Up from anywhere on the first goes to the end of the cell above.
+        table.editor.setSelectedRange(NSRange(location: 1, length: 0))
         e.keyInCell(Key.up)
         expect(e.active == e.cell(0, 0))
         expect(table.editor.selectedRange() == NSRange(location: 2, length: 0))

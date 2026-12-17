@@ -98,7 +98,7 @@ extension NoteTextView {
             needsDisplay = true
         }
         tableView(for: block)?.contentDidChange()
-        if notify, tableView(for: block)?.isEditingAtCellCursors != true { recordTable(block) }
+        if notify { recordTable(block) }
         // An animated image may have come into the table, or gone.
         updateImageAnimation()
         // So may a `:paste`.

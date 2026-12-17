@@ -106,7 +106,9 @@ extension NoteTextView {
             WidgetEngine.Widget(location: $0.0, kind: $0.1.block.kind, direction: $0.1.block.direction,
                                 count: $0.1.block.count, math: $0.1.block.math, sum: $0.1.block.sum, json: $0.1.block.json)
         }, tables: Dictionary(tableAttachments.map { ($0.0, $0.1.block.content.cells) },
-                              uniquingKeysWith: { a, _ in a }), folded: foldedRanges, objects: objects)
+                              uniquingKeysWith: { a, _ in a }),
+           headingCells: Dictionary(tableAttachments.map { ($0.0, $0.1.block.content.headingCells) }, uniquingKeysWith: { a, _ in a }),
+           folded: foldedRanges, objects: objects)
 
         var changed: [Int] = []
         for (location, attachment) in found {

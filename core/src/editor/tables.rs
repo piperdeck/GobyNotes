@@ -388,13 +388,14 @@ impl Editor {
     }
 
     /// Does `input` at every one of `cursors` (the main one first) in a table's cells, giving the change to the note and
-    /// where the cursors go. A run of typing or of deleting is one undo step, and undo puts the cursors back.
+    /// where the cursors go. A run of typing or of deleting is one undo step (with one cursor, everything until
+    /// `break_run` is, as with `SetCell`), and undo puts the cursors back.
     pub fn input_at_cells(&mut self, many: &mut CellCursors, input: Input, cursors: &[CellCursor], selection: &[Span]) -> (Edit, Vec<CellCursor>) {
         let steps = many.editor.undo.len();
         let done = many.editor.input(input, &many.spans(cursors));
         let after = many.cursors(&done.selection);
         if done.changes.is_empty() { return (Edit { effects: done.effects, ..Default::default() }, after); }
-        if many.editor.undo.len() > steps { self.break_run(); }
+        if cursors.len() > 1 && many.editor.undo.len() > steps { self.break_run(); }
         self.cell_cursors = Some((cursors.to_vec(), after.clone()));
         let op = TableOp::SetCells { cells: many.cells.clone(), note: many.editor.content.to_note() };
         let mut edit = self.input(Input::Table { at: many.at, op }, selection);
@@ -535,6 +536,10 @@ impl Editor {
             let all = Span::new(0, ed.content.text.len());
             ((r, c), ed, all)
         }).collect();
+        // A cell that's all code keeps it, beside others formatting can go on.
+        if matches!(input, Input::ToggleFormat(_)) && open.iter().any(|(_, ed, all)| !ed.outside_code(*all).is_empty()) {
+            open.retain(|(_, ed, all)| !ed.outside_code(*all).is_empty());
+        }
         // Whether a cell already has what the input gives, which only comes off when they all do.
         let has = |ed: &Editor, all: Span| match &input {
             Input::ToggleFormat(kind) => { let parts = ed.outside_code(all); parts.is_empty() || ed.is_applied(kind, &parts) }

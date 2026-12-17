@@ -109,6 +109,32 @@ public struct CellFormatting: Codable, Equatable {
     }
 }
 
+/// A cell's text style, as saved: a LineStyle without its line, and nothing at all for body text.
+public struct CellStyle: Codable, Equatable {
+    public var values: [String: JSONValue]
+
+    public init(_ values: [String: JSONValue] = [:]) { self.values = values }
+    public init(from decoder: Decoder) throws { values = try decoder.singleValueContainer().decode([String: JSONValue].self) }
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(values)
+    }
+
+    public static func checklist(checked: Bool) -> CellStyle { CellStyle(["style": .string("checklist"), "checked": .bool(checked)]) }
+
+    /// What it's shown as: a checkbox, a quote, a heading, or (with any style a cell can't have) body text.
+    public var stored: StoredLineStyle {
+        switch values["style"] {
+        case .string("checklist"): return StoredLineStyle(marker: values["checked"] == .bool(true) ? .checked : .unchecked)
+        case .string("quote"): return StoredLineStyle(marker: .quote)
+        case .string("heading"):
+            guard case .int(let level)? = values["level"] else { return StoredLineStyle(heading: 1) }
+            return StoredLineStyle(heading: min(max(level, 1), HeadingParser.maxLevel))
+        default: return StoredLineStyle()
+        }
+    }
+}
+
 /// What a table holds: its cells, row by row, and how it's set out.
 public struct TableContent: Codable, Equatable {
     /// The most rows, and the most columns, that can be frozen.
@@ -121,6 +147,8 @@ public struct TableContent: Codable, Equatable {
     /// Each cell's bold, italic and so on, in the same shape as `cells`. Set a cell's text with
     /// `setText` to keep the two in step.
     public var formatting: [[CellFormatting]]
+    /// Each cell's text style, in the same shape as `cells`.
+    public var styles: [[CellStyle]]
     /// The link chips in each cell, the same shape as `cells`. Each is a U+FFFC in its cell's
     /// text, at its `location` there.
     public var links: [[[NoteLink]]]
@@ -139,12 +167,13 @@ public struct TableContent: Codable, Equatable {
     /// How many columns, from the left, stay in view while the rest scrolls under them.
     public var frozenColumns: Int
 
-    public init(cells: [[String]] = [[""]], formatting: [[CellFormatting]]? = nil, images: [[TableImage?]]? = nil,
+    public init(cells: [[String]] = [[""]], formatting: [[CellFormatting]]? = nil, styles: [[CellStyle]]? = nil, images: [[TableImage?]]? = nil,
                 links: [[[NoteLink]]]? = nil, widgets: [[[NoteWidget]]]? = nil, stamps: [[[NoteStamp]]]? = nil,
                 columnWidths: [Double?]? = nil, rowHeights: [Double?]? = nil,
                 frozenRows: Int = 0, frozenColumns: Int = 0) {
         self.cells = cells
         self.formatting = formatting ?? []
+        self.styles = styles ?? []
         self.images = images ?? []
         self.links = links ?? []
         self.widgets = widgets ?? []
@@ -172,6 +201,10 @@ public struct TableContent: Codable, Equatable {
                 c < row.count ? row[c].clamped(toLength: (cells[r][c] as NSString).length) : CellFormatting()
             }
         }
+        styles = cells.indices.map { r in
+            let row = r < styles.count ? Array(styles[r].prefix(columns)) : []
+            return row + Array(repeating: CellStyle(), count: columns - row.count)
+        }
         images = cells.indices.map { r in
             let row = r < images.count ? Array(images[r].prefix(columns)) : []
             return row + Array(repeating: nil, count: columns - row.count)
@@ -190,6 +223,7 @@ public struct TableContent: Codable, Equatable {
         widgets.insert(Array(repeating: [], count: columnCount), at: i)
         stamps.insert(Array(repeating: [], count: columnCount), at: i)
         formatting.insert(Array(repeating: CellFormatting(), count: columnCount), at: i)
+        styles.insert(Array(repeating: CellStyle(), count: columnCount), at: i)
         images.insert(Array(repeating: nil, count: columnCount), at: i)
         rowHeights.insert(nil, at: i)
         if i < frozenRows { frozenRows = min(frozenRows + 1, Self.maxFrozen) }
@@ -201,6 +235,7 @@ public struct TableContent: Codable, Equatable {
         for r in cells.indices {
             cells[r].insert("", at: i)
             formatting[r].insert(CellFormatting(), at: i)
+            styles[r].insert(CellStyle(), at: i)
         }
         for r in images.indices { images[r].insert(nil, at: i) }
         for r in links.indices { links[r].insert([], at: i) }
@@ -219,6 +254,7 @@ public struct TableContent: Codable, Equatable {
         widgets.remove(at: index)
         stamps.remove(at: index)
         formatting.remove(at: index)
+        styles.remove(at: index)
         images.remove(at: index)
         rowHeights.remove(at: index)
         if index < frozenRows { frozenRows -= 1 }
@@ -231,6 +267,7 @@ public struct TableContent: Codable, Equatable {
         for r in cells.indices {
             cells[r].remove(at: index)
             formatting[r].remove(at: index)
+            styles[r].remove(at: index)
         }
         for r in images.indices { images[r].remove(at: index) }
         for r in links.indices { links[r].remove(at: index) }
@@ -250,6 +287,7 @@ public struct TableContent: Codable, Equatable {
         widgets.insert(widgets.remove(at: from), at: to)
         stamps.insert(stamps.remove(at: from), at: to)
         formatting.insert(formatting.remove(at: from), at: to)
+        styles.insert(styles.remove(at: from), at: to)
         images.insert(images.remove(at: from), at: to)
         rowHeights.insert(rowHeights.remove(at: from), at: to)
     }
@@ -260,6 +298,7 @@ public struct TableContent: Codable, Equatable {
         for r in cells.indices {
             cells[r].insert(cells[r].remove(at: from), at: to)
             formatting[r].insert(formatting[r].remove(at: from), at: to)
+            styles[r].insert(styles[r].remove(at: from), at: to)
         }
         for r in images.indices { images[r].insert(images[r].remove(at: from), at: to) }
         for r in links.indices { links[r].insert(links[r].remove(at: from), at: to) }
@@ -379,7 +418,7 @@ public struct NoteTable: Codable, Equatable {
         self.content = content
     }
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case location, cells, formatting, images, links, widgets, stamps, columnWidths, rowHeights, frozenRows, frozenColumns }
+    enum CodingKeys: String, CodingKey, CaseIterable { case location, cells, formatting, styles, images, links, widgets, stamps, columnWidths, rowHeights, frozenRows, frozenColumns }
 
     /// An image saved with its cell's position.
     private struct PlacedImage: Codable {
@@ -423,6 +462,7 @@ public struct NoteTable: Codable, Equatable {
         }
         content = TableContent(cells: cells,
                                formatting: try? c.decodeIfPresent([[CellFormatting]].self, forKey: .formatting),
+                               styles: try? c.decodeIfPresent([[CellStyle]].self, forKey: .styles),
                                images: images,
                                links: CellLink.grid((try? c.decodeIfPresent([CellLink].self, forKey: .links)) ?? [], shape: cells),
                                widgets: CellObject.grid((try? c.decodeIfPresent([CellObject<NoteWidget>].self, forKey: .widgets)) ?? [],
@@ -455,6 +495,7 @@ public struct NoteTable: Codable, Equatable {
         if !placed.isEmpty { try c.encode(placed, forKey: .images) }
         // Only tables with formatting have it, so tables without stay as they always were.
         if content.hasFormatting { try c.encode(content.formatting, forKey: .formatting) }
+        if content.styles.contains(where: { $0.contains { !$0.values.isEmpty } }) { try c.encode(content.styles, forKey: .styles) }
         if content.columnWidths.contains(where: { $0 != nil }) { try c.encode(content.columnWidths, forKey: .columnWidths) }
         if content.rowHeights.contains(where: { $0 != nil }) { try c.encode(content.rowHeights, forKey: .rowHeights) }
         if content.frozenRows > 0 { try c.encode(content.frozenRows, forKey: .frozenRows) }

@@ -1971,6 +1971,12 @@ fn mac_formatting_several_cells() {
     assert_eq!(bold(&ed), 2);
     table_op(&mut ed, at, format(Input::ToggleFormat("bold".into())));
     assert_eq!(bold(&ed), 0);
+    // A cell that's all code stays it, unless they all are.
+    table_op(&mut ed, at, TableOp::Format { range: range(0, 0, 0, 0), input: Box::new(Input::ToggleCode) });
+    for n in [1, 0] {
+        table_op(&mut ed, at, format(Input::ToggleFormat("bold".into())));
+        assert_eq!((bold(&ed), &*cells(&ed, at)[0][0]), (n, "`ab`"));
+    }
     table_op(&mut ed, at, format(Input::ToggleCode));
     assert_eq!(cells(&ed, at)[0], ["`ab`", "`cd`", ""]);
     table_op(&mut ed, at, format(Input::ToggleCode));
@@ -2074,6 +2080,8 @@ fn several_cells_take_what_a_note_does() {
     let note = from.copy_cells(at, range(0, 0, 0, 1), &options).unwrap().note;
     let mut e = ManyCells::new(json!([["a", "b"]]), &[(0, 0, 1, 0), (0, 1, 1, 0)]);
     e.input(Input::PasteNote { note }).is(json!([["a1", "b2"]]), &[(0, 0, 2, 0), (0, 1, 2, 0)]);
+    let mut e = ManyCells::new(json!([["a", "b"]]), &[(0, 0, 1, 0), (0, 1, 1, 0)]);
+    e.input(Input::PasteNote { note: content_with("1\n2\n3", json!({"bold": [[0, 1]]})).to_note() }).is(json!([["a1", "b2\u{2028}3"]]), &[(0, 0, 2, 0), (0, 1, 4, 0)]);
 }
 
 // MARK: Changes from elsewhere

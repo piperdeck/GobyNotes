@@ -79,7 +79,7 @@ extension TableView: ExtraCaretsHost {
         let main = merged[primaryIndex].0
         // The others are set first, so the cell they're in isn't pruned away as the primary one's is entered.
         extraCellCursors = merged.enumerated().filter { $0.offset != primaryIndex }.map(\.element.0)
-        if active != main.cell || window?.firstResponder !== editor {
+        if active != main.cell || (window != nil && window?.firstResponder !== editor) {
             activate(main.cell, caret: .keep)
         }
         primaryCellAnchor = main.cursor.anchor
@@ -92,7 +92,6 @@ extension TableView: ExtraCaretsHost {
 
     /// Goes back to just the primary cursor.
     func clearExtraCellCursors() {
-        cellEditRun = nil
         guard hasExtraCursors else { return }
         extraCellCursors = []
         refreshCellCursorDisplay()
@@ -102,8 +101,7 @@ extension TableView: ExtraCaretsHost {
     /// After the table changed some other way (undo, say): cursors stay inside their cells'
     /// text, and go where their cells have gone.
     func cellCursorsFollowContent() {
-        guard !isEditingAtCellCursors else { return }
-        cellEditRun = nil
+        guard !isEditingCells else { return }
         guard hasExtraCursors else { return }
         extraCellCursors = extraCellCursors.compactMap { c in
             guard c.cell.row < content.rowCount, c.cell.column < content.columnCount else { return nil }
@@ -135,7 +133,6 @@ extension TableView: ExtraCaretsHost {
             guard dragged else { continue }
             setCellCursors(before.cursors + [CellCursor(cell, TextCursor(anchor: start, head: head))], primary: before.cursors.count)
         }
-        cellEditRun = nil
         if !dragged, !isNewCell, event.clickCount == 1 { toggleOffCellCursor(CellCursor(cell, .caret(start)), in: before) }
     }
 
@@ -154,7 +151,6 @@ extension TableView: ExtraCaretsHost {
             let cursor = TextCursor(spanning: first, unit(convert(next.locationInWindow, from: nil)))
             setCellCursors(before.cursors + [CellCursor(cell, cursor)], primary: before.cursors.count)
         }
-        cellEditRun = nil
     }
 
     /// A cell's text, as the editor holds it if it's the cell being edited.
@@ -277,7 +273,7 @@ extension TableView: ExtraCaretsHost {
             let caret = NSRange(location: min(c.range.location, (editor.string as NSString).length), length: 0)
             var count = 0
             if editor.string.isEmpty {
-                rect = NSRect(x: 0, y: 0, width: 0, height: CellText.lineHeight(fonts.regular))
+                rect = CellText.caretRect(in: NSAttributedString(), width: 0, at: 0, fonts: editor.styledFonts)
             } else if let rects = layoutManager.rectArray(forCharacterRange: caret, withinSelectedCharacterRange: caret,
                                                          in: container, rectCount: &count), count > 0 {
                 rect = rects[0]
@@ -292,7 +288,7 @@ extension TableView: ExtraCaretsHost {
             let m = layout.metrics
             let origin = textOrigin(of: element)
             rect = CellText.caretRect(in: layout.styledCells[c.cell.row][c.cell.column], width: element.rect.width - 2 * m.padX,
-                                      at: c.range.location, font: fonts.regular).offsetBy(dx: origin.x, dy: origin.y)
+                                      at: c.range.location, fonts: fonts.styled(content.styles[c.cell.row][c.cell.column].stored)).offsetBy(dx: origin.x, dy: origin.y)
             clip = element.clip.intersection(element.rect)
         }
         let caret = NSRect(x: rect.minX.rounded() - width / 2, y: rect.minY, width: width, height: rect.height)
@@ -325,7 +321,7 @@ extension TableView: ExtraCaretsHost {
         case 36, 76:  // Return, Enter
             if flags == [] { return false }
             if flags == [.shift] {
-                insertAtCellCursors(CellText.softBreak)
+                insertSoftBreak()
                 return true
             }
         case 48 where flags != [.option]:  // Tab
@@ -384,7 +380,7 @@ extension TableView: ExtraCaretsHost {
         return false
     }
 
-    private static let deletions: Set<String> = [
+    static let deletions: Set<String> = [
         "deleteBackward:", "deleteBackwardByDecomposingPreviousCharacter:", "deleteForward:",
         "deleteWordBackward:", "deleteWordForward:", "deleteToBeginningOfLine:", "deleteToEndOfLine:",
         "deleteToBeginningOfParagraph:", "deleteToEndOfParagraph:",
@@ -482,7 +478,6 @@ extension TableView: ExtraCaretsHost {
                 ? range.location : NSMaxRange(range)
             return CellCursor(c.cell, .caret(moved(name, from: from, in: text)))
         }
-        cellEditRun = nil
         setCellCursors(after, primary: primary)
     }
 
@@ -512,188 +507,48 @@ extension TableView: ExtraCaretsHost {
             guard cell.row >= 0, cell.row < content.rowCount, cell.column >= 0, cell.column < content.columnCount else { return c }
             return CellCursor(cell, TextCursor(NSRange(location: 0, length: textLength(of: cell))))
         }
-        cellEditRun = nil
         setCellCursors(after, primary: primary)
     }
 
     // MARK: Editing at every cursor
 
-    /// The formatting flags typing at any cursor picks up: the primary cursor's, from the
-    /// editor (so bold turned on before typing counts at every cursor).
-    private var typingFlags: [NSAttributedString.Key: Any] {
-        var flags: [NSAttributedString.Key: Any] = [:]
-        for key in CellFormatting.keys where key != .attachment { flags[key] = editor.typingAttributes[key] }
-        return flags
-    }
-
-    /// ⌘E at several cursors: when every one is in inline code, that code turns back into
-    /// text; otherwise each selection not in code becomes code, and each caret gets a pair of
-    /// backticks to type between.
-    func toggleCodeAtCellCursors() {
-        let (cursors, primary) = cellCursorsWithPrimary()
-        func cellText(_ cell: Cell) -> NSAttributedString {
-            cell == active ? (editor.textStorage ?? NSAttributedString()) : content.attributedText(row: cell.row, column: cell.column)
-        }
-        func span(around c: CellCursor) -> NSRange? {
-            let ns = cellText(c.cell).string as NSString
-            return CodeParser.inlineSpans(ns, in: NSRange(location: 0, length: ns.length)).first {
-                c.range.location >= $0.location && NSMaxRange(c.range) <= NSMaxRange($0)
-                    && (c.range.length > 0 || (c.range.location > $0.location && c.range.location < NSMaxRange($0)))
-            }
-        }
-        let spans = cursors.map(span(around:))
-        if spans.allSatisfy({ $0 != nil }) {
-            // Each cursor takes its span's backticks away; cursors sharing a span do it once.
-            var seen = Set<String>()
-            let pieces = cursors.enumerated().map { i, c -> (NSRange, NSAttributedString)? in
-                let span = spans[i]!
-                guard seen.insert("\(c.cell.row),\(c.cell.column),\(span.location)").inserted else { return nil }
-                let text = cellText(c.cell)
-                var ticks = 0
-                while ticks < span.length, (text.string as NSString).character(at: span.location + ticks) == 0x60 { ticks += 1 }
-                return (span, text.attributedSubstring(from: NSRange(location: span.location + ticks, length: span.length - 2 * ticks)))
-            }
-            performCellEdit(pieces, cursors: cursors, primary: primary, kind: .code)
-            return
-        }
-        var inner: [NSRange?] = []
-        let pieces = cursors.enumerated().map { i, c -> (NSRange, NSAttributedString)? in
-            let text = cellText(c.cell)
-            let inCode = spans[i] != nil || CodeParser.inlineSpans(text.string as NSString, in: NSRange(location: 0, length: text.length))
-                .contains { NSIntersectionRange($0, c.range).length > 0 }
-            guard !inCode else { inner.append(nil); return nil }
-            let body = NSMutableAttributedString(attributedString: text.attributedSubstring(from: c.range))
-            NoteTextView.clearableKeys.forEach { body.removeAttribute($0, range: NSRange(location: 0, length: body.length)) }
-            let fence = body.string.contains("`") ? "``" : "`"
-            let wrapped = NSMutableAttributedString(string: fence)
-            wrapped.append(body)
-            wrapped.append(NSAttributedString(string: fence))
-            inner.append(NSRange(location: (fence as NSString).length, length: c.range.length))
-            return (c.range, wrapped)
-        }
-        guard performCellEdit(pieces, cursors: cursors, primary: primary, kind: .code) else { return NSSound.beep() }
-        // What's made code stays selected (a caret goes between the backticks).
-        let after = cursors.enumerated().map { i, c -> CellCursor in
-            guard let (range, _) = pieces[i], let inner = inner[i] else { return c }
-            let start = pieces.indices.compactMap { j -> (NSRange, NSAttributedString)? in
-                cursors[j].cell == c.cell && (pieces[j]?.0.location ?? .max) < range.location ? pieces[j] : nil
-            }.reduce(range.location) { $0 + $1.1.length - $1.0.length }
-            return CellCursor(c.cell, TextCursor(NSRange(location: start + inner.location, length: inner.length)))
-        }
-        setCellCursors(after, primary: primary)
-    }
-
-    /// Types `text` at every cursor, replacing their selections.
-    func insertAtCellCursors(_ text: String) {
-        let (cursors, primary) = cellCursorsWithPrimary()
-        let pieces = cursors.enumerated().map { i, c -> (NSRange, NSAttributedString)? in
-            (c.range, NSAttributedString(string: text, attributes: typingFlags))
-        }
-        performCellEdit(pieces, cursors: cursors, primary: primary, kind: .typing)
-    }
-
-    /// The text a delete command takes away at `c`.
+    /// The text a delete command takes away at `c`, where it isn't the core's to say: up to a line's start or end (of
+    /// the lines drawn, with one cursor).
     private func deletionRange(for c: CellCursor, _ name: String) -> NSRange {
-        let range = c.range
-        if range.length > 0 { return range }
-        let text = content.cells[c.cell.row][c.cell.column] as NSString
-        let loc = range.location
+        if c.range.length > 0 { return c.range }
+        if !hasExtraCursors {
+            let move = Selector("move" + name.dropFirst("delete".count).dropLast() + "AndModifySelection:")
+            if editor.responds(to: move) { _ = editor.perform(move, with: nil) }
+            let range = editor.selectedRange()
+            editor.setSelectedRange(c.range)
+            return range
+        }
+        let text = content.cells[c.cell.row][c.cell.column] as NSString, loc = c.range.location
+        let start, end: Int
         switch name {
-        case "deleteBackward:", "deleteBackwardByDecomposingPreviousCharacter:":
-            return loc > 0 ? text.rangeOfComposedCharacterSequence(at: loc - 1) : range
-        case "deleteForward:":
-            return loc < text.length ? text.rangeOfComposedCharacterSequence(at: loc) : range
-        case "deleteWordBackward:":
-            let start = Self.wordBoundary(in: text, from: loc, forward: false)
-            return NSRange(location: start, length: loc - start)
-        case "deleteWordForward:":
-            return NSRange(location: loc, length: Self.wordBoundary(in: text, from: loc, forward: true) - loc)
-        case "deleteToBeginningOfLine:":
-            let start = Self.lineBounds(in: text, at: loc).lowerBound
-            return NSRange(location: start, length: loc - start)
-        case "deleteToEndOfLine:":
-            return NSRange(location: loc, length: Self.lineBounds(in: text, at: loc).upperBound - loc)
-        case "deleteToBeginningOfParagraph:":
-            return NSRange(location: 0, length: loc)
-        default:
-            return NSRange(location: loc, length: text.length - loc)
+        case "deleteToBeginningOfLine:": (start, end) = (Self.lineBounds(in: text, at: loc).lowerBound, loc)
+        case "deleteToEndOfLine:": (start, end) = (loc, Self.lineBounds(in: text, at: loc).upperBound)
+        case "deleteToBeginningOfParagraph:": (start, end) = (0, loc)
+        default: (start, end) = (loc, text.length)
         }
+        return NSRange(location: start, length: end - start)
     }
 
+    /// Does a delete command at every cursor.
     func deleteAtCellCursors(_ name: String) {
-        let (cursors, primary) = cellCursorsWithPrimary()
-        let empty = NSAttributedString()
-        if !performCellEdit(cursors.map { (deletionRange(for: $0, name), empty) }, cursors: cursors, primary: primary,
-                            kind: .deleting) {
-            NSSound.beep()
+        let done: Bool
+        switch name {
+        case "deleteBackward:", "deleteBackwardByDecomposingPreviousCharacter:": done = perform(.backspace)
+        case "deleteForward:": done = perform(.delete)
+        case "deleteWordBackward:": done = perform(.deleteWordBackward)
+        case "deleteWordForward:": done = perform(.deleteWordForward)
+        default:
+            let (cursors, primary) = cellCursorsWithPrimary()
+            var ranges = cursors.map { CellCaret($0.cell, deletionRange(for: $0, name)) }
+            ranges.insert(ranges.remove(at: primary), at: 0)
+            done = perform(.deleteSelection, ranges: ranges)
         }
-    }
-
-    /// Makes the edits as one change to the table. `perCursor[i]` replaces part of the text
-    /// in `cursors[i]`'s cell, which then ends up as a caret after it; cursors without one
-    /// just move with their cell's text. Overlapping deletions are made once.
-    @discardableResult
-    func performCellEdit(_ perCursor: [(NSRange, NSAttributedString)?], cursors: [CellCursor], primary: Int,
-                         kind: MultiEditKind) -> Bool {
-        guard let textView, textView.isEditable else { return false }
-        var byCell: [(cell: Cell, edits: [(NSRange, NSAttributedString)])] = []
-        for (i, piece) in perCursor.enumerated() {
-            guard let piece else { continue }
-            let cell = cursors[i].cell
-            if let index = byCell.firstIndex(where: { $0.cell == cell }) {
-                byCell[index].edits.append(piece)
-            } else {
-                byCell.append((cell, [piece]))
-            }
-        }
-        var new = content
-        var plainEdits: [String: [(NSRange, String)]] = [:]
-        func key(_ cell: Cell) -> String { "\(cell.row),\(cell.column)" }
-        for (cell, edits) in byCell {
-            var merged: [(NSRange, NSAttributedString)] = []
-            for (range, string) in edits.sorted(by: { $0.0.location < $1.0.location }) {
-                if let last = merged.last, range.location < NSMaxRange(last.0) {
-                    if string.length == 0, last.1.length == 0 { merged[merged.count - 1].0 = NSUnionRange(last.0, range) }
-                    continue
-                }
-                merged.append((range, string))
-            }
-            merged.removeAll { $0.0.length == 0 && $0.1.length == 0 }
-            guard !merged.isEmpty else { continue }
-            let text = NSMutableAttributedString(attributedString: content.attributedText(row: cell.row, column: cell.column))
-            for (range, string) in merged.reversed() { text.replaceCharacters(in: range, with: string) }
-            new.setText(text, row: cell.row, column: cell.column)
-            plainEdits[key(cell)] = merged.map { ($0.0, $0.1.string) }
-        }
-        guard !plainEdits.isEmpty else { return false }
-        new.normalize()
-
-        let run: CellEditRun
-        if let current = cellEditRun, current.kind == kind, kind.coalesces {
-            run = current
-        } else {
-            run = CellEditRun(kind: kind, content: content, cursors: cursors, primary: primary)
-        }
-        textView.tableStep = (run === cellEditRun ? .joined : .step, kind.actionName)
-        let before = coreCursors
-        isEditingAtCellCursors = true
-        block.content = new
-        textView.tableDidChange(block)
-        isEditingAtCellCursors = false
-
-        let after = cursors.enumerated().map { i, c -> CellCursor in
-            let edits = plainEdits[key(c.cell)] ?? []
-            if perCursor.indices.contains(i), let (range, _) = perCursor[i] {
-                return CellCursor(c.cell, .caret(NoteTextView.map(NSMaxRange(range), through: edits)))
-            }
-            return CellCursor(c.cell, TextCursor(anchor: NoteTextView.map(c.cursor.anchor, through: edits),
-                                                 head: NoteTextView.map(c.cursor.head, through: edits)))
-        }
-        setCellCursors(after, primary: primary)
-        textView.recordTable(block, cellsBefore: before, cellsAfter: coreCursors)
-        commitSession()
-        cellEditRun = run
-        return true
+        if !done { NSSound.beep() }
     }
 
     // MARK: Copy and paste
@@ -718,10 +573,7 @@ extension TableView: ExtraCaretsHost {
 
     func cutAtCellCursors(to pboard: NSPasteboard) {
         guard copyAtCellCursors(to: pboard) else { return NSSound.beep() }
-        let (cursors, primary) = cellCursorsWithPrimary()
-        let empty = NSAttributedString()
-        performCellEdit(cursors.map { $0.range.length > 0 ? ($0.range, empty) : nil }, cursors: cursors, primary: primary,
-                        kind: .cut)
+        perform(.deleteSelection, name: "Cut", alone: true)
     }
 
     /// Pastes at every cursor, as in a note: text of several lines (or cells copied from a
@@ -740,10 +592,10 @@ extension TableView: ExtraCaretsHost {
                     pieces.append(cells.attributedText(row: row, column: column))
                 }
             }
-            paste(pieces, joiner: " ")
+            shareOut(pieces)
         case .text(let text, let plain):
             if plain { return pasteAtCellCursors(text: text.string) }
-            paste(Self.lines(of: text), joiner: " ")
+            shareOut(Self.lines(of: text))
         }
         return true
     }
@@ -752,7 +604,7 @@ extension TableView: ExtraCaretsHost {
     @discardableResult
     func pasteAtCellCursors(text: String) -> Bool {
         let lines = Self.lines(of: NSAttributedString(string: text)).map { TableCellEditor.chipping($0.string) }
-        paste(lines, joiner: " ")
+        shareOut(lines)
         lookUpMissing(in: lines.flatMap { NoteDocument.links(in: $0) })
         return true
     }
@@ -775,50 +627,20 @@ extension TableView: ExtraCaretsHost {
         return lines
     }
 
-    private func paste(_ pieces: [NSAttributedString], joiner: String) {
-        let (cursors, primary) = cellCursorsWithPrimary()
-        var out: [(NSRange, NSAttributedString)?] = []
-        for (i, c) in cursors.enumerated() {
-            var piece: NSAttributedString
-            if pieces.count == 1 {
-                piece = pieces[0]
-            } else if i < pieces.count {
-                let mine = i == cursors.count - 1 ? Array(pieces[i...]) : [pieces[i]]
-                let joined = NSMutableAttributedString()
-                for (j, p) in mine.enumerated() {
-                    if j > 0 { joined.append(NSAttributedString(string: joiner)) }
-                    joined.append(p)
-                }
-                piece = joined
-            } else {
-                out.append(nil)
-                continue
-            }
-            // Only the formatting flags (and chips) carry over; plain text picks up what typing would.
-            let clean = NSMutableAttributedString(attributedString: piece)
-            let all = NSRange(location: 0, length: clean.length)
-            if CellFormatting(of: piece).isEmpty {
-                clean.addAttributes(typingFlags, range: all)
-            }
-            out.append((c.range, clean))
+    /// Pastes `pieces`, one to a cursor.
+    private func shareOut(_ pieces: [NSAttributedString]) {
+        let all = NSMutableAttributedString()
+        for (i, piece) in pieces.enumerated() {
+            if i > 0 { all.append(NSAttributedString(string: "\n")) }
+            all.append(piece)
         }
-        performCellEdit(out, cursors: cursors, primary: primary, kind: .paste)
+        perform(.pasteNote(note: NoteTextView.noteJSON(all)), name: "Paste", alone: true)
     }
 }
 
-/// A change made at several cursors in a table, which may grow as more is typed: the table
-/// and its cursors as they were before it, which one undo puts back.
-final class CellEditRun: NSObject {
-    let kind: MultiEditKind
-    let content: TableContent
-    let cursors: [CellCursor]
-    let primary: Int
-
-    init(kind: MultiEditKind, content: TableContent, cursors: [CellCursor], primary: Int) {
-        self.kind = kind
-        self.content = content
-        self.cursors = cursors
-        self.primary = primary
+extension CellCaret {
+    init(_ cell: TableView.Cell, _ range: NSRange) {
+        self.init(row: UInt32(cell.row), column: UInt32(cell.column), span: range.span)
     }
 }
 
@@ -828,7 +650,7 @@ extension TableView {
         let (cursors, primary) = cellCursorsWithPrimary()
         guard cursors.indices.contains(primary) else { return [] }
         return ([cursors[primary]] + cursors.enumerated().filter { $0.offset != primary }.map(\.element)).map {
-            CellCaret(row: UInt32($0.cell.row), column: UInt32($0.cell.column), span: $0.range.span)
+            CellCaret($0.cell, $0.range)
         }
     }
 
@@ -836,6 +658,5 @@ extension TableView {
     func placeCursors(_ cells: [CellCaret]) {
         guard active != nil, !cells.isEmpty else { return }
         setCellCursors(cells.map { CellCursor(Cell(row: Int($0.row), column: Int($0.column)), TextCursor(NSRange($0.span))) }, primary: 0)
-        cellEditRun = nil
     }
 }

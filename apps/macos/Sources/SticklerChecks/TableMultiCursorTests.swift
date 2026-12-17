@@ -129,12 +129,12 @@ struct TableMultiCursorTests {
         pb.clearContents()
         pb.setString("A\nB\nC\nD", forType: .string)
         e.event { _ = table.pasteAtCellCursors(from: pb) }
-        expect(e.cells == [["Aone", "Btwo", "C Dthree"]])
+        expect(e.cells == [["Aone", "Btwo", "C" + CellText.softBreak + "Dthree"]])
         // A single line goes in at every cursor.
         pb.clearContents()
         pb.setString("x", forType: .string)
         e.event { _ = table.pasteAtCellCursors(from: pb) }
-        expect(e.cells == [["Axone", "Bxtwo", "C Dxthree"]])
+        expect(e.cells == [["Axone", "Bxtwo", "C" + CellText.softBreak + "Dxthree"]])
     }
 
     func escapeAndLeavingGoBackToOneCursor() throws {

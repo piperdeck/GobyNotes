@@ -212,10 +212,12 @@ extension NoteTextView {
             isFromCore = false
             isTidyingChecklists = tidying
             pendingFoldReveal = false
+            isApplyingCore = true
             for (block, content) in pool.changedTables {
                 block.content = content
                 tableDidChange(block)
             }
+            isApplyingCore = false
             verifyCore()
         }
         if !result.selection.isEmpty, !(result.changes.isEmpty && result.selection == sent) { place(result.selection.map(NSRange.init)) }
@@ -373,7 +375,7 @@ extension NoteTextView {
         return infos
     }
 
-    private func noteJSON(_ s: NSAttributedString) -> String {
+    static func noteJSON(_ s: NSAttributedString) -> String {
         guard let data = try? NoteStore.encoder.encode(NoteDocument.content(of: s)) else { return "{}" }
         return String(decoding: data, as: UTF8.self)
     }
@@ -388,7 +390,7 @@ extension NoteTextView {
         core.load(with: "{}", lines: [])
         sentSettings = coreSettings
         _ = core.setSettings(settings: sentSettings!, selection: [])
-        core.load(with: noteJSON(ownedStorage), lines: lineInfos(touching: all))
+        core.load(with: Self.noteJSON(ownedStorage), lines: lineInfos(touching: all))
         noteUndo.removeAllActions()
         verifyCore()
     }
@@ -409,7 +411,7 @@ extension NoteTextView {
         nativeEdit = nil
         let before = Int(core.undoCount())
         core.record(location: UInt32(edit.range.location), length: UInt32(max(0, edit.oldLength)),
-                    with: noteJSON(ownedStorage.attributedSubstring(from: edit.range)), lines: lineInfos(touching: edit.range),
+                    with: Self.noteJSON(ownedStorage.attributedSubstring(from: edit.range)), lines: lineInfos(touching: edit.range),
                     before: edit.before, after: coreSelection, how: noteUndo.next(), cellsBefore: [], cellsAfter: [])
         noteUndo.recorded(from: before, name: "Typing")
         scheduleChecklistTidy()
@@ -433,7 +435,7 @@ extension NoteTextView {
         guard !isApplyingCore, !isLoadingCore, nativeEdit == nil, index < ns.length else { return }
         let before = Int(core.undoCount())
         let range = NSRange(location: index, length: 1)
-        core.record(location: UInt32(index), length: 1, with: noteJSON(ownedStorage.attributedSubstring(from: range)),
+        core.record(location: UInt32(index), length: 1, with: Self.noteJSON(ownedStorage.attributedSubstring(from: range)),
                     lines: lineInfos(touching: range), before: [NSRange(location: index, length: 0).span], after: [NSRange(location: index, length: 0).span],
                     how: how, cellsBefore: cellsBefore, cellsAfter: cellsAfter)
         if how == .step { noteUndo.edited(from: before, name: name) }

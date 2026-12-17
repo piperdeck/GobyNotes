@@ -1,5 +1,6 @@
 import AppKit
 import SticklerCore
+import SticklerRust
 
 // Bold, italic, strikethrough and code in table cells, and copying and pasting cells with their formatting.
 //
@@ -70,9 +71,7 @@ extension TableCellEditor {
             typingAttributes = attrs
             return refreshFormattingControls()
         }
-        let ranges = textOutsideCode(sel)
-        if ranges.isEmpty { return NSSound.beep() }
-        setFormat(key, to: isApplied(key, in: ranges) ? nil : true, in: ranges, actionName: actionName)
+        table?.toggleFormat(key, actionName: actionName)
     }
 
     /// Sets `key` to `value` (nil takes it off) across `ranges`, as an undoable step of its own.
@@ -98,7 +97,7 @@ extension TableCellEditor {
     /// Clear Formatting: takes bold, italic, strikethrough and highlighting off the selected text,
     /// or with nothing selected, off what's typed next.
     func clearFormatting() {
-        guard isEditable, let textStorage else { return }
+        guard isEditable else { return }
         let sel = selectedRange()
         guard sel.length > 0 else {
             var attrs = typingAttributes
@@ -106,15 +105,7 @@ extension TableCellEditor {
             typingAttributes = attrs
             return refreshFormattingControls()
         }
-        guard hasClearableFormatting else { return NSSound.beep() }
-        separateEdit("Clear Formatting") {
-            guard shouldChangeText(in: sel, replacementString: nil) else { return }
-            textStorage.beginEditing()
-            NoteTextView.clearableKeys.forEach { textStorage.removeAttribute($0, range: sel) }
-            textStorage.endEditing()
-            didChangeText()
-        }
-        refreshFormattingControls()
+        if table?.perform(.clearFormatting, name: "Clear Formatting", alone: true) != true { NSSound.beep() }
     }
 
     /// Whether Clear Formatting has anything to take off: in the selection, or for what's typed next.
@@ -201,62 +192,6 @@ extension TableCellEditor {
         setFormat(.stHighlight, to: color?.rawValue, in: ranges, actionName: color == nil ? "Remove Highlight" : "Highlight")
     }
 
-    /// Turns the selection into inline code, or code back into text. With nothing selected, it
-    /// starts a pair of backticks to type between.
-    func toggleCode() {
-        guard isEditable else { return }
-        let sel = selectedRange()
-        let ns = string as NSString
-        if let span = codeSpans.first(where: { sel.location >= $0.location && NSMaxRange(sel) <= NSMaxRange($0)
-                                               && (sel.length > 0 || (sel.location > $0.location && sel.location < NSMaxRange($0))) }) {
-            var ticks = 0
-            while ticks < span.length, ns.character(at: span.location + ticks) == 0x60 { ticks += 1 }
-            let inner = NSRange(location: span.location + ticks, length: span.length - 2 * ticks)
-            replace(span, with: textStorage!.attributedSubstring(from: inner), select: NSRange(location: span.location, length: inner.length))
-            return
-        }
-        if sel.length == 0 {
-            replace(sel, with: NSAttributedString(string: "``"), select: NSRange(location: sel.location + 1, length: 0))
-            return
-        }
-        makeSelectionCode()
-    }
-
-    /// Wraps the selection in backticks, taking in any code it overlaps so the result is one
-    /// span. Code is never bold or italic, so its formatting goes.
-    func makeSelectionCode() {
-        guard isEditable else { return }
-        let sel = selectedRange()
-        guard sel.length > 0 else { return }
-        let ns = string as NSString
-        let spans = codeSpans
-        var range = sel
-        for span in spans where NSIntersectionRange(span, sel).length > 0 { range = NSUnionRange(range, span) }
-        let inner = NSMutableString(string: ns.substring(with: range))
-        for span in spans.reversed() where NSIntersectionRange(span, range).length == span.length {
-            var ticks = 0
-            while ticks < span.length, ns.character(at: span.location + ticks) == 0x60 { ticks += 1 }
-            let local = span.location - range.location
-            inner.deleteCharacters(in: NSRange(location: local + span.length - ticks, length: ticks))
-            inner.deleteCharacters(in: NSRange(location: local, length: ticks))
-        }
-        let fence = (inner as String).contains("`") ? "``" : "`"
-        let fenceLength = (fence as NSString).length
-        replace(range, with: NSAttributedString(string: fence + (inner as String) + fence),
-                select: NSRange(location: range.location + fenceLength, length: inner.length))
-    }
-
-    /// Replaces `range` as an undoable step of its own, then selects `select`.
-    private func replace(_ range: NSRange, with text: NSAttributedString, select: NSRange) {
-        guard let textStorage else { return }
-        separateEdit("Code") {
-            guard shouldChangeText(in: range, replacementString: text.string) else { return }
-            textStorage.replaceCharacters(in: range, with: text)
-            didChangeText()
-        }
-        setSelectedRange(select)
-    }
-
     /// Makes `change` an undoable step of its own, named `actionName`, rather than part of the
     /// cell's typing.
     private func separateEdit(_ actionName: String, _ change: () -> Void) {
@@ -273,29 +208,12 @@ extension TableView {
     /// Bold, italic or the like on or off: for the selection in the cell being edited (or what's
     /// typed next), or for all the text of the selected cells.
     func toggleFormat(_ key: NSAttributedString.Key, actionName: String) {
-        if let targets = cellCursorTargets() {
-            let turnOn = !isApplied(key, at: targets)
-            return formatAtCellCursors(targets, actionName: actionName) { text, range in
-                if turnOn { text.addAttribute(key, value: true, range: range) } else { text.removeAttribute(key, range: range) }
-            }
+        // With nothing selected, it's for what's typed next.
+        if active != nil, cellCursorsWithPrimary().cursors.allSatisfy({ $0.range.length == 0 }) {
+            return editor.toggleFormat(key, actionName: actionName)
         }
-        if active != nil { return editor.toggleFormat(key, actionName: actionName) }
-        guard let selection = cellSelection else { return }
-        let turnOn = !isFormatActive(key)
-        update(actionName) { content in
-            for (row, column) in Self.cells(of: selection, in: content) {
-                let text = NSMutableAttributedString(attributedString: content.attributedText(row: row, column: column))
-                for range in Self.textOutsideCode(text.string) {
-                    if turnOn {
-                        text.addAttribute(key, value: true, range: range)
-                    } else {
-                        text.removeAttribute(key, range: range)
-                    }
-                }
-                content.setText(text, row: row, column: column)
-            }
-        }
-        needsDisplay = true
+        guard let kind = CellFormatting.kinds.first(where: { $0.key == key })?.name else { return }
+        setStyle(.toggleFormat(kind: kind), name: actionName)
     }
 
     /// ⇧⌘H: the highlight on or off, for the selection in the cell being edited (or what's typed
@@ -380,22 +298,8 @@ extension TableView {
     /// Clear Formatting: for the selection in the cell being edited (or what's typed next), or
     /// for all the text of the selected cells.
     func clearFormatting() {
-        if let targets = cellCursorTargets() {
-            return formatAtCellCursors(targets, actionName: "Clear Formatting") { text, range in
-                NoteTextView.clearableKeys.forEach { text.removeAttribute($0, range: range) }
-            }
-        }
-        if active != nil { return editor.clearFormatting() }
-        guard let selection = cellSelection, hasClearableFormatting else { return }
-        update("Clear Formatting") { content in
-            for (row, column) in Self.cells(of: selection, in: content) {
-                let text = NSMutableAttributedString(attributedString: content.attributedText(row: row, column: column))
-                let all = NSRange(location: 0, length: text.length)
-                NoteTextView.clearableKeys.forEach { text.removeAttribute($0, range: all) }
-                content.setText(text, row: row, column: column)
-            }
-        }
-        needsDisplay = true
+        if active != nil, cellCursorsWithPrimary().cursors.allSatisfy({ $0.range.length == 0 }) { return editor.clearFormatting() }
+        setStyle(.clearFormatting, name: "Clear Formatting")
     }
 
     // MARK: Several cursors
@@ -458,29 +362,7 @@ extension TableView {
     /// Code on or off: in the cell being edited, as in a note; for selected cells, each cell's
     /// whole text becomes code, or (when all of them already are) stops being code.
     func toggleCode() {
-        if active != nil, hasExtraCursors { return toggleCodeAtCellCursors() }
-        if active != nil { return editor.toggleCode() }
-        guard let selection = cellSelection else { return }
-        let allCode = isSelectionCode
-        update("Code") { content in
-            for (row, column) in Self.cells(of: selection, in: content) {
-                let text = content.cells[row][column]
-                guard !text.isEmpty else { continue }
-                let span = Self.wholeCodeSpan(text)
-                if allCode, let span {
-                    let ns = text as NSString
-                    var ticks = 0
-                    while ticks < span.length, ns.character(at: ticks) == 0x60 { ticks += 1 }
-                    let inner = NSRange(location: ticks, length: span.length - 2 * ticks)
-                    content.setText(content.attributedText(row: row, column: column).attributedSubstring(from: inner),
-                                    row: row, column: column)
-                } else if !allCode, span == nil {
-                    let fence = text.contains("`") ? "``" : "`"
-                    content.setText(fence + text + fence, row: row, column: column)
-                }
-            }
-        }
-        needsDisplay = true
+        setStyle(.toggleCode, name: "Code")
     }
 
     func isFormatActive(_ key: NSAttributedString.Key) -> Bool {
@@ -535,6 +417,16 @@ extension TableView {
         case #selector(NoteTextView.toggleCode(_:)):
             (item as? NSMenuItem)?.state = isSelectionCode ? .on : .off
             return editable
+        case #selector(NoteTextView.setHeading(_:)):
+            (item as? NSMenuItem)?.state = currentStyle.heading == item.tag ? .on : .off
+            return editable
+        case #selector(NoteTextView.toggleChecklist(_:)):
+            return editable
+        case #selector(NoteTextView.toggleQuote(_:)):
+            (item as? NSMenuItem)?.state = currentStyle.marker == .quote ? .on : .off
+            return editable
+        case #selector(NoteTextView.toggleChecked(_:)):
+            return editable && currentStyle.marker?.isCheckbox == true
         case #selector(NoteTextView.toggleHighlight(_:)):
             (item as? NSMenuItem)?.state = isFormatActive(.stHighlight) ? .on : .off
             return editable && canFormatSelection
@@ -687,6 +579,7 @@ extension TableView {
         let rows = selection.rows.filter { $0 < content.rowCount }, columns = selection.columns.filter { $0 < content.columnCount }
         return TableContent(cells: rows.map { r in columns.map { content.cells[r][$0] } },
                             formatting: rows.map { r in columns.map { content.formatting[r][$0] } },
+                            styles: rows.map { r in columns.map { content.styles[r][$0] } },
                             images: rows.map { r in columns.map { content.image(row: r, column: $0) } },
                             links: rows.map { r in columns.map { content.hasLinks(row: r, column: $0) ? content.links[r][$0] : [] } },
                             widgets: rows.map { r in columns.map { content.hasWidgets(row: r, column: $0) ? content.widgets[r][$0] : [] } },
