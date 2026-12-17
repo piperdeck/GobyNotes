@@ -40,6 +40,11 @@ public:
     std::function<bool(QKeyEvent*)> onKey;
     std::function<bool(const QMimeData*)> onPaste;
     std::function<void(QMenu&)> onMenu;
+    // Text an input method finished, and the mouse with Alt held (for several cursors).
+    std::function<bool(const QString&)> onText;
+    std::function<bool(QMouseEvent*)> onAltMouse;
+    // An input for the core with nothing but its kind and text.
+    static stickler::Input input(stickler::InputKind kind, const QString& text = {});
     // Shows another cell.
     void setCore(rust::Box<stickler::NoteEditor> core);
 
@@ -55,6 +60,8 @@ public:
     void selectTable(TableView* table);
     void deleteTable(TableView* table);
     bool hasTableSelected(int at) const;
+    // Shows these as a cell's cursors (the main one first).
+    void showCursors(const QVector<QTextCursor>& cursors) { setCursors(cursors); }
     // Scrolls so that `rect` (in the viewport) shows.
     void reveal(const QRectF& rect);
 

@@ -210,10 +210,13 @@ void NoteEdit::select(const stickler::Span& span) {
     setTextCursor(c);
 }
 
+stickler::Input NoteEdit::input(stickler::InputKind kind, const QString& text) {
+    return {kind, rstr(text), rust::Vec<rust::String>(), false, rust::String(), -1};
+}
+
 bool NoteEdit::send(stickler::InputKind kind, const QString& text, const stickler::Span* at) {
     const auto sel = at ? std::vector<stickler::Span>{*at} : selections();
-    const stickler::Input input{kind, rstr(text), rust::Vec<rust::String>(), false, rust::String(), -1};
-    const auto result = m_core->input(input, slice(sel));
+    const auto result = m_core->input(input(kind, text), slice(sel));
     if (result.changes.empty() && result.selection.empty() && !result.beep) return false;
     apply(result);
     // A table just made is gone into.
@@ -369,6 +372,10 @@ std::optional<std::pair<stickler::InputKind, QString>> NoteEdit::formatFor(const
 
 void NoteEdit::inputMethodEvent(QInputMethodEvent* e) {
     if (e->commitString().isEmpty() && e->replacementLength() == 0) return QTextEdit::inputMethodEvent(e);
+    if (onText && e->replacementLength() == 0 && onText(e->commitString())) {
+        QInputMethodEvent rest(e->preeditString(), e->attributes());
+        return QTextEdit::inputMethodEvent(&rest);
+    }
     // The finished text goes to the core as typing, replacing what the input method says it replaces.
     stickler::Span sel = selection();
     if (e->replacementLength() > 0) sel = {uint32_t(textCursor().position() + e->replacementStart()), uint32_t(e->replacementLength())};
@@ -462,6 +469,9 @@ void NoteEdit::apply(const stickler::EditResult& result) {
         for (const auto& span : result.selection) { select(span); next.append(textCursor()); }
         setCursors(next);
     }
+    // Undo of an edit at several of a table's cells puts their cursors back.
+    if (!result.cells.empty() && !result.selection.empty())
+        if (TableView* table = m_note ? nullptr : tableAt(int(result.selection[0].location))) { refreshStructure(); table->putCursors(result.cells); }
     if (result.beep) QApplication::beep();
     if (!result.changes.empty()) { refreshStructure(); emit edited(); }
     updateList();
@@ -980,6 +990,7 @@ void NoteEdit::keepOffDone(int from) {
 
 bool NoteEdit::addCursorPress(QMouseEvent* e) {
     if (e->button() != Qt::LeftButton || !(e->modifiers() & Qt::AltModifier)) return false;
+    if (onAltMouse) { m_adding = onAltMouse(e); m_addedAt = -1; return true; }
     QTextCursor added = cursorForPosition(e->position().toPoint());
     const int at = added.position();
     m_adding = true;
@@ -1019,6 +1030,7 @@ void NoteEdit::dropEvent(QDropEvent* e) {
 
 void NoteEdit::mouseMoveEvent(QMouseEvent* e) {
     if (m_adding) {
+        if (onAltMouse) onAltMouse(e);
         if (m_addedAt < 0) return;
         QTextCursor added(document());
         const int head = cursorForPosition(e->position().toPoint()).position();
@@ -1039,6 +1051,7 @@ void NoteEdit::mouseMoveEvent(QMouseEvent* e) {
 void NoteEdit::leaveEvent(QEvent* e) { QTextEdit::leaveEvent(e); setHovered(-1); }
 
 void NoteEdit::mouseReleaseEvent(QMouseEvent* e) {
+    if (m_adding && onAltMouse) { onAltMouse(e); m_adding = false; return; }
     if (m_adding) {
         // A click on a caret that was already there, when there are others, takes it away.
         const auto was = std::find_if(m_before.begin(), m_before.end(), [&](const QTextCursor& c) { return !c.hasSelection() && c.position() == m_addedAt; });

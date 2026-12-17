@@ -619,6 +619,62 @@ private slots:
         QVERIFY(e.file().contains("columnWidths"));
         agree(e);
     }
+
+    void severalCursorsInATable() {
+        NoteEdit e(tableNote("", R"("cells":[["one","two"],["three","four"]])", "\\nafter"));
+        e.resize(420, 520);
+        e.show();
+        TableView* t = e.tables()[0];
+        const auto places = [&] {
+            QStringList out;
+            for (const auto& c : t->cursors()) out << QString("%1,%2@%3+%4").arg(c.cell.row).arg(c.cell.column).arg(std::min(c.anchor, c.head)).arg(std::abs(c.head - c.anchor));
+            out.sort();
+            return out.join(" ");
+        };
+        const auto middle = [&](int r, int c) { return t->cellRect(r, c).center().toPoint(); };
+        const auto press = [&](int key, Qt::KeyboardModifiers m = Qt::NoModifier) { QTest::keyClick(t->editor(), Qt::Key(key), m); };
+        // Alt+click in another cell selects its text, and again puts a caret there.
+        QTest::mouseClick(t, Qt::LeftButton, {}, middle(0, 0));
+        press(Qt::Key_End);
+        QTest::mouseClick(t, Qt::LeftButton, Qt::AltModifier, middle(1, 1));
+        QCOMPARE(places(), QString("0,0@3+0 1,1@0+4"));
+        press(Qt::Key_End);
+        QTest::keyClicks(t->editor(), "(x");
+        QCOMPARE(cells(e), QString("one(x)|two/three|four(x)"));
+        QCOMPARE(places(), QString("0,0@5+0 1,1@6+0"));
+        agree(e);
+        // One undo takes the typing back and puts the cursors back; redo does it again.
+        press(Qt::Key_Z, Qt::ControlModifier);
+        QCOMPARE(cells(e), QString("one|two/three|four"));
+        QCOMPARE(places(), QString("0,0@3+0 1,1@4+0"));
+        press(Qt::Key_Y, Qt::ControlModifier);
+        QCOMPARE(cells(e), QString("one(x)|two/three|four(x)"));
+        press(Qt::Key_Z, Qt::ControlModifier);
+        // The arrows go from cell to cell, none leaving the table; Tab takes every cursor along.
+        press(Qt::Key_Right);
+        QCOMPARE(places(), QString("0,1@0+0 1,1@4+0"));
+        press(Qt::Key_Tab, Qt::ShiftModifier);
+        QCOMPARE(places(), QString("0,0@0+3 1,0@0+5"));
+        press(Qt::Key_C, Qt::ControlModifier);
+        QCOMPARE(QApplication::clipboard()->text(), QString("one\nthree"));
+        press(Qt::Key_Tab);
+        press(Qt::Key_V, Qt::ControlModifier);
+        QCOMPARE(cells(e), QString("one|one/three|three"));
+        press(Qt::Key_B, Qt::ControlModifier);
+        press(Qt::Key_Escape);
+        QCOMPARE(t->cursors().size(), 1);
+        QTest::keyClicks(t->editor(), "!");
+        QCOMPARE(cells(e).count("!"), 1);
+        agree(e);
+        // Several in the cell being edited, and gone with a plain click.
+        QTest::mouseClick(t->editor()->viewport(), Qt::LeftButton, Qt::AltModifier, QPoint(1, 5));
+        QCOMPARE(t->cursors().size(), 2);
+        QTest::keyClicks(t->editor(), "-");
+        QCOMPARE(cells(e).count("-"), 2);
+        QTest::mouseClick(t, Qt::LeftButton, {}, middle(0, 0));
+        QCOMPARE(t->cursors().size(), 1);
+        agree(e);
+    }
 };
 
 QTEST_MAIN(EditorChecks)

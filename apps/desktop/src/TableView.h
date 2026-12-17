@@ -47,6 +47,14 @@ public:
     // Cells selected whole: their corners.
     bool hasSelection() const { return m_selecting; }
     void selectCells(Cell anchor, Cell head);
+    // Several cursors: the editor's own is the main one, and the rest are here, in any cell. All of them, the main first.
+    struct Cursor {
+        Cell cell;
+        int anchor = 0, head = 0;
+    };
+    QVector<Cursor> cursors() const;
+    void setCursors(const QVector<Cursor>& cursors);
+    void putCursors(const rust::Vec<stickler::CellCursor>& cursors);
     // Where a cell, or a column's or row's handle, is drawn.
     QRectF cellRect(int row, int column) const;
     QRectF handleRect(bool column, int index) const;
@@ -100,6 +108,17 @@ private:
     void moveLine(Direction to);
     void extend(Direction to);
     Range selection() const;
+    static stickler::CellCursor span(const Cursor& c);
+    std::vector<stickler::CellCursor> spans(const QVector<Cursor>& cursors) const;
+    // Does an input at every cursor.
+    void inputAtAll(const stickler::Input& input);
+    bool keyAtAll(QKeyEvent* event);
+    void moveAll(QKeyEvent* event);
+    // Alt+click and Alt+drag, in table coordinates.
+    bool addCursor(QMouseEvent* event, const QPointF& point);
+    int positionAt(Cell cell, const QPointF& point) const;
+    QTextDocument* doc(Cell cell) const { return m_cells[size_t(cell.row * columns() + cell.column)].doc.get(); }
+    void drawCursors(QPainter& p, int row, int column, const QPointF& origin);
     void fillMenu(QMenu& menu, const Hit& hit);
     QRectF innerRect(int row, int column) const;
 
@@ -119,6 +138,14 @@ private:
     NoteEdit* m_editor = nullptr;
     QString m_editorKey;
     bool m_fromEditor = false;
+
+    QVector<Cursor> m_more;
+    std::optional<rust::Box<stickler::CellCursors>> m_many;
+    QVector<Cell> m_manyCells;
+    // While a cursor's being added with the mouse.
+    std::optional<Cursor> m_adding;
+    QVector<Cursor> m_before;
+    bool m_addDragged = false;
 
     bool m_selecting = false;
     Cell m_anchor, m_head;

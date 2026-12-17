@@ -10,6 +10,9 @@
 #include <QMimeData>
 #include <QPainter>
 #include <QScrollBar>
+#include <QTextBlock>
+#include <QTextLayout>
+#include <algorithm>
 #include "NoteEdit.h"
 #include "Text.h"
 
@@ -74,6 +77,13 @@ void TableView::refresh(int at) {
             m_editor->moveCursor(QTextCursor::End);
         }
         m_editorKey = now;
+    }
+    // The other cursors stay in their cells' text, where there still is any.
+    m_more.removeIf([this](const Cursor& c) { return c.cell.row >= rows() || c.cell.column >= columns(); });
+    for (Cursor& c : m_more) {
+        const int length = doc(c.cell)->characterCount() - 1;
+        c.anchor = std::min(c.anchor, length);
+        c.head = std::min(c.head, length);
     }
     if (m_selecting) {
         for (Cell* c : {&m_anchor, &m_head}) { c->row = std::min(c->row, rows() - 1); c->column = std::min(c->column, columns() - 1); }
@@ -217,6 +227,7 @@ void TableView::drawCell(QPainter& p, int row, int column) {
             p.setFont(m_note->noteFont());
             p.drawText(inner, Qt::AlignLeft | Qt::AlignTop, QFontMetricsF(m_note->noteFont()).elidedText(tr("Image: %1").arg(cell.image), Qt::ElideMiddle, inner.width()));
         } else {
+            drawCursors(p, row, column, inner.topLeft());
             p.translate(inner.topLeft());
             cell.doc->drawContents(&p);
             if (notetext::hasMarker(notetext::styleName(cell.style))) {
@@ -280,6 +291,7 @@ void TableView::paintEvent(QPaintEvent*) {
     const QColor accent = palette().color(QPalette::Accent);
     p.setBrush(Qt::NoBrush);
     if (m_active) { p.setPen(QPen(accent, 1.5)); p.drawRect(cellRect(m_active->row, m_active->column)); }
+    for (const Cursor& c : m_more) p.drawRect(cellRect(c.cell.row, c.cell.column));
     // Where what's dragged would go.
     p.setPen(QPen(accent, 2));
     const bool column = m_pressed.kind == Hit::Column || m_pressed.kind == Hit::ColumnEdge;
@@ -331,7 +343,9 @@ void TableView::activate(Cell cell, Caret caret, bool keepStart) {
     m_active.reset();
     // Each cell's edit is an undo step of its own.
     m_note->core().break_run();
-    m_note->applyTable(m_note->core().prune_table(uint32_t(m_at), cell.row, cell.column));
+    int keepRow = cell.row, keepColumn = cell.column;
+    for (const Cursor& c : m_more) { keepRow = std::max(keepRow, c.cell.row); keepColumn = std::max(keepColumn, c.cell.column); }
+    m_note->applyTable(m_note->core().prune_table(uint32_t(m_at), keepRow, keepColumn));
     m_active = cell;
     auto core = m_note->core().cell_editor(uint32_t(m_at), uint32_t(cell.row), uint32_t(cell.column));
     m_editorKey = m_cells[size_t(cell.row * columns() + cell.column)].key;
@@ -340,8 +354,10 @@ void TableView::activate(Cell cell, Caret caret, bool keepStart) {
     } else {
         m_editor = new NoteEdit(std::move(core), m_note, m_clip);
         m_editor->onKey = [this](QKeyEvent* e) { return editorKey(e); };
-        m_editor->onPaste = [this](const QMimeData* data) { return m_active && pasteCells(data, *m_active); };
+        m_editor->onPaste = [this](const QMimeData* data) { return m_active && m_more.isEmpty() && pasteCells(data, *m_active); };
         m_editor->onMenu = [this](QMenu& menu) { if (m_active) { menu.addSeparator(); fillMenu(menu, {Hit::InCell, *m_active}); } };
+        m_editor->onText = [this](const QString& text) { if (m_more.isEmpty()) return false; inputAtAll(NoteEdit::input(stickler::InputKind::Type, text)); return true; };
+        m_editor->onAltMouse = [this](QMouseEvent* e) { return addCursor(e, mapFromGlobal(e->globalPosition())); };
         connect(m_editor, &NoteEdit::edited, this, &TableView::editorChanged);
         m_editor->show();
     }
@@ -358,6 +374,7 @@ void TableView::activate(Cell cell, Caret caret, bool keepStart) {
 
 void TableView::deactivate() {
     const bool was = m_active || m_selecting;
+    m_more.clear();
     m_active.reset();
     m_selecting = false;
     if (m_editor) { m_editor->hide(); m_editor->deleteLater(); m_editor = nullptr; }
@@ -399,6 +416,7 @@ void TableView::insertLine(bool column, int index) {
 // The keys a cell takes before its text does. False for the rest.
 bool TableView::editorKey(QKeyEvent* e) {
     if (!m_active) return false;
+    if (!m_more.isEmpty() && keyAtAll(e)) return true;
     if (e == QKeySequence::Undo) { m_note->undo(); return true; }
     if (e == QKeySequence::Redo || (e->key() == Qt::Key_Z && e->modifiers() == (Qt::ControlModifier | Qt::ShiftModifier))) { m_note->redo(); return true; }
     const auto mods = e->modifiers() & ~Qt::KeypadModifier;
@@ -513,6 +531,246 @@ void TableView::moveLine(Direction to) {
     activate(cell, Caret::Keep);
 }
 
+// MARK: Several cursors
+
+stickler::CellCursor TableView::span(const Cursor& c) {
+    return {uint32_t(c.cell.row), uint32_t(c.cell.column), uint32_t(std::min(c.anchor, c.head)), uint32_t(std::abs(c.head - c.anchor))};
+}
+
+std::vector<stickler::CellCursor> TableView::spans(const QVector<Cursor>& cursors) const {
+    std::vector<stickler::CellCursor> out;
+    for (const Cursor& c : cursors) out.push_back(span(c));
+    return out;
+}
+
+QVector<TableView::Cursor> TableView::cursors() const {
+    if (!m_active || !m_editor) return {};
+    const QTextCursor c = m_editor->textCursor();
+    return QVector<Cursor>{{*m_active, c.anchor(), c.position()}} + m_more;
+}
+
+void TableView::setCursors(const QVector<Cursor>& wanted) {
+    if (wanted.isEmpty()) return;
+    // Those that meet in a cell are made one; the first cell's is the main one's, and its first the main one.
+    QVector<Cell> cells;
+    for (const Cursor& c : wanted) if (!cells.contains(c.cell)) cells << c.cell;
+    QVector<Cursor> next;
+    for (const Cell& cell : cells) {
+        std::vector<stickler::Span> in;
+        for (const Cursor& c : wanted) if (c.cell == cell) in.push_back({span(c).location, span(c).length});
+        for (const auto& m : stickler::merge_cursors({in.data(), in.size()})) {
+            const int start = int(m.location), end = start + int(m.length);
+            const bool backwards = std::any_of(wanted.begin(), wanted.end(), [&](const Cursor& c) { return c.cell == cell && c.head == start && c.anchor > c.head; });
+            next << Cursor{cell, backwards ? end : start, backwards ? start : end};
+        }
+    }
+    const Cursor main = next.takeFirst();
+    // (Set first, so that the cells they're in aren't dropped as empty edges.)
+    m_more = next;
+    if (!m_active || !(*m_active == main.cell) || !m_editor) activate(main.cell, Caret::Keep, true);
+    m_more = next;
+    QVector<QTextCursor> shown;
+    for (const Cursor& c : QVector<Cursor>{main} + next) {
+        if (!(c.cell == main.cell)) continue;
+        QTextCursor t(m_editor->document());
+        const int length = m_editor->document()->characterCount() - 1;
+        t.setPosition(std::min(c.anchor, length));
+        t.setPosition(std::min(c.head, length), QTextCursor::KeepAnchor);
+        shown << t;
+    }
+    m_editor->showCursors(shown);
+    reveal(main.cell);
+    layOutEditor();
+    update();
+}
+
+void TableView::putCursors(const rust::Vec<stickler::CellCursor>& cursors) {
+    QVector<Cursor> next;
+    for (const auto& c : cursors) next << Cursor{{int(c.row), int(c.column)}, int(c.location), int(c.location + c.length)};
+    m_many.reset();
+    setCursors(next);
+}
+
+void TableView::inputAtAll(const stickler::Input& input) {
+    const QVector<Cursor> all = cursors();
+    QVector<Cell> cells;
+    for (const Cursor& c : all) if (!cells.contains(c.cell)) cells << c.cell;
+    const auto at = spans(all);
+    if (!m_many || cells != m_manyCells) {
+        m_many = m_note->core().cell_cursors(uint32_t(m_at), {at.data(), at.size()});
+        m_manyCells = cells;
+        m_note->core().break_run();
+    }
+    const auto result = m_note->core().input_at_cells(**m_many, input, {at.data(), at.size()}, m_note->spans());
+    m_note->applyTable(result.edit);
+    QVector<Cursor> next;
+    for (const auto& c : result.cursors) next << Cursor{{int(c.row), int(c.column)}, int(c.location), int(c.location + c.length)};
+    setCursors(next);
+}
+
+void TableView::moveAll(QKeyEvent* e) {
+    const bool extend = e->modifiers() & Qt::ShiftModifier, ctrl = e->modifiers() & Qt::ControlModifier;
+    QVector<Cursor> all = cursors();
+    for (Cursor& c : all) {
+        const int key = e->key();
+        // Ctrl and an arrow go to the next cell, its text selected; one at the table's edge stays.
+        if (ctrl && !extend && key != Qt::Key_Home && key != Qt::Key_End) {
+            Cell to = c.cell;
+            if (key == Qt::Key_Left) --to.column; else if (key == Qt::Key_Right) ++to.column; else if (key == Qt::Key_Up) --to.row; else ++to.row;
+            if (to.row >= 0 && to.row < rows() && to.column >= 0 && to.column < columns()) c = {to, 0, doc(to)->characterCount() - 1};
+            continue;
+        }
+        QTextCursor t(doc(c.cell));
+        t.setPosition(c.anchor);
+        t.setPosition(c.head, QTextCursor::KeepAnchor);
+        using M = QTextCursor;
+        const M::MoveOperation move = key == Qt::Key_Left ? (ctrl ? M::PreviousWord : M::Left) : key == Qt::Key_Right ? (ctrl ? M::NextWord : M::Right)
+            : key == Qt::Key_Up ? M::Up : key == Qt::Key_Down ? M::Down : key == Qt::Key_Home ? (ctrl ? M::Start : M::StartOfLine) : (ctrl ? M::End : M::EndOfLine);
+        if (t.movePosition(move, extend ? M::KeepAnchor : M::MoveAnchor)) { c.anchor = t.anchor(); c.head = t.position(); continue; }
+        if (extend || key == Qt::Key_Home || key == Qt::Key_End) { if (!extend) c.anchor = c.head; continue; }
+        // From the edge of a cell's text on into the next, as one cursor does, but never out of the table.
+        const bool back = key == Qt::Key_Left || key == Qt::Key_Up, sideways = key == Qt::Key_Left || key == Qt::Key_Right;
+        const int index = c.cell.row * columns() + c.cell.column + (back ? -1 : 1) * (sideways ? 1 : columns());
+        c.anchor = c.head;
+        if (index < 0 || index >= rows() * columns()) continue;
+        const Cell to{index / columns(), index % columns()};
+        const int end = doc(to)->characterCount() - 1;
+        c = {to, back ? end : 0, back ? end : 0};
+    }
+    m_note->core().break_run();
+    setCursors(all);
+}
+
+// The keys while there are several cursors: all of them, so none reaches just the main one's text.
+bool TableView::keyAtAll(QKeyEvent* e) {
+    using K = stickler::InputKind;
+    const auto mods = e->modifiers() & ~Qt::KeypadModifier;
+    const bool ctrl = mods & Qt::ControlModifier, alt = mods & Qt::AltModifier, shift = mods & Qt::ShiftModifier;
+    const auto input = [this](K kind, const QString& text = {}) { inputAtAll(NoteEdit::input(kind, text)); return true; };
+    const auto copy = [this] {
+        const auto at = spans(cursors());
+        if (std::none_of(at.begin(), at.end(), [](const auto& c) { return c.length > 0; })) return false;
+        const auto many = m_note->core().cell_cursors(uint32_t(m_at), {at.data(), at.size()});
+        const auto copied = m_note->core().copy_at_cells(*many, {at.data(), at.size()});
+        auto* data = new QMimeData;
+        data->setData(NoteEdit::FragmentType, QByteArray(copied.note.data(), qsizetype(copied.note.size())));
+        data->setText(qstr(copied.plain));
+        QApplication::clipboard()->setMimeData(data);
+        return true;
+    };
+    if (e == QKeySequence::Undo || e == QKeySequence::Redo) return false;
+    if (e == QKeySequence::Copy) { copy(); return true; }
+    if (e == QKeySequence::Cut) { if (copy()) input(K::DeleteSelection); return true; }
+    if (e == QKeySequence::Paste) {
+        const QMimeData* data = QApplication::clipboard()->mimeData();
+        if (!data) return true;
+        if (!data->hasFormat(NoteEdit::FragmentType)) return input(K::Paste, data->text());
+        stickler::Input note = NoteEdit::input(K::PasteNote);
+        note.json = rstr(QString::fromUtf8(data->data(NoteEdit::FragmentType)));
+        inputAtAll(note);
+        return true;
+    }
+    const auto next = [&](int key) { QKeyEvent arrow(QEvent::KeyPress, key, Qt::ControlModifier); moveAll(&arrow); return true; };
+    switch (e->key()) {
+    case Qt::Key_Escape: m_more.clear(); m_editor->showCursors({m_editor->textCursor()}); update(); return true;
+    case Qt::Key_Tab: return next(Qt::Key_Right);
+    case Qt::Key_Backtab: return next(Qt::Key_Left);
+    case Qt::Key_Return:
+    case Qt::Key_Enter:
+        if (mods == Qt::ShiftModifier) return input(K::LineBreak);
+        if (mods == Qt::ControlModifier) return input(K::ToggleChecked);
+        if (mods == Qt::NoModifier) return next(Qt::Key_Down);
+        break;
+    case Qt::Key_Backspace: if (!alt) return input(ctrl ? K::DeleteWordBackward : K::Backspace); break;
+    case Qt::Key_Delete: if (!alt && !shift) return input(ctrl ? K::DeleteWordForward : K::Delete); break;
+    case Qt::Key_Left: case Qt::Key_Right: case Qt::Key_Up: case Qt::Key_Down: case Qt::Key_Home: case Qt::Key_End:
+        if (!alt) { moveAll(e); return true; }
+        break;
+    case Qt::Key_Control: case Qt::Key_Shift: case Qt::Key_Alt: case Qt::Key_Meta: return true;
+    default: break;
+    }
+    if (const auto f = NoteEdit::formatFor(e)) return input(f->first, f->second);
+    if (!e->text().isEmpty() && e->text().at(0).isPrint() && (!ctrl || alt)) return input(K::Type, e->text());
+    // Anything else makes no sense at several: back to one.
+    m_more.clear();
+    m_editor->showCursors({m_editor->textCursor()});
+    update();
+    return false;
+}
+
+int TableView::positionAt(Cell cell, const QPointF& point) const {
+    const QPointF p = point - innerRect(cell.row, cell.column).topLeft();
+    return std::clamp(doc(cell)->documentLayout()->hitTest(p, Qt::FuzzyHit), 0, doc(cell)->characterCount() - 1);
+}
+
+bool TableView::addCursor(QMouseEvent* e, const QPointF& point) {
+    if (e->type() == QEvent::MouseMove) {
+        if (!m_adding) return false;
+        const int head = positionAt(m_adding->cell, point);
+        m_addDragged = m_addDragged || (point - m_pressedAt).manhattanLength() >= QApplication::startDragDistance();
+        if (m_addDragged) setCursors(QVector<Cursor>{{m_adding->cell, m_adding->anchor, head}} + m_before);
+        return true;
+    }
+    if (e->type() == QEvent::MouseButtonRelease) {
+        if (!m_adding) return false;
+        // A click on a caret that was already there, when there are others, takes it away.
+        const auto same = [&](const Cursor& c) { return c.cell == m_adding->cell && c.anchor == c.head && c.head == m_adding->head; };
+        if (!m_addDragged && m_before.size() > 1 && std::any_of(m_before.begin(), m_before.end(), same)) {
+            if (same(m_before.first())) m_before.prepend(m_before.takeLast());
+            m_before.removeIf(same);
+            setCursors(m_before);
+        }
+        m_adding.reset();
+        m_before.clear();
+        return true;
+    }
+    const Hit h = hit(point);
+    if (h.kind != Hit::InCell || !m_cells[size_t(h.cell.row * columns() + h.cell.column)].image.isEmpty()) return false;
+    if (m_selecting) { m_selecting = false; m_more.clear(); }
+    const int at = positionAt(h.cell, point);
+    m_before = cursors();
+    if (e->type() == QEvent::MouseButtonDblClick) {
+        // The word, in place of what the first click added.
+        QTextCursor word(doc(h.cell));
+        word.setPosition(at);
+        word.select(QTextCursor::WordUnderCursor);
+        if (!m_before.isEmpty() && m_before.first().cell == h.cell) m_before.removeFirst();
+        setCursors(QVector<Cursor>{{h.cell, word.anchor(), word.position()}} + m_before);
+        return true;
+    }
+    const bool isNew = std::none_of(m_before.begin(), m_before.end(), [&](const Cursor& c) { return c.cell == h.cell; });
+    // A click in a selection puts a caret there in its place.
+    m_before.removeIf([&](const Cursor& c) { return c.cell == h.cell && c.anchor != c.head && at >= std::min(c.anchor, c.head) && at <= std::max(c.anchor, c.head); });
+    m_adding = Cursor{h.cell, at, at};
+    m_pressedAt = point;
+    m_addDragged = false;
+    // In a cell without one, all its text, as a click into it selects.
+    setCursors(QVector<Cursor>{isNew ? Cursor{h.cell, 0, doc(h.cell)->characterCount() - 1} : *m_adding} + m_before);
+    return true;
+}
+
+void TableView::drawCursors(QPainter& p, int row, int column, const QPointF& origin) {
+    for (const Cursor& c : m_more) {
+        if (!(c.cell == Cell{row, column})) continue;
+        const QTextBlock block = doc(c.cell)->begin();
+        const QPointF top = origin + doc(c.cell)->documentLayout()->blockBoundingRect(block).topLeft();
+        const auto x = [&](const QTextLine& line, int position) { return top.x() + line.cursorToX(position); };
+        const int from = std::min(c.anchor, c.head), to = std::max(c.anchor, c.head);
+        for (int k = 0; k < block.layout()->lineCount(); ++k) {
+            const QTextLine line = block.layout()->lineAt(k);
+            const int start = line.textStart(), end = start + line.textLength();
+            const bool last = k + 1 == block.layout()->lineCount();
+            if (from == to) {
+                if (from < start || from > end || (from == end && !last)) continue;
+                p.fillRect(QRectF(x(line, from), top.y() + line.y(), 1.5, line.height()), palette().color(QPalette::Text));
+            } else if (to > start && from < end) {
+                const qreal a = x(line, std::max(from, start)), b = x(line, std::min(to, end));
+                p.fillRect(QRectF(a, top.y() + line.y(), b - a, line.height()), palette().color(QPalette::Highlight).lighter(150));
+            }
+        }
+    }
+}
+
 // MARK: Selecting cells
 
 TableView::Range TableView::selection() const {
@@ -524,6 +782,7 @@ void TableView::selectCells(Cell anchor, Cell head) {
     const auto clamped = [&](Cell c) { return Cell{std::clamp(c.row, 0, rows() - 1), std::clamp(c.column, 0, columns() - 1)}; };
     m_anchor = clamped(anchor);
     m_head = clamped(head);
+    m_more.clear();
     m_selecting = true;
     m_active.reset();
     setFocus();
@@ -622,6 +881,7 @@ void TableView::keyPressEvent(QKeyEvent* e) {
 
 void TableView::mousePressEvent(QMouseEvent* e) {
     if (e->button() != Qt::LeftButton) return;
+    if ((e->modifiers() & Qt::AltModifier) && addCursor(e, e->position())) return;
     m_pressed = hit(e->position());
     m_pressedAt = e->position();
     m_dragged = false;
@@ -645,6 +905,7 @@ void TableView::mousePressEvent(QMouseEvent* e) {
 }
 
 void TableView::mouseMoveEvent(QMouseEvent* e) {
+    if (m_adding) { addCursor(e, e->position()); return; }
     if (!(e->buttons() & Qt::LeftButton)) {
         const Hit::Kind kind = hit(e->position()).kind;
         setCursor(kind == Hit::ColumnEdge ? Qt::SplitHCursor : kind == Hit::RowEdge ? Qt::SplitVCursor : kind == Hit::InCell ? Qt::IBeamCursor : Qt::ArrowCursor);
@@ -672,6 +933,7 @@ void TableView::mouseMoveEvent(QMouseEvent* e) {
 
 void TableView::mouseReleaseEvent(QMouseEvent* e) {
     if (e->button() != Qt::LeftButton) return;
+    if (m_adding) { addCursor(e, e->position()); return; }
     const Hit was = m_pressed;
     const int to = m_dropAt;
     const qreal size = m_newSize;
@@ -683,7 +945,7 @@ void TableView::mouseReleaseEvent(QMouseEvent* e) {
     using K = stickler::TableKind;
     const int c = was.cell.column, r = was.cell.row;
     switch (was.kind) {
-    case Hit::InCell: if (!dragged) activate(was.cell); break;
+    case Hit::InCell: if (!dragged) { m_more.clear(); activate(was.cell); } break;
     case Hit::Column:
         if (!dragged) selectCells({0, extends && m_selecting ? m_anchor.column : c}, {rows() - 1, c});
         else if (to >= 0 && to != c) { change(K::MoveColumn, c, to); selectCells({0, to}, {rows() - 1, to}); }
@@ -700,6 +962,7 @@ void TableView::mouseReleaseEvent(QMouseEvent* e) {
 }
 
 void TableView::mouseDoubleClickEvent(QMouseEvent* e) {
+    if ((e->modifiers() & Qt::AltModifier) && addCursor(e, e->position())) return;
     const Hit h = hit(e->position());
     if (h.kind == Hit::ColumnEdge) change(stickler::TableKind::SetWidths, h.cell.column, h.cell.column);
     else if (h.kind == Hit::RowEdge) change(stickler::TableKind::SetHeights, h.cell.row, h.cell.row);
