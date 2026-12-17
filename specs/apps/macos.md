@@ -149,7 +149,7 @@ Choices made without asking: the line length is in points, not characters; a sma
 
 **Design.** The Done header shows "Done (n)" with a chevron on the left and a ⋯ on the right, shown on hover. ✕ beside each checked item. ⋯ ▸ Smart Checklists: Use Global Setting, On or Off.
 
-**Implementation.** `SmartChecklists.swift` (groups, Done sections, tidy) and `NoteTextView+SmartChecklists`. The tidy runs in the edit's undo group: `NoteWindow.sendEvent` and `NSMenu.didSendActionNotification` call `flushChecklistTidy()` synchronously, since run-loop ordering alone left it a separate undo step with hardware keys. Copies draw their item's text rather than holding it. `pendingFoldReveal` keeps undo from opening collapsed Done sections.
+**Implementation.** `SmartChecklists.swift` (groups, Done sections, copies and how they're drawn) and `NoteTextView+SmartChecklists`. Moving items and putting the groups in order is the core's, in the edit's undo step; after an edit the view made itself, `settleNativeEdits` asks for it once the event is over.
 
 ### Numbered lists ([features/numbered-lists.md](../features/numbered-lists.md))
 
