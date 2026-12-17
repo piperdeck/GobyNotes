@@ -88,12 +88,27 @@ private fun Connect() {
     var displayName by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    // The password is a temporary one from the admin: the person chooses their own to go on.
+    var choosingPassword by remember { mutableStateOf(false) }
+    var newPassword by remember { mutableStateOf("") }
+    var newPasswordAgain by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<Sync.Pending?>(null) }
     fun attempt(block: suspend () -> Unit) {
         busy = true; error = null
         scope.launch { try { block() } catch (e: Exception) { error = e.words() } finally { busy = false } }
+    }
+    suspend fun signIn(server: FoundServer) {
+        val name = username.trim()
+        if (choosingPassword) {
+            Sync.replaceTemporaryPassword(server, name, password, newPassword)
+            password = newPassword; newPassword = ""; newPasswordAgain = ""; choosingPassword = false
+        }
+        try { pending = Sync.signIn(server, name, password, if (invite) code.trim() to displayName.trim() else null) } catch (e: SyncFailure.Server) {
+            if (e.code != "password_change_required") throw e
+            choosingPassword = true
+        }
     }
     val field = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
 
@@ -104,7 +119,7 @@ private fun Connect() {
                 style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         }
         item {
-            OutlinedTextField(address, { address = it; found = null }, label = { Text("Server address") }, placeholder = { Text("notes.example.com") },
+            OutlinedTextField(address, { address = it; found = null; choosingPassword = false }, label = { Text("Server address") }, placeholder = { Text("notes.example.com") },
                 singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = field)
         }
         val server = found
@@ -112,7 +127,7 @@ private fun Connect() {
             Button({ attempt { found = Sync.lookUp(address) } }, enabled = !busy && address.isNotBlank(), modifier = field) { Text("Look Up") }
         } else {
             item { ListItem(headlineContent = { Text(server.info.name) }, supportingContent = { Text(server.address) }) }
-            item {
+            if (!choosingPassword) item {
                 Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (invite) OutlinedButton({ invite = false }) { Text("Sign In Instead") } else OutlinedButton({ invite = true }) { Text("I Have an Invite") }
                 }
@@ -121,15 +136,28 @@ private fun Connect() {
                 item { OutlinedTextField(code, { code = it }, label = { Text("Invite code") }, singleLine = true, modifier = field) }
                 item { OutlinedTextField(displayName, { displayName = it }, label = { Text("Your name") }, singleLine = true, modifier = field) }
             }
-            item { OutlinedTextField(username, { username = it }, label = { Text("Username") }, singleLine = true, modifier = field) }
+            item { OutlinedTextField(username, { username = it; choosingPassword = false }, label = { Text("Username") }, singleLine = true, modifier = field) }
             item {
-                OutlinedTextField(password, { password = it }, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                OutlinedTextField(password, { password = it }, label = { Text(if (choosingPassword) "Temporary password" else "Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = field)
             }
+            if (choosingPassword) {
+                item {
+                    OutlinedTextField(newPassword, { newPassword = it }, label = { Text("New password") },
+                        supportingText = { Text("Your password is a temporary one. Choose your own, at least 10 characters, to keep using this account.") },
+                        singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = field)
+                }
+                item {
+                    OutlinedTextField(newPasswordAgain, { newPasswordAgain = it }, label = { Text("New password again") }, singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = field)
+                }
+            }
             item {
-                Button({ attempt { pending = Sync.signIn(server, username.trim(), password, if (invite) code.trim() to displayName.trim() else null) } },
-                    enabled = !busy && username.isNotBlank() && password.isNotEmpty() && (!invite || code.isNotBlank()), modifier = field) {
-                    Text(if (invite) "Join" else "Sign In")
+                Button({ attempt { signIn(server) } },
+                    enabled = !busy && username.isNotBlank() && password.isNotEmpty() && (!invite || code.isNotBlank()) &&
+                        (!choosingPassword || (newPassword.length >= 10 && newPassword == newPasswordAgain)), modifier = field) {
+                    Text(if (choosingPassword) "Change Password and Sign In" else if (invite) "Join" else "Sign In")
                 }
             }
         }

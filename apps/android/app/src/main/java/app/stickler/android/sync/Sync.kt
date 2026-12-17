@@ -151,8 +151,20 @@ object Sync {
         val server = Server(found.address, null)
         val signed = if (invite != null) server.acceptInvite(invite.first, username, invite.second, password, deviceName, "Android", appVersion)
             else server.signIn(username, password, deviceName, "Android", appVersion)
-        val plan = server.plan(Library.shared.notes.value.keys.toList())
+        val plan = try { server.plan(Library.shared.notes.value.keys.toList()) } catch (e: SyncFailure) {
+            // Not signed in after all (a temporary password, say): the new device token goes.
+            runCatching { server.signOut("current") }
+            throw e
+        }
         return Pending(Account(found.address, found.info.name, signed.user.profile.username, signed.device.id, signed.device.name), server, plan)
+    }
+
+    /** Replaces the temporary password an admin gave with the person's own, after [signIn] failed with
+     * `password_change_required`. The device it signs in to do that is signed out again. */
+    suspend fun replaceTemporaryPassword(found: FoundServer, username: String, current: String, new: String) {
+        val server = Server(found.address, null)
+        server.signIn(username, current, deviceName, "Android", appVersion)
+        try { server.changePassword(current, new) } finally { runCatching { server.signOut("current") } }
     }
 
     /** The person said no to the first sync: the new device token goes. */

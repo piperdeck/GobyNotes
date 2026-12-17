@@ -21,7 +21,7 @@ Notes sync between a person's devices through **Stickler Server**, a server they
 
 1. In the sync settings, choose Stickler Server, and pick a server found on the local network or type its address (`notes.example.com`, `notes.example.com:8443`, `https://…/stickler`, an IP address; `https://` is assumed).
 2. Stickler looks for it and shows its name, or says plainly why it can't: no server there, a server that needs a newer Stickler, an untrusted certificate, one that refuses unencrypted connections, or an address that can't be reached.
-3. Sign in with a username and password, or join with an invite code. The password is never stored: signing in gives the device a token, kept in the platform's secure storage. The device sends its name and platform.
+3. Sign in with a username and password, or join with an invite code. The password is never stored: signing in gives the device a token, kept in the platform's secure storage. The device sends its name and platform. If the password is a temporary one from the admin (a new account, or a reset), the sign-in form asks for a new one, typed twice, and then signs in with it.
 4. Before the first sync, Stickler says what will happen ("Upload 31 notes from this Mac and download 12 from the server?"), offers to replace this device's notes with the server's instead, and backs up the local library first.
 5. Every note and image either side doesn't have goes across. Notes are matched by id; one on both sides is merged, never duplicated.
 
@@ -75,3 +75,4 @@ The encryption would live in the Rust core ([initiatives/rust-core.md](../initia
 - 2026-12-14 — The server-sync initiative finished and moved to `old/`; what it left open (finding servers, self-signed certificates, with how to pin one) is in this spec.
 - 2026-12-15 — Presence carries the note's version its ranges are measured in, and the core places others' cursors from it; rendering a change from elsewhere reads the note under the same locks as its heads, so it isn't written back ([long/2026-12-15-live-editing-typing-and-cursors.md](../long/2026-12-15-live-editing-typing-and-cursors.md)).
 - 2026-12-16 — The Settings notice about privacy now says notes are encrypted on their way to the server and that whoever runs it can read them, marked Beta (`cross-platform/sync/tweaks-2`).
+- 2026-12-16 — Signing in with an admin's temporary password asks for a new one in the sign-in form, on the Mac and Android; it used to fail with nowhere to type one (`cross-platform/sync/bugs-2`).
