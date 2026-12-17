@@ -257,6 +257,24 @@ fn core_carets(c: &[CellCaret]) -> Vec<super::CellCursor> {
 #[uniffi::export]
 pub fn merge_cursors(cursors: Vec<TextSpan>) -> Vec<TextSpan> { super::merged(&spans(&cursors)).into_iter().map(Into::into).collect() }
 
+/// Writes date stamps as text, brackets included, in the format chosen in settings and the device's zone.
+#[uniffi::export(with_foreign)]
+pub trait StampWriter: Send + Sync {
+    /// `kind` is `now` or `today`, `date` as a note has it.
+    fn text(&self, kind: String, date: String) -> String;
+}
+
+/// The note in `file` as a Markdown text file (specs/features/export.md). Links to other notes have to have their titles.
+#[uniffi::export]
+pub fn note_markdown(file: String, widget_char: String, stamps: Arc<dyn StampWriter>) -> Result<String, CoreError> {
+    let note = crate::note::load(&file).map_err(|e| CoreError::NotANote(e.0))?;
+    let string = |o: &serde_json::Map<String, Json>, key: &str| o.get(key).and_then(Json::as_str).unwrap_or("").to_string();
+    Ok(super::markdown::export(&Content::from_note(note.clone()), &super::markdown::MarkdownOptions {
+        note_id: string(&note, "id"), widget_char: widget_char.chars().next().unwrap_or(';'),
+        stamp_text: &|stamp| stamps.text(string(stamp, "kind"), string(stamp, "date")), note_title: &|_| None,
+    }))
+}
+
 /// Math's operations for `query`: what each puts in, with `□` for each number, and its name.
 #[uniffi::export]
 pub fn math_operations(query: String) -> Vec<ListRow> { super::operations(&query).into_iter().map(|(t, n)| ListRow { title: t.into(), detail: n.into() }).collect() }

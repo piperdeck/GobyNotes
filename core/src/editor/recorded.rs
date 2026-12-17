@@ -40,7 +40,8 @@ impl Editor {
             self.cell_cursors = cells;
             self.commit(Run::Alone, after.to_vec());
         }
-        self.run_broken = true;
+        // (An accent typed in a table's cell is part of the cell's edit, which carries on.)
+        self.run_broken = how != Recorded::Joined || self.undo.last().is_none_or(|last| last.run != Run::Cell);
     }
 
     /// What follows from the edits recorded since the last input, as part of their step, with the selection at `after`.

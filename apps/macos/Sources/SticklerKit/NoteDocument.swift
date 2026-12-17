@@ -363,18 +363,27 @@ enum NoteDocument {
     /// The whole note as a Markdown text file: lists, headings, code, bold, italic,
     /// strikethrough (`~~…~~`), highlights (`==…==`), links as `[title](address)`, widgets as their names and tables as
     /// Markdown tables. Images are left out. Collapsed paragraphs are written out in full.
+    /// The core writes it, as it does every app's.
     static func markdown(for note: Note) -> String {
-        let s = attributedString(text: note.text, bold: note.bold, italic: note.italic, strikethrough: note.strikethrough,
-                                 highlights: note.highlights,
-                                 links: note.links, images: note.images, widgets: note.widgets, tables: note.tables,
-                                 stamps: note.stamps, tags: note.tagObjects)
-        apply(note.styles, to: s)
-        SmartChecklists.apply(note.checklist, to: s)
-        // Links to headings in this note go to them by their Markdown names.
-        let local = HeadingLinks.localizingLinks(expandingTags(s), noteID: note.id, headings: HeadingLinks.headings(of: note))
-        var text = markdownExport(flatteningChips(forOtherApps(emphasizing(local))), trailing: s.trailingLineStyle).string
-        if !text.isEmpty, !text.hasSuffix("\n") { text += "\n" }
-        return text
+        var note = note
+        // A link to another note with no title of its own is shown with that note's, which only the app knows.
+        func titled(_ link: NoteLink) -> NoteLink {
+            guard let target = NoteLinkTarget(link.url), target.note != note.id || target.fragment == nil else { return link }
+            var link = link
+            link.title = link.displayTitle
+            return link
+        }
+        note.links = note.links.map(titled)
+        for i in note.tables.indices { note.tables[i].content.links = note.tables[i].content.links.map { $0.map { $0.map(titled) } } }
+        guard let file = try? NoteStore.encoder.encode(note) else { return "" }
+        return (try? noteMarkdown(file: String(decoding: file, as: UTF8.self), widgetChar: NoteWidget.character, stamps: Stamps())) ?? ""
+    }
+
+    private final class Stamps: StampWriter {
+        func text(kind: String, date: String) -> String {
+            let json = #"{"location":0,"kind":"\#(kind)","date":"\#(date)"}"#
+            return (try? NoteStore.decoder.decode(NoteStamp.self, from: Data(json.utf8)))?.text ?? "[\(date)]"
+        }
     }
 
     /// Writes highlights as `==` around the text they cover (and nothing else), for plain text

@@ -141,16 +141,6 @@ struct WidgetEngineTests {
         let first = results.answers[1]
         expect(s.substring(with: NSRange(location: first.location, length: 1)) == "=")
     }
-
-    func formatsNumbers() {
-        expect(Numbers.format(1234567) == "1,234,567")
-        expect(Numbers.format(0.1 + 0.2) == "0.3")
-        expect(Numbers.format(2.5, decimals: 2) == "2.50")
-        expect(Numbers.format(-0.0001, decimals: 2) == "0.00")
-    }
-
-
-
 }
 
 /// Widgets in the editor: making them, what they show, and how they behave as text.
@@ -645,7 +635,6 @@ let widgetChecks: [(String, () throws -> Void)] = [
     ("WidgetEngineTests.sumsCountMathAnswersAsNumbers", { WidgetEngineTests().sumsCountMathAnswersAsNumbers() }),
     ("WidgetEngineTests.countsWords", { WidgetEngineTests().countsWords() }),
     ("WidgetEngineTests.mathAreaAnswersAndAssigns", { WidgetEngineTests().mathAreaAnswersAndAssigns() }),
-    ("WidgetEngineTests.formatsNumbers", { WidgetEngineTests().formatsNumbers() }),
     ("WidgetEditorTests.typingColonOffersWidgets", { WidgetEditorTests().typingColonOffersWidgets() }),
     ("WidgetEditorTests.noOfferMidLineOrInCode", { WidgetEditorTests().noOfferMidLineOrInCode() }),
     ("WidgetEditorTests.returnChoosesHighlightedWidget", { WidgetEditorTests().returnChoosesHighlightedWidget() }),

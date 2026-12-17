@@ -23,6 +23,10 @@ Copied text goes out as plain text in Markdown and as rich text (and HTML where 
 - **Plain paste** pastes the clipboard's plain text exactly as it is.
 - Copying within Stickler (between notes, or note and table) keeps everything: formatting, objects, image crops and settings.
 
+## Planned
+
+Decided 2026-12-17, not built: Copy and Paste will each offer three choices, as plain text, as Markdown and as rich text. Until then each app copies text as it does now (the Mac's has `==` for highlights and no `**` or `*`, which the rich text beside it carries; Windows' has them all).
+
 ## Changes
 
 - Before 2026-11-19 — Markdown copy and paste, from the start.
@@ -31,3 +35,4 @@ Copied text goes out as plain text in Markdown and as rich text (and HTML where 
 - 2026-12-05 — Markdown characters for line styles are added on copy rather than kept in the text; Plain Copy copies the text without them.
 - 2026-12-12 — Pasted `#tag` text stays text; tags copied within Stickler stay tags.
 - 2026-12-17 — Pasting on the Mac is the core's, text with formatting included (specs/initiatives/edit-api.md).
+- 2026-12-17 — Planned: copying and pasting as plain text, Markdown or rich text.

@@ -27,7 +27,7 @@ A small spreadsheet in the note. What a cell can hold is in [table-cells](table-
 
 - Drag across cells, extend from a cell, or extend with the keyboard (a cell's text first, then on into cells). Rows and columns are selected by their handles.
 - Deleting empties the selected cells; a stronger delete removes the selected rows or columns, or the whole table when all of it is selected. Backspace in a table down to one empty cell deletes the table.
-- Copying or cutting cells gives tab-separated text. Pasting text with tabs and line breaks (from a spreadsheet) fills cells from the current one, adding rows and columns as needed.
+- Copying or cutting cells gives tab-separated text. Pasting text with tabs and line breaks (from a spreadsheet) fills cells from the current one, adding rows and columns as needed. With [several cursors](multi-cursor.md), each takes a line, in order, and the last pastes any left over this way.
 - Undo takes back a cell's whole edit at once.
 - Search in [All Notes](all-notes.md) finds text in tables. [Exported](export.md) and copied, a table is a Markdown table (a line break in a cell as `<br>`).
 
@@ -46,3 +46,4 @@ A small spreadsheet in the note. What a cell can hold is in [table-cells](table-
 - 2026-12-16 — `↑` and `↓` leave a cell from anywhere on its first or last line (Windows first; the Mac goes to the text's start or end before leaving).
 - 2026-12-16 — Empty edges are dropped only once nobody's cursor is in them, and not when a note opens.
 - 2026-12-17 — `↑` and `↓` leave a cell from anywhere on its first or last line on the Mac too.
+- 2026-12-17 — Pasting more lines than there are cursors in a table puts what's left in the last cursor's cell and those below, adding rows.

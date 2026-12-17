@@ -472,6 +472,17 @@ struct TableFormattingTests {
         expect(e.cells[0][0] == "")
         e.undo.redo()
         expect(e.cells[0][0] == "a(b!")
+        // So is an accent, composed by the view.
+        let none = NSRange(location: NSNotFound, length: 0)
+        table.activate(e.cell(0, 1), caret: .end)
+        e.typeInCell("c")
+        table.editor.setMarkedText("´", selectedRange: NSRange(location: 1, length: 0), replacementRange: none)
+        e.event { table.editor.insertText("é", replacementRange: none) }
+        e.typeInCell("d")
+        expect(e.cells[0][1] == "bcéd" && !table.editor.hasMarkedText())
+        expect(table.editor.selectedRange() == NSRange(location: 4, length: 0))
+        e.undo.undo()
+        expect(e.cells == [["a(b!", "b"]])
     }
 }
 

@@ -349,3 +349,4 @@ Hovering a chip shows its address as a tooltip, in tables' cells too.
 - 2026-12-16 — A note's text is edited through the core's editor, which keeps undo; changes from another device no longer clear it. Widgets start with `;`, or another character chosen in Settings. A table's empty edges stay while anyone's cursor is in the table.
 - 2026-12-16 — Settings ▸ Sync asks for a new password after a sign-in with a temporary one (`SyncSession.replaceTemporaryPassword`, on the server's `password_change_required`); a sign-in that fails after getting its token signs that device out again.
 - 2026-12-17 — Tables' cells are edited through the core (`TableView+Editor`), with text styles (headings, checklist items, quotes); pasting reads Markdown through it too. A change to a table's contents no longer lays the note out again; `typing-perf` times a cell.
+- 2026-12-17 — The lists under the caret, what's pasted into which cells, and the Markdown export are the core's.
