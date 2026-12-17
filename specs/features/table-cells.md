@@ -19,6 +19,10 @@ Decided 2026-12-16, and built on Windows and the Mac with the core's edit API ([
 - **Widgets that ignore headings** ([widgets](widgets.md)) skip a heading cell's text too.
 - **As Markdown** (exported or copied), a checklist cell is `[ ] text` or `[x] text`, a heading cell `**text**`, and a quote cell plain text. `[ ] ` or `[x] ` at the start of text pasted into a cell makes it a checklist item again.
 
+## Typing
+
+Brackets and quotes [close themselves](auto-pairing.md) in a cell, smart quotes work, and text pasted into one is read as it is in the note ([copy and paste](copy-and-paste.md)). Everything done in a cell until it's left is one undo step, but for formatting, styles, pasting and the like, which are steps of their own.
+
 ## Link chips
 
 As in the note's text ([links](links.md)): pasting an address or `[title](url)`, or the Insert Link command. Clicking a chip opens it; clicking beside it edits the cell's text. Copied out of a cell, a chip is `[title](address)`, or its address alone.

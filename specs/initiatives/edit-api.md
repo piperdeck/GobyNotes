@@ -4,17 +4,17 @@
 
 **State (2026-12-17):** architecture decided; **phases 1–4 done** (every rule, and changes from elsewhere, in the core and on Windows). **Phase 5 is under way:** the Mac is on the editor; Android isn't yet (Piper put the Mac first, 2026-12-16). Branch `cross-platform/rust-core/changes-6` (worktree `.worktrees/edit-api`), unmerged until Android and the Mac are on the editor (decision 4). Start from "Handover".
 
-Today the rules exist twice: in the Mac's `NoteTextView` and its extensions (about 9,000 lines of Swift, the reference for behaviour), and Android's port in `NoteEditText`. Undo is `NSUndoManager` on the Mac and a stack of note snapshots on Android. The core's `OpenNote` mirrors each editor's text and line styles to answer questions about structure (code blocks, folds, numbering, widgets), but it decides nothing.
+The rules exist twice now: in the core, which Windows and the Mac use, and in Android's `NoteEditText`, an older port of the Mac's, with a stack of note snapshots for undo. (They began as about 9,000 lines of Swift in the Mac's `NoteTextView`; where this spec calls the Mac's code the reference, that's the code before phase 5, in `main`.) The core's `OpenNote` mirrors the text on screen on the Mac and Android to answer questions about structure (code blocks, folds, numbering, widgets), and decides nothing.
 
 ## Handover (for the next session)
 
-**Where things stand (2026-12-17).** Phase 4 is finished, and phase 5 is done on the Mac. Android is next. Everything is committed on `cross-platform/rust-core/changes-6` and nothing is half done. **The Windows app on the VM is behind:** the VM was shut down on 2026-12-17, so the core's changes of that day (under "Phase 5", "Settled on the way") haven't been built, checked or installed there. Do that first once it's running. The branch has all of `main` (merged in on 2026-12-17). Nothing has been pushed or merged into `main`.
+**Where things stand (2026-12-17).** Phase 4 is finished, and phase 5 is done on the Mac. Android is next. Everything is committed on `cross-platform/rust-core/changes-6` and nothing is half done. **The Windows app on the VM is behind:** the VM was shut down on 2026-12-17, so the core's changes of that day haven't been built, checked or installed there. Do that first once it's running: `core/cxx` compiles and its tests pass on the Mac, but the Qt app hasn't been built against it. What should differ in it: formatting several cells with code among them, links in a pasted Markdown table, and a paste of more lines than cursors in a table. The branch has all of `main` (merged in on 2026-12-17). Nothing has been pushed or merged into `main`.
 
-**Work in the worktree** `.worktrees/edit-api`, never the main checkout. The branch is merged only once Android and the Mac are on the editor (phase 5). Merge `main` into it again before a phase that builds the Mac app.
+**Work in the worktree** `.worktrees/edit-api`, never the main checkout. The branch is merged only once Android and the Mac are on the editor (phase 5). Merge `main` into it again before starting on Android, and before the final merge.
 
 **The code:**
 
-- `core/src/editor/`: `mod.rs` (`Editor`, `Input`, `Edit`, `Settings`, undo; `input` is the way in, `act` does one at one cursor), `content.rs` (the model and `Change`), and a module per feature: `editing.rs`, `triggers.rs`, `lists.rs`, `indentation.rs`, `pairing.rs`, `formatting.rs`, `checklists.rs`, `smart_checklists.rs`, `cursors.rs`, `math.rs`, `tables.rs`, `folding.rs`, `objects.rs`, `paste.rs`, `markdown.rs` (export, import, plain), `received.rs` (changes from elsewhere), `recorded.rs` (edits a text view made itself). `ffi.rs` is UniFFI's (Swift, Kotlin), `tests.rs` the notation and every test. `core/cxx/` is the `cxx` bridge for Qt: keep it and `ffi.rs` in step. `core/tests/edit_speed.rs` measures a keystroke.
+- `core/src/editor/`: `mod.rs` (`Editor`, `Input`, `Edit`, `Settings`, undo; `input` is the way in, `act` does one at one cursor), `content.rs` (the model and `Change`), and a module per feature: `editing.rs`, `triggers.rs`, `lists.rs`, `indentation.rs`, `pairing.rs`, `formatting.rs`, `checklists.rs`, `smart_checklists.rs`, `cursors.rs`, `math.rs`, `tables.rs`, `folding.rs`, `objects.rs`, `paste.rs`, `markdown.rs` (export, import, plain), `received.rs` (changes from elsewhere), `recorded.rs` (edits a text view made itself). `ffi.rs` is UniFFI's (Swift, Kotlin), `tests.rs` the notation and every test. `core/cxx/` is the `cxx` bridge for Qt: keep it and `ffi.rs` in step. (Windows doesn't have `pasted_cells`, `cell_completion`, `imported`, `record`, `settle` or `note_markdown`, since nothing there needs them yet; `PasteRich` is there for when it reads HTML.) `core/tests/edit_speed.rs` measures a keystroke.
 - `apps/desktop/src/`: `NoteEdit` (the editor, for a note or a cell), `Text` (the core's changes put in a document, shared with cells), `TableView` (a table, its cells and its cursors), `Objects` (objects drawn), `Bridge.h`, `main.cpp`. Checks in `tests/EditorChecks.cpp`. Its `CLAUDE.md` says how to build in the VM.
 
 - `apps/macos/Sources/SticklerKit/NoteTextView+Editor.swift` is the Mac's adapter, and `TableView+Editor.swift` its tables' cells'.
@@ -25,12 +25,12 @@ Today the rules exist twice: in the Mac's `NoteTextView` and its extensions (abo
 | --- | --- | --- |
 | The rules | `cargo test --lib editor`, in `core/` | 99 pass (143 with the rest of the core's) |
 | The bridge for Qt | `cargo test -p stickler-core-cxx` | 4 pass |
-| Speed (budget: 1 ms a keystroke) | `cargo test --release --test edit_speed -- --ignored --nocapture` | 0.02 ms in a 44,000-character note; 1.0–1.1 ms with 400 Done sections; 1.5 ms in 2,400 lines of math, with 0.3 ms more for what's drawn. A change from elsewhere: 2.4 ms in the 44,000-character note with over 200 undo steps |
+| Speed (budget: 1 ms a keystroke) | `cargo test --release --test edit_speed -- --ignored --nocapture` | 0.05 ms in a 44,000-character note; 1.1–1.3 ms with 400 Done sections; 1.5 ms in 2,400 lines of math, with 0.3 ms more for what's drawn. A change from elsewhere: 2.8 ms in the 44,000-character note with over 200 undo steps |
 | Windows | commit, then `ssh wvm "cd /d C:\src\stickler && git pull -q && apps\desktop\scripts\install.cmd"` | 29 Qt checks passed on 2026-12-16; not run since |
 | The Mac | `core/scripts/build.sh mac`, then `swift run SticklerChecks` in `apps/macos`; `server-sync` for three Macs on a real server; typing speed as `macos.md` says | 655 pass; server sync passes; 7.0–7.7 ms a keystroke in a note with a table, 7.5 ms in its cells (budget 8) |
 | Every app, after a change to `format/` | `scripts/check-all.sh`, with `ANDROID_HOME` set to the `sdk.dir` in the main checkout's `apps/android/local.properties`, which this worktree doesn't have | all passed on 2026-12-16 with 3h's format change (before several cursors in tables, which didn't touch the format) |
 
-`cargo` is rustup's: `export PATH="/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:$PATH"`. **Install on the VM after every change to the Windows app** (Piper, for this whole initiative). The Mac and Android aren't installed from this worktree.
+`cargo` is rustup's: `export PATH="/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:$PATH"`. **Install on the VM after every change to the Windows app** (Piper, for this whole initiative). The Mac and Android aren't installed from this worktree unless Piper asks. (Piper has had the Mac's build of 2026-12-16 installed since 2026-12-17, with a backup of the notes, settings and the 0.7.2 app in `~/Documents/stickler-mac-backup-20261217-114834`. It's without that day's work.)
 
 **How each step has gone**, as a pattern: read the feature's spec and the Mac's code for it (the reference); port the rules into a module of their own, and the Mac's checks into `tests.rs` (which also undo, redo and replay); expose it through `ffi.rs` and `core/cxx`; then the Qt side with a check or two; install; and write "Step 3x: where it's got to", with the choices made without asking and what's not done.
 
@@ -40,8 +40,7 @@ Today the rules exist twice: in the Mac's `NoteTextView` and its extensions (abo
 - The app by hand on the VM's desktop, since 3e. Above all: Alt+click, let go of Alt, then type. Windows may take the released Alt as opening the window's menu and swallow the first key.
 - How several cursors in a table look (their checks pass; no picture was taken).
 - The x64 build, since phase 2.
-- The Mac's styled cells by hand (pictures were looked at: `snapshot`'s `note-table-styles`).
-
+- The Mac's work of 2026-12-17 by hand: tables' cells and their styles (pictures were looked at: `snapshot`'s `note-table-styles`), pasting, and the lists under the caret; and composing with a real keyboard or input method (the checks set marked text themselves).
 - Changes from elsewhere against a real server: the Windows app has no sync yet, so `receive` is checked only by tests.
 
 **Next: Windows' build on the VM, then Android** (its phone has to be connected to install the build; `NoteEditText` is its editor, and "Phase 5" how the Mac's went). The Mac's checks are the pattern: 655 of them, and in a debug build every edit compares the text view with the core (`verifyCore`).
@@ -168,11 +167,11 @@ Each phase leaves every app building. Windows' editor waits for phase 2, and the
    - **3h** (done 2026-12-16, "Step 3h: where it's got to"): tables, each cell an editor of its own (decision 5).
    - **The widget character becomes `;`** (Piper, 2026-12-16), in place of `:`, with a setting to choose another character ([widgets](../features/widgets.md), "Planned"). The rules that start widgets, tables, numbered lists and date stamps read it from `Settings`. Settled 2026-12-16 (widgets.md, "Planned: the widget character"): everything in the list uses it (`;now`, `;today`, `;table` too), `:=` stays; Markdown is written with the current character and read with either; the setting takes punctuation no other trigger uses; it's per device, not synced.
 4. **Changes from elsewhere** (done 2026-12-16, "Phase 4: where it's got to"): live editing and sync through the editor, with undo moved through others' changes.
-5. **The Mac, then Android, move onto it** (the Mac first, Piper, 2026-12-16; under way, "Phase 5: where it's got to"): their rules and undo go, and so does `OpenNote`'s mirroring. Then iOS starts on it (step 8).
+5. **The Mac, then Android, move onto it** (the Mac first, Piper, 2026-12-16; the Mac done 2026-12-17, "Phase 5: where it's got to"; Android next, "Android: where to start"): their rules and undo go. (`OpenNote`'s mirroring stays: "What stays the Mac's, on purpose".) Then iOS starts on it (step 8).
 
 ### Phase 5: where it's got to
 
-The Mac's note text moved 2026-12-16, and its tables' cells and pasting 2026-12-17. (Piper had the build of 2026-12-16 installed on the Mac from this worktree on 2026-12-17.)
+The Mac's note text moved 2026-12-16, and its tables' cells and pasting 2026-12-17. (The build installed on Piper's Mac is the one before 2026-12-17's work: "Checking it".)
 
 - **Everything done to a note's text goes through the core:** typing, Return, Tab, deleting, lists, headings, checking, formatting, code, moving and deleting lines, several cursors, Done sections, and changes from elsewhere. `perform` sends an input with the cursors, and `apply` makes the changes that come back. About 2,200 lines of Swift went.
 - **Undo is the core's.** `NoteUndoManager` stands in for the window's `UndoManager`: it asks the core, and keeps only what each step is called. Undo now outlives changes from another device, where it used to be cleared.
@@ -182,10 +181,13 @@ The Mac's note text moved 2026-12-16, and its tables' cells and pasting 2026-12-
 - **A change to nothing but a table's contents** leaves the note's text alone (`tableChange`). Putting the table's character back in made every key in a cell lay the whole note out: 24 ms against 6.
 - **Rows, columns, sizes and images** are still changed by the Mac's `TableContent` and recorded, as are highlights of a chosen colour.
 - **Pasting** from other apps is `PasteRich`: the text with its bold, italic and strikethrough (from RTF), and links and stamps already made (the Mac knows other notes' titles and the format stamps are shown in), whose Markdown the core reads. `imported` gives the same for a `:paste`. The Mac's own reading of Markdown is gone.
+- **Pasting into cells:** the core says which of what's pasted is cells (`pasted_cells`) and puts them in (`TableEdit::Paste`).
+- **The lists under the caret** are the core's (`completion`, `macros`, `math_operations`, `variables`, and `cell_completion` in a cell), and so is what choosing a row does (`Complete`, `InsertOperation`). The app adds other notes' tags, the list's descriptions, and the keys.
+- **The Markdown export** is the core's (`note_markdown`), the app giving it stamps' text (`StampWriter`) and the titles of linked notes.
 - **Composing** (an input method, dead keys) stays the view's until it's finished, then is typed. In a table's cell it's recorded as it goes, as part of the cell's edit.
 - **The widget character** is `;` on the Mac, with Settings ▸ Widgets to change it.
 
-**Settled on the way, in the core** (so on Windows too):
+**Settled on the way, in the core** (so on Windows too, once it's built there):
 - A bracket or quote that closes itself starts an undo step, so undo takes back the pair and not the typing before it. (The Mac's.)
 - Lines in text typed whole (a dictation's) are body text, not more of the list they went into. (The Mac's.)
 - Tags can't be bold or italic. (The Mac's.)
@@ -193,10 +195,6 @@ The Mac's note text moved 2026-12-16, and its tables' cells and pasting 2026-12-
 - Links and stamps in a pasted Markdown table's cells are kept (they were lost), and `:paste` in one is a widget. (The Mac's.)
 
 **Decided by Piper (2026-12-16):** a table's empty edges are dropped only when no cursor is in them, anyone's. Presence doesn't say which cell a cursor is in, so a device with a cursor in a cell says it's at the table's own character, and nobody's edges are dropped from a table someone else is in. Edges are no longer dropped when a note opens either, since who's there isn't known yet. Windows and Android have this to do when they have presence.
-
-- **Pasting into cells:** the core says which of what's pasted is cells (`pasted_cells`) and puts them in (`TableEdit::Paste`).
-- **The lists under the caret** are the core's (`completion`, `macros`, `math_operations`, `variables`, and `cell_completion` in a cell), and so is what choosing a row does (`Complete`, `InsertOperation`). The app adds other notes' tags, the list's descriptions, and the keys.
-- **The Markdown export** is the core's (`note_markdown`), the app giving it stamps' text (`StampWriter`) and the titles of linked notes.
 
 **What stays the Mac's, on purpose:**
 - **`OpenNote`**, the core's reader of a note's structure (folds, numbering, widgets, quotes), still mirrors the text on screen. It's no second set of rules, and the editor can't stand in for it: while an input method is composing, the screen has text the editor doesn't, and folds and numbers have to be placed in what's on screen.
@@ -206,6 +204,18 @@ The Mac's note text moved 2026-12-16, and its tables' cells and pasting 2026-12-
 **Decided by Piper (2026-12-17):**
 - Bold and the like on a selection in a cell turn its inline code back into text, as in a note.
 - Lines pasted at several cursors in a table go in one to a cursor. When there are more lines than cursors, the last cursor pastes what's left as it would alone: over its own cell and the ones below, adding rows. (`Editor::lines_past`. With another cursor in the same cell, it takes one line like the rest, and what's left starts in the cell below.)
+
+### Android: where to start
+
+Nothing of it is on the editor yet. Its core library has `NoteEditor` in it already (the Kotlin bindings are made from `ffi.rs`).
+
+- **Read first:** `specs/apps/android.md` ("Building and testing": the emulator for tests, never Piper's Pixel), and "Phase 5" above.
+- **The code to replace:** `editor/NoteEditText.kt` (1,700 lines: `typed`, `newLine`, `trigger`, `settle`, the toggles, `moveLines`, `indent`, `paste`, and undo as `undoStack` of `snapshot()`s), `editor/SmartChecklists.kt`'s `Work`, and in `format/`: `Paste.kt`, `Completions.kt`, `Markdown.kt`'s export and `Changes.kt` (`receive` does what it does, with undo kept). Its drawing (`Styler`, `Chips`, the spans in `NoteContent`) and `OpenNote` stay.
+- **The way the Mac went,** which kept it working at every step: first an adapter that applies an edit's changes to the text (`apply`, `make`) and sends inputs (`perform`); then undo from the core; then anything the view still does itself through `record` and `settle`, so nothing had to move all at once; then one command after another, deleting the Kotlin as its tests pass. A debug check that the view and the core hold the same after every edit (`verifyCore`) found most mistakes; `checkCore` is where Android's would go.
+- **Harder than on the Mac:** Android keyboards compose nearly every word, so most typing arrives as changes to composing text. The Mac leaves composing text to the view and types it when it's finished; done that way on Android, triggers and brackets would wait for the end of each word. `NoteEditText.typed` deals with this now, so see what it does before choosing, and try it with Gboard.
+- **Tables** are edited on a screen of their own (`TableEditor`, `TableModel.kt`): `cell_editor` and `set_cell`, or `input_at_cells` as the Mac does, and `edit_table`. Cells' text styles are new there.
+- **What changes for the person**, all decided: `;` starts widgets (with a setting for another character), `[x]` typed doesn't check an item, and undo outlives changes from elsewhere. Empty edges of tables go only when nobody's cursor is in the table.
+- **Afterwards:** `cell-styles.json` gets its `.expected.md` (`swift run SticklerChecks fixtures` writes it), which waits because Android's own export doesn't write styles in cells. Then `scripts/check-all.sh`, and the branch can be merged when Piper asks.
 
 ### Phase 4: where it's got to
 

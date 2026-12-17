@@ -3,7 +3,7 @@
 Items with a box to check off.
 
 - `-[` or `- [` at the start of a line makes a checklist item (and is thrown away: [formatting](formatting.md), "Markdown characters"), as does the [text style](editing.md). Return and indentation work as in other [lists](lists.md).
-- An item is never checked by typing: `x]` typed after `-[` is just text. (The Mac and Android still take `-[x]` as a checked item, until they move onto the core's editor.)
+- An item is never checked by typing: `x]` typed after `-[` is just text. (Android still takes `-[x]` as a checked item, until it moves onto the core's editor.)
 - **Checking:** clicking (or tapping) the box checks or unchecks the item, as does a command for the item at the caret. A variant (with a modifier) sets the items nested under it the same way.
 - Checked items are drawn faded.
 - With [smart checklists](smart-checklists.md) on, checking an item also moves it out of the way.
