@@ -58,7 +58,7 @@ pub enum TableOp {
     /// taken off only when every cell has it.
     Format { range: CellRange, input: Box<Input> },
     /// Puts back the cells edited together at several cursors: one a line of the note that editor holds.
-    SetCells { cells: Vec<(usize, usize)>, note: Note },
+    SetCells { cells: Vec<(usize, usize)>, note: Note, paste: Option<(usize, usize, Note)> },
 }
 
 /// A cursor in a table's cell: a caret or a selection in its text.
@@ -171,9 +171,7 @@ impl Cell {
         let lines = text.split('\n').map(|line| {
             let read = |in_code| markdown::import(line, &ImportOptions { first_line: FirstLine::Keep, in_code, kinds: options.kinds.clone(), widget_chars: options.widget_chars.clone(), ..*options });
             let c = read(options.in_code);
-            // (`:paste` is the only widget a cell holds.)
-            let is_paste = c.text.len() == 1 && c.objects.get(&0).is_some_and(|o| o.list == "widgets" && o.json.get("kind") == Some(&json!("paste")));
-            if c.has_line_objects() && !is_paste { read(true) } else { c }
+            if c.has_line_objects() && !is_paste(&c) { read(true) } else { c }
         }).collect();
         let mut cell = Cell::of(&super::cursors::joined(lines));
         cell.style = checked.and_then(|checked| json!({"style": "checklist", "checked": checked}).as_object().cloned());
@@ -298,6 +296,15 @@ impl Table {
         if at < self.frozen_columns { self.frozen_columns -= 1; }
     }
 
+    /// Puts `from`'s cells over these, from (`row`, `column`) on, with rows and columns added where it runs past the edge.
+    fn paste(&mut self, row: usize, column: usize, from: Table) {
+        while self.rows() < row + from.rows() { self.insert_row(self.rows()); }
+        while self.columns() < column + from.columns() { self.insert_column(self.columns()); }
+        for (r, cells) in from.cells.into_iter().enumerate() {
+            for (c, cell) in cells.into_iter().enumerate() { self.cells[row + r][column + c] = cell; }
+        }
+    }
+
     /// Drops empty columns at the right and empty rows at the bottom, as far as `keep_row` and `keep_column`.
     fn prune(&mut self, keep_row: Option<usize>, keep_column: Option<usize>) {
         while self.columns() > 1 && keep_column.is_none_or(|k| self.columns() - 1 > k) && self.cells.iter().all(|r| r.last().unwrap().is_empty()) {
@@ -350,6 +357,16 @@ pub(super) fn of_rows(rows: Vec<Vec<String>>, options: &ImportOptions) -> Table 
     Table::of_cells(rows.into_iter().map(|r| r.into_iter().map(|c| Cell::read(&c, options)).collect()).collect())
 }
 
+/// How many lines `c` has, but for empty ones at its end.
+fn filled_lines(c: &Content) -> usize {
+    (0..c.line_count()).rev().find(|&k| c.end(k) > c.start(k)).map_or(1, |k| k + 1)
+}
+
+/// Whether `c` is nothing but a `:paste`, the only widget a cell holds.
+fn is_paste(c: &Content) -> bool {
+    c.text.len() == 1 && c.objects.get(&0).is_some_and(|o| o.list == "widgets" && o.json.get("kind") == Some(&json!("paste")))
+}
+
 /// The table `c` is, when it's nothing else.
 fn lone_table(c: &Content) -> Option<Table> {
     let o = c.objects.get(&0).filter(|o| o.list == "tables")?;
@@ -393,16 +410,106 @@ impl Editor {
     /// `break_run` is, as with `SetCell`), and undo puts the cursors back.
     pub fn input_at_cells(&mut self, many: &mut CellCursors, input: Input, cursors: &[CellCursor], selection: &[Span]) -> (Edit, Vec<CellCursor>) {
         let steps = many.editor.undo.len();
-        let done = many.editor.input(input, &many.spans(cursors));
-        let after = many.cursors(&done.selection);
-        if done.changes.is_empty() { return (Edit { effects: done.effects, ..Default::default() }, after); }
+        let (input, at, rest) = match self.lines_past(&input, cursors) {
+            Some((input, at, rest)) => (input, at, Some(rest)),
+            None => (input, cursors.to_vec(), None),
+        };
+        let done = many.editor.input(input, &many.spans(&at));
+        let mut after = many.cursors(&done.selection);
+        let paste = rest.map(|(row, column, table)| {
+            if let Some(last) = cursors.iter().position(|c| !at.contains(c)) {
+                // It goes to the end of the last cell filled.
+                let cell = &table.cells[table.rows() - 1][0];
+                let end = CellCursor { row: row + table.rows() - 1, column, span: Span::new(cell.text.text.len(), 0) };
+                after.insert(if last == 0 { 0 } else { after.len() }, end);
+            }
+            (row, column, table.to_json())
+        });
+        if done.changes.is_empty() && paste.is_none() { return (Edit { effects: done.effects, ..Default::default() }, after); }
         if cursors.len() > 1 && many.editor.undo.len() > steps { self.break_run(); }
         self.cell_cursors = Some((cursors.to_vec(), after.clone()));
-        let op = TableOp::SetCells { cells: many.cells.clone(), note: many.editor.content.to_note() };
+        let op = TableOp::SetCells { cells: many.cells.clone(), note: many.editor.content.to_note(), paste: paste.clone() };
         let mut edit = self.input(Input::Table { at: many.at, op }, selection);
         self.cell_cursors = None;
         edit.effects.extend(done.effects);
+        if paste.is_some() && let Some(fresh) = self.cell_cursors(many.at, &after) { *many = fresh; }
         (edit, after)
+    }
+
+    /// For a paste of more lines than there are cursors in a table: what to paste (a line a cursor), at which cursors,
+    /// and the lines the last of them has left, as pasting them there alone would put them: in its cell and on down, a
+    /// row a line. (With another cursor in its cell, it takes one line like the others, and the rest start below.)
+    fn lines_past(&self, input: &Input, cursors: &[CellCursor]) -> Option<(Input, Vec<CellCursor>, (usize, usize, Table))> {
+        if cursors.len() < 2 { return None; }
+        let (c, rich) = match input {
+            Input::Paste { text, plain } => {
+                if !plain && self.imported(text).has_line_objects() { return None; }
+                (Content::plain(&text.replace("\r\n", "\n").replace('\r', "\n")), !plain)
+            }
+            Input::PasteNote { note } | Input::PasteRich { note } => {
+                let c = Content::from_note(note.clone());
+                let c = lone_table(&c).map_or(c, |t| super::cursors::joined(t.cells.iter().flatten().map(Cell::content).collect()));
+                let rich = matches!(input, Input::PasteRich { .. });
+                if c.has_line_objects() || (rich && self.imported_rich(c.to_note(), FirstLine::Convert).has_line_objects()) { return None; }
+                (c, rich)
+            }
+            _ => return None,
+        };
+        let lines = filled_lines(&c);
+        if lines <= cursors.len() { return None; }
+        let last = *cursors.iter().max_by_key(|c| (c.row, c.column, c.span.location))?;
+        let shared = cursors.iter().filter(|c| (c.row, c.column) == (last.row, last.column)).count() > 1;
+        let at: Vec<CellCursor> = cursors.iter().filter(|c| shared || **c != last).copied().collect();
+        let first = c.part(Span::new(0, c.end(at.len() - 1)));
+        let input = match input {
+            Input::Paste { plain, .. } => Input::Paste { text: String::from_utf16_lossy(&first.text), plain: *plain },
+            Input::PasteNote { .. } => Input::PasteNote { note: first.to_note() },
+            _ => Input::PasteRich { note: first.to_note() },
+        };
+        let rest = c.part(Span::new(c.start(at.len()), c.end(lines - 1) - c.start(at.len())));
+        let tabs = !matches!(input, Input::PasteNote { .. });
+        Some((input, at, (last.row + shared as usize, last.column, Table::of_cells(self.cells_in(&rest, rich, tabs)))))
+    }
+
+    /// `c`'s lines as rows of cells, with a column for each tab when `tabs`; `rich`: text from another app, read as it's pasted.
+    fn cells_in(&self, c: &Content, rich: bool, tabs: bool) -> Vec<Vec<Cell>> {
+        (0..filled_lines(c)).map(|k| {
+            let mut cuts = vec![c.start(k)];
+            if tabs { cuts.extend((c.start(k)..c.end(k)).filter(|&at| c.text[at] == super::content::TAB).map(|at| at + 1)); }
+            (0..cuts.len()).map(|n| {
+                let end = cuts.get(n + 1).map_or(c.end(k), |next| next - 1);
+                let part = c.part(Span::new(cuts[n], end - cuts[n]));
+                if rich { self.rich_cell(part) } else { Cell::of(&part) }
+            }).collect()
+        }).collect()
+    }
+
+    /// A line of text from another app, with its formatting, as it goes into a cell: `Cell::read` for text that has some.
+    fn rich_cell(&self, mut c: Content) -> Cell {
+        for ch in &mut c.text { if *ch == super::content::TAB { *ch = ' ' as u16; } }
+        let text = String::from_utf16_lossy(&c.text);
+        let text = text.strip_prefix("- ").unwrap_or(&text);
+        let checked = if text.starts_with("[ ] ") { Some(false) } else if text.starts_with("[x] ") || text.starts_with("[X] ") { Some(true) } else { None };
+        if checked.is_some() { let cut = c.text.len() - text.encode_utf16().count() + 4; c = c.part(Span::new(cut, c.text.len() - cut)); }
+        let read = self.imported_rich(c.to_note(), FirstLine::Keep);
+        let mut cell = Cell::of(if read.has_line_objects() && !is_paste(&read) { &c } else { &read });
+        cell.style = checked.and_then(|checked| json!({"style": "checklist", "checked": checked}).as_object().cloned());
+        cell
+    }
+
+    /// What text from another app, with its formatting, is in a cell: one line, its breaks kept.
+    pub(super) fn rich_in_cell(&self, note: Note) -> Content {
+        let cells = self.cells_in(&Content::from_note(note), true, false);
+        Cell::of(&super::cursors::joined(cells.iter().flatten().map(Cell::content).collect())).content()
+    }
+
+    /// What's pasted (Stickler's own format, or with `rich` text from another app) as cells for `TableOp::Paste`: a
+    /// table's, or a row a line, with a column for each tab in other apps' text. None when it goes into one cell.
+    pub fn pasted_cells(&self, note: Note, rich: bool) -> Option<Note> {
+        let c = Content::from_note(note.clone());
+        let table = lone_table(&c).or_else(|| if rich { lone_table(&self.imported_rich(note, FirstLine::Convert)) } else { None })
+            .unwrap_or_else(|| Table::of_cells(self.cells_in(&c, rich, rich)));
+        (table.rows() * table.columns() > 1).then(|| table.to_json())
     }
 
     /// What an input is in a cell; none when it's nothing there.
@@ -419,7 +526,7 @@ impl Editor {
                 Input::InsertObject { list, json }
             }
             Input::Paste { text, plain: true } => Input::PasteNote { note: Content::plain(&text.replace("\r\n", "\n").replace('\r', "\n").replace('\t', " ")).to_note() },
-            Input::PasteNote { note } | Input::PasteRich { note } => {
+            Input::PasteNote { note } => {
                 // (Made one line by `paste_note`, once several cursors have shared the lines out.)
                 match lone_table(&Content::from_note(note.clone())) {
                     Some(t) => Input::PasteNote { note: super::cursors::joined(t.cells.iter().flatten().map(Cell::content).collect()).to_note() },
@@ -428,7 +535,7 @@ impl Editor {
             }
             input @ (Input::Paste { .. } | Input::LineBreak | Input::Backspace | Input::Delete | Input::DeleteSelection | Input::DeleteWordBackward
                 | Input::DeleteWordForward | Input::ToggleFormat(_) | Input::ClearFormatting | Input::ToggleCode | Input::SetHeading(_)
-                | Input::SetTextStyle(_) | Input::ToggleList(_) | Input::ToggleChecked { .. } | Input::Complete { .. }) => input,
+                | Input::SetTextStyle(_) | Input::ToggleList(_) | Input::ToggleChecked { .. } | Input::Complete { .. } | Input::PasteRich { .. }) => input,
             _ => return None,
         })
     }
@@ -482,7 +589,7 @@ impl Editor {
                 *spot = Cell { image, ..new };
                 run = Run::Cell;
             }
-            TableOp::SetCells { cells, note } => {
+            TableOp::SetCells { cells, note, paste } => {
                 let c = Content::from_note(note);
                 for (k, (row, column)) in cells.into_iter().enumerate() {
                     if k >= c.line_count() { break; }
@@ -491,6 +598,7 @@ impl Editor {
                     let image = spot.image.take().filter(|_| new.text.text.is_empty());
                     *spot = Cell { image, ..new };
                 }
+                if let Some((row, column, table)) = paste { t.paste(row, column, Table::from_json(&table)); }
                 run = Run::Cell;
             }
             TableOp::InsertRow { at } => t.insert_row(at),
@@ -514,14 +622,7 @@ impl Editor {
             TableOp::FreezeRows { count } => t.frozen_rows = count.min(MAX_FROZEN),
             TableOp::FreezeColumns { count } => t.frozen_columns = count.min(MAX_FROZEN),
             TableOp::Clear { range } => for (r, c) in t.in_range(range) { t.cells[r][c] = Cell::default(); },
-            TableOp::Paste { row, column, table } => {
-                let from = Table::from_json(&table);
-                while t.rows() < row + from.rows() { t.insert_row(t.rows()); }
-                while t.columns() < column + from.columns() { t.insert_column(t.columns()); }
-                for (r, cells) in from.cells.into_iter().enumerate() {
-                    for (c, cell) in cells.into_iter().enumerate() { t.cells[row + r][column + c] = cell; }
-                }
-            }
+            TableOp::Paste { row, column, table } => t.paste(row, column, Table::from_json(&table)),
             TableOp::Format { range, input } => self.format_cells(&mut t, range, *input),
         }
         if let Some(c) = self.replace_table(at, &t) { self.change(c); }

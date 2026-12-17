@@ -48,34 +48,6 @@ extension TableContent {
         CellText.styled(attributedText(row: row, column: column), fonts: fonts.styled(styles[row][column].stored))
     }
 
-    /// Sets a cell's text, formatting and chips from text with `LinkChipAttachment`s in it.
-    mutating func setCell(_ s: NSAttributedString, row: Int, column: Int) {
-        setText(s, row: row, column: column)
-    }
-
-    /// Sets a cell to `text` as it would be pasted into it: an address on its own, or a
-    /// Markdown link `[title](https://…)`, becomes a chip, and `[ ] ` or `[x] ` at its start a checkbox. Returns
-    /// whether it made any chips.
-    @discardableResult
-    mutating func setPasted(_ text: String, row: Int, column: Int) -> Bool {
-        let box = text.range(of: #"^(- )?\[[ xX]\] "#, options: .regularExpression)
-        setCell(TableCellEditor.chipping(box.map { String(text[$0.upperBound...]) } ?? text), row: row, column: column)
-        styles[row][column] = box.map { .checklist(checked: text[$0].lowercased().contains("x")) } ?? CellStyle()
-        return hasLinks(row: row, column: column)
-    }
-
-    /// Sets a cell to pasted formatted text. Text with links in it becomes chips (losing its bold
-    /// and italic, which the links' Markdown would have thrown out of line); other text keeps its
-    /// formatting, and any chips it already has.
-    mutating func setPasted(_ s: NSAttributedString, row: Int, column: Int) {
-        if NoteDocument.links(in: s).isEmpty, TableCellEditor.chipping(s.string).containsAttachments {
-            setPasted(s.string, row: row, column: column)
-        } else {
-            setText(s, row: row, column: column)
-            styles[row][column] = CellStyle()
-        }
-    }
-
     /// A cell's text for a Markdown table: bold and italic as `**` and `*`, chips as Markdown
     /// links, `[title](address)`, a checkbox as `[ ] ` or `[x] ` and a heading in bold.
     func markdownCell(row: Int, column: Int) -> String {
@@ -193,7 +165,7 @@ extension TableView {
                 update("Remove Link") { content in
                     let s = content.attributedCell(row: cell.row, column: cell.column)
                     s.replaceCharacters(in: range, with: "")
-                    content.setCell(s, row: cell.row, column: cell.column)
+                    content.setText(s, row: cell.row, column: cell.column)
                 }
             }
             return
@@ -279,20 +251,6 @@ extension TableView {
 // MARK: - Chips in the cell editor
 
 extension TableCellEditor {
-    /// `text` as it goes into a cell when pasted: an address on its own, or
-    /// each Markdown link `[title](https://…)`, as a chip; each date and time in square
-    /// brackets as a stamp; and a cell that's just `:paste` as a paste widget.
-    static func chipping(_ text: String) -> NSMutableAttributedString {
-        if let (kind, direction) = NoteWidget.parse(text), TableContent.cellWidgetKinds.contains(kind) {
-            return NSMutableAttributedString(attributedString:
-                WidgetAttachment.string(for: WidgetBlock(kind: kind, direction: direction), attributes: [:]))
-        }
-        let s = NSMutableAttributedString(string: text)
-        NoteDocument.makeChips(in: s)
-        NoteDocument.makeStamps(in: s)
-        return s
-    }
-
     func chipAttachment(at index: Int) -> LinkChipAttachment? {
         guard let storage = textStorage, index >= 0, index < storage.length else { return nil }
         return storage.attribute(.attachment, at: index, effectiveRange: nil) as? LinkChipAttachment

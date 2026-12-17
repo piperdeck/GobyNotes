@@ -467,7 +467,8 @@ extension TableView {
 /// (from a note or another app, with its bold and italic).
 enum TableClip {
     case cells(TableContent)
-    case text(NSAttributedString, plain: Bool)
+    /// Text: Stickler's own, or another app's (`plain`, without formatting).
+    case text(NSMutableAttributedString, isNote: Bool, plain: Bool)
 
     /// Cells copied from a table: their text and formatting, as JSON.
     static let type = NSPasteboard.PasteboardType("app.stickler.table-cells")
@@ -486,12 +487,7 @@ enum TableClip {
             return .cells(cells)
         }
         guard let s = NoteDocument.read(from: pboard, type: type) else { return nil }
-        // Links become their Markdown, tables theirs and widgets their names; images are left out.
-        let text = NSMutableAttributedString(attributedString:
-            NoteDocument.markdownExport(NoteDocument.flatteningChips(NoteDocument.forOtherApps(s))))
-        text.mutableString.replaceOccurrences(of: "\u{FFFC}", with: "", options: [.literal],
-                                              range: NSRange(location: 0, length: text.length))
-        return .text(text, plain: type == .string)
+        return .text(s, isNote: type == NoteDocument.noteFragmentType, plain: type == .string)
     }
 
     /// Puts `cells` on the pasteboard in every form: for tables, for notes, and for other apps.
@@ -537,42 +533,9 @@ enum TableClip {
         }
         return out
     }
-
-    /// The cells' text with formatting, row by row.
-    static func grid(of cells: TableContent) -> [[NSAttributedString]] {
-        (0..<cells.rowCount).map { row in (0..<cells.columnCount).map { cells.attributedText(row: row, column: $0) } }
-    }
 }
 
 extension TableView {
-    /// Pasted text split into cells, keeping its formatting: a row per line, a column per tab.
-    /// Nil when it all fits in one cell. A final line break doesn't make an extra row.
-    static func grid(from text: NSAttributedString) -> [[NSAttributedString]]? {
-        let s = NSMutableAttributedString(attributedString: text)
-        for (target, replacement) in [("\r\n", "\n"), ("\r", "\n")] {
-            s.mutableString.replaceOccurrences(of: target, with: replacement, options: [.literal],
-                                               range: NSRange(location: 0, length: s.length))
-        }
-        var lines = split(s, at: 0x0A)
-        while lines.count > 1, lines.last?.length == 0 { lines.removeLast() }
-        let rows = lines.map { split($0, at: 0x09) }
-        guard rows.count > 1 || rows[0].count > 1 else { return nil }
-        let width = rows.map(\.count).max() ?? 1
-        // Short rows are filled out, so the pasted cells make a rectangle.
-        return rows.map { $0 + Array(repeating: NSAttributedString(), count: width - $0.count) }
-    }
-
-    private static func split(_ s: NSAttributedString, at separator: unichar) -> [NSAttributedString] {
-        let ns = s.string as NSString
-        var pieces: [NSAttributedString] = []
-        var start = 0
-        for i in 0...ns.length where i == ns.length || ns.character(at: i) == separator {
-            pieces.append(s.attributedSubstring(from: NSRange(location: start, length: i - start)))
-            start = i + 1
-        }
-        return pieces
-    }
-
     /// The selected cells, with their formatting, chips and images.
     var selectedCells: TableContent? {
         guard let selection = cellSelection else { return nil }

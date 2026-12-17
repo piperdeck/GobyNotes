@@ -576,65 +576,39 @@ extension TableView: ExtraCaretsHost {
         perform(.deleteSelection, name: "Cut", alone: true)
     }
 
-    /// Pastes at every cursor, as in a note: text of several lines (or cells copied from a
-    /// table) is shared out a line (or cell) per cursor, in order, the last cursor taking any
-    /// left over; text of one line goes in at every cursor. Returns false for images, which
-    /// are pasted at the primary cursor alone.
+    /// Pastes at every cursor: a line (or a cell copied from a table) to each, in order, the last of them putting any
+    /// left over in its cell and those below; one line goes in at every cursor. Returns false for images, which are
+    /// pasted at the primary cursor alone.
     @discardableResult
     func pasteAtCellCursors(from pboard: NSPasteboard) -> Bool {
-        guard let clip = TableClip.read(from: pboard) else { return false }
-        switch clip {
-        case .cells(let cells):
-            var pieces: [NSAttributedString] = []
-            for row in 0..<cells.rowCount {
-                for column in 0..<cells.columnCount {
-                    if cells.image(row: row, column: column) != nil { return false }
-                    pieces.append(cells.attributedText(row: row, column: column))
-                }
-            }
-            shareOut(pieces)
-        case .text(let text, let plain):
-            if plain { return pasteAtCellCursors(text: text.string) }
-            shareOut(Self.lines(of: text))
+        switch TableClip.read(from: pboard) {
+        case nil: return false
+        case .cells(let cells)?:
+            if !cells.allImages.isEmpty { return false }
+            paste(TableAttachment.string(for: TableBlock(cells), attributes: [:]), isNote: true)
+        case .text(let text, let isNote, _)?: paste(text, isNote: isNote)
         }
         return true
     }
 
-    /// Pastes plain text at every cursor; addresses become chips.
-    @discardableResult
-    func pasteAtCellCursors(text: String) -> Bool {
-        let lines = Self.lines(of: NSAttributedString(string: text)).map { TableCellEditor.chipping($0.string) }
-        shareOut(lines)
-        lookUpMissing(in: lines.flatMap { NoteDocument.links(in: $0) })
-        return true
-    }
-
-    /// `text`'s lines, without a final line break, and with tabs as spaces.
-    private static func lines(of text: NSAttributedString) -> [NSAttributedString] {
-        let ns = text.string as NSString
-        var lines: [NSAttributedString] = []
-        var loc = 0
-        while loc <= ns.length {
-            let newline = ns.rangeOfCharacter(from: .newlines, options: [], range: NSRange(location: loc, length: ns.length - loc))
-            let end = newline.location == NSNotFound ? ns.length : newline.location
-            let line = NSMutableAttributedString(attributedString: text.attributedSubstring(from: NSRange(location: loc, length: end - loc)))
-            line.mutableString.replaceOccurrences(of: "\t", with: " ", options: [.literal], range: NSRange(location: 0, length: line.length))
-            lines.append(line)
-            if newline.location == NSNotFound { break }
-            loc = NSMaxRange(newline)
+    /// Pastes text at the cell cursors, as cells when it's more than one cell's worth and there's one cursor.
+    func paste(_ text: NSMutableAttributedString, isNote: Bool, plain: Bool = false) {
+        guard let cell = active ?? cellSelection?.topLeft, let textView else { return }
+        if !isNote {
+            NoteDocument.makeChips(in: text)
+            NoteDocument.makeStamps(in: text)
         }
-        if lines.count > 1, lines.last?.length == 0 { lines.removeLast() }
-        return lines
-    }
-
-    /// Pastes `pieces`, one to a cursor.
-    private func shareOut(_ pieces: [NSAttributedString]) {
-        let all = NSMutableAttributedString()
-        for (i, piece) in pieces.enumerated() {
-            if i > 0 { all.append(NSAttributedString(string: "\n")) }
-            all.append(piece)
+        if !hasExtraCursors, let table = textView.core.pastedCells(note: NoteTextView.noteJSON(text), rich: !isNote) {
+            return pasteTable(table, at: cell)
         }
-        perform(.pasteNote(note: NoteTextView.noteJSON(all)), name: "Paste", alone: true)
+        if active == nil { activate(cell) }
+        if plain {
+            // Plain text picks up what typing would.
+            for key in CellFormatting.keys { editor.typingAttributes[key].map { text.addAttribute(key, value: $0, range: NSRange(location: 0, length: text.length)) } }
+        }
+        let json = NoteTextView.noteJSON(text)
+        perform(isNote ? .pasteNote(note: json) : .pasteRich(note: json), name: "Paste", alone: true)
+        lookUpMissing(in: content.allLinks)
     }
 }
 

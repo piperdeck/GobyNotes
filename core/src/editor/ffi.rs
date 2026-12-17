@@ -418,6 +418,11 @@ impl NoteEditor {
     pub fn cells_json(&self, at: u32, range: CellArea) -> Option<String> {
         Some(Json::Object(self.editor.lock().unwrap().table(at as usize)?.part(range.into()).to_json()).to_string())
     }
+    /// What's pasted (Stickler's own format, or with `rich` text from another app, as `PasteRich` takes it) as cells for
+    /// `TableEdit::Paste`; none when it goes into one cell.
+    pub fn pasted_cells(&self, note: String, rich: bool) -> Option<String> {
+        self.editor.lock().unwrap().pasted_cells(object(&note)?, rich).map(|t| Json::Object(t).to_string())
+    }
     /// What's on the clipboard (Stickler's own format and its text) as cells for `TableEdit::Paste`; none when it goes
     /// into one cell, through its own editor.
     pub fn clipboard_cells(&self, note: Option<String>, text: String) -> Option<String> {

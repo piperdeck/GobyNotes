@@ -132,8 +132,8 @@ impl Editor {
     pub(super) fn paste_rich(&mut self, note: Note, sel: Span) -> Option<(Span, Run)> {
         let text = Content::from_note(note.clone()).text;
         if self.is_in_code_at(sel.location) { return self.paste_text(&String::from_utf16_lossy(&text), true, sel, Vec::new()); }
-        let (_, mode) = self.paste_place(sel, text.last() == Some(&NEWLINE));
-        let incoming = self.imported_rich(note, mode);
+        let (_, mode) = self.paste_place(sel, text.last() == Some(&NEWLINE) && !self.is_cell);
+        let incoming = if self.is_cell { self.rich_in_cell(note) } else { self.imported_rich(note, mode) };
         self.paste_content(incoming, sel, mode)
     }
 

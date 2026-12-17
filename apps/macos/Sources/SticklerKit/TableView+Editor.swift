@@ -57,17 +57,23 @@ extension TableView {
     }
 
     func formatCells(_ cells: CellRange, _ input: EditInput, name: String) {
-        guard let textView, textView.isEditable, let index = textView.location(of: block) else { return }
+        edit(name: name) { $0.formatCells(at: $1, range: cells.area, input: input, selection: $2) }
+        editor.refreshFormattingControls()
+    }
+
+    /// Changes the table through the core, as an undoable step of its own.
+    func edit(name: String, _ change: (NoteEditor, UInt32, [TextSpan]) -> EditResult) {
+        guard let textView, textView.isEditable else { return }
         commitSession()
         textView.settleNativeEdits()
         textView.updateCoreSettings()
+        guard let index = textView.location(of: block) else { return }
         let before = Int(textView.core.undoCount())
-        var result = textView.core.formatCells(at: UInt32(index), range: cells.area, input: input, selection: [NSRange(location: index, length: 0).span])
+        var result = change(textView.core, UInt32(index), [NSRange(location: index, length: 0).span])
         result.selection = []
         textView.apply(result)
         textView.noteUndo.edited(from: before, name: name)
         commitSession()
-        editor.refreshFormattingControls()
         needsDisplay = true
     }
 

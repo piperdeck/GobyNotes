@@ -2106,15 +2106,33 @@ fn several_cells_take_what_a_note_does() {
     let e = ManyCells::new(json!([["one", "two", "three"]]), &[(0, 0, 0, 3), (0, 2, 0, 2)]);
     assert_eq!(e.many.copy(&e.cursors, &super::markdown::iso_stamp_text).plain, "one\nth");
     let mut e = ManyCells::new(json!([["one", "two", "three"]]), &[(0, 0, 0, 0), (0, 1, 0, 0), (0, 2, 0, 0)]);
-    e.input(paste("A\nB\nC\nD")).is(json!([["Aone", "Btwo", "C\u{2028}Dthree"]]), &[(0, 0, 1, 0), (0, 1, 1, 0), (0, 2, 3, 0)]);
-    e.input(paste("x")).is(json!([["Axone", "Bxtwo", "C\u{2028}Dxthree"]]), &[(0, 0, 2, 0), (0, 1, 2, 0), (0, 2, 4, 0)]);
+    // (With lines to spare, the last cursor's go in as they would at it alone: over its cell and those below.)
+    e.input(paste("A\nB\nC\nD\tE\n")).is(json!([["Aone", "Btwo", "C", ""], ["", "", "D", "E"]]), &[(0, 0, 1, 0), (0, 1, 1, 0), (1, 2, 1, 0)]);
+    e.input(ty("x")).is(json!([["Axone", "Bxtwo", "C", ""], ["", "", "Dx", "E"]]), &[(0, 0, 2, 0), (0, 1, 2, 0), (1, 2, 2, 0)]);
+    assert_eq!(e.ed.undo.len(), 2);
+    e.ed.undo();
+    e.cursors = e.ed.undo().cells;
+    e.is(json!([["one", "two", "three"]]), &[(0, 0, 0, 0), (0, 1, 0, 0), (0, 2, 0, 0)]);
+    let mut e = ManyCells::new(json!([["one"], ["two"]]), &[(0, 0, 0, 0), (0, 0, 3, 0)]);
+    e.input(paste("A\nB\n[x] C")).is(json!([["AoneB"], ["C"]]), &[(0, 0, 1, 0), (0, 0, 5, 0)]);
+    assert_eq!(e.ed.table(e.at).unwrap().cells[1][0].style.as_ref().unwrap()["checked"], true);
+    let mut e = ManyCells::new(json!([["a", "b"]]), &[(0, 0, 1, 0), (0, 1, 1, 0)]);
+    e.input(Input::PasteRich { note: content_with("1\n==2==\n3\n4", json!({"bold": [[0, 1]]})).to_note() }).is(json!([["a1", "2"], ["", "3"], ["", "4"]]), &[(0, 0, 2, 0), (2, 1, 1, 0)]);
+    let t = e.ed.table(e.at).unwrap();
+    assert_eq!((t.cells[0][0].text.marks.clone(), t.cells[0][1].text.marks.clone()), (vec![("bold".to_string(), Span::new(1, 1))], vec![("highlight-yellow".to_string(), Span::new(0, 1))]));
+    // What's pasted at one cursor, as cells.
+    let cells = |text: &str, rich| e.ed.pasted_cells(content_with(text, json!({})).to_note(), rich).map(|t| t["cells"].clone());
+    assert_eq!(cells("a\tb\nc\n\n", true), Some(json!([["a", "b"], ["c", ""]])));
+    assert_eq!(cells("a\tb", false), None);
+    assert_eq!(cells("| [x](https://a.b) | b |\n|---|---|", true), Some(json!([["\u{FFFC}", "b"]])));
+    assert_eq!(cells("one\n", true), None);
     let (from, at) = with_table(json!({"cells": [["1", "2"], ["3", "4"]]}));
     let options = super::markdown::MarkdownOptions { note_id: String::new(), widget_char: ';', stamp_text: &super::markdown::iso_stamp_text, note_title: &|_| None };
     let note = from.copy_cells(at, range(0, 0, 0, 1), &options).unwrap().note;
     let mut e = ManyCells::new(json!([["a", "b"]]), &[(0, 0, 1, 0), (0, 1, 1, 0)]);
     e.input(Input::PasteNote { note }).is(json!([["a1", "b2"]]), &[(0, 0, 2, 0), (0, 1, 2, 0)]);
     let mut e = ManyCells::new(json!([["a", "b"]]), &[(0, 0, 1, 0), (0, 1, 1, 0)]);
-    e.input(Input::PasteNote { note: content_with("1\n2\n3", json!({"bold": [[0, 1]]})).to_note() }).is(json!([["a1", "b2\u{2028}3"]]), &[(0, 0, 2, 0), (0, 1, 4, 0)]);
+    e.input(Input::PasteNote { note: content_with("1\n2\n3", json!({"bold": [[0, 1]]})).to_note() }).is(json!([["a1", "2"], ["", "3"]]), &[(0, 0, 2, 0), (1, 1, 1, 0)]);
 }
 
 // MARK: Changes from elsewhere

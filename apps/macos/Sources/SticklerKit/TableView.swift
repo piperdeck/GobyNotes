@@ -1059,41 +1059,20 @@ final class TableView: NSView {
         selectCells(CellRange(anchor: range.anchor, head: head))
     }
 
-    /// Pasted text split into cells: a row per line, a column per tab. Nil when it all fits in one
-    /// cell. A final line break doesn't make an extra row.
-    static func grid(from text: String) -> [[String]]? {
-        grid(from: NSAttributedString(string: text))?.map { $0.map(\.string) }
-    }
-
-    func pasteCells(_ grid: [[String]], at origin: Cell) {
-        pasteCells(grid.map { $0.map { NSAttributedString(string: $0) } }, at: origin)
-    }
-
-    /// Puts cells copied from a table into this one, text, formatting, chips and images.
+    /// Puts cells copied from a table into this one, text, formatting, styles, chips and images.
     func pasteCells(_ cells: TableContent, at origin: Cell) {
-        pasteCells(TableClip.grid(of: cells), styles: cells.styles, images: cells.images, at: origin)
+        guard let data = try? NoteStore.encoder.encode(NoteTable(location: 0, content: cells)) else { return }
+        pasteTable(String(decoding: data, as: UTF8.self), at: origin)
     }
 
-    /// Puts `grid` (text with its formatting) into the table with its first cell at `origin`,
-    /// adding rows and columns where it runs past the edge, as one undoable step, and selects the
-    /// cells it filled. Any `images` (in the grid's shape) go in their cells in place of text.
-    func pasteCells(_ grid: [[NSAttributedString]], styles: [[CellStyle]]? = nil, images: [[TableImage?]]? = nil, at origin: Cell) {
-        guard let width = grid.first?.count, width > 0 else { return }
-        let end = Cell(row: origin.row + grid.count - 1, column: origin.column + width - 1)
-        update("Paste") { content in
-            while content.rowCount <= end.row { content.insertRow(at: content.rowCount) }
-            while content.columnCount <= end.column { content.insertColumn(at: content.columnCount) }
-            for (r, row) in grid.enumerated() {
-                for (c, text) in row.enumerated() {
-                    content.setPasted(text, row: origin.row + r, column: origin.column + c)
-                    if let styles { content.styles[origin.row + r][origin.column + c] = styles[r][c] }
-                    if let images, r < images.count, c < images[r].count, let image = images[r][c] {
-                        content.setImage(image, row: origin.row + r, column: origin.column + c)
-                    }
-                }
-            }
+    /// Puts a table's cells (its JSON) over these from `origin` on, with rows and columns added where it runs past the
+    /// edge, as one undoable step, and selects the cells it filled.
+    func pasteTable(_ table: String, at origin: Cell) {
+        guard let cells = (try? JSONSerialization.jsonObject(with: Data(table.utf8)) as? [String: Any])?["cells"] as? [[Any]], let first = cells.first else { return }
+        edit(name: "Paste") { core, at, selection in
+            core.editTable(at: at, edit: .paste(row: UInt32(origin.row), column: UInt32(origin.column), cells: table), selection: selection)
         }
-        selectCells(CellRange(anchor: origin, head: end))
+        selectCells(CellRange(anchor: origin, head: Cell(row: origin.row + cells.count - 1, column: origin.column + first.count - 1)))
         lookUpMissing(in: content.allLinks)
     }
 
@@ -1220,13 +1199,11 @@ final class TableView: NSView {
         switch TableClip.read(from: .general) {
         case .cells(let cells)?:
             return pasteCells(cells, at: selection.topLeft)
-        case .text(let text, _)?:
-            if let grid = Self.grid(from: text) { return pasteCells(grid, at: selection.topLeft) }
+        case .text(let text, let isNote, let plain)?:
+            paste(text, isNote: isNote, plain: plain)
         case nil:
-            return NSSound.beep()
+            NSSound.beep()
         }
-        activate(selection.topLeft)
-        editor.paste(sender)
     }
 
     private func extendSelection(_ direction: Direction) {
@@ -2228,7 +2205,6 @@ final class TableCellEditor: NSTextView {
 
     override func pasteAsPlainText(_ sender: Any?) {
         guard let text = NSPasteboard.general.string(forType: .string) else { return }
-        if let table, table.hasExtraCursors, table.pasteAtCellCursors(text: text) { return }
         paste(text: text)
     }
 
@@ -2286,64 +2262,17 @@ final class TableCellEditor: NSTextView {
             if let image = cells.image(row: 0, column: 0), let table, let cell = table.active {
                 return table.putImages([image], at: cell, actionName: "Paste Image")
             }
-            insertCellText(cells.attributedText(row: 0, column: 0))
+            table?.paste(TableAttachment.string(for: TableBlock(cells), attributes: [:]), isNote: true)
         case .cells(let cells):
             if let table, let cell = table.active { table.pasteCells(cells, at: cell) }
-        case .text(let text, let plain):
-            if let grid = TableView.grid(from: text), let table, let cell = table.active {
-                table.pasteCells(grid, at: cell)
-            } else if plain || Self.chipping(Self.singleLine(text.string)).containsAttachments {
-                // An address on its own, and links (which come as Markdown), become chips, as
-                // they do in a note. Like `TableContent.setPasted`, that leaves bold and italic behind.
-                insertPlain(Self.singleLine(text.string))
-            } else {
-                insertCellText(Self.singleLine(text))
-            }
+        case .text(let text, let isNote, let plain):
+            table?.paste(text, isNote: isNote, plain: plain)
         }
     }
 
-    /// Plain text with tabs or line breaks fills cells; anything else goes into this cell's text
-    /// as one line, picking up the current bold and italic like typing would.
+    /// Pastes text without formatting.
     func paste(text: String) {
-        if let grid = TableView.grid(from: text), let table, let cell = table.active {
-            table.pasteCells(grid, at: cell)
-        } else {
-            insertPlain(Self.singleLine(text))
-        }
-    }
-
-    /// Pastes one line of plain text, in which an address on its own, links, stamps and a checkbox are read.
-    private func insertPlain(_ text: String) {
-        table?.perform(.paste(text: text, plain: false), name: "Paste", alone: true)
-        if let table { table.lookUpMissing(in: table.content.allLinks) }
-    }
-
-    /// Inserts text with its own formatting flags (and no others) in place of the selection.
-    func insertCellText(_ text: NSAttributedString) {
-        table?.perform(.pasteNote(note: NoteTextView.noteJSON(text)), name: "Paste", alone: true)
-    }
-
-    static func singleLine(_ text: String) -> String {
-        text.components(separatedBy: .newlines).map { $0.replacingOccurrences(of: "\t", with: " ") }
-            .filter { !$0.isEmpty }.joined(separator: " ")
-    }
-
-    /// The same, keeping the text's formatting.
-    static func singleLine(_ text: NSAttributedString) -> NSAttributedString {
-        let ns = text.string as NSString
-        let out = NSMutableAttributedString()
-        var start = 0
-        for i in 0...ns.length {
-            let isBreak = i < ns.length && Unicode.Scalar(ns.character(at: i)).map { CharacterSet.newlines.contains($0) } == true
-            guard i == ns.length || isBreak else { continue }
-            if i > start {
-                if out.length > 0 { out.append(NSAttributedString(string: " ")) }
-                out.append(text.attributedSubstring(from: NSRange(location: start, length: i - start)))
-            }
-            start = i + 1
-        }
-        out.mutableString.replaceOccurrences(of: "\t", with: " ", options: [.literal], range: NSRange(location: 0, length: out.length))
-        return out
+        table?.paste(NoteDocument.sanitized(NSAttributedString(string: text)), isNote: false, plain: true)
     }
 
     // Copying (or dragging) text out of a cell takes its formatting along: back into a table,
@@ -2363,19 +2292,12 @@ final class TableCellEditor: NSTextView {
 
     /// A drop goes into this cell's text as one line.
     override func readSelection(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
-        guard let clip = TableClip.read(from: pboard, types: [type]) else { return false }
-        switch clip {
-        case .cells(let cells):
-            let text = NSMutableAttributedString()
-            for row in 0..<cells.rowCount {
-                for column in 0..<cells.columnCount {
-                    if text.length > 0 { text.append(NSAttributedString(string: " ")) }
-                    text.append(cells.attributedText(row: row, column: column))
-                }
-            }
-            insertCellText(Self.singleLine(text))
-        case .text(let text, _):
-            insertCellText(Self.singleLine(text))
+        switch TableClip.read(from: pboard, types: [type]) {
+        case nil: return false
+        case .cells(let cells)?: table?.perform(.pasteNote(note: NoteTextView.noteJSON(TableAttachment.string(for: TableBlock(cells), attributes: [:]))), name: "Paste", alone: true)
+        case .text(let text, let isNote, _)?:
+            let json = NoteTextView.noteJSON(text)
+            table?.perform(isNote ? .pasteNote(note: json) : .pasteRich(note: json), name: "Paste", alone: true)
         }
         return true
     }
