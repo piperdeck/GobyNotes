@@ -39,7 +39,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     var linesToRecord: [Int] = []
     var selectionBeforeEdit: [TextSpan]?
     /// While an input method composes: where its text will go, and what's there.
-    var composing: (range: NSRange, text: NSAttributedString)?
+    var composing: (range: NSRange, text: NSAttributedString, length: Int)?
     var isEndingComposing = false
     /// How the next change to a table counts for undo (`recordTable`).
     var tableStep: (how: RecordedEdit, name: String)?
@@ -858,6 +858,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     public override func insertText(_ string: Any, replacementRange: NSRange) {
         let typed = (string as? String) ?? (string as? NSAttributedString)?.string ?? ""
+        // (AppKit types what was marked as it unmarks it; `endComposing` has it.)
+        guard !isEndingComposing else { return }
         let composed = endComposing()
         let at = composed == nil && replacementRange.location != NSNotFound ? replacementRange : nil
         if at != nil { clearExtraCursors() }
@@ -919,10 +921,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// While a dead key is held, the accent shows at the primary cursor; the finished
     /// character is typed at all of them.
     public override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        guard !isEndingComposing else { return super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange) }
         if composing == nil {
             settleNativeEdits()
             let at = replacementRange.location != NSNotFound && !hasMarkedText() ? replacementRange : self.selectedRange()
-            composing = (at, ownedStorage.attributedSubstring(from: at))
+            composing = (at, ownedStorage.attributedSubstring(from: at), ns.length)
         }
         isDrivingCursors = hasExtraCursors
         super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)

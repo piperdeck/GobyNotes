@@ -6,7 +6,7 @@ import SticklerSync
 /// Owns the open note windows and moves notes between windows, All Notes, the archive and the trash.
 public final class NotesController {
     public let store: NoteStore
-    private var controllers: [UUID: NoteWindowController] = [:]
+    private(set) var controllers: [UUID: NoteWindowController] = [:]
     private var allNotesController: AllNotesWindowController?
     private var purgeTimer: Timer?
     private var peersWatch: AnyCancellable?

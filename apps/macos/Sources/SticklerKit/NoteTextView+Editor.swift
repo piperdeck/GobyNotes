@@ -471,12 +471,12 @@ extension NoteTextView {
         guard let was = composing else { return nil }
         isApplyingCore = true
         isDrivingCursors = hasExtraCursors
-        let marked = markedRange()
-        let range = marked.location == NSNotFound ? NSRange(location: was.range.location, length: 0) : marked
         isEndingComposing = true
-        super.unmarkText()
+        if hasMarkedText() { super.unmarkText() }
         isEndingComposing = false
-        ownedStorage.replaceCharacters(in: range, with: was.text)
+        // Whatever composing has left there.
+        let left = max(0, ns.length - was.length + was.range.length)
+        ownedStorage.replaceCharacters(in: NSRange(location: was.range.location, length: left), with: was.text)
         isApplyingCore = false
         composing = nil
         isFromCore = true
