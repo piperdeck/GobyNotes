@@ -44,6 +44,7 @@ Extract, don't rewrite. Each step moves one piece into `core/`, replacing Androi
 | 5 | Parsers (line, code, quote, heading, fold, tag), titles, previews and search | Done 2026-12-14 ("Step 5: where it's got to") |
 | 6 | Widgets: evaluation, dependencies, the display model, actions | Done 2026-12-14 ("Step 6: where it's got to") |
 | 7 | **Windows**: the editing rules and undo move into the core as an edit API (decided 2026-12-14, so the Windows editor doesn't port them to C++), then the Qt front end on it ([windows.md](../apps/windows.md)) | Spec written 2026-12-14. The edit API: [edit-api.md](edit-api.md). Phases 1–4 done, phase 5 under way on the Mac, on `cross-platform/rust-core/changes-6`, unmerged until phase 5 (2026-12-16) |
+| 7.5 | Complete step 3: Automerge documents owned by the core become the source of truth. | Not done |
 | 8 | **iOS** ([ios.md](../apps/ios.md)), the edit API's second user | Not started |
 | Later | The web client ([web.md](../apps/web.md)); Linux on the Windows front end | Not started |
 | Aspirational | [P2P sync](../features/p2p-sync.md) and [Stickler Monitor](../apps/monitor.md), if there's ever a team | — |
