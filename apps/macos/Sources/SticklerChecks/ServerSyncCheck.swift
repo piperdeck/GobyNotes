@@ -96,7 +96,8 @@ enum ServerSyncCheck {
         guard let line = String(data: out.fileHandleForReading.availableData, encoding: .utf8),
               let info = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: String],
               let base = info["base"], let username = info["username"], let password = info["password"],
-              let other = info["other"], let otherPassword = info["otherPassword"] else {
+              let other = info["other"], let otherPassword = info["otherPassword"],
+              let temp = info["temp"], let tempPassword = info["tempPassword"] else {
             print("✗ the test server didn't start (it needs Node and apps/server's npm install)")
             exit(1)
         }
@@ -106,6 +107,21 @@ enum ServerSyncCheck {
             print(ok ? "✓ \(what)" : "✗ \(what)")
             if !ok { failures.append(what) }
         }
+
+        // An admin's temporary password: signing in asks for a new one, and works once it's chosen.
+        let session = SyncSession()
+        let (url, serverInfo) = try awaitResult { try await session.lookUp(base) }
+        func signIn(_ password: String) throws -> SyncSession.Pending {
+            try awaitResult { try await session.signIn(server: url, info: serverInfo, username: temp, password: password) }
+        }
+        var refused: String?
+        do { _ = try signIn(tempPassword) } catch let failure as ServerAPI.Failure { refused = failure.code }
+        step("a temporary password asks for a new one", refused == "password_change_required")
+        try awaitResult { try await session.replaceTemporaryPassword(server: url, username: temp, current: tempPassword, new: "their-own-password") }
+        let pending = try signIn("their-own-password")
+        step("the new password signs in", pending.account.username == temp)
+        let devices = try awaitResult { try await Server(address: base, token: pending.token).devices() }
+        step("the tries before it leave no devices behind", devices.count == 1)
 
         let a = try awaitResult { try await Mac(base, username, password, "Checks A") }
         let b = try awaitResult { try await Mac(base, username, password, "Checks B") }

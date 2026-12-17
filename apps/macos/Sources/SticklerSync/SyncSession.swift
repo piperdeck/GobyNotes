@@ -109,11 +109,32 @@ import SticklerRust
             }
         }
         let local = store?.notes.keys.map(\.uuidString) ?? []
-        let plan = try await ServerAPI.failing { try await server.plan(local: local) }
+        let plan = try await ServerAPI.failing {
+            do { return try await server.plan(local: local) } catch {
+                // Not signed in after all (a temporary password, say): the new device token goes.
+                try? await server.signOut(device: "current")
+                throw error
+            }
+        }
         let account = Account(server: url, serverName: info.name, username: signed.user.username,
                               deviceID: signed.device.id, deviceName: signed.device.name)
         return Pending(account: account, token: signed.token, upload: Int(plan.upload), download: Int(plan.download),
                        serverIsEmpty: plan.serverIsEmpty)
+    }
+
+    /// Replaces the temporary password an admin gave with the person's own, after `signIn` failed with
+    /// `password_change_required`. The device it signs in to do that is signed out again.
+    public func replaceTemporaryPassword(server url: URL, username: String, current: String, new: String) async throws {
+        let server = Server(address: url.absoluteString, token: nil)
+        try await ServerAPI.failing {
+            _ = try await server.signIn(username: username, password: current, deviceName: Self.deviceName,
+                                        platform: "macOS", appVersion: Self.appVersion)
+            do { try await server.changePassword(current: current, new: new) } catch {
+                try? await server.signOut(device: "current")
+                throw error
+            }
+            try? await server.signOut(device: "current")
+        }
     }
 
     /// The person said no to the first sync: the new device token goes.
