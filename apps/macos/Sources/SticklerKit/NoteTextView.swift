@@ -872,7 +872,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
 
     /// The table on the line above the one starting at `location`, an empty one: what typing its name leaves.
-    private func tableJustAbove(_ location: Int) -> Int? {
+    func tableJustAbove(_ location: Int) -> Int? {
         guard location >= 2, let table = tableView(at: location - 2), table.content.rowCount == 1, table.content.columnCount == 1,
               table.content.cells[0][0].isEmpty else { return nil }
         return location - 2

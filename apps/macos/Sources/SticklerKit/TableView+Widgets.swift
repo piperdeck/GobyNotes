@@ -292,41 +292,11 @@ extension TableCellEditor: CompletionMenuHost {
     /// (after a colon and the letters typed so far), and in a cell holding nothing but `:` and
     /// letters, `:paste` too.
     func cellCompletionCandidate() -> WidgetCompletion? {
-        guard let table, table.textView?.isEditable == true, !table.hasExtraCursors, table.activeImage == nil,
-              !hasMarkedText(), selectedRanges.count == 1 else { return nil }
-        let sel = selectedRange()
-        guard sel.length == 0, sel.location > 0 else { return nil }
-        let ns = string as NSString
-        guard !CodeParser.inlineSpans(ns, in: NSRange(location: 0, length: ns.length))
-            .contains(where: { sel.location > $0.location && sel.location < NSMaxRange($0) }) else { return nil }
-        // The word being typed: letters back from the caret, after a colon.
-        var start = sel.location
-        while start > 0, let c = Unicode.Scalar(ns.character(at: start - 1)), CharacterSet.letters.contains(c) { start -= 1 }
-        guard start > 0, ns.character(at: start - 1) == NoteWidget.character.utf16.first else { return nil }
-        let colon = start - 1
-        if colon > 0 {
-            // Only where a word could start: after a space or a line break, or an opening bracket or quote.
-            guard let before = Unicode.Scalar(ns.character(at: colon - 1)),
-                  CharacterSet.whitespacesAndNewlines.contains(before) || "([{\"'“‘".unicodeScalars.contains(before)
-            else { return nil }
-        }
-        if sel.location < ns.length, let next = Unicode.Scalar(ns.character(at: sel.location)),
-           CharacterSet.alphanumerics.contains(next) { return nil }
-        let query = ns.substring(with: NSRange(location: start, length: sel.location - start))
-        let alone = colon == 0 && sel.location == ns.length
-        // Mid-text, a stamp needs a letter or two typed first, as in a note.
-        guard alone || !query.isEmpty else { return nil }
-        let matches = NoteMacro.all.filter { macro in
-            guard macro.offeredName(for: query) != nil else { return false }
-            switch macro {
-            case .stamp: return true
-            case .widget(let kind): return alone && TableContent.cellWidgetKinds.contains(kind)
-            case .table: return false
-            }
-        }
-        guard !matches.isEmpty else { return nil }
-        return WidgetCompletion(range: NSRange(location: colon, length: sel.location - colon), query: query,
-                                matches: matches, selected: 0)
+        guard let table, let textView = table.textView, textView.isEditable, let cell = table.active, !table.hasExtraCursors, table.activeImage == nil,
+              !hasMarkedText(), selectedRanges.count == 1, selectedRange().length == 0, string.contains(NoteWidget.character),
+              let index = textView.location(of: table.block),
+              let found = textView.core.cellCompletion(at: UInt32(index), cursor: CellCaret(cell, selectedRange())) else { return nil }
+        return WidgetCompletion(found.info, rows: found.rows)
     }
 
     /// Shows, updates or hides the list to match the text at the caret.
@@ -356,16 +326,7 @@ extension TableCellEditor: CompletionMenuHost {
     }
 
     private func showCellCompletion() {
-        let content = cellCompletion.map { completion in
-            CompletionMenu.Content(
-                rows: completion.matches.map { macro in
-                    let offered = macro.offeredName(for: completion.query) ?? macro.name
-                    let detail = offered == macro.name ? macro.summary : "\(macro.summary) (\(NoteWidget.character)\(macro.name))"
-                    return CompletionMenu.Row(title: NoteWidget.character + offered, detail: detail)
-                },
-                selected: completion.selected, anchor: completion.range.location)
-        }
-        Self.presentCompletionMenu(self, content)
+        Self.presentCompletionMenu(self, cellCompletion?.menuContent)
     }
 
     /// Shows the list. Checks swap it out so no popover appears.
@@ -430,10 +391,6 @@ extension TableCellEditor: CompletionMenuHost {
     func insertMacro(_ macro: NoteMacro, replacing range: NSRange) {
         dismissedCellCompletion = nil
         hideCellCompletion()
-        let actionName = switch macro {
-        case .stamp(let kind): kind.showsTime ? "Insert Date and Time" : "Insert Date"
-        default: "Insert Widget"
-        }
-        table?.perform(.complete(name: macro.name), at: NSRange(location: NSMaxRange(range), length: 0), name: actionName, alone: true)
+        table?.perform(.complete(name: macro.name), at: NSRange(location: NSMaxRange(range), length: 0), name: macro.actionName, alone: true)
     }
 }

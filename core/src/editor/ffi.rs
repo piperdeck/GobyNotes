@@ -140,6 +140,13 @@ pub struct CompletionInfo {
     pub query: String,
 }
 
+/// What a list could complete in a table's cell, and its rows.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct CellCompletion {
+    pub info: CompletionInfo,
+    pub rows: Vec<WidgetAlias>,
+}
+
 /// Another name for something in the list of widgets: `alias` for `name` (`total` for `sum`).
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct WidgetAlias {
@@ -250,6 +257,10 @@ fn core_carets(c: &[CellCaret]) -> Vec<super::CellCursor> {
 #[uniffi::export]
 pub fn merge_cursors(cursors: Vec<TextSpan>) -> Vec<TextSpan> { super::merged(&spans(&cursors)).into_iter().map(Into::into).collect() }
 
+/// Math's operations for `query`: what each puts in, with `□` for each number, and its name.
+#[uniffi::export]
+pub fn math_operations(query: String) -> Vec<ListRow> { super::operations(&query).into_iter().map(|(t, n)| ListRow { title: t.into(), detail: n.into() }).collect() }
+
 /// A note open for editing: the core holds its content, and the front end applies what each input changes.
 #[derive(uniffi::Object)]
 pub struct NoteEditor {
@@ -316,8 +327,6 @@ impl NoteEditor {
     pub fn macros(&self, query: String, stamps_only: bool) -> Vec<WidgetAlias> {
         self.editor.lock().unwrap().macros(&query, stamps_only).into_iter().map(|(alias, name)| WidgetAlias { alias, name }).collect()
     }
-    /// The rows for `operations` (what each puts in, with `□` for each number, and its name, which chooses it).
-    pub fn operations(&self, query: String) -> Vec<ListRow> { super::operations(&query).into_iter().map(|(t, n)| ListRow { title: t.into(), detail: n.into() }).collect() }
     /// The rows for `variables` at a caret at `at` (each name, which chooses it, and its value).
     pub fn variables(&self, at: u32) -> Vec<ListRow> {
         self.editor.lock().unwrap().variables(at as usize).into_iter().map(|(title, detail)| ListRow { title, detail }).collect()
@@ -403,6 +412,12 @@ impl NoteEditor {
     /// Drops the empty rows and columns at a table's edges, up to the ones given (where the cursor is), as no undo step.
     pub fn prune_table(&self, at: u32, keep_row: Option<u32>, keep_column: Option<u32>) -> EditResult {
         self.editor.lock().unwrap().prune_table(at as usize, keep_row.map(|k| k as usize), keep_column.map(|k| k as usize)).into()
+    }
+    /// What a list could complete at a caret in a cell, and its rows (as `completion` and `macros` give a note's).
+    pub fn cell_completion(&self, at: u32, cursor: CellCaret) -> Option<CellCompletion> {
+        let cell = self.cell_editor(at, cursor.row, cursor.column)?;
+        let info = cell.completion(cursor.span.location)?;
+        Some(CellCompletion { rows: cell.macros(info.query.clone(), info.kind == "stamps"), info })
     }
     pub fn cell_cursors(&self, at: u32, cursors: Vec<CellCaret>) -> Option<Arc<CellCursorsEditor>> {
         let many = self.editor.lock().unwrap().cell_cursors(at as usize, &core_carets(&cursors))?;

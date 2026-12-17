@@ -1,5 +1,6 @@
 import AppKit
 import SticklerCore
+import SticklerRust
 
 /// The tags offered while a `#tag` is typed: making a new one named what's typed, then the ones already used, in this
 /// note or any other. Only choosing one makes a tag; otherwise what's typed stays text.
@@ -34,23 +35,11 @@ extension NoteTextView {
     /// The tags on offer for what's typed after a `#` just before the caret (outside code), most used first: every
     /// tag, once just the `#` is typed. Only when what follows the caret is whitespace or the end of the line, so a
     /// `#` typed in front of a word (as heading marks are) is just text. Nil if there's nothing to offer.
-    func tagCompletionCandidate() -> TagCompletion? {
-        let sel = selectedRange()
-        guard isEditable, !hasMarkedText(), selectedRanges.count == 1, sel.length == 0 else { return nil }
-        let prefix = LineParser.parse(ownedStorage, paragraphContaining: sel.location)
-        guard sel.location > prefix.contentStart, sel.location <= prefix.contentEnd, !isInCodeBlock(prefix) else { return nil }
-        if sel.location < prefix.contentEnd, let after = UnicodeScalar(ns.character(at: sel.location)),
-           !CharacterSet.whitespaces.contains(after) { return nil }
-        var hash = sel.location
-        while hash > prefix.contentStart, TagParser.isNameCharacter(ns.character(at: hash - 1)) { hash -= 1 }
-        hash -= 1
-        guard hash >= prefix.contentStart,
-              TagParser.canStart(ns, at: hash, lineStart: prefix.contentStart) || followsTag(hash),
-              !CodeParser.inlineSpans(ns, in: prefix.contentRange).contains(where: { NSLocationInRange(hash, $0) })
-        else { return nil }
-
-        let range = NSRange(location: hash + 1, length: sel.location - hash - 1)
-        let query = ns.substring(with: range)
+    func tagCompletionCandidate(_ info: CompletionInfo?) -> TagCompletion? {
+        guard let info, info.kind == "tags" else { return nil }
+        // (What a tag replaces is the `#` too.)
+        let range = NSRange(location: Int(info.range.location) + 1, length: Int(info.range.length) - 1)
+        let query = info.query
         let key = TagParser.key(query)
         // This note's tags come first, so their spelling wins.
         let own = NoteDocument.tagAttachments(in: ownedStorage).map(\.attachment.name)
@@ -65,8 +54,8 @@ extension NoteTextView {
 
     /// What the list of tags should become. Only typing opens it (again, after Escape or a click put it away);
     /// moving the caret just keeps it up to date.
-    func nextTagCompletion(typing: Bool) -> TagCompletion? {
-        guard typing || tagCompletion != nil, var candidate = tagCompletionCandidate() else { return nil }
+    func nextTagCompletion(_ info: CompletionInfo?, typing: Bool) -> TagCompletion? {
+        guard typing || tagCompletion != nil, var candidate = tagCompletionCandidate(info) else { return nil }
         // The row chosen with the arrow keys keeps the focus while it's still there.
         if let current = tagCompletion, current.range.location == candidate.range.location {
             if current.offersCreate, current.selected == 0 {
@@ -79,47 +68,12 @@ extension NoteTextView {
         return candidate
     }
 
-    /// Whether the character at `index` is a tag.
-    func isTag(at index: Int) -> Bool {
-        index >= 0 && index < ownedStorage.length && ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) is TagAttachment
-    }
-
-    /// Whether the `#` at `hash` comes straight after a tag, as when typing tags back to back.
-    func followsTag(_ hash: Int) -> Bool {
-        guard hash > 0, hash < ns.length, ns.character(at: hash) == 0x23 else { return false }
-        return ownedStorage.attribute(.attachment, at: hash - 1, effectiveRange: nil) is TagAttachment
-    }
-
-    /// Replaces the typed tag, `#` and all, with the tag `name`. Tags sit right next to each
-    /// other, so one typed straight after another stays there. Undo puts back what was typed.
-    func insertTag(_ name: String, replacing range: NSRange) {
+    /// Makes the typed tag, `#` and all, the tag `name`. Undo puts back what was typed.
+    func insertTag(_ name: String) {
         hideCompletionMenu()
-        let typed = NSRange(location: range.location - 1, length: range.length + 1)
-        asSeparateUndoStep {
-            replaceWithTags([(typed, name)], actionName: "Make Tag")
-        }
+        perform(.complete(name: name), name: "Make Tag")
         // Completing never reopens the list for the same tag.
         hideCompletionMenu()
-    }
-
-    /// Replaces each range with a tag of that name, as one undoable change, keeping the
-    /// selection where it was in the text around them.
-    func replaceWithTags(_ edits: [(NSRange, String)], actionName: String) {
-        let sorted = edits.sorted { $0.0.location < $1.0.location }
-        guard shouldChangeText(inRanges: sorted.map { NSValue(range: $0.0) },
-                               replacementStrings: sorted.map { _ in "\u{FFFC}" }) else { return }
-        let old = selectedRange()
-        ownedStorage.beginEditing()
-        for (range, name) in sorted.reversed() {
-            ownedStorage.replaceCharacters(in: range, with: TagAttachment.string(name: name, attributes: attributesForInsertion(at: range)))
-        }
-        ownedStorage.endEditing()
-        didChangeText()
-        undoManager?.setActionName(actionName)
-        let placed = sorted.map { ($0.0, "\u{FFFC}") }
-        let start = Self.map(old.location, through: placed)
-        let end = Self.map(NSMaxRange(old), through: placed)
-        setSelectedRange(NSRange(location: start, length: max(0, end - start)))
     }
 }
 

@@ -57,34 +57,6 @@ extension NoteTextView {
 
     // MARK: Making items
 
-    /// Makes the line holding `range` (the text of an otherwise empty line) a numbered item, throwing that text away,
-    /// and leaves the caret at its start. With `startsOver`, it starts a list of its own rather than carrying on from
-    /// one directly above.
-    func insertNumlist(replacing range: NSRange, format: NumlistFormat? = nil, startsOver: Bool = false) {
-        dismissedWidgetCompletion = nil
-        hideCompletionMenu()
-        let prefix = LineParser.parse(ownedStorage, paragraphContaining: range.location)
-        let target = NSRange(location: prefix.contentStart, length: max(0, NSMaxRange(range) - prefix.contentStart))
-        asSeparateUndoStep {
-            if target.length > 0 {
-                guard shouldChangeText(in: target, replacementString: "") else { return }
-                ownedStorage.replaceCharacters(in: target, with: "")
-                didChangeText()
-            }
-            var options = NumlistOptions(format: format)
-            setLineStyles([(prefix.start, .numbered(options))])
-            if startsOver {
-                if numberedItems()[prefix.start]?.continues == true {
-                    options.start = .restart
-                    setLineStyles([(prefix.start, .numbered(options))])
-                }
-            }
-            undoManager?.setActionName("Numbered List")
-        }
-        setSelectedRange(NSRange(location: target.location, length: 0))
-        scrollRangeToVisible(selectedRange())
-    }
-
     @objc public func toggleNumberedList(_ sender: Any?) { toggleList(.numbered) }
 
     // MARK: Options

@@ -140,34 +140,6 @@ extension NoteTextView {
         }
     }
 
-    // MARK: Making tables
-
-    /// Replaces `range` (a line's text) with a new 1×1 table, and starts editing its cell.
-    func insertTable(replacing range: NSRange) {
-        dismissedWidgetCompletion = nil
-        hideCompletionMenu()
-        var attrs = attributesForInsertion(at: range)
-        attrs[.stBold] = nil
-        attrs[.stItalic] = nil
-        attrs[.stHighlight] = nil
-        attrs[.stStrikethrough] = nil
-        let block = TableBlock()
-        let out = TableAttachment.string(for: block, attributes: attrs)
-        let end = NSMaxRange(range)
-        if end >= ns.length || ns.character(at: end) != 0x0A {
-            out.append(NSAttributedString(string: "\n", attributes: attrs))
-        }
-        asSeparateUndoStep {
-            guard shouldChangeText(in: range, replacementString: out.string) else { return }
-            ownedStorage.replaceCharacters(in: range, with: out)
-            didChangeText()
-            undoManager?.setActionName("Insert Table")
-        }
-        setSelectedRange(NSRange(location: min(range.location + 2, ns.length), length: 0))
-        positionTables()
-        tableView(for: block)?.activate(TableView.Cell(row: 0, column: 0))
-    }
-
     // MARK: Moving in and out of tables
 
     /// Leaves a table for the line after it (at its start) or before it (at its end). Where
