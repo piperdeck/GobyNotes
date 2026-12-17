@@ -32,6 +32,18 @@ fn keystrokes_in_a_long_note() {
     let start = Instant::now();
     for _ in 0..20 { caret = ed.input(Input::MoveLinesUp, &[caret]).selection[0]; }
     println!("moving a line: {:.3} ms", start.elapsed().as_secs_f64() * 1000.0 / 20.0);
+    // Someone else typing, with two hundred steps to move through each change.
+    for k in 0..200 { ed.break_run(); ed.input(Input::Type { text: "b".into(), kinds: None }, &[Span::new(ed.content.start(k * 5 + 1), 0)]); }
+    let mut other = Editor::new(Content::from_note(ed.content.to_note()), Settings::default());
+    let mut spent = 0.0;
+    for k in 0..20 {
+        other.input(Input::Type { text: "z".into(), kinds: None }, &[Span::new(k, 0)]);
+        let note = other.content.to_note();
+        let start = Instant::now();
+        caret = ed.receive(note, &[caret], None).selection[0];
+        spent += start.elapsed().as_secs_f64() * 1000.0;
+    }
+    println!("a change from elsewhere: {:.3} ms", spent / 20.0);
     let start = Instant::now();
     while ed.can_undo() { ed.undo(); }
     println!("undoing everything: {:.3} ms", start.elapsed().as_secs_f64() * 1000.0);

@@ -55,6 +55,8 @@ public:
     QVector<Cursor> cursors() const;
     void setCursors(const QVector<Cursor>& cursors);
     void putCursors(const rust::Vec<stickler::CellCursor>& cursors);
+    // Every cursor, as the core has them.
+    std::vector<stickler::CellCursor> cellCursors() const { return spans(cursors()); }
     // Where a cell, or a column's or row's handle, is drawn.
     QRectF cellRect(int row, int column) const;
     QRectF handleRect(bool column, int index) const;

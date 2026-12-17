@@ -2075,3 +2075,231 @@ fn several_cells_take_what_a_note_does() {
     let mut e = ManyCells::new(json!([["a", "b"]]), &[(0, 0, 1, 0), (0, 1, 1, 0)]);
     e.input(Input::PasteNote { note }).is(json!([["a1", "b2"]]), &[(0, 0, 2, 0), (0, 1, 2, 0)]);
 }
+
+// MARK: Changes from elsewhere
+
+/// What changes carry (the rest of a note, its colour and the like, comes apart from them).
+fn held(c: &Content) -> (&Vec<u16>, &std::collections::BTreeMap<String, Vec<Span>>, &std::collections::BTreeMap<usize, Placed>, &Vec<LineData>) {
+    (&c.text, &c.marks, &c.objects, &c.lines)
+}
+
+/// `replays`, for what `receive` gives.
+#[track_caller]
+fn replays_held(before: &Content, edit: &Edit, after: &Content) {
+    let mut copy = before.clone();
+    for c in &edit.changes { copy.apply(c); }
+    assert_eq!(held(&copy), held(after), "the changes, applied in order, don't make the note");
+}
+
+/// `after` (in the notation) comes from elsewhere, with where the selection should go.
+#[track_caller]
+fn receives(ed: &mut Editor, sel: Span, after: &str) -> Span {
+    let (content, expected) = note(after);
+    let before = ed.content.clone();
+    let edit = ed.receive(content.to_note(), &[sel], None);
+    assert_eq!(show(&ed.content, edit.selection[0]), show(&content, expected));
+    replays_held(&before, &edit, &ed.content);
+    edit.selection[0]
+}
+
+#[track_caller]
+fn undoes(ed: &mut Editor, after: &str) {
+    let sel = ed.undo().selection[0];
+    assert_eq!(show(&ed.content, sel), after);
+}
+
+#[test]
+fn undo_takes_back_only_my_own_edits() {
+    let (content, sel) = note("one|\ntwo");
+    let mut ed = editor(content);
+    let sel = ed.input(ty("!"), &[sel]).selection[0];
+    // Below it, above it, and on its line either side.
+    let sel = receives(&mut ed, sel, "one!|\ntwo and more");
+    let sel = receives(&mut ed, sel, "zero\none!|\ntwo and more");
+    let sel = receives(&mut ed, sel, "zero\nnot one!| at all\ntwo and more");
+    // A run of typing carries on through them.
+    let sel = ed.input(ty("?"), &[sel]).selection[0];
+    assert_eq!(show(&ed.content, sel), "zero\nnot one!?| at all\ntwo and more");
+    undoes(&mut ed, "zero\nnot one| at all\ntwo and more");
+    assert!(!ed.can_undo());
+    // What's undone moves too.
+    receives(&mut ed, Span::new(0, 0), "|0\nnot one at all\ntwo");
+    let sel = ed.redo().selection[0];
+    assert_eq!(show(&ed.content, sel), "0\nnot one!?| at all\ntwo");
+    undoes(&mut ed, "0\nnot one| at all\ntwo");
+}
+
+#[test]
+fn a_step_whose_text_someone_changed_goes_with_those_under_it() {
+    let (content, _) = note("|one\ntwo\nthree");
+    let mut ed = editor(content);
+    ed.input(ty("A"), &[Span::new(0, 0)]);
+    ed.input(ty("bcd"), &[Span::new(8, 0)]);
+    ed.input(ty("E"), &[Span::new(17, 0)]);
+    assert_eq!(ed.undo.len(), 3);
+    receives(&mut ed, Span::new(0, 0), "|Aone\ntwobXcd\nthreeE");
+    undoes(&mut ed, "Aone\ntwobXcd\nthree|");
+    assert!(!ed.can_undo());
+    assert!(ed.can_redo());
+}
+
+#[test]
+fn carets_and_selections_stay_with_their_text() {
+    let at = |before: &str, after: &str| { let (c, sel) = note(before); receives(&mut editor(c), sel, after); };
+    at("alpha «beta» gamma", "alpha «bexta» gamma");
+    at("alpha «beta» gamma", "alpha x«beta»y gamma");
+    at("ab|", "ab|cd");
+    at("one\n|two", "one\nnew\n|two");
+    at("one|\ntwo", "one|\nnew\ntwo");
+    at("one\ntwo\nth|ree", "one\nth|ree");
+    at("one\ntw|o", "one|");
+    // Someone's own other device folding a section: the caret goes to the folded line.
+    at("{h1}Title\nsome |text\n{h1}More", "{h1}▸Title|\nsome text\n{h1}More");
+}
+
+#[test]
+fn line_styles_from_elsewhere() {
+    // Mine on a line, with a line put in above it, and the line typed in.
+    let (content, sel) = note("one\ntw|o");
+    let mut ed = editor(content);
+    ed.input(Input::SetHeading(1), &[sel]);
+    receives(&mut ed, sel, "one\n{b}new\n{h1}tw|o!");
+    undoes(&mut ed, "one\n{b}new\ntw|o!");
+    ed.redo();
+    // Theirs on a line I typed in stays when I undo; on the same line's style as mine, mine can't be undone.
+    ed.input(ty("x"), &[Span::new(3, 0)]);
+    receives(&mut ed, Span::new(0, 0), "|{q}onex\n{b}new\n{h1}two!".trim_start_matches('|').replacen("one", "|one", 1).as_str());
+    undoes(&mut ed, "{q}one|\n{b}new\n{h1}two!");
+    receives(&mut ed, Span::new(0, 0), "{q}|one\n{b}new\n{h2}two!");
+    assert!(!ed.can_undo());
+}
+
+#[test]
+fn formatting_and_objects_from_elsewhere() {
+    let before = json!({"text": "bold plain\u{FFFC}", "bold": [[0, 4]], "tags": [{"location": 10, "name": "a"}]});
+    let mut ed = editor(Content::from_note(before.as_object().unwrap().clone()));
+    ed.input(ty("!"), &[Span::new(5, 0)]);
+    let after = json!({"text": "bold !plain\u{FFFC}", "bold": [[0, 2]], "highlights": [[8, 2, "green"]], "color": "blue",
+        "tags": [{"location": 11, "name": "b"}]});
+    let after = Content::from_note(after.as_object().unwrap().clone());
+    let was = ed.content.clone();
+    let edit = ed.receive(after.to_note(), &[Span::new(6, 0)], None);
+    assert_eq!(ed.content.to_note(), after.to_note());
+    assert_eq!(edit.selection, vec![Span::new(6, 0)]);
+    replays_held(&was, &edit, &after);
+    ed.undo();
+    assert_eq!(String::from_utf16_lossy(&ed.content.text), "bold plain\u{FFFC}");
+    assert_eq!(ed.content.marks["highlight-green"], vec![Span::new(7, 2)]);
+}
+
+#[test]
+fn checklists_arent_tidied_again() {
+    // What another device checked and put away comes as it left it; with nothing put in order here either.
+    let mut ed = Editor::new(note("{c}a|\n{c}b").0, Settings { smart_checklists: true, ..Default::default() });
+    let mut other = Editor::new(ed.content.clone(), ed.settings.clone());
+    other.input(Input::ToggleChecked { nested: false, at: Some(0) }, &[Span::new(3, 0)]);
+    ed.receive(other.content.to_note(), &[Span::new(3, 0)], None);
+    assert_eq!(held(&ed.content), held(&other.content));
+    assert!(!ed.can_undo());
+    let (c, sel) = note("{x}a|\n{c}b");
+    ed.receive(c.to_note(), &[sel], None);
+    assert_eq!(show(&ed.content, sel), "{x}a|\n{c}b");
+}
+
+#[test]
+fn tables_from_elsewhere() {
+    let mut e = ManyCells::new(json!([["one", "two"], ["three", "four"]]), &[(1, 1, 4, 0)]);
+    let (at, table) = (e.at, |ed: &Editor, at: usize, op: TableOp| {
+        let mut other = editor(ed.content.clone());
+        other.input(Input::Table { at, op }, &[Span::new(0, 0)]);
+        other.content.to_note()
+    });
+    let cell = |s: &str| Content::plain(s).to_note();
+    e.input(ty("!"));
+    // Another cell: mine is undone, theirs stays.
+    let theirs = table(&e.ed, at, TableOp::SetCell { row: 0, column: 0, cell: cell("1") });
+    let edit = e.ed.receive(theirs, &[Span::new(0, 0)], Some((at, &e.cursors)));
+    assert_eq!(edit.cells, e.cursors);
+    assert_eq!(edit.selection, vec![Span::new(at, 0)]);
+    e.ed.undo();
+    assert_eq!(cells(&e.ed, at), [["1", "two"], ["three", "four"]]);
+    e.ed.redo();
+    assert_eq!(cells(&e.ed, at), [["1", "two"], ["three", "four!"]]);
+    // My cell: its caret stays with its text, and my edit can't be undone.
+    let theirs = table(&e.ed, at, TableOp::SetCell { row: 1, column: 1, cell: cell("now four!") });
+    let edit = e.ed.receive(theirs, &[Span::new(0, 0)], Some((at, &e.cursors)));
+    assert_eq!(edit.cells, vec![CellCursor { row: 1, column: 1, span: Span::new(9, 0) }]);
+    assert!(!e.ed.can_undo());
+    // A row above it, then its row gone.
+    let theirs = table(&e.ed, at, TableOp::InsertRow { at: 0 });
+    let edit = e.ed.receive(theirs, &[Span::new(0, 0)], Some((at, &edit.cells)));
+    assert_eq!(edit.cells, vec![CellCursor { row: 2, column: 1, span: Span::new(9, 0) }]);
+    let theirs = table(&e.ed, at, TableOp::RemoveRows { first: 2, last: 2 });
+    assert!(e.ed.receive(theirs, &[Span::new(0, 0)], Some((at, &edit.cells))).cells.is_empty());
+    // The table gone.
+    assert!(e.ed.receive(cell("x"), &[Span::new(0, 0)], Some((at, &e.cursors))).cells.is_empty());
+}
+
+/// Two editors of one note do anything at all, and what one does reaches the other: every step left to undo or redo has
+/// to fit the note exactly as it then is.
+#[test]
+fn steps_fit_whatever_comes_from_elsewhere() {
+    let mut seed = 7u64;
+    let mut next = |n: usize| { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); ((seed >> 33) as usize) % n.max(1) };
+    let start = json!({"text": "Title\none two\n\u{FFFC}\n\nthree\n\tfour\nfive", "bold": [[2, 6]], "styles": [{"line": 0, "style": "heading", "level": 1},
+        {"line": 4, "style": "bullet"}, {"line": 5, "style": "checklist", "checked": false}], "tables": [{"location": 14, "cells": [["a", "b"], ["c", "d"]]}]});
+    let start = Content::from_note(start.as_object().unwrap().clone());
+    let same = |a: &Change, b: &Change| {
+        // (Put in an empty note, so that marks that touch are one.)
+        let made = |c: &Change| { let mut all = Content::plain(""); all.apply(&Change { at: 0, removed: 0, ..c.clone() }); all };
+        assert_eq!((a.at, a.removed), (b.at, b.removed));
+        assert_eq!(held(&made(a)), held(&made(b)), "a step doesn't fit");
+    };
+    let (mut kept, mut dropped) = (0, 0);
+    for round in 0..500 {
+        let mut ed = editor(start.clone());
+        for _ in 0..next(4) + 2 {
+            let mut act = |ed: &mut Editor| {
+                let len = ed.content.text.len();
+                let a = next(len + 1);
+                let sel = Span::new(a, if next(3) == 0 { next((len - a).min(6) + 1) } else { 0 });
+                let tables = ed.tables();
+                let input = match next(14) {
+                    0 | 1 => ty("x"),
+                    2 => ty("hey"),
+                    3 | 4 => Input::Return,
+                    5 | 6 => Input::Backspace,
+                    7 => Input::SetHeading(next(3)),
+                    8 => Input::ToggleList("bullet".into()),
+                    9 => Input::ToggleFormat("bold".into()),
+                    10 => Input::MoveLinesUp,
+                    11 => Input::DeleteLines,
+                    12 if !tables.is_empty() => Input::Table { at: tables[0], op: TableOp::SetCell { row: next(2), column: next(2), cell: Content::plain(["", "p", "q"][next(3)]).to_note() } },
+                    13 if !tables.is_empty() => Input::Table { at: tables[0], op: TableOp::InsertRow { at: next(3) } },
+                    _ => Input::Tab,
+                };
+                ed.input(input, &[sel]);
+            };
+            for _ in 0..3 { act(&mut ed); }
+            let mut other = editor(ed.content.clone());
+            for _ in 0..2 { act(&mut other); }
+            if round % 2 == 0 { ed.undo(); other = editor(ed.content.clone()); act(&mut other); }
+            let steps = ed.undo.len() + ed.redo.len();
+            let before = ed.content.clone();
+            let edit = ed.receive(other.content.to_note(), &[Span::new(0, 0)], None);
+            assert_eq!(held(&ed.content), held(&other.content));
+            replays_held(&before, &edit, &ed.content);
+            kept += ed.undo.len() + ed.redo.len();
+            dropped += steps - ed.undo.len() - ed.redo.len();
+            let mut c = ed.content.clone();
+            for made in ed.undo.iter().rev().flat_map(|s| s.changes.iter().rev()) {
+                assert_eq!(c.line_of(made.change.at), made.line);
+                same(&c.apply(&made.inverse), &made.change);
+            }
+            let mut c = ed.content.clone();
+            for made in ed.redo.iter().rev().flat_map(|s| &s.changes) { same(&c.apply(&made.change), &made.inverse); }
+        }
+    }
+    println!("{kept} steps kept, {dropped} dropped");
+    assert!(kept > dropped);
+}

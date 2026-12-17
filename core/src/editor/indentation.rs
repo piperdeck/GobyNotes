@@ -93,7 +93,7 @@ impl Editor {
         }
         if !changed { self.beep(); return Some((sels.to_vec(), Run::Alone)); }
         Some((sels.iter().map(|s| {
-            let map = |p: usize| self.pending[from..].iter().fold(p, |p, (c, _)| c.map(p));
+            let map = |p: usize| self.pending[from..].iter().fold(p, |p, made| made.change.map(p));
             let (a, b) = (map(s.location), map(s.end()));
             Span::new(a, b.saturating_sub(a))
         }).collect(), Run::Alone))

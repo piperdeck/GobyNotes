@@ -315,6 +315,10 @@ mod ffi {
         fn can_undo(self: &NoteEditor) -> bool;
         fn can_redo(self: &NoteEditor) -> bool;
         fn break_run(self: &mut NoteEditor);
+        /// Makes the note what `file` is: this note as it now is, with changes from elsewhere in it (and everything done
+        /// here: save first). Undo still takes back only what was done here. With cursors in the cells of the table at
+        /// `table`, gives where those go in `cells` (none: their cells are gone), the selection then at the table.
+        fn receive(self: &mut NoteEditor, file: &str, selection: &[Span], table: u32, cells: &[CellCursor]) -> Result<EditResult>;
         /// Gives what changes in the note for the new settings (smart checklists turned on or off).
         fn set_settings(self: &mut NoteEditor, settings: &EditSettings, selection: &[Span]) -> EditResult;
         fn smart_choice(self: &NoteEditor) -> SmartChoice;
@@ -408,6 +412,11 @@ impl NoteEditor {
     fn can_undo(&self) -> bool { self.editor.can_undo() }
     fn can_redo(&self) -> bool { self.editor.can_redo() }
     fn break_run(&mut self) { self.editor.break_run() }
+    fn receive(&mut self, file: &str, selection: &[Span], table: u32, cells: &[CellCursor]) -> Result<EditResult, String> {
+        let note = stickler_core::note::load(file).map_err(|e| e.0)?;
+        let cells = core_cursors(cells);
+        Ok(self.editor.receive(note, &core_spans(selection), (!cells.is_empty()).then_some((table as usize, &cells[..]))).into())
+    }
     fn set_settings(&mut self, settings: &EditSettings, selection: &[Span]) -> EditResult {
         self.editor.settings = settings.into();
         self.editor.conform(&core_spans(selection)).into()
@@ -771,6 +780,9 @@ mod tests {
         assert_eq!(ed.text(), "one\n");
         ed.undo();
         assert_eq!(ed.whole().text, "one");
+        let e = ed.receive(&file.replace("one", "zero one"), &[Span { location: 3, length: 0 }], 0, &[]).unwrap();
+        assert_eq!((e.changes[0].text.as_str(), e.selection[0].location), ("zero ", 8));
+        assert!(ed.receive("{", &[], 0, &[]).is_err());
     }
 
     #[test]

@@ -480,6 +480,51 @@ void NoteEdit::apply(const stickler::EditResult& result) {
     viewport()->update();
 }
 
+bool NoteEdit::isComposing() const {
+    for (const TableView* table : m_tables) if (table->editor() && table->editor()->isComposing()) return true;
+    return !textCursor().block().layout()->preeditAreaText().isEmpty();
+}
+
+bool NoteEdit::receive(const QString& file) {
+    if (isComposing()) return false;
+    const auto found = std::find_if(m_tables.begin(), m_tables.end(), [](TableView* t) { return t->active().has_value(); });
+    TableView* table = found == m_tables.end() ? nullptr : *found;
+    const auto cells = table ? table->cellCursors() : std::vector<stickler::CellCursor>();
+    const QString key = table ? table->key() : QString();
+    const QVector<QTextCursor> was = cursors();
+    const auto result = m_core->receive(rstr(file), slice(selections()), table ? uint32_t(table->at()) : 0, {cells.data(), cells.size()});
+    if (result.changes.empty()) return true;
+    // The first line in view stays where it is, whatever changed above it.
+    const QTextCursor top = cursorForPosition(QPoint(0, 0));
+    const int y = cursorRect(top).top();
+    QVector<bool> backwards;
+    for (const QTextCursor& c : was) backwards << (c.position() < c.anchor());
+    m_applying = true;
+    for (const auto& change : result.changes) applyChange(change);
+    m_applying = false;
+    QVector<QTextCursor> next;
+    for (const auto& span : result.selection) {
+        const int start = int(span.location), end = start + int(span.length);
+        const bool back = result.selection.size() == size_t(backwards.size()) && backwards[next.size()];
+        QTextCursor c(document());
+        c.setPosition(back ? end : start);
+        c.setPosition(back ? start : end, QTextCursor::KeepAnchor);
+        next.append(c);
+    }
+    setCursors(next);
+    refreshStructure();
+    if (table) {
+        TableView* now = result.cells.empty() ? nullptr : tableAt(int(result.selection[0].location));
+        if (now != table && m_tables.contains(table)) table->deactivate();
+        if (!now) setFocus();
+        else if (now != table || now->key() != key) now->putCursors(result.cells);
+    }
+    updateList();
+    verticalScrollBar()->setValue(verticalScrollBar()->value() + cursorRect(top).top() - y);
+    viewport()->update();
+    return true;
+}
+
 void NoteEdit::applyChange(const stickler::Change& change) {
     notetext::apply(document(), change, {m_font, palette().color(QPalette::PlaceholderText), m_note != nullptr});
 }

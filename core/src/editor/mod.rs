@@ -30,6 +30,7 @@ mod tables;
 pub use tables::{Cell, CellCursor, CellCursors, CellRange, Table, TableOp};
 pub use smart_checklists::DoneSection;
 pub use paste::Copied;
+mod received;
 mod triggers;
 #[cfg(test)]
 mod tests;
@@ -171,7 +172,8 @@ pub struct Edit {
     pub changes: Vec<Change>,
     pub selection: Vec<Span>,
     pub effects: Vec<Effect>,
-    /// Where the cursors in the table at the selection go (the main one first), when undo or redo puts several back.
+    /// Where the cursors in the table at the selection go (the main one first), when undo or redo puts several back, or
+    /// a change from elsewhere moved them (`Editor::receive`).
     pub cells: Vec<CellCursor>,
 }
 
@@ -179,11 +181,18 @@ pub struct Edit {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Run { Alone, Typing, Deleting, /** A table's cell edited in an editor of its own. */ Cell }
 
-/// One undo step: its changes, the changes that undo them (in the order to apply them), and the selection either side.
+/// A change that was made: what undoes it, and the line it starts in.
+#[derive(Debug, Clone, PartialEq)]
+struct Made {
+    change: Change,
+    inverse: Change,
+    line: usize,
+}
+
+/// One undo step: its changes, in the order they were made, and the selection either side.
 #[derive(Debug, Clone)]
 struct Step {
-    forward: Vec<Change>,
-    inverse: Vec<Change>,
+    changes: Vec<Made>,
     before: Vec<Span>,
     after: Vec<Span>,
     run: Run,
@@ -210,7 +219,7 @@ pub struct Editor {
     run_broken: bool,
     // The input being worked out:
     output: Vec<Change>,
-    pending: Vec<(Change, Change)>,
+    pending: Vec<Made>,
     step_before: Vec<Span>,
     effects: Vec<Effect>,
     /// The Done sections, which the input's changes may only leave be or take whole, and whether one didn't.
@@ -281,7 +290,7 @@ impl Editor {
         self.guarded.clear();
         if std::mem::take(&mut self.refused) {
             // A Done section can't be cut into: what the input did is taken back.
-            for (_, inverse) in std::mem::take(&mut self.pending).iter().rev() { self.apply(inverse); }
+            for made in std::mem::take(&mut self.pending).iter().rev() { self.apply(&made.inverse); }
             return Edit { changes: std::mem::take(&mut self.output), selection, ..Default::default() };
         }
         let edited = !self.pending.is_empty();
@@ -361,10 +370,10 @@ impl Editor {
     /// Takes back the last step, putting the selection back as it was before it.
     pub fn undo(&mut self) -> Edit {
         let Some(step) = self.undo.pop() else { return Edit::default() };
-        for c in &step.inverse { self.apply(c); }
+        for made in step.changes.iter().rev() { self.apply(&made.inverse); }
         self.run_broken = true;
         let selection = step.before.clone();
-        self.reveal_changes(&step.inverse, &selection);
+        self.reveal_changes(&selection);
         let cells = step.cells.as_ref().map(|c| c.0.clone()).unwrap_or_default();
         self.redo.push(step);
         Edit { changes: std::mem::take(&mut self.output), selection, cells, ..Default::default() }
@@ -372,10 +381,10 @@ impl Editor {
 
     pub fn redo(&mut self) -> Edit {
         let Some(step) = self.redo.pop() else { return Edit::default() };
-        for c in &step.forward { self.apply(c); }
+        for made in &step.changes { self.apply(&made.change); }
         self.run_broken = true;
         let selection = step.after.clone();
-        self.reveal_changes(&step.forward, &selection);
+        self.reveal_changes(&selection);
         let cells = step.cells.as_ref().map(|c| c.1.clone()).unwrap_or_default();
         self.undo.push(step);
         Edit { changes: std::mem::take(&mut self.output), selection, cells, ..Default::default() }
@@ -383,7 +392,7 @@ impl Editor {
 
     /// Unfolds what hides the selection undo or redo puts back, which is where its edit was, so it can be seen (a caret
     /// past a section's ⋯ isn't hidden).
-    fn reveal_changes(&mut self, _changes: &[Change], selection: &[Span]) {
+    fn reveal_changes(&mut self, selection: &[Span]) {
         let at: Vec<usize> = selection.iter().flat_map(|s| [s.location, s.end()]).collect();
         self.reveal_where(&at, true);
     }
@@ -397,8 +406,14 @@ impl Editor {
     /// Applies `c`, recording it for the front end and for undo.
     fn change(&mut self, c: Change) {
         self.guard(&c);
-        let inverse = self.apply(&c);
-        self.pending.push((c, inverse));
+        let made = self.make(c);
+        self.pending.push(made);
+    }
+
+    fn make(&mut self, change: Change) -> Made {
+        let line = self.content.line_of(change.at);
+        let inverse = self.apply(&change);
+        Made { change, inverse, line }
     }
 
     fn apply(&mut self, c: &Change) -> Change {
@@ -425,20 +440,16 @@ impl Editor {
             return;
         }
         self.redo.clear();
-        let (forward, mut inverse): (Vec<Change>, Vec<Change>) = pending.into_iter().unzip();
-        inverse.reverse();
         if run != Run::Alone && !self.run_broken
             && let Some(last) = self.undo.last_mut()
             && last.run == run && last.after == before {
-            last.forward.extend(forward);
-            inverse.append(&mut last.inverse);
-            last.inverse = inverse;
+            last.changes.extend(pending);
             last.after = after;
             if let (Some(last), Some((_, after))) = (last.cells.as_mut(), cells) { last.1 = after; }
             return;
         }
         self.run_broken = false;
-        self.undo.push(Step { forward, inverse, before, after, run, cells });
+        self.undo.push(Step { changes: pending, before, after, run, cells });
     }
 
     /// Replaces `sel` with `text`, which takes `kinds` (or, if none, the formatting before it on its line). The line

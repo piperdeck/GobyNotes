@@ -250,7 +250,7 @@ impl Editor {
         self.guarded.clear();
         let c = &self.content;
         self.delete_lines(Span::new(c.start(first), c.end(last) - c.start(first)));
-        let Some((change, _)) = self.pending.last() else { return sel };
+        let Some(change) = self.pending.last().map(|made| &made.change) else { return sel };
         let (a, b) = (change.map(sel.location), change.map(sel.end()));
         Span::new(a, b.saturating_sub(a))
     }
@@ -366,7 +366,7 @@ impl Editor {
     fn touched_lines(&self) -> Option<(usize, usize)> {
         let tick = '`' as u16;
         let (mut lo, mut hi) = (usize::MAX, 0);
-        for (c, inverse) in &self.pending {
+        for super::Made { change: c, inverse, .. } in &self.pending {
             if c.text.contains(&tick) || inverse.text.contains(&tick) { return None; }
             if lo != usize::MAX { (lo, hi) = (c.map(lo), c.map(hi)); }
             (lo, hi) = (lo.min(c.at), hi.max(c.at + c.text.len()));

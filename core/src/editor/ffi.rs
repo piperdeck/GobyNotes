@@ -269,6 +269,15 @@ impl NoteEditor {
     pub fn redo(&self) -> EditResult { self.editor.lock().unwrap().redo().into() }
     pub fn can_undo(&self) -> bool { self.editor.lock().unwrap().can_undo() }
     pub fn can_redo(&self) -> bool { self.editor.lock().unwrap().can_redo() }
+    /// Makes the note what `file` is: this note as it now is, with changes from elsewhere in it (and everything done
+    /// here: save first). Undo still takes back only what was done here. With `table`, the one at that place and the
+    /// cursors in its cells, gives where those go in `cells` (none: their cells are gone), the selection then at the
+    /// table. While an input method is composing, wait until it's done.
+    pub fn receive(&self, file: String, selection: Vec<TextSpan>, table: Option<u32>, cells: Vec<CellCaret>) -> Result<EditResult, CoreError> {
+        let note = crate::note::load(&file).map_err(|e| CoreError::NotANote(e.0))?;
+        let cells = core_carets(&cells);
+        Ok(self.editor.lock().unwrap().receive(note, &spans(&selection), table.map(|at| (at as usize, &cells[..]))).into())
+    }
     /// Ends the run of typing or deleting, so the next input is undone on its own.
     pub fn break_run(&self) { self.editor.lock().unwrap().break_run() }
     /// The formatting a caret at `at` types with.
@@ -543,6 +552,12 @@ mod tests {
         ed.undo();
         assert!(ed.file().contains("\"text\" : \"one\""));
         assert_eq!(ed.whole().lines.len(), 1);
+        // Changed on another device.
+        let e = ed.receive(file.replace("one", "zero one"), vec![TextSpan { location: 3, length: 0 }], None, vec![]).unwrap();
+        assert_eq!((e.changes[0].text.as_str(), e.selection[0].location), ("zero ", 8));
+        ed.redo();
+        assert!(ed.file().contains("\"text\" : \"zero one\\n\""));
+        assert!(ed.receive("{".into(), vec![], None, vec![]).is_err());
     }
 
     #[test]

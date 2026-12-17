@@ -96,13 +96,13 @@ impl Editor {
 
     /// Whether a caret at `at` is hidden by `hidden`: inside it, or at its very end when that's the end of the text
     /// and it doesn't finish its line.
-    fn hides(&self, hidden: Span, at: usize) -> bool {
+    pub(super) fn hides(&self, hidden: Span, at: usize) -> bool {
         hidden.contains(at) || (at == hidden.end() && at == self.content.text.len() && hidden.length > 0
             && self.content.text[at - 1] != super::content::NEWLINE)
     }
 
     /// Where the caret past a section's ⋯ is: the end of its last hidden line.
-    fn past_ellipsis(&self, hidden: Span) -> usize {
+    pub(super) fn past_ellipsis(&self, hidden: Span) -> usize {
         let c = &self.content;
         c.end(c.line_of(hidden.end().saturating_sub(1).max(hidden.location)))
     }

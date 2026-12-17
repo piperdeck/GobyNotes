@@ -226,6 +226,9 @@ impl Content {
         note::normalize(note)
     }
 
+    /// Takes everything in `from` that isn't its text, formatting, objects on characters or lines.
+    pub(super) fn take_rest(&mut self, from: Content) { self.strays = from.strays; self.rest = from.rest; }
+
     /// The note's own choice about smart checklists (none: the setting decides).
     pub fn smart_checklists(&self) -> Option<bool> { self.rest.get("smartChecklists").and_then(Json::as_bool) }
     pub fn set_smart_checklists(&mut self, choice: Option<bool>) {

@@ -675,6 +675,74 @@ private slots:
         QCOMPARE(t->cursors().size(), 1);
         agree(e);
     }
+
+    void changesFromAnotherDevice() {
+        QString lines = "one";
+        for (int k = 0; k < 60; ++k) lines += "\\nline";
+        NoteEdit e(note(lines));
+        e.resize(420, 300);
+        e.show();
+        QSignalSpy edited(&e, &NoteEdit::edited);
+        e.moveCursor(QTextCursor::End);
+        QTest::keyClicks(&e, "!");
+        QTest::keyClick(&e, Qt::Key_Left, Qt::ShiftModifier);
+        edited.clear();
+        // Lines put in above: the selection stays on its text, and what's in view where it was.
+        const int caret = e.cursorRect().top();
+        QVERIFY(e.receive(e.file().replace("\"one", "\"zero\\n\\none")));
+        QVERIFY(e.documentText().startsWith("zero\n\none\nline"));
+        QCOMPARE(e.textCursor().selectedText(), QString("!"));
+        QVERIFY(e.textCursor().position() < e.textCursor().anchor());
+        QCOMPARE(e.cursorRect().top(), caret);
+        QCOMPARE(edited.size(), 0);
+        agree(e);
+        // Undo takes back only what was typed here.
+        e.undo();
+        QVERIFY(e.documentText().startsWith("zero\n\none"));
+        QVERIFY(e.documentText().endsWith("line"));
+        agree(e);
+        // Not while something's being composed.
+        QInputMethodEvent composing("e", {});
+        QApplication::sendEvent(&e, &composing);
+        QVERIFY(!e.receive(e.file().replace("zero", "0")));
+        QInputMethodEvent done;
+        done.setCommitString("e");
+        QApplication::sendEvent(&e, &done);
+        QVERIFY(e.receive(e.file().replace("zero", "0")));
+        QVERIFY(e.documentText().startsWith("0\n") && e.documentText().endsWith("linee"));
+        agree(e);
+    }
+
+    void changesFromAnotherDeviceInATable() {
+        NoteEdit e(tableNote("", R"("cells":[["one","two"],["three","four"]])", "\\nafter"));
+        e.resize(420, 520);
+        e.show();
+        TableView* t = e.tables()[0];
+        t->activate({1, 1}, TableView::Caret::End);
+        QTest::keyClicks(t->editor(), "!");
+        // What the note is once something's done to it on another device.
+        const auto elsewhere = [&](auto act) { NoteEdit other(e.file()); act(other.tables()[0]); return other.file(); };
+        // A row put in above the cell being edited, which is gone on with.
+        QVERIFY(e.receive(elsewhere([](TableView* o) {
+            o->activate({0, 0}, TableView::Caret::Start);
+            QTest::keyClicks(o->editor(), "x");
+            QTest::keyClick(o->editor(), Qt::Key_Return, Qt::ControlModifier);
+        })));
+        agree(e);
+        t = e.tables()[0];
+        QVERIFY(t->active().has_value());
+        QCOMPARE(t->cellText(t->active()->row, t->active()->column), QString("four!"));
+        QTest::keyClicks(t->editor(), "?");
+        QCOMPARE(t->cellText(t->active()->row, t->active()->column), QString("four!?"));
+        QVERIFY(cells(e).startsWith("xone|two"));
+        // The table deleted: back in the note's text.
+        QVERIFY(e.receive(note("after")));
+        QVERIFY(e.tables().isEmpty());
+        QCOMPARE(e.documentText(), QString("after"));
+        QTest::keyClicks(&e, "y");
+        QCOMPARE(e.documentText(), QString("yafter"));
+        agree(e);
+    }
 };
 
 QTEST_MAIN(EditorChecks)

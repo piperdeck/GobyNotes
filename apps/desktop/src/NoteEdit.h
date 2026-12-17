@@ -79,6 +79,12 @@ public:
 
     void undo();
     void redo();
+    // Shows the note as it now is, in `file`, with changes from another device or someone else in it: put in where they
+    // happened, the cursors, the scrolling and undo staying. Save first, since `file` has to hold what was done here
+    // too. False, with nothing done, while an input method is composing: save and try again once it's finished. Throws
+    // `rust::Error` when `file` isn't a note.
+    bool receive(const QString& file);
+    bool isComposing() const;
     // Folds or unfolds the line holding `position`, as its chevron does.
     void toggleFoldAt(int position, bool recursive = false) { toggleFold(document()->findBlock(position), recursive); }
     // The text the object at `position` shows (empty if there's none).

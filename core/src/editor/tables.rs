@@ -112,7 +112,7 @@ pub struct Table {
     pub frozen_rows: usize,
     pub frozen_columns: usize,
     /// Keys this version doesn't know.
-    rest: Note,
+    pub(super) rest: Note,
 }
 
 /// Whether a cell's line can have this style: a heading, a checklist item or a quote (or one this version doesn't

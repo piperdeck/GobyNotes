@@ -3,7 +3,7 @@
 //! formatting take every selection together. Either way it's one undo step.
 
 use super::content::{Change, Content, NEWLINE};
-use super::{Editor, Input, Run};
+use super::{Editor, Input, Made, Run};
 use crate::note::Note;
 use crate::parse::Span;
 
@@ -27,7 +27,7 @@ pub fn merged(selection: &[Span]) -> Vec<Span> {
 
 /// Where a position goes when another cursor's change is made. Text put back with other formatting moves nothing;
 /// `stays`: the position is before that cursor, so what's put in right at it goes after it.
-fn carried(c: &Change, p: usize, stays: bool) -> usize {
+pub(super) fn carried(c: &Change, p: usize, stays: bool) -> usize {
     if c.removed > 0 && c.removed == c.text.len() { return p; }
     if stays && p <= c.at { return p; }
     if stays && p < c.at + c.removed { return c.at; }
@@ -35,9 +35,9 @@ fn carried(c: &Change, p: usize, stays: bool) -> usize {
 }
 
 /// `s` after the changes `pending[from..]`.
-pub(super) fn carry(s: Span, changes: &[(Change, Change)], stays: bool) -> Span {
-    changes.iter().fold(s, |s, (c, _)| {
-        let (a, b) = (carried(c, s.location, stays), carried(c, s.end(), stays));
+pub(super) fn carry(s: Span, changes: &[Made], stays: bool) -> Span {
+    changes.iter().fold(s, |s, made| {
+        let (a, b) = (carried(&made.change, s.location, stays), carried(&made.change, s.end(), stays));
         Span::new(a, b.saturating_sub(a))
     })
 }
@@ -117,7 +117,7 @@ impl Editor {
         for (m, &j) in order.iter().enumerate() {
             if m == n { continue; }
             for c in &self.pending[from..] {
-                let (p, change) = (at[j].location, &c.0);
+                let (p, change) = (at[j].location, &c.change);
                 if at[j].length == 0 && change.removed != change.text.len() && p > change.at && p < change.at + change.removed { gone[j] = true; }
                 at[j] = carry(at[j], std::slice::from_ref(c), m < n);
             }
