@@ -8,9 +8,11 @@ import SticklerSync
 extension NoteWindowController {
     /// Tells the others in the note where this Mac's cursor and selection are, as offsets in the saved text, which is
     /// what they have: typing that hasn't gone up yet is left out (as Android does). Sent again after each save.
+    /// A cursor in a table's cell is the table's own character, selected.
     func reportPresence() {
         let now = textView.string as NSString, saved = note.text as NSString
-        let ranges = textView.selectedRanges.map(\.rangeValue).map { r in
+        let table = textView.tableViews.values.first { $0.active != nil }.flatMap { textView.location(of: $0.block) }
+        let ranges = (table.map { [NSRange(location: $0, length: 1)] } ?? textView.selectedRanges.map(\.rangeValue)).map { r in
             let a = Self.keptOffset(now, saved, r.location)
             return NSRange(location: a, length: max(0, Self.keptOffset(now, saved, NSMaxRange(r)) - a))
         }

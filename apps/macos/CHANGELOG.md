@@ -9,6 +9,10 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 ## Unreleased
 
+### Bugs
+
+- A table's empty last rows and columns stay while anyone's cursor is in the table, so a row just added on one device isn't taken away by another.
+
 ### Tweaks
 
 - Settings ▸ Sync says plainly that notes are encrypted on their way to the server and that whoever runs it can read them.

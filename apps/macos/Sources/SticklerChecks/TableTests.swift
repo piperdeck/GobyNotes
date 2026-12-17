@@ -176,10 +176,17 @@ struct TableEditorTests {
     func emptyEdgesArePrunedUnlessTheCursorIsThere() throws {
         let e = Editor()
         e.loadWithTable("@table", cells: [["a", "", ""], ["", "", ""], ["", "", ""]])
-        // Loading prunes what nobody is in.
-        expect(e.cells == [["a"]])
         let table = try require(e.table)
+        // Someone else's cursor is in the table: nothing goes while it is.
+        let index = try require(e.view.location(of: table.block))
+        e.view.remoteCursorsView.cursors = [.init(id: "d", color: .red, label: "Alex", ranges: [NSRange(location: index, length: 1)], movedAt: Date())]
         table.activate(e.cell(0, 0))
+        table.deactivate()
+        expect(e.cells == [["a", "", ""], ["", "", ""], ["", "", ""]])
+        e.view.remoteCursorsView.cursors = []
+        // Going into a cell prunes what nobody is in.
+        table.activate(e.cell(0, 0))
+        expect(e.cells == [["a"]])
         e.pressInCell(#selector(NSResponder.insertTab(_:)))
         table.activate(e.cell(0, 1))
         e.pressInCell(#selector(NSResponder.insertNewline(_:)))

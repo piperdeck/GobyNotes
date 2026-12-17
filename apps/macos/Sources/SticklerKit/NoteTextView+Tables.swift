@@ -117,6 +117,8 @@ extension NoteTextView {
             view.registerTableUndo(block, restoring: current, actionName: actionName)
             block.content = old
             view.tableDidChange(block)
+            // That can bring back empty rows or columns the cursor isn't in.
+            if let table = view.tableView(for: block), table.active == nil, table.cellSelection == nil { table.pruneEmptyEdges() }
         }
         undo.setActionName(actionName)
     }

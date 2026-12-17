@@ -13,7 +13,7 @@ A small spreadsheet in the note. What a cell can hold is in [table-cells](table-
 - Tab from the last column adds a column; Return from the last row adds a row. Another command adds a row below or a column to the right and moves into it.
 - **The arrow keys** move into a table from the line above or below, and through it as though its cells were one text: across cell edges, wrapping between rows, and out of the first or last cell. `↑` goes from anywhere on a cell's first line of text, and `↓` from anywhere on its last. Out of the top or bottom row they go to the line above or below (making one if there's none).
 - **Leaving:** to the line after, to the line before (from the top row), or selecting the whole table.
-- Empty columns at the right and empty rows at the bottom are dropped once the cursor leaves them.
+- Empty columns at the right and empty rows at the bottom are dropped once no cursor is in them, anyone's: while someone else is in the table, none are.
 
 ## Rows and columns
 

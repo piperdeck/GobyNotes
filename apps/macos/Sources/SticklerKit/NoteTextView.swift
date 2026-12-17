@@ -127,6 +127,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     var headingCache: [NoteHeading]?
     /// Called when a heading is given an anchor, which isn't an edit but is saved.
     var onAnchorChange: (() -> Void)?
+    /// Called when the cursor goes into a table's cell, or leaves the table.
+    var onPlaceChange: (() -> Void)?
     /// Called when what's typed next changes (⌘B with nothing selected, say), so the title
     /// bar's formatting buttons can follow.
     var onTypingAttributesChange: (() -> Void)?

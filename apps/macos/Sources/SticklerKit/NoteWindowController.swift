@@ -82,6 +82,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         textView.noteID = note.id
         textView.setContent(NoteDocument.attributedString(note))
         textView.onFoldChange = { [weak self] in self?.scheduleSave() }
+        textView.onPlaceChange = { [weak self] in self?.reportPresence() }
         textView.onAnchorChange = { [weak self] in self?.scheduleSave() }
         textView.onTypingAttributesChange = { [weak self] in self?.chrome.bar.refreshFormatting() }
         let id = note.id

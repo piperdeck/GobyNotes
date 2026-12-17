@@ -112,9 +112,6 @@ final class TableView: NSView {
         extraCaretsView.host = self
         extraCaretsView.autoresizingMask = [.width, .height]
         addSubview(extraCaretsView)
-        // Tables saved before pruning existed may end in empty rows or columns.
-        var content = block.content
-        if content.pruneEmptyEdges() { block.content = content }
         // A table pasted from Markdown has chips whose pages haven't been looked up.
         if block.needsLookUp {
             block.needsLookUp = false
@@ -618,6 +615,7 @@ final class TableView: NSView {
         cellSelection = nil
         textView.tableWillActivate(self)
         active = cell
+        textView.onPlaceChange?()
         pruneEmptyEdges()
         loadEditor()
         commitSession()
@@ -654,15 +652,17 @@ final class TableView: NSView {
         commitSession()
         active = nil
         startCell = nil
+        textView?.onPlaceChange?()
         editorClip.isHidden = true
         needsDisplay = true
         pruneEmptyEdges()
     }
 
-    /// Drops empty columns at the right and empty rows at the bottom, except those the cursor
-    /// is in. It isn't an undoable step of its own: undo goes back to the edit before.
+    /// Drops empty columns at the right and empty rows at the bottom, except those a cursor is in: this note's, or someone
+    /// else's. Others' cursors only say which table they're in, so a table with one in it keeps all its edges.
+    /// It isn't an undoable step of its own: undo goes back to the edit before.
     func pruneEmptyEdges() {
-        guard !holdsPruning else { return }
+        guard !holdsPruning, !othersAreIn else { return }
         var pruned = content
         let keepRow = ([active?.row, cellSelection?.rows.upperBound].compactMap { $0 } + extraCellCursors.map(\.cell.row)).max()
         let keepColumn = ([active?.column, cellSelection?.columns.upperBound].compactMap { $0 }
@@ -671,6 +671,11 @@ final class TableView: NSView {
         block.content = pruned
         commitSession()
         textView?.tableDidChange(block)
+    }
+
+    private var othersAreIn: Bool {
+        guard let textView, let index = textView.location(of: block) else { return false }
+        return textView.remoteCursorsView.cursors.contains { $0.ranges.contains { NSLocationInRange(index, $0) } }
     }
 
     /// The image in the cell being edited, if it holds one.
@@ -732,8 +737,6 @@ final class TableView: NSView {
             cellSelection = clamped(selection)
         }
         cellCursorsFollowContent()
-        // Undo or redo can bring back empty rows or columns the cursor isn't in.
-        if active == nil && cellSelection == nil { pruneEmptyEdges() }
         setScrollX(scrollX)
         layoutEditor()
         needsDisplay = true
