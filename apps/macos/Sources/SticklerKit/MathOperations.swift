@@ -41,36 +41,6 @@ extension NoteTextView {
         setSelectedRange(term.range)
     }
 
-    /// Tab and ⇧Tab move between the numbers of a math area, selecting each, when the
-    /// selection is on one (or the caret is beside one), or the line has an empty slot. While
-    /// the area has empty slots, they're all Tab visits. Returns false to indent as usual.
-    func moveToMathTerm(forward: Bool) -> Bool {
-        let sel = selectedRange()
-        guard isEditable, !hasMarkedText(), selectedRanges.count == 1, let area = mathArea(containing: sel.location)
-        else { return false }
-        let terms = mathTerms(in: area)
-        guard !terms.isEmpty else { return false }
-        let line = ns.paragraphRange(for: NSRange(location: sel.location, length: 0))
-        let onTerm = terms.contains { term in
-            term.range == sel
-                || (sel.length == 0 && sel.location >= term.range.location && sel.location <= NSMaxRange(term.range))
-        }
-        let lineHasSlot = terms.contains { $0.isPlaceholder && NSLocationInRange($0.range.location, line) }
-        guard onTerm || lineHasSlot else { return false }
-        let slots = terms.filter(\.isPlaceholder)
-        let candidates = slots.isEmpty ? terms : slots
-        let target: WidgetEngine.Term?
-        if forward {
-            target = candidates.first { $0.range.location >= NSMaxRange(sel) && $0.range != sel } ?? candidates.first
-        } else {
-            target = candidates.last { NSMaxRange($0.range) <= sel.location && $0.range != sel } ?? candidates.last
-        }
-        guard let target else { return false }
-        setSelectedRange(target.range)
-        scrollRangeToVisible(target.range)
-        return true
-    }
-
     // MARK: Choosing an operation
 
     /// What would be offered for an `@` typed in a math area, with letters after it to narrow

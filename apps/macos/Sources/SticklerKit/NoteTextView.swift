@@ -892,16 +892,6 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         ("(", ")"), ("[", "]"), ("{", "}"), ("<", ">"), ("\"", "\""), ("'", "'"), ("`", "`"), ("“", "”"), ("‘", "’"),
     ].map { (($0.0 as NSString).character(at: 0), ($0.1 as NSString).character(at: 0)) })
 
-    /// The character a pair's setting goes by: the straight quote for a curly one, and the
-    /// opener for a closer (so stepping over a closer follows its pair's setting too).
-    static func straightOpener(of c: unichar) -> unichar {
-        switch c {
-        case 0x201C, 0x201D: return 0x22  // “ ”
-        case 0x2018, 0x2019: return 0x27  // ‘ ’
-        default: return pairs.first { $0.value == c && $0.key != c }?.key ?? c
-        }
-    }
-
     /// The curly quotes a straight quote pairs as, while macOS's Smart Quotes is on (for the
     /// language set in System Settings, as macOS's own substitution uses).
     func smartQuotes(for c: unichar) -> (open: unichar, close: unichar)? {
@@ -1515,20 +1505,6 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     private var selectedPrefixes: [LinePrefix] {
         let starts = Set(allSelectedRanges.flatMap { LineParser.paragraphStarts(ns, covering: $0) })
         return starts.sorted().map { LineParser.parse(ownedStorage, paragraphContaining: $0) }
-    }
-
-    /// The lines nested under `parent`: those after it indented deeper, up to the first line
-    /// that isn't.
-    func descendants(of parent: LinePrefix) -> [LinePrefix] {
-        var result: [LinePrefix] = []
-        var loc = NSMaxRange(parent.paragraphRange)
-        while loc < ns.length {
-            let line = LineParser.parse(ownedStorage, paragraphContaining: loc)
-            guard line.indent > parent.indent, NSMaxRange(line.paragraphRange) > loc else { break }
-            result.append(line)
-            loc = NSMaxRange(line.paragraphRange)
-        }
-        return result
     }
 
     @objc public func toggleChecked(_ sender: Any?) {

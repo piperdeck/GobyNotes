@@ -209,34 +209,6 @@ extension NoteTextView {
         return attachment is WidgetAttachment || attachment is TableAttachment
     }
 
-    /// Typing right after a widget starts a new line first; typing right before one (at the
-    /// start of its line) pushes it down a line.
-    func keepTypingOffWidgetLines() {
-        let sel = selectedRange()
-        guard isEditable, selectedRanges.count == 1, sel.length == 0 else { return }
-        if sel.location > 0, isLineBlock(at: sel.location - 1),
-           sel.location == ns.length || LineParser.isNewline(ns.character(at: sel.location)) {
-            super.insertText("\n", replacementRange: sel)
-        } else if sel.location < ns.length,
-                  isLineBlock(at: sel.location),
-                  sel.location == 0 || LineParser.isNewline(ns.character(at: sel.location - 1)) {
-            super.insertText("\n", replacementRange: sel)
-            setSelectedRange(NSRange(location: sel.location, length: 0))
-        }
-    }
-
-    /// Backspace at the start of a line that follows a widget selects the widget, rather than
-    /// pulling the line up beside it. Returns false when that doesn't apply.
-    func selectWidgetBeforeLine() -> Bool {
-        let sel = selectedRange()
-        guard sel.length == 0, sel.location >= 2, ns.character(at: sel.location - 1) == 0x0A,
-              isLineBlock(at: sel.location - 2) else { return false }
-        let prefix = LineParser.parse(ownedStorage, paragraphContaining: sel.location)
-        guard prefix.start == sel.location, !(prefix.isContentEmpty && prefix.length == 0) else { return false }
-        setSelectedRange(NSRange(location: sel.location - 2, length: 1))
-        return true
-    }
-
     /// Where the variable whose name is selected on the line that sets it appears in its math
     /// area: that name, then every other place it's set or used, in order. Nil unless exactly
     /// the name of a variable being set is selected.
@@ -705,14 +677,6 @@ extension NoteTextView {
         operationCompletion?.selected = selected
         tagCompletion?.selected = selected
         showCompletionMenu()
-        return true
-    }
-
-    /// Typing a space right after a widget's whole name (`:sum `) makes the widget.
-    func completeWidget(onTyping typed: String) -> Bool {
-        guard typed == " ", let candidate = widgetCompletionCandidate(),
-              let macro = NoteMacro.named(candidate.query), candidate.matches.contains(macro) else { return false }
-        insertMacro(macro, replacing: candidate.range)
         return true
     }
 

@@ -318,12 +318,6 @@ extension NoteTextView {
     /// Past the ellipsis is past what it hides: typing or deleting there opens the section up
     /// and carries on from the end of its last line. Returns whether it did.
     @discardableResult
-    func openSectionPastEllipsis() -> Bool {
-        guard let section = sectionPastEllipsis else { return false }
-        openSection(section, caretAtEnd: true)
-        return true
-    }
-
     /// Opens `section`, putting the caret at the end of its last line or its first.
     func openSection(_ section: (paragraph: NSRange, hidden: NSRange), caretAtEnd: Bool) {
         let target: Int

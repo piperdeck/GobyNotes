@@ -12,6 +12,8 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     weak var notes: NotesController?
 
     private var isDirty = false
+    /// Where this Mac's cursors are is about to be sent (`reportPresence`).
+    var isPresenceScheduled = false
     /// Others' devices in this note, from Stickler Server (`showPeers(_:)`).
     var peers: [SyncSession.Peer] = []
     /// A note shared with this person to view only: it can't be edited (spec, "Receiving a shared note").

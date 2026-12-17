@@ -85,44 +85,7 @@ extension NoteTextView {
         scrollRangeToVisible(selectedRange())
     }
 
-    /// After a space typed at the start of a line, turns a list's first label typed before it
-    /// (`1. `, `a) `, `(i) `…) into a numbered item that looks like that. Returns whether it did.
-    func applyNumlistShortcut(lead: String, prefix: LinePrefix, caret: Int) -> Bool {
-        guard prefix.marker == nil, lead.hasSuffix(" "),
-              let typed = NumlistFormat.typedStart(String(lead.dropLast())) else { return false }
-        let level = Settings.shared.numlistFormat(forIndent: prefix.indent)
-        var format = level
-        format.style = typed.style
-        format.punctuation = typed.punctuation
-        insertNumlist(replacing: NSRange(location: prefix.contentStart, length: caret - prefix.contentStart),
-                      format: format == level ? nil : format, startsOver: true)
-        return true
-    }
-
     @objc public func toggleNumberedList(_ sender: Any?) { toggleList(.numbered) }
-
-    /// The edit that moves a line `delta` levels in or out. A numbered item is given a fresh
-    /// item as it goes, so it counts and looks like its new level (or carries on from the list
-    /// it joins); out from the top level, it stops being numbered.
-    func indentEdit(_ prefix: LinePrefix, by delta: Int) -> (NSRange, String)? {
-        let indent = prefix.indent + delta
-        if prefix.marker == .numbered {
-            if indent < 0 {
-                // The style goes straight away; the edit changes nothing.
-                return markerChanges([prefix], to: nil).first ?? (NSRange(location: prefix.start, length: 0), "")
-            }
-            guard indent <= LineParser.maxIndent else { return nil }
-            // A fresh marker, made the line's style once it's in (`liftMarkers`).
-            return (NSRange(location: prefix.start, length: prefix.indent + prefix.markerLength),
-                    String(repeating: "\t", count: indent) + Marker.numbered.text)
-        }
-        if delta > 0, prefix.indent < LineParser.maxIndent {
-            return (NSRange(location: prefix.start, length: 0), "\t")
-        } else if delta < 0, prefix.indent > 0 {
-            return (NSRange(location: prefix.start, length: 1), "")
-        }
-        return nil
-    }
 
     // MARK: Options
 
