@@ -5,7 +5,7 @@ Typing in several places at once.
 ## In the text
 
 - Another cursor or selection can be added alongside the ones already there; adding one where a cursor is takes it away, and adding one inside a selection puts a caret there in its place. Whole words or paragraphs can be added as selections too.
-- Whatever's typed goes in at every cursor, replacing their selections. Backspace, Delete and moving the caret (by character, word or line, extending or not) act at each. Return carries on each one's list, and indenting acts on every line with a cursor.
+- Whatever's typed goes in at every cursor, replacing their selections, and starts a list or heading at each as it would at one (the Mac and Android leave the characters as typed until they move onto the core's editor). Backspace, Delete and moving the caret (by character, word or line, extending or not) act at each. Return carries on each one's list, and indenting acts on every line with a cursor, and the lines nested under it.
 - Formatting, Clear Formatting, Code, lists and headings apply at every selection. Typed brackets and quotes wrap every selection and pair at every caret. Every caret types with the main caret's formatting.
 - Cursors that run into each other become one. A run of typing at several cursors is undone in one go, and undo puts the cursors back.
 - **Copy** takes every selection, in order, one per line. **Paste** shares out text of several lines a line per cursor, from the top (the last cursor takes any extra lines; extra cursors get nothing). Text without a line break goes in at every cursor. Images and tables are pasted at the newest cursor only.
@@ -25,3 +25,4 @@ Typing in several places at once.
 - 2026-11-28 — Several cursors, in notes and tables.
 - 2026-12-03 — Word and paragraph selections; formatting, lists, headings, Code, pairing and typing formatting at every cursor.
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
+- 2026-12-16 — Typing `- `, `# ` and the like starts a list or heading at every cursor, and indenting takes nested lines along (Windows first).

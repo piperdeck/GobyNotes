@@ -6,6 +6,7 @@
 
 `apps/desktop/` (`CLAUDE.md` there says how to build): `stickler.exe [note.json]`, one note's window, saving each edit with `QSaveFile`; no All Notes, settings, sync or note window chrome yet.
 
+- **What works:** every text feature (lists, checklists, smart checklists, headings, folding, quotes, code, formatting, several cursors, copy and paste), tags, stamps, links (an address only), widgets with their values, math, and tables. **What's missing** is under each feature below: images, code colouring, clicking objects, find, and everything around the note (All Notes, settings, sync, the note window's own bar).
 - **`NoteEdit`** (a `QTextEdit`) sends keys, typed text and an input method's finished text to the core's `NoteEditor` (`core/cxx`) and applies the changes it gives back, and nothing else changes its document: a stray change (a Qt default not caught) reloads it from the core. Its own undo is off. Each character's formatting kinds and each line's data are kept on the document's formats (`KindsProperty`, `StyleProperty`…), and objects' JSON on their U+FFFC (`Objects.h`).
 - **Learned:** Qt restarts its caret's blink only for keys it handles itself, so the editor draws its own caret (steady while typing, blinking after a pause). Lines a change touches are laid out again (`markContentsDirty`), or an emptied line keeps a caret sized for no font. Folded lines are invisible blocks, and the caret is kept out of them by hand (`skipHidden`), stopping past a ⋯ where it's drawn. `ring` needs clang for ARM64, and with clang on the path CMake must be told to use MSVC (`build.cmd`).
 - **Shortcuts built:** those proposed under Formatting, Highlights (yellow), Headings, Lists, Quotes, Code (inline), Checklists, Indentation (Alt+↑/↓, Ctrl+]/[), Copy and paste, Links (Ctrl+K, an address only), Editing (Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z, Ctrl+Shift+K, Ctrl+Backspace/Delete for words), plus clicks on checklist circles, fold chevrons and ⋯, and a Done section's ⋯ and ✕.
@@ -188,7 +189,7 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 
 ### Several cursors ([features/multi-cursor.md](../features/multi-cursor.md))
 
-**Design.** Alt+click adds a cursor, Alt+drag a selection (decision 13); Alt+double-click a word and Alt+triple-click a paragraph; Alt+click on a caret takes it away. Escape or a plain click goes back to one. Built 2026-12-16, ahead of the first build (decision 22), except in tables.
+**Design.** Alt+click adds a cursor, Alt+drag a selection (decision 13); Alt+double-click a word and Alt+triple-click a paragraph; Alt+click on a caret takes it away. Escape or a plain click goes back to one. Built 2026-12-16, ahead of the first build (decision 22), in tables too.
 
 **Implementation.** The core acts at every cursor (`core/src/editor/cursors.rs`). `NoteEdit`'s own cursor is the main one, and `m_extra` holds the others; the caret's keys run Qt's own handling at each in turn (`moveCursors`).
 
@@ -232,7 +233,7 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 
 **Design.** Tab, Shift+Tab and Enter move between cells; Ctrl and an arrow go to the next cell. Alt+Enter adds a row and Alt+Shift+Enter a column. Ctrl+Shift+Enter leaves the table below it, and Ctrl+↑ in the top row leaves above. Escape selects the table. Alt+Shift and an arrow move rows and columns (as Alt+↑ and Alt+↓ move lines); sizes are dragged. Delete empties cells; Ctrl+Shift+Delete deletes rows, columns or the table. Handles: click to select (Shift for several), drag to move, drag an edge to size (double-click for the automatic size), right-click for the rest.
 
-**Implementation.** Built 2026-12-16, except several cursors. The core changes tables (`core/src/editor/tables.rs`). `TableView` is a widget over the room the text keeps for a table (`ObjectRenderer::tableSize`), placed again whenever the note scrolls or is laid out; it draws the cells from a `QTextDocument` each, and the frozen ones last, over what scrolls under them. The note's own cursor waits at the table while a cell is edited, where undo finds it.
+**Implementation.** Built 2026-12-16. The core changes tables (`core/src/editor/tables.rs`). `TableView` is a widget over the room the text keeps for a table (`ObjectRenderer::tableSize`), placed again whenever the note scrolls or is laid out; it draws the cells from a `QTextDocument` each, and the frozen ones last, over what scrolls under them. The note's own cursor waits at the table while a cell is edited, where undo finds it. Of several cursors, the cell editor's is the main one, and `m_more` holds the rest, in any cell; every key goes to them all (`keyAtAll`).
 
 ### Table cells ([features/table-cells.md](../features/table-cells.md))
 
@@ -304,3 +305,4 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 - 2026-12-16 — Several cursors, with Alt+click and Alt+drag.
 - 2026-12-16 — Math: answers, outlined numbers, Tab between them, the operation and variable lists, Ctrl+. and renaming variables.
 - 2026-12-16 — Tables, with cells' text styles.
+- 2026-12-16 — Several cursors in a table.

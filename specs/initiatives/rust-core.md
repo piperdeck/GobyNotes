@@ -2,7 +2,7 @@
 
 **Goal:** a note's logic is written once, in Rust, in `core/`, and every app is a front end on top of it. That logic is loading, normalising and converting notes, the parsers, widgets, folding and numbering, the editing rules, and the note ↔ Automerge mapping. Adding a platform then means writing its front end, not porting the model again. Today Android is a line-by-line port of the Mac's model (`Parsers.kt`, `WidgetEngine.kt`, `FormatV2`, `NoteSync.kt`), and the server keeps a third copy of the mapping (`apps/server/src/mapping.ts`).
 
-**State (2026-12-14):** steps 1, 2, 4, 5 and 6 are done, all in `main` (1, 2 and parts of 5 released in 0.6–0.7; 4, the rest of 5, and 6 merged, not yet released or pushed). **Windows (step 7) is under way:** the edit API's phases 1–2 and steps 3a–3h are done on `cross-platform/rust-core/changes-6` ([edit-api.md](edit-api.md)). Step 3 is decided (Automerge documents as the library with a JSON copy beside each, and the links table for [Linked from](../features/linked-from.md); "Decided (2026-12-14)") and is built before step 8, not before Windows. Then Windows (step 7) and iOS (step 8), as the roadmap in `specs/project.md` orders them. The initiative took over [markdown-characters](../old/markdown-characters.md)'s last steps (see "Taken over from Markdown characters").
+**State (2026-12-14):** steps 1, 2, 4, 5 and 6 are done, all in `main` (1, 2 and parts of 5 released in 0.6–0.7; 4, the rest of 5, and 6 merged, not yet released or pushed). **Windows (step 7) is under way:** the edit API's phases 1–3 are done on `cross-platform/rust-core/changes-6` ([edit-api.md](edit-api.md)). Step 3 is decided (Automerge documents as the library with a JSON copy beside each, and the links table for [Linked from](../features/linked-from.md); "Decided (2026-12-14)") and is built before step 8, not before Windows. Then Windows (step 7) and iOS (step 8), as the roadmap in `specs/project.md` orders them. The initiative took over [markdown-characters](../old/markdown-characters.md)'s last steps (see "Taken over from Markdown characters").
 
 ## The shape
 
@@ -262,4 +262,4 @@ The questions it set out with:
 - 2026-12-14 — Decided: Qt reaches the core through `cxx`.
 - 2026-12-16 — Step 7: the edit API's architecture written, as an initiative of its own ([edit-api.md](edit-api.md)).
 - 2026-12-16 — Step 7: the edit API's phase 1 (the model, undo and the basic rules) done in the core.
-- 2026-12-16 — Step 7: the edit API's phases 1 and 2 and steps 3a–3h done (the core's editor, `core/cxx`, and Windows' first editor on it), unmerged.
+- 2026-12-16 — Step 7: the edit API's phases 1–3 done (the core's editor, `core/cxx`, and Windows' first editor on it), unmerged.

@@ -2,26 +2,55 @@
 
 **Goal:** what an edit does to a note is decided once, in the core, for every app. The editing rules are the core's: Enter in a list, Tab, auto-pairing, typing triggers, joining lines and the rest. So are undo and redo. A front end draws the note, reads the keyboard and the input method, and applies the changes the core gives back. It's the first part of the [Rust core](rust-core.md)'s step 7, so the Windows editor ([windows.md](../apps/windows.md), decision 1) is built on it instead of porting the rules to C++. iOS (step 8) is its second user, and Android and the Mac move onto it after Windows.
 
-**State (2026-12-16):** architecture decided; **phases 1 and 2 done, and phase 3, steps 3a–3h** ("Step 3h: where it's got to"). Branch `cross-platform/rust-core/changes-6` (worktree `.worktrees/edit-api`), which stays unmerged until Android and the Mac are on the editor (decision 4). **Next:** what 3h left (several cursors in a table), then phase 4, changes from elsewhere. Merge `main` in before any phase that builds the Mac app ("Phases").
+**State (2026-12-16):** architecture decided; **phases 1–3 done** (every rule, steps 3a–3h, in the core and on Windows). **Next: phase 4**, changes from elsewhere, then phase 5 (Android, then the Mac). Branch `cross-platform/rust-core/changes-6` (worktree `.worktrees/edit-api`), unmerged until Android and the Mac are on the editor (decision 4). Start from "Handover".
 
 Today the rules exist twice: in the Mac's `NoteTextView` and its extensions (about 9,000 lines of Swift, the reference for behaviour), and Android's port in `NoteEditText`. Undo is `NSUndoManager` on the Mac and a stack of note snapshots on Android. The core's `OpenNote` mirrors each editor's text and line styles to answer questions about structure (code blocks, folds, numbering, widgets), but it decides nothing.
 
 ## Handover (for the next session)
 
-**Where things are.** All of it is on `cross-platform/rust-core/changes-6`, in the worktree `.worktrees/edit-api` (run everything from there, never the main checkout). Nothing is merged, by decision 4: the branch is merged only once Android and the Mac are on the editor (phase 5), and `main` is merged *into* it before any phase that builds the Mac app.
+**Where things stand (2026-12-16).** Phase 3 is finished. Everything is committed on `cross-platform/rust-core/changes-6` and nothing is half done; the Windows app on the VM is that commit's. The branch has all of `main` (merged in on 2026-12-16, for 3h's format change). Nothing has been pushed or merged into `main`.
 
-- `core/src/editor/`: `mod.rs` (`Editor`, `Input`, `Settings`, undo), `content.rs` (the model and `Change`), and one module per feature: `editing.rs`, `triggers.rs`, `lists.rs`, `indentation.rs`, `pairing.rs`, `formatting.rs`, `checklists.rs`, `smart_checklists.rs`, `cursors.rs`, `math.rs`, `tables.rs`, `folding.rs`, `objects.rs`, `markdown.rs` (export, import, plain), `paste.rs`; `ffi.rs` (UniFFI) and `tests.rs` (the notation and every test). `core/cxx/` is the `cxx` bridge for Qt. `core/tests/edit_speed.rs` measures a keystroke.
-- `apps/desktop/`: `src/NoteEdit` (the Qt editor), `src/Text` (the text in a document, shared by the editor and cells), `src/TableView` (a table and its cells), `src/Objects` (objects drawn), `src/Bridge.h`, `src/main.cpp`, `tests/EditorChecks.cpp`, `scripts/` (setup, build, install). Its `CLAUDE.md` says how to build in the VM.
+**Work in the worktree** `.worktrees/edit-api`, never the main checkout. The branch is merged only once Android and the Mac are on the editor (phase 5). Merge `main` into it again before a phase that builds the Mac app.
 
-**Checking it.** From `core/`: `cargo test --lib editor` (87 tests), `cargo test -p stickler-core-cxx` (4), `cargo test --release --test edit_speed -- --ignored --nocapture` (0.02 ms a keystroke; keep it under 1 ms). Windows: commit, then `ssh wvm "cd /d C:\src\stickler && git pull -q && apps\desktop\scripts\install.cmd"`, which builds, runs the 26 Qt checks and installs on the VM's desktop. **Install after every change to the Windows app** (Piper, for this whole initiative). The Mac and Android aren't installed from this worktree. `main` was merged in on 2026-12-16 for 3h's format change, so `scripts/check-all.sh` runs here; for Android it needs `ANDROID_HOME` (the `sdk.dir` in the main checkout's `apps/android/local.properties`), which this worktree doesn't have.
+**The code:**
 
-**How each step has gone**, as a pattern for the next: read the feature's spec and the Mac's code for it (the reference), port the rules into a module of their own, port the Mac's checks for it into `tests.rs` (every `check` also undoes, redoes and replays), expose the inputs and queries through `ffi.rs` and `core/cxx`, then the Qt side with a check or two, install, and write "Step 3x: where it's got to" here with choices made without asking and what's not done.
+- `core/src/editor/`: `mod.rs` (`Editor`, `Input`, `Edit`, `Settings`, undo; `input` is the way in, `act` does one at one cursor), `content.rs` (the model and `Change`), and a module per feature: `editing.rs`, `triggers.rs`, `lists.rs`, `indentation.rs`, `pairing.rs`, `formatting.rs`, `checklists.rs`, `smart_checklists.rs`, `cursors.rs`, `math.rs`, `tables.rs`, `folding.rs`, `objects.rs`, `paste.rs`, `markdown.rs` (export, import, plain). `ffi.rs` is UniFFI's (Swift, Kotlin), `tests.rs` the notation and every test. `core/cxx/` is the `cxx` bridge for Qt: keep it and `ffi.rs` in step. `core/tests/edit_speed.rs` measures a keystroke.
+- `apps/desktop/src/`: `NoteEdit` (the editor, for a note or a cell), `Text` (the core's changes put in a document, shared with cells), `TableView` (a table, its cells and its cursors), `Objects` (objects drawn), `Bridge.h`, `main.cpp`. Checks in `tests/EditorChecks.cpp`. Its `CLAUDE.md` says how to build in the VM.
 
-**Seeing it.** The Qt checks run offscreen, with no fonts. For a picture, grab the widget in a throwaway check (`e.grab().save(…)`), run with `QT_QPA_FONTDIR=C:\Windows\Fonts`, and copy it back with `scp`. The checks don't catch how things look: the first picture, in step 3e, found unchecked circles drawn filled.
+**Checking it:**
 
-**Next: several cursors in a table** (`multi-cursor.md`, "In a table"; the Mac's `TableView+MultiCursor.swift` and `TableMultiCursorTests`), the one part of phase 3 not built. Each cell has an editor of its own, so cursors in several cells need one input run in each cell's editor and put back as one step. Then **phase 4, changes from elsewhere:** read `specs/features/live-editing.md` and `sync.md`, "Undo" above, the Mac's `NoteTextView+Changes.swift`, and `core/src/live.rs` and `session.rs`. A change from sync goes through the editor as changes, and every step on the undo stacks is moved through it; a step whose text someone else changed is dropped with those under it. A table is one object to undo, so a change to a table from elsewhere needs thought: steps that replace the whole table would put back the other person's cells. Then phase 5 (Android, then the Mac).
+| What | How | Now |
+| --- | --- | --- |
+| The rules | `cargo test --lib editor`, in `core/` | 89 pass |
+| The bridge for Qt | `cargo test -p stickler-core-cxx` | 4 pass |
+| Speed (budget: 1 ms a keystroke) | `cargo test --release --test edit_speed -- --ignored --nocapture` | 0.02 ms in a 44,000-character note; 1.0–1.1 ms with 400 Done sections; 1.5 ms in 2,400 lines of math, with 0.3 ms more for what's drawn |
+| Windows | commit, then `ssh wvm "cd /d C:\src\stickler && git pull -q && apps\desktop\scripts\install.cmd"` | 27 Qt checks pass; installed |
+| Every app, after a change to `format/` | `scripts/check-all.sh`, with `ANDROID_HOME` set to the `sdk.dir` in the main checkout's `apps/android/local.properties`, which this worktree doesn't have | all passed on 2026-12-16 with 3h's format change (before several cursors in tables, which didn't touch the format) |
 
-**Waiting for Piper.** The choices made without asking, under each "where it's got to" below, are still to be confirmed; nothing depends on them yet. Decisions taken along the way are in "Decided (2026-12-16)" and widgets.md ("Planned: the widget character").
+`cargo` is rustup's: `export PATH="/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:$PATH"`. **Install on the VM after every change to the Windows app** (Piper, for this whole initiative). The Mac and Android aren't installed from this worktree.
+
+**How each step has gone**, as a pattern: read the feature's spec and the Mac's code for it (the reference); port the rules into a module of their own, and the Mac's checks into `tests.rs` (which also undo, redo and replay); expose it through `ffi.rs` and `core/cxx`; then the Qt side with a check or two; install; and write "Step 3x: where it's got to", with the choices made without asking and what's not done.
+
+**Seeing it.** The Qt checks run offscreen with no fonts, and don't catch how things look: pictures found circles drawn filled, a triple-click taken wrongly, and slivers beside frozen rows. Copy the checks with a throwaway one added to the VM (`e.grab().save(…)`), run `build.cmd` with `QT_QPA_FONTDIR=C:\Windows\Fonts`, copy the picture back with `scp`, and `git checkout` the file in the VM afterwards.
+
+**Not checked by anyone yet:**
+- The app by hand on the VM's desktop, since 3e. Above all: Alt+click, let go of Alt, then type. Windows may take the released Alt as opening the window's menu and swallow the first key.
+- How several cursors in a table look (their checks pass; no picture was taken).
+- The x64 build, since phase 2.
+
+**Next: phase 4, changes from elsewhere.** Nothing is started. Read `specs/features/live-editing.md` and `sync.md`; "Undo" and "Structure, saving and sync" below; the Mac's `NoteTextView+Changes.swift` and `LiveEditTests`; and `core/src/live.rs` (the socket), `session.rs` and `sync.rs`. The plan so far: a note from sync goes into the open editor as `Change`s, not as a whole note, and comes out as an `Edit` the front end applies; every step on the undo and redo stacks is moved through them; a step whose text someone else changed is dropped, with every step under it. To work out first:
+- **Where the changes come from:** a diff of the two notes (the Mac's finds one span between an unchanged start and end), or Automerge's patches, which would be exact.
+- **Tables.** A table is one object, so undoing an edit to a cell puts the whole table back as it was, and with it any cell someone else has changed since. Either the steps for tables become finer (a cell's old and new content), or a step for a table changed elsewhere is dropped.
+- **What's open besides the text:** the cell being edited and the several cursors in cells are editors of their own (`cell_editor`, `cell_cursors`), and need the change too.
+- **Smart checklists:** whether `tidy` runs after someone else's change. Both devices tidying the same groups would make the same moves twice (`smart-checklists.md`, `live-editing.md`).
+
+The Windows app has no sync yet, so phase 4 can be tested only in the core until it does, or with the Mac in phase 5.
+
+**Then phase 5:** Android first, since its rules are the port, then the Mac. Their own rules, undo, Markdown export and `OpenNote` mirroring go. They also get, with it, what changed on the way: `x]` no longer checks an item, the widget character `;`, cells' text styles (then `cell-styles.json` gets its `.expected.md`), and lists started at every cursor.
+
+**Left out of phase 3**, under each "Not done" below. The larger ones are Windows', and wait for other parts of the app: images (shown as a file's name everywhere), clicking objects (a widget's options, a stamp's date, opening a link), the Settings window (so smart checklists are off, and a note that relies on the setting has its Done sections taken apart when it's opened and edited), a `:paste` collecting, and HTML in and out of the clipboard.
+
+**Waiting for Piper.** The choices still "to confirm" under 1, 2, 3a–3e and 3h below; nothing depends on them. Confirmed so far are marked so.
 
 ## The shape
 
@@ -138,28 +167,32 @@ Each phase leaves every app building. Windows' editor waits for phase 2, and the
    - **3e** (done 2026-12-16, "Step 3e: where it's got to"): smart checklists.
    - **3f** (done 2026-12-16, "Step 3f: where it's got to"): several cursors.
    - **3g** (done 2026-12-16, "Step 3g: where it's got to"): math (boxes, Tab between numbers, renaming, `@` operations).
-   - **3h** (done 2026-12-16 except several cursors in a table, "Step 3h: where it's got to"): tables, each cell an editor of its own (decision 5).
+   - **3h** (done 2026-12-16, "Step 3h: where it's got to"): tables, each cell an editor of its own (decision 5).
    - **The widget character becomes `;`** (Piper, 2026-12-16), in place of `:`, with a setting to choose another character ([widgets](../features/widgets.md), "Planned"). The rules that start widgets, tables, numbered lists and date stamps read it from `Settings`. Settled 2026-12-16 (widgets.md, "Planned: the widget character"): everything in the list uses it (`;now`, `;today`, `;table` too), `:=` stays; Markdown is written with the current character and read with either; the setting takes punctuation no other trigger uses; it's per device, not synced.
 4. **Changes from elsewhere:** live editing and sync through the editor, with undo moved through others' changes.
 5. **Android, then the Mac, move onto it:** their rules and undo go, and so does `OpenNote`'s mirroring. Android goes first, since its rules are the port. Then iOS starts on it (step 8).
 
 ### Step 3h: where it's got to
 
-Done 2026-12-16 on this branch, except several cursors in a table; the Windows app installed on the VM with it. `main` was merged in first, for the Mac's checks.
+Done 2026-12-16 on this branch; the Windows app installed on the VM with it. `main` was merged in first, for the Mac's checks.
 
 - **The format:** a table's `styles`, a grid of each cell's text style (`format/NoteFormat.md`, "Table"), with the schema, `cell-styles.json` and its sync documents. No version change: the Mac and Android keep the key, show the cells as body text, and don't write the styles in Markdown until they move onto the editor, so the fixture has no `.expected.md` yet.
 - **The core** (`tables.rs`): `Table` and `Cell`, read from and written to a table's JSON, unknown keys kept. `Input::Table { at, op }` changes one (`TableOp`: rows and columns added, removed, moved, sized and frozen; cells emptied, pasted and formatted), each a step of the note's undo. `cell_editor` gives a cell an `Editor` of its own, with `is_cell` set: one line, the styles and objects a cell can have, and nothing for inputs that would make another line (`cell_input`). The front end puts it back after each edit (`SetCell`), and a run of those is one undo step, until `break_run`. `prune_table` drops empty edges as no step. `clipboard_cells` says when what's copied is cells (a table's, a Markdown table, text with tabs or lines) rather than one cell's text. Links, stamps and checkboxes in a pasted Markdown table's cells are read now.
+- **Several cursors in a table** (`CellCursors`): each cell with a cursor is a line of one editor (`cell_cursors`), so what an input does at several cursors in a note is what it does here, pairs and shared-out pastes included; the lines never join (`Content::cells`, `is_cell`). `input_at_cells` puts the cells back as one change (`TableOp::SetCells`), a run of typing or of deleting being one undo step, and undo gives back where the cursors were (`Edit::cells`).
 - **Widgets:** sums and counts that ignore headings skip heading cells (`TableCells.headings`), and on Windows they see tables' cells.
 - **The bridges:** all of it, through UniFFI and `cxx`.
-- **Windows:** `TableView` lies over the room the text keeps for a table, draws its cells from documents of their own, and puts a `NoteEdit` over the cell being edited, on the core's editor for it. So a cell has the note's typing, formatting, brackets, lists under the caret and input methods. Keys as `windows.md` designs them, cells selected by dragging or Shift, handles to select, drag and resize, a right-click menu, frozen rows and columns, and sideways scrolling. 26 Qt checks (earlier counts here included Qt Test's own start and end).
-- Tests: the Mac's `TableContentTests`, and what isn't its view in `TableEditorTests` and `TableFormattingTests`, ported (87 in all).
+- **Windows:** `TableView` lies over the room the text keeps for a table, draws its cells from documents of their own, and puts a `NoteEdit` over the cell being edited, on the core's editor for it. So a cell has the note's typing, formatting, brackets, lists under the caret and input methods. Keys as `windows.md` designs them, cells selected by dragging or Shift, handles to select, drag and resize, a right-click menu, frozen rows and columns, and sideways scrolling. Alt+click in another cell selects its text, and in a cell that has a cursor puts a caret there; Alt+drag and Alt+double-click add a selection or a word; the arrows, Tab and Enter take every cursor along, none leaving the table. 27 Qt checks (earlier counts here included Qt Test's own start and end).
+- Tests: the Mac's `TableContentTests`, and what isn't its view in `TableEditorTests` and `TableFormattingTests`, ported, with `TableMultiCursorTests` (89 in all).
 
-**Choices made without asking**, to confirm:
+**Decided by Piper (2026-12-16):**
 - `↑` from a cell's first line of text (and `↓` from its last) goes to the next cell from anywhere on that line; the Mac first goes to the text's start or end.
 - Text of several lines pasted in a cell becomes several rows, as on the Mac, even though a cell can hold line breaks.
+
+**Choices made without asking**, to confirm:
+- With several cursors, the lines left over for the last cell go in with line breaks between them; the Mac joins them with spaces.
 - A click on a cell's checkbox ticks it without going into the cell.
 
-**Not done:** several cursors in a table; images in cells (shown as their file's name, kept as they are) until images are drawn; a cell's `:paste` can be made but doesn't collect, like the note's; short text in a tall row doesn't slide to stay in sight; rows and columns are sized by dragging or the menu, with no keys; a drag that starts in the cell being edited selects its text only.
+**Not done:** images in cells (shown as their file's name, kept as they are) until images are drawn; a cell's `:paste` can be made but doesn't collect, like the note's; short text in a tall row doesn't slide to stay in sight; rows and columns are sized by dragging or the menu, with no keys; a drag that starts in the cell being edited selects its text only.
 
 ### Step 3g: where it's got to
 
@@ -183,14 +216,16 @@ Done 2026-12-16 on this branch; the Windows app installed on the VM with it.
 - **One place only:** moving lines, deleting lines, code blocks and the widget list go back to the main cursor; objects, tables and images go in at the main one, the rest staying.
 - **The bridges:** `merge_cursors`, the new input and lists of selections, through UniFFI and `cxx`.
 - **Windows:** Alt+click adds a cursor (on a caret, takes it away; in a selection, puts a caret there), Alt+drag a selection, Alt+double-click a word, Alt+triple-click a paragraph. The arrows, Home, End and the rest move or extend every cursor; Escape or a plain click goes back to one. The view's own cursor is the main one, and the others are `QTextCursor`s of the editor's (`m_extra`), their selections drawn by Qt's `ExtraSelection`s. 25 Qt checks.
-- Tests: the Mac's `MultiCursorTests` and the several-cursor part of `Bugs8Tests`, ported (73 in all). The Mac's table cursors wait for 3h.
+- Tests: the Mac's `MultiCursorTests` and the several-cursor part of `Bugs8Tests`, ported (73 in all). The Mac's table cursors came with 3h.
 
 **Decided by Piper (2026-12-16):**
 - Typing `-[` makes a checklist item, and `x]` typed after it is just text: an item is never checked by typing. Pasting `- [x] ` still makes a checked item, and with smart checklists on the caret then goes after the Done section. The Mac and Android still check it, until they move onto the editor.
 - An open Done section can be moved by its header.
 
+- Typing `- `, `# ` and the like starts a list or heading at every cursor; the Mac leaves what's typed as it is there.
+- Indenting at several cursors also takes the lines nested under each along, as at one; the Mac moves only the cursors' own lines.
+
 **Choices made without asking**, to confirm:
-- Typing `- `, `# ` and the like starts a list or heading at every cursor; the Mac leaves what's typed as it is there. Indenting at several cursors also takes the lines nested under each along, as at one; the Mac moves only the cursors' own lines.
 - If one cursor is where nothing may be typed (in a Done section), the input does nothing at any of them, as on the Mac.
 
 **Not done:** text being composed in an input method shows at the main cursor only, and goes in at every one when it's finished.
@@ -302,7 +337,7 @@ Done 2026-12-16 on this branch. Nothing in the apps uses it yet.
 - Text typed with `\n` in it (`Type`) gives the lines it makes the style of the line it went into, as `NSTextStorage` does.
 - ~~Only the main selection is acted on; the others are dropped until phase 3.~~ (superseded: 3f)
 
-**Left for phase 3**, as the rules tables say: `---` and Return making a rule, `:` on an empty line, Return and Backspace at Done headers and folded lines, deleting by word and to a line's start or end, and several cursors. The fenced blocks are worked out from the top of the note each time they're asked (`shortcut:` in `content.rs`), which `edit_speed.rs` says costs nothing yet.
+**Left for phase 3**, and done in it, as the rules tables say: `---` and Return making a rule, `:` on an empty line, Return and Backspace at Done headers and folded lines, deleting by word and to a line's start or end, and several cursors. The fenced blocks are worked out from the top of the note each time they're asked (`shortcut:` in `content.rs`), which `edit_speed.rs` says costs nothing yet.
 
 ## Decided (2026-12-16)
 
@@ -334,3 +369,5 @@ Done 2026-12-16 on this branch. Nothing in the apps uses it yet.
 - 2026-12-16 — Step 3g done: editing math in the core (boxes, commas, Tab, operations, variables offered and renamed), and on Windows with answers and outlines drawn.
 - 2026-12-16 — `main` merged in, for the Mac's new build process, before 3h's format change ran the Mac's checks.
 - 2026-12-16 — Step 3h done except several cursors in a table: tables in the core and on Windows, each cell an editor of its own, and cells' text styles in the format.
+- 2026-12-16 — Several cursors in a table done, which finishes phase 3. Confirmed by Piper: lists started and nested lines indented at every cursor, `↑` and `↓` leaving a cell from its first or last line, and pasted lines becoming rows.
+- 2026-12-16 — The handover rewritten: what's checked and what isn't, and phase 4's open questions.
