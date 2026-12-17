@@ -431,7 +431,7 @@ bool TableView::editorKey(QKeyEvent* e) {
         }
     }();
     switch (e->key()) {
-    case Qt::Key_Tab: if (mods == Qt::NoModifier) { navigate(Right, false, true); return true; } return false;
+    case Qt::Key_Tab: if (mods & ~Qt::ShiftModifier) return false; navigate(mods ? Left : Right, false, true); return true;
     case Qt::Key_Backtab: navigate(Left, false, true); return true;
     case Qt::Key_Return:
     case Qt::Key_Enter:
@@ -673,7 +673,7 @@ bool TableView::keyAtAll(QKeyEvent* e) {
     const auto next = [&](int key) { QKeyEvent arrow(QEvent::KeyPress, key, Qt::ControlModifier); moveAll(&arrow); return true; };
     switch (e->key()) {
     case Qt::Key_Escape: m_more.clear(); m_editor->showCursors({m_editor->textCursor()}); update(); return true;
-    case Qt::Key_Tab: return next(Qt::Key_Right);
+    case Qt::Key_Tab: return next(shift ? Qt::Key_Left : Qt::Key_Right);
     case Qt::Key_Backtab: return next(Qt::Key_Left);
     case Qt::Key_Return:
     case Qt::Key_Enter:
