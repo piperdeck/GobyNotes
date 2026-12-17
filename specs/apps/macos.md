@@ -38,7 +38,8 @@ Public access in `SticklerCore` was added by a compiler-error-driven script, so 
 ## How the editor works
 
 - **The text is the truth.** Structure is the plain text (`format/NoteFormat.md`, "Text"); every display attribute (fonts, indents, quote bars, code, tags, heading marks hidden) is derived from it by `NoteStyler` after each edit. Objects are `NSTextAttachment`s on U+FFFC; `BlockAttachment` is the protocol for line objects (images, widgets, tables).
-- **After an edit** (`flushRestyle`): restyle, then folds, numbered lists, anchors, widgets, tables, checklist display, and the smart-checklist tidy, in the same undo group.
+- **The core's editor decides what an edit does** (`NoteTextView+Editor.swift`; [edit-api.md](../initiatives/edit-api.md), "Phase 5"). The view sends what the person did (`perform`) and makes the changes it gives back (`apply`). What AppKit or the app's own code changes in the text storage (inside `shouldChangeText` … `didChangeText`) is recorded in the core as it is. The core keeps undo; `NoteUndoManager` is the window's undo manager, and `beginUndoGrouping`, `asSeparateUndoStep` and the end of the event part the steps of edits the view made. Changes to a line's data or an object that aren't text edits call `recordLine` or `recordObject`. In a debug build `verifyCore` compares the two after every edit, and the checks fail on a mismatch.
+- **After an edit** (`flushRestyle`): restyle, then folds, numbered lists, anchors, widgets, tables and checklist display. Putting smart checklists in order is the core's, in the edit's own undo step.
 - **Text edits** (`NoteTextView+TextEdits.swift`): an edit inside one line's text that leaves the line's shape alone (indent, marker, heading marks, fence, empty or not) restyles only that line and skips the whole-note passes. Anything else is structural and recomputes everything. Done sections and headings are cached between edits.
 - **Derived values outside the text storage:** number highlights, math answers and terms live in `NoteLayoutManager`, drawn from the widget engine's results, so they don't edit the text and throw away layout. Room for an answer or a ⋯ is kerning, changed only where it changes.
 - Saves are debounced; `savedContent` reads the note once per save.
@@ -58,7 +59,7 @@ Public access in `SticklerCore` was added by a compiler-error-driven script, so 
 
 ## Performance
 
-Typing costs about 5.5 ms per keystroke in a 44,000-character note (release build), checked by `swift run -c release -Xswiftc -enable-testing SticklerChecks typing-perf` (an 8 ms budget, and no keystroke may edit more than 2,000 characters of text storage). Signposts (`Signposts.swift`, subsystem `app.stickler`) time every step after an edit in Instruments. Still to do: a cache of fold sections, and widgets that keep their value when an edit didn't touch their part of the note. Full story: [long/2026-12-04-macos-editor-performance.md](../long/2026-12-04-macos-editor-performance.md).
+Typing costs about 6.5 ms per keystroke in a 44,000-character note (release build), checked by `swift run -c release -Xswiftc -enable-testing SticklerChecks typing-perf` (an 8 ms budget, and no keystroke may edit more than 2,000 characters of text storage). Signposts (`Signposts.swift`, subsystem `app.stickler`) time every step after an edit in Instruments. Still to do: a cache of fold sections, and widgets that keep their value when an edit didn't touch their part of the note. Full story: [long/2026-12-04-macos-editor-performance.md](../long/2026-12-04-macos-editor-performance.md).
 
 ## Features
 
@@ -276,7 +277,7 @@ Hovering a chip shows its address as a tooltip, in tables' cells too.
 
 **Design.** Answers in the accent color; terms faintly outlined. `@` or ⌘. (Format ▸ Insert Math Operation…) for the operation list; with ⌘., typing narrows the list without typing into the note. Variable completion under the caret. Popover: Show fractions, Show as improper fraction, Ignore headings, direction. macOS's Math Results are turned off while the caret is in a math area.
 
-**Implementation.** `WidgetEngine` and `MathOperation` (core), `MathOperations` (the list), `NoteTextView+MathDeclarations` (`:=` boxes, `MathLine`).
+**Implementation.** `WidgetEngine` and `MathOperation` (core), `MathOperations` (the list), `MathLine`; the `:=` boxes are the core's.
 
 ### Paste widget ([features/paste-widget.md](../features/paste-widget.md))
 
@@ -345,3 +346,4 @@ Hovering a chip shows its address as a tooltip, in tables' cells too.
 - 2026-12-16 — `scripts/build.sh release`: Developer ID signing, notarization and stapling, for builds other Macs can open.
 - 2026-12-16 — `build.sh release` makes a laid-out disk image instead of a zip.
 - 2026-12-16 — The Settings notice about privacy now says notes are encrypted on their way to the server and that whoever runs it can read them, marked Beta (`cross-platform/sync/tweaks-2`).
+- 2026-12-16 — A note's text is edited through the core's editor, which keeps undo; changes from another device no longer clear it. Widgets start with `;`, or another character chosen in Settings. A table's empty edges stay while anyone's cursor is in the table.

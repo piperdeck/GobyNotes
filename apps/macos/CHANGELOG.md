@@ -11,10 +11,14 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 ### Bugs
 
+- Undo keeps working when a note changes on another device, and takes back only what you did here.
 - A table's empty last rows and columns stay while anyone's cursor is in the table, so a row just added on one device isn't taken away by another.
 
 ### Tweaks
 
+- Widgets, tables, numbered lists and date stamps now start with `;` (`;sum`, `;now`) instead of `:`. Settings ▸ Widgets lets you choose another character, `:` included.
+- Typing `[x]` no longer makes a checked item: `-[` makes the item, and checking it is a click or ⇧⌘U.
+- Typing `- `, `# ` and the like with several cursors starts a list or heading at each of them.
 - Settings ▸ Sync says plainly that notes are encrypted on their way to the server and that whoever runs it can read them.
 
 ## 0.7.1 - 2026-12-15
