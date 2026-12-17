@@ -141,12 +141,14 @@ impl Editor {
                 let lines: Vec<&str> = text.strip_suffix('\n').unwrap_or(&text).splitn(count, '\n').collect();
                 share(lines.into_iter().map(|l| Input::Paste { text: l.into(), plain }).collect())
             }
-            Input::PasteNote { note } => {
+            Input::PasteNote { ref note } | Input::PasteRich { ref note } => {
+                let rich = matches!(input, Input::PasteRich { .. });
                 let c = Content::from_note(note.clone());
-                if c.has_line_objects() { return main_only(Input::PasteNote { note }); }
+                let whole = |note| if rich { Input::PasteRich { note } } else { Input::PasteNote { note } };
+                if c.has_line_objects() || (rich && self.imported_rich(note.clone(), super::markdown::FirstLine::Convert).has_line_objects()) { return main_only(input); }
                 let last = if c.line_count() > 1 && c.start(c.line_count() - 1) == c.text.len() { c.line_count() - 1 } else { c.line_count() };
                 let piece = |first: usize, end: usize| -> Note { c.part(Span::new(c.start(first), c.end(end) - c.start(first))).to_note() };
-                share((0..last.min(count)).map(|k| Input::PasteNote { note: piece(k, if k + 1 == count { last - 1 } else { k }) }).collect())
+                share((0..last.min(count)).map(|k| whole(piece(k, if k + 1 == count { last - 1 } else { k }))).collect())
             }
             // All in inline code: it all turns back into text. Otherwise what isn't in code becomes it.
             Input::ToggleCode => {

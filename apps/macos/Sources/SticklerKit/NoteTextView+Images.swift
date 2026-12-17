@@ -407,7 +407,7 @@ extension NoteTextView {
             didChangeText()
         } else {
             setSelectedRange(NSRange(location: target, length: 0))
-            insertPasted(fragment)
+            insertPasted(fragment, isNote: true)
         }
         undoManager?.setActionName(actionName)
         setSelectedRange(NSRange(location: target, length: min(fragment.length, ns.length - target)))

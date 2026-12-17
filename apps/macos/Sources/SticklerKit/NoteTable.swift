@@ -35,45 +35,7 @@ extension TableContent {
         return lines.joined(separator: "\n")
     }
 
-    /// Reads a Markdown table (a header row, a `---` row, then the other rows) back in.
-    public static func parseMarkdown(_ lines: [String]) -> TableContent? {
-        func cells(_ line: String) -> [String]? {
-            var s = line.trimmingCharacters(in: .whitespaces)
-            guard s.hasPrefix("|"), s.hasSuffix("|"), s.count >= 2 else { return nil }
-            s = String(s.dropFirst().dropLast())
-            var out: [String] = []
-            var current = ""
-            var escaped = false
-            for ch in s {
-                if escaped {
-                    current.append(ch == "|" ? "|" : "\\\(ch)")
-                    escaped = false
-                } else if ch == "\\" {
-                    escaped = true
-                } else if ch == "|" {
-                    out.append(current.trimmingCharacters(in: .whitespaces))
-                    current = ""
-                } else {
-                    current.append(ch)
-                }
-            }
-            if escaped { current.append("\\") }
-            out.append(current.trimmingCharacters(in: .whitespaces))
-            return out.map {
-                $0.replacingOccurrences(of: #"<br\s*/?>"#, with: CellText.softBreak, options: [.regularExpression, .caseInsensitive])
-            }
-        }
-        guard lines.count >= 2, let header = cells(lines[0]), let rule = cells(lines[1]), rule.count == header.count,
-              rule.allSatisfy({ !$0.isEmpty && $0.allSatisfy { ":-".contains($0) } && $0.contains("-") }) else { return nil }
-        var rows = [header]
-        for line in lines.dropFirst(2) {
-            guard let row = cells(line) else { return nil }
-            rows.append(row)
-        }
-        return TableContent(markdownCells: rows)
-    }
 }
-
 
 // MARK: - Live table state
 
@@ -83,8 +45,6 @@ final class TableBlock: NSObject {
     var content: TableContent {
         didSet { cachedLayout = nil }
     }
-    /// Set for a table made from pasted Markdown, whose chips' pages are still to be looked up.
-    var needsLookUp = false
     /// Keys of the saved object this version doesn't know, saved back with it.
     var extras = UnknownKeys()
 
@@ -105,7 +65,6 @@ final class TableBlock: NSObject {
 
     func duplicate() -> TableBlock {
         let copy = TableBlock(content)
-        copy.needsLookUp = needsLookUp
         copy.extras = extras
         return copy
     }

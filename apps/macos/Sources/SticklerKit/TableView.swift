@@ -112,11 +112,6 @@ final class TableView: NSView {
         extraCaretsView.host = self
         extraCaretsView.autoresizingMask = [.width, .height]
         addSubview(extraCaretsView)
-        // A table pasted from Markdown has chips whose pages haven't been looked up.
-        if block.needsLookUp {
-            block.needsLookUp = false
-            lookUpMissing(in: content.allLinks)
-        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }

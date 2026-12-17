@@ -1963,6 +1963,39 @@ fn pasting_into_and_out_of_cells() {
 }
 
 #[test]
+fn rich_text_is_read_as_markdown_too() {
+    let rich = |text: &str, extra: Json| Input::PasteRich { note: content_with(text, extra).to_note() };
+    let (content, sel) = note("|");
+    let mut ed = editor(content);
+    ed.input(rich("# Trip\n- [ ] pack ==now==\n\u{FFFC}!", json!({"bold": [[2, 4], [13, 4]], "links": [{"location": 26, "url": "https://a.b", "title": "x"}]})), &[sel]);
+    let n = ed.content.to_note();
+    assert_eq!(n["text"], "Trip\npack now\n\u{FFFC}!");
+    assert_eq!((&n["bold"], &n["highlights"]), (&json!([[0, 4], [5, 4]]), &json!([[10, 3, "yellow"]])));
+    assert_eq!(n["styles"][1]["style"], "checklist");
+    assert_eq!(n["links"][0]["location"], 14);
+    // Into code, it's just its text.
+    let (content, sel) = note("```\n|\n```");
+    let mut ed = editor(content);
+    ed.input(rich("- a", json!({"bold": [[0, 3]]})), &[sel]);
+    assert_eq!((String::from_utf16_lossy(&ed.content.text), ed.content.lines[1].style.clone()), ("```\n- a\n```".into(), None));
+    assert!(ed.content.marks.values().all(Vec::is_empty));
+    // Links in a Markdown table's cells, and lines shared out among cursors.
+    let mut ed = editor(note("|").0);
+    ed.input(paste("| [site](https://a.b) and [more](https://c.d) | b |\n| --- | --- |\n| c | d |"), &[Span::new(0, 0)]);
+    let cell = &ed.table(0).unwrap().cells[0][0];
+    assert_eq!((String::from_utf16_lossy(&cell.text.text), cell.text.objects.len()), ("\u{FFFC} and \u{FFFC}".into(), 2));
+    assert_eq!(cell.text.objects[1].1.json["title"], "more");
+    let mut ed = editor(note("|").0);
+    ed.input(paste("| :paste ↑ | :sum |\n| --- | --- |"), &[Span::new(0, 0)]);
+    let cells = &ed.table(0).unwrap().cells[0];
+    assert_eq!((&cells[0].text.objects[0].1.json["direction"], String::from_utf16_lossy(&cells[1].text.text)), (&json!("up"), ":sum".into()));
+    let mut ed = editor(content_with("a\nb", json!({})));
+    ed.input(rich("1\n2", json!({"italic": [[2, 1]]})), &[Span::new(1, 0), Span::new(3, 0)]);
+    let n = ed.content.to_note();
+    assert_eq!((&n["text"], &n["italic"]), (&json!("a1\nb2"), &json!([[4, 1]])));
+}
+
+#[test]
 fn mac_formatting_several_cells() {
     let (mut ed, at) = with_table(json!({"cells": [["ab", "cd", ""], ["e", "f", "g"]], "formatting": [[{"bold": [[0, 2]]}, {}, {}], [{}, {}, {}]]}));
     let bold = |ed: &Editor| ed.table(at).unwrap().cells.iter().flatten().filter(|c| !c.text.marks.is_empty()).count();

@@ -497,6 +497,10 @@ pub(super) fn parse_table(lines: &[String]) -> Option<Vec<Vec<String>>> {
     Some(rows)
 }
 
+/// Characters standing for objects while a table's rows are read. (shortcut: text using these private characters itself
+/// in a pasted table with links loses them; worth a better way only if someone does.)
+const HELD: std::ops::Range<u16> = 0xE000..0xF8FF;
+
 /// Pasted text made into the note's content: Markdown made structure as copy-and-paste.md says (lists, checklists,
 /// numbered items, quotes, headings, `==highlights==`, `[title](url)` and lone web addresses, bracketed stamps, widget
 /// names and rules on lines of their own, Markdown tables), except in code.
@@ -514,7 +518,11 @@ pub fn import(text: &str, o: &ImportOptions) -> Content {
     let mut c = Content::plain(&clean);
     let len = c.text.len();
     for k in &o.kinds { if len > 0 && !(o.in_code && k.starts_with("highlight-")) { c.marks.entry(k.clone()).or_default().push(Span::new(0, len)); } }
-    if o.in_code { return c; }
+    if o.in_code { c } else { import_content(c, o) }
+}
+
+/// `import`, for text that has formatting already, and maybe links and stamps.
+pub fn import_content(mut c: Content, o: &ImportOptions) -> Content {
     let code_at = |c: &Content, at: usize| {
         let line = c.line_of(at);
         c.is_in_code(line) || code_parser::inline_spans(&c.text, Span::new(c.start(line), c.end(line) - c.start(line))).iter().any(|s| s.contains(at))
@@ -582,12 +590,27 @@ pub fn import(text: &str, o: &ImportOptions) -> Content {
     let mut k = 0;
     while k < c.line_count() {
         let mut e = k;
-        let row = |c: &Content, i: usize| String::from_utf16_lossy(&c.text[c.start(i)..c.end(i)]);
+        // (The links and stamps in its rows go through the reading of them as characters of their own.)
+        let held: Vec<(usize, Placed)> = c.objects.iter().map(|(at, o)| (*at, o.clone())).collect();
+        let row = |c: &Content, i: usize| String::from_utf16_lossy(&(c.start(i)..c.end(i)).map(|at| match held.binary_search_by_key(&at, |h| h.0) {
+            Ok(n) if n < HELD.len() => HELD.start + n as u16,
+            _ => c.text[at],
+        }).collect::<Vec<_>>());
         while e < c.line_count() && !c.is_in_code(e) && row(&c, e).trim().starts_with('|') { e += 1; }
         if e - k >= 2 && let Some(rows) = parse_table(&(k..e).map(|i| row(&c, i)).collect::<Vec<_>>()) {
             let (a, b) = (c.start(k), c.end(e - 1));
             let lines = c.lines_touched(a, b)[..1].to_vec();
-            let object = Placed { list: "tables".into(), json: super::tables::of_rows(rows, o).to_json() };
+            let mut table = super::tables::of_rows(rows, o);
+            for cell in table.cells.iter_mut().flatten() {
+                for at in 0..cell.text.text.len() {
+                    let ch = cell.text.text[at];
+                    let Some((_, object)) = HELD.contains(&ch).then(|| held.get((ch - HELD.start) as usize)).flatten() else { continue };
+                    cell.text.text[at] = OBJECT;
+                    cell.text.objects.push((at, object.clone()));
+                }
+                cell.text.objects.sort_by_key(|(at, _)| *at);
+            }
+            let object = Placed { list: "tables".into(), json: table.to_json() };
             c.apply(&Change { at: a, removed: b - a, text: vec![OBJECT], marks: Vec::new(), objects: vec![(0, object)], lines });
             k += 1;
         } else {

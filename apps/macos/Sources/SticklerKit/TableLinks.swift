@@ -76,14 +76,6 @@ extension TableContent {
         }
     }
 
-    /// Cells read from Markdown (or other text), whose links become chips.
-    init(markdownCells rows: [[String]]) {
-        self.init(cells: rows)
-        for r in cells.indices {
-            for c in cells[r].indices { setPasted(cells[r][c], row: r, column: c) }
-        }
-    }
-
     /// A cell's text for a Markdown table: bold and italic as `**` and `*`, chips as Markdown
     /// links, `[title](address)`, a checkbox as `[ ] ` or `[x] ` and a heading in bold.
     func markdownCell(row: Int, column: Int) -> String {

@@ -474,73 +474,21 @@ extension NoteTextView {
         perform(.deleteSelection, name: "Cut")
     }
 
-    /// Reads the pasteboard's text the way pasting does: web addresses become chips and
-    /// widget lines widgets (outside code), and plain text picks up the current bold or italic.
-    private func pastedText(from pboard: NSPasteboard) -> (NSMutableAttributedString, [LinkChip])? {
-        guard let type = pboard.availableType(from: NoteDocument.readableTypes),
-              let incoming = NoteDocument.read(from: pboard, type: type) else { return nil }
-        if type == .string {
-            let range = NSRange(location: 0, length: incoming.length)
-            for key in [NSAttributedString.Key.stBold, .stItalic] where typingAttributes[key] != nil {
-                incoming.addAttribute(key, value: true, range: range)
-            }
-        }
-        let fragment = type == NoteDocument.noteFragmentType
-        let chips = fragment || isSelectionInCode ? [] : NoteDocument.makeChips(in: incoming)
-        if !fragment, !isSelectionInCode { NoteDocument.makeWidgets(in: incoming) }
-        return (incoming, chips)
-    }
-
     /// Pastes at every cursor. Text of several lines is shared out a line per cursor, in
     /// order; the last cursor takes any lines left over, and cursors beyond the last line get
     /// nothing. Text without a line break goes in at every cursor. Returns false when the
     /// pasteboard has something else (images, tables), which is pasted at the primary cursor.
     @discardableResult
     func pasteAtCursors(from pboard: NSPasteboard) -> Bool {
-        guard isEditable, let (incoming, firstChips) = pastedText(from: pboard) else { return false }
-        guard !incoming.holdsLineObjects else { return false }
-        let (cursors, primary) = cursorsWithPrimary()
-        let text = incoming.string as NSString
-        // The lines, without a final line break.
-        var lines: [NSRange] = []
-        var loc = 0
-        while loc <= text.length {
-            let newline = text.rangeOfCharacter(from: .newlines, options: [], range: NSRange(location: loc, length: text.length - loc))
-            if newline.location == NSNotFound {
-                lines.append(NSRange(location: loc, length: text.length - loc))
-                break
+        guard isEditable, let type = pboard.availableType(from: NoteDocument.readableTypes),
+              let incoming = NoteDocument.read(from: pboard, type: type), !incoming.holdsLineObjects else { return false }
+        if type == .string {
+            let range = NSRange(location: 0, length: incoming.length)
+            for key in [NSAttributedString.Key.stBold, .stItalic] where typingAttributes[key] != nil {
+                incoming.addAttribute(key, value: true, range: range)
             }
-            lines.append(NSRange(location: loc, length: newline.location - loc))
-            loc = NSMaxRange(newline)
         }
-        if lines.count > 1, lines.last?.length == 0 { lines.removeLast() }
-
-        var pieces: [(NSRange, NSAttributedString)?] = []
-        var chips = lines.count == 1 ? [] : firstChips
-        for (i, cursor) in cursors.enumerated() {
-            let piece: NSMutableAttributedString
-            if lines.count == 1 {
-                // Each cursor gets its own copy, so no chip is in two places.
-                guard let (fresh, freshChips) = pastedText(from: pboard) else { return false }
-                piece = fresh
-                chips += freshChips
-            } else if i < lines.count {
-                let last = i == cursors.count - 1 ? lines[lines.count - 1] : lines[i]
-                let range = NSRange(location: lines[i].location, length: NSMaxRange(last) - lines[i].location)
-                piece = NSMutableAttributedString(attributedString: incoming.attributedSubstring(from: range))
-            } else {
-                pieces.append(nil)
-                continue
-            }
-            let prefix = LineParser.parse(ownedStorage, paragraphContaining: cursor.range.location)
-            let at = cursor.range.location
-            let mode: NoteDocument.FirstLineMode = at == prefix.start ? .convert
-                : at == prefix.contentStart ? (prefix.marker == nil ? .convert : .strip) : .keep
-            NoteDocument.normalizeLists(piece, firstLine: mode)
-            pieces.append((cursor.range, piece))
-        }
-        performMultiEdit(pieces, cursors: cursors, primary: primary, kind: .paste)
-        for chip in chips { lookUp(chip, title: chip.title.isEmpty, icon: true) }
+        insertPasted(incoming, isNote: type == NoteDocument.noteFragmentType)
         return true
     }
 }

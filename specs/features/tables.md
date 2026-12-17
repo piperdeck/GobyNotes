@@ -45,3 +45,4 @@ A small spreadsheet in the note. What a cell can hold is in [table-cells](table-
 - 2026-12-04 — Frozen rows stick below stuck headings, not under them.
 - 2026-12-16 — `↑` and `↓` leave a cell from anywhere on its first or last line (Windows first; the Mac goes to the text's start or end before leaving).
 - 2026-12-16 — Empty edges are dropped only once nobody's cursor is in them, and not when a note opens.
+- 2026-12-17 — `↑` and `↓` leave a cell from anywhere on its first or last line on the Mac too.

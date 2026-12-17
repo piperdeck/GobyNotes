@@ -171,8 +171,9 @@ impl Cell {
         let lines = text.split('\n').map(|line| {
             let read = |in_code| markdown::import(line, &ImportOptions { first_line: FirstLine::Keep, in_code, kinds: options.kinds.clone(), widget_chars: options.widget_chars.clone(), ..*options });
             let c = read(options.in_code);
-            // (Only a cell's own `:paste` is a widget there, made by typing it.)
-            if c.has_line_objects() { read(true) } else { c }
+            // (`:paste` is the only widget a cell holds.)
+            let is_paste = c.text.len() == 1 && c.objects.get(&0).is_some_and(|o| o.list == "widgets" && o.json.get("kind") == Some(&json!("paste")));
+            if c.has_line_objects() && !is_paste { read(true) } else { c }
         }).collect();
         let mut cell = Cell::of(&super::cursors::joined(lines));
         cell.style = checked.and_then(|checked| json!({"style": "checklist", "checked": checked}).as_object().cloned());
@@ -418,7 +419,7 @@ impl Editor {
                 Input::InsertObject { list, json }
             }
             Input::Paste { text, plain: true } => Input::PasteNote { note: Content::plain(&text.replace("\r\n", "\n").replace('\r', "\n").replace('\t', " ")).to_note() },
-            Input::PasteNote { note } => {
+            Input::PasteNote { note } | Input::PasteRich { note } => {
                 // (Made one line by `paste_note`, once several cursors have shared the lines out.)
                 match lone_table(&Content::from_note(note.clone())) {
                     Some(t) => Input::PasteNote { note: super::cursors::joined(t.cells.iter().flatten().map(Cell::content).collect()).to_note() },

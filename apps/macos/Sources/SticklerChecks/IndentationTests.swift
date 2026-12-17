@@ -167,9 +167,10 @@ struct IndentationTests {
         e.select(0)
         e.event { e.view.insertPasted(NSMutableAttributedString(string: "\t\tone\n\t\t\ttwo\n")) }
         expect(e.text == "\tone\n\t\ttwo\n\tP\nQ")
-        let s = NSMutableAttributedString(string: "\t\ta\n\n\t\t\tb")
-        NoteTextView.reindent(s, base: 1, firstLineAtStart: false)
-        expect(s.string == "a\n\n\t\tb")
+        e.load("\tx ")
+        e.select(3)
+        e.event { e.view.insertPasted(NSMutableAttributedString(string: "\t\ta\n\n\t\t\tb")) }
+        expect(e.text == "\tx a\n\n\t\tb")
     }
 
     func plainLinesUnderItemsStartFromTheItemsText() {

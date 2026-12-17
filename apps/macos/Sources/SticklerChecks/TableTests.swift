@@ -582,9 +582,9 @@ struct TableEditorTests {
         let fragment = e.view.textStorage!.attributedSubstring(from: NSRange(location: 0, length: 4))
         expect(NoteDocument.forOtherApps(fragment).string == "x\n| a | b |\n| --- | --- |\n| 1 | 2 |\n")
         let pasted = NSMutableAttributedString(string: "before\n| a | b |\n|---|:-:|\n| 1 | 2 |\nafter")
-        NoteDocument.makeTables(in: pasted)
-        expect(pasted.string == "before\n\u{FFFC}\nafter")
-        expect(NoteDocument.tables(in: pasted).first?.content.cells == [["a", "b"], ["1", "2"]])
+        let made = e.view.imported(pasted, firstLine: .convert)
+        expect(made.string == "before\n\u{FFFC}\nafter")
+        expect(NoteDocument.tables(in: made).first?.content.cells == [["a", "b"], ["1", "2"]])
     }
 
     func editsReachTheNote() {

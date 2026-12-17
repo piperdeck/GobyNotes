@@ -10,7 +10,7 @@ What a [table](tables.md)'s cell can hold: text with formatting, link chips, an 
 
 ## Text styles
 
-Decided 2026-12-16, and built on Windows with the core's edit API ([initiatives/edit-api.md](../initiatives/edit-api.md)). The Mac and Android keep a cell's style and show it as body text until they move onto it.
+Decided 2026-12-16, and built on Windows and the Mac with the core's edit API ([initiatives/edit-api.md](../initiatives/edit-api.md)). Android keeps a cell's style and shows it as body text until it moves onto it.
 
 - A cell's text is always one line (its line breaks don't end it), and that line can have a text style: Body, Heading 1–6, Checklist or Quote. Other styles (bullets, numbered items, code blocks) aren't available in a cell.
 - **Headings in a cell** look like headings, but they're nothing more: they aren't in any [table of contents](table-of-contents.md), and no text counts as being under them (they don't fold, and nothing below is in their section). The table as a whole is in the section of the nearest heading above it, as it is now.
@@ -50,3 +50,4 @@ The table's `formatting`, `styles`, `images`, `links`, `stamps` and `widgets`, e
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
 - 2026-12-16 — Planned: a cell's single line can be Body, a heading, a checklist item or a quote.
 - 2026-12-16 — Text styles in cells, on Windows first, saved in the table's `styles`.
+- 2026-12-17 — Text styles in cells on the Mac. Typing in a cell there follows the note's rules (brackets and quotes that close themselves, triggers), and bold and the like take the place of inline code.

@@ -4,7 +4,7 @@
 use super::content::{Change, Content, LineData, Placed};
 use super::{CellRange, Edit, Editor, Effect, Input, Recorded, Settings, SmartQuotes, Table, TableOp};
 use crate::CoreError;
-use crate::open_note::{NumberFormat, TextSpan};
+use crate::open_note::{FirstLine, NumberFormat, TextSpan};
 use crate::parse::Span;
 use serde_json::Value as Json;
 use std::sync::{Arc, Mutex};
@@ -54,6 +54,8 @@ pub enum EditInput {
     Paste { text: String, plain: bool },
     /// `note` is Stickler's own format, as `NoteEditor::copy` gives it.
     PasteNote { note: String },
+    /// Text from another app with the formatting it came with, as a note: its Markdown is made structure.
+    PasteRich { note: String },
 }
 
 /// A change to a table (`TableOp`): rows and columns are counted from 0, sizes in points (none: the default).
@@ -363,6 +365,16 @@ impl NoteEditor {
         whole(&self.editor.lock().unwrap().content)
     }
 
+    /// Text from another app (as `PasteRich` takes it) as the note it's pasted as, its first line as `first_line` says.
+    pub fn imported(&self, note: String, first_line: FirstLine) -> String {
+        let first_line = match first_line {
+            FirstLine::Convert => super::markdown::FirstLine::Convert,
+            FirstLine::Strip => super::markdown::FirstLine::Strip,
+            FirstLine::Untouched => super::markdown::FirstLine::Keep,
+        };
+        Json::Object(self.editor.lock().unwrap().imported_rich(object(&note).unwrap_or_default(), first_line).to_note()).to_string()
+    }
+
     /// Where the note's tables are.
     pub fn tables(&self) -> Vec<u32> { self.editor.lock().unwrap().tables().into_iter().map(|at| at as u32).collect() }
     pub fn table(&self, at: u32) -> Option<TableInfo> {
@@ -526,6 +538,7 @@ impl From<EditInput> for Input {
             EditInput::Complete { name } => Input::Complete { name },
             EditInput::InsertOperation { name } => Input::InsertOperation { name },
             EditInput::Paste { text, plain } => Input::Paste { text, plain },
+            EditInput::PasteRich { note } => Input::PasteRich { note: object(&note).unwrap_or_default() },
             EditInput::PasteNote { note } => Input::PasteNote {
                 note: serde_json::from_str::<Json>(&note).ok().and_then(|j| j.as_object().cloned()).unwrap_or_default(),
             },

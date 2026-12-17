@@ -128,6 +128,19 @@ impl Editor {
         self.paste_content(incoming, sel, mode)
     }
 
+    /// Pastes text with the formatting it came with.
+    pub(super) fn paste_rich(&mut self, note: Note, sel: Span) -> Option<(Span, Run)> {
+        let text = Content::from_note(note.clone()).text;
+        if self.is_in_code_at(sel.location) { return self.paste_text(&String::from_utf16_lossy(&text), true, sel, Vec::new()); }
+        let (_, mode) = self.paste_place(sel, text.last() == Some(&NEWLINE));
+        let incoming = self.imported_rich(note, mode);
+        self.paste_content(incoming, sel, mode)
+    }
+
+    pub(super) fn imported_rich(&self, note: Note, first_line: FirstLine) -> Content {
+        self.importing(|o| markdown::import_content(Content::from_note(note), &ImportOptions { first_line, widget_chars: o.widget_chars.clone(), kinds: Vec::new(), ..*o }))
+    }
+
     fn paste_content(&mut self, mut p: Content, sel: Span, mode: FirstLine) -> Option<(Span, Run)> {
         if p.text.is_empty() { return if sel.length > 0 { self.delete_backward(sel) } else { None }; }
         let ends_line = p.text.last() == Some(&NEWLINE);

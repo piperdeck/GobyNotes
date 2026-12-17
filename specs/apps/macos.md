@@ -185,13 +185,13 @@ Choices made without asking: the line length is in points, not characters; a sma
 
 **Design.** Settings ▸ General ▸ "Automatically close quotation marks and brackets", with a checkbox per pair. Pairs curly with Edit ▸ Substitutions ▸ Smart Quotes on.
 
-**Implementation.** `AutoPair` rules shared by one cursor and many (`pairsAtCaret`, `surroundAtCursors`). Table cells never auto-pair.
+**Implementation.** `AutoPair` rules shared by one cursor and many (`pairsAtCaret`, `surroundAtCursors`).
 
 ### Several cursors ([features/multi-cursor.md](../features/multi-cursor.md))
 
 **Design.** ⌘-click adds a cursor, ⌘-drag a selection, ⌘-double/triple-click a word/paragraph. Extra carets are drawn in the text's color and blink with the real one. Escape or a plain click goes back to one.
 
-**Implementation.** `NoteTextView+MultiCursor` (`TextCursor`, `allSelectedRanges`), `TableView+MultiCursor` (`cellCursorTargets()`). Choices: Code with mixed cursors leaves ones already in code alone; Code can't remove fences at several cursors; table cells don't surround.
+**Implementation.** `NoteTextView+MultiCursor` (`TextCursor`, `allSelectedRanges`), `TableView+MultiCursor` (`cellCursorTargets()`). Choices: Code with mixed cursors leaves ones already in code alone; Code can't remove fences at several cursors.
 
 ### Copy and paste ([features/copy-and-paste.md](../features/copy-and-paste.md))
 
@@ -253,7 +253,7 @@ Hovering a chip shows its address as a tooltip, in tables' cells too.
 
 **Design.** Formatting shortcuts as in the note; ⇧Return breaks a line; ⌘-drag an image's edge crops it.
 
-**Implementation.** `TableView+Formatting` (per-cell attributed text), `TableView+Images`, `TableLinks` (`CellObject<Value: CellPlaced>`; `CellLink` is a typealias), `TableObjects`, `TableView+Widgets`, `TablePaste`.
+**Implementation.** `TableView+Editor` (what's done in cells, sent to the core; text styles, their markers and clicks), `CellFonts.styled` (a style's faces, color and room for its marker), `TableView+Formatting` (what formatting applies to, and highlights), `TableView+Images`, `TableLinks` (`CellObject<Value: CellPlaced>`; `CellLink` is a typealias), `TableObjects`, `TableView+Widgets`, `TablePaste`.
 
 ### Widgets ([features/widgets.md](../features/widgets.md))
 
@@ -348,3 +348,4 @@ Hovering a chip shows its address as a tooltip, in tables' cells too.
 - 2026-12-16 — The Settings notice about privacy now says notes are encrypted on their way to the server and that whoever runs it can read them, marked Beta (`cross-platform/sync/tweaks-2`).
 - 2026-12-16 — A note's text is edited through the core's editor, which keeps undo; changes from another device no longer clear it. Widgets start with `;`, or another character chosen in Settings. A table's empty edges stay while anyone's cursor is in the table.
 - 2026-12-16 — Settings ▸ Sync asks for a new password after a sign-in with a temporary one (`SyncSession.replaceTemporaryPassword`, on the server's `password_change_required`); a sign-in that fails after getting its token signs that device out again.
+- 2026-12-17 — Tables' cells are edited through the core (`TableView+Editor`), with text styles (headings, checklist items, quotes); pasting reads Markdown through it too. A change to a table's contents no longer lays the note out again; `typing-perf` times a cell.

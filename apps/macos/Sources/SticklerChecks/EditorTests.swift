@@ -713,9 +713,9 @@ struct FormattingTests {
 @MainActor
 struct PasteTests {
     func markdownListsBecomeMarkers() {
-        let s = NSMutableAttributedString(string: "- a\n  - b\n    * c\n- [ ] d\n* [x] e\nplain - text")
-        NoteDocument.normalizeLists(s, firstLine: .convert)
-        expect(s.string == "• a\n\t• b\n\t\t• c\n[ ] d\n[x] e\nplain - text")
+        let e = Editor()
+        e.event { e.view.insertPasted(NSMutableAttributedString(string: "- a\n  - b\n    * c\n- [ ] d\n* [x] e\nplain - text")) }
+        expect(e.text == "• a\n\t• b\n\t\t• c\n[ ] d\n[x] e\nplain - text")
     }
 
     func pasteIntoListItemStripsDuplicateMarker() {

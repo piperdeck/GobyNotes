@@ -132,6 +132,8 @@ mod ffi {
         PastePlain,
         /// `json` is Stickler's own format, a note holding what was copied (`Copied::note`).
         PasteNote,
+        /// `json` is a note, text from another app with the formatting it came with.
+        PasteRich,
     }
 
     /// What copying the selection gives: Stickler's own format (a note's JSON), Markdown, and plain text.
@@ -712,6 +714,9 @@ fn core_input(i: &Input) -> Option<CoreInput> {
         },
         InputKind::Paste => CoreInput::Paste { text: i.text.clone(), plain: false },
         InputKind::PastePlain => CoreInput::Paste { text: i.text.clone(), plain: true },
+        InputKind::PasteRich => CoreInput::PasteRich {
+            note: serde_json::from_str::<serde_json::Value>(&i.json).ok().and_then(|j| j.as_object().cloned())?,
+        },
         InputKind::PasteNote => CoreInput::PasteNote {
             note: serde_json::from_str::<serde_json::Value>(&i.json).ok().and_then(|j| j.as_object().cloned())?,
         },

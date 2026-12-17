@@ -2364,70 +2364,41 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
                 incoming.addAttribute(.stHighlight, value: highlight, range: range)
             }
         }
-        // `==text==` from Markdown editors becomes highlighted text.
-        if type != NoteDocument.noteFragmentType, !isSelectionInCode { NoteDocument.makeHighlights(in: incoming) }
-        // Web addresses become chips, except in code, where they're just text.
-        let chips = type == NoteDocument.noteFragmentType || isSelectionInCode ? [] : NoteDocument.makeChips(in: incoming)
-        if type != NoteDocument.noteFragmentType, !isSelectionInCode {
-            NoteDocument.makeStamps(in: incoming)
-            NoteDocument.makeWidgets(in: incoming)
-            NoteDocument.makeTables(in: incoming)
-        }
-        insertPasted(incoming)
-        for chip in chips { lookUp(chip, title: chip.title.isEmpty, icon: true) }
+        insertPasted(incoming, isNote: type == NoteDocument.noteFragmentType)
         return true
     }
 
-    func insertPasted(_ incoming: NSMutableAttributedString) {
-        var range = rangeForUserTextChange
-        guard range.location != NSNotFound else { return }
-        let prefix = LineParser.parse(ownedStorage, paragraphContaining: range.location)
-        // Whole lines pasted after a line's tabs (or at the start of a heading's text) go in above it: the tabs stay
-        // with that line.
-        if range.length == 0, incoming.string.hasSuffix("\n"), prefix.marker == nil, range.location == prefix.contentStart {
-            range.location = prefix.start
+    /// Pastes at every cursor: Stickler's own text as it is (`isNote`), or another app's, whose Markdown the core reads.
+    /// Text of several lines is shared out among several cursors.
+    func insertPasted(_ incoming: NSMutableAttributedString, isNote: Bool = false) {
+        if !isNote, !isSelectionInCode {
+            // Web addresses become chips. (These know the titles of other notes, and the format stamps are shown in.)
+            NoteDocument.makeChips(in: incoming)
+            NoteDocument.makeStamps(in: incoming)
         }
-        let mode: NoteDocument.FirstLineMode
-        if range.location == prefix.start {
-            mode = .convert
-        } else if range.location == prefix.contentStart {
-            mode = prefix.marker == nil ? .convert : .strip
-        } else {
-            mode = .keep
-        }
-        NoteDocument.normalizeLists(incoming, firstLine: mode)
-        Self.reindent(incoming, base: prefix.indent, firstLineAtStart: range.location == prefix.start)
-        HeadingLinks.removeDuplicateAnchors(in: incoming, existing: ownedStorage)
-        // Markdown pasted into the middle of a line is text there; at its start, it styles the line.
-        if mode == .keep, incoming.length > 0, incoming.lineStyle(atParagraph: 0) == nil {
-            incoming.addAttribute(.stLineStyle, value: LineStyleValue.body,
-                                  range: (incoming.string as NSString).paragraphRange(for: NSRange(location: 0, length: 0)))
-        }
-        let incoming = NoteDocument.styled(incoming)
-        let firstStyle = incoming.lineStyle(atParagraph: 0) ?? .body
-        guard shouldChangeText(in: range, replacementString: incoming.string) else { return }
-        ownedStorage.replaceCharacters(in: range, with: incoming)
-        didChangeText()
-        if mode == .convert, !firstStyle.isBody { setLineStyles([(prefix.start, firstStyle)]) }
-        setSelectedRange(NSRange(location: range.location + incoming.length, length: 0))
+        let json = Self.noteJSON(incoming)
+        lookingUpNewChips(!isNote) { perform(isNote ? .pasteNote(note: json) : .pasteRich(note: json), name: "Paste") }
         scrollRangeToVisible(selectedRange())
     }
 
-    /// Makes pasted lines' indentation relative to the line they're pasted on: the least
-    /// indented of them goes at its level, the others as much deeper as they were. The first
-    /// line keeps the indentation already there, unless it's pasted at the very start of the line.
-    static func reindent(_ text: NSMutableAttributedString, base: Int, firstLineAtStart: Bool) {
-        let ns = text.string as NSString
-        guard ns.rangeOfCharacter(from: .newlines).location != NSNotFound else { return }
-        let lines = ns.paragraphs(in: NSRange(location: 0, length: ns.length)).map { LineParser.parse(text, paragraphRange: $0) }
-        guard let least = lines.filter({ !$0.isContentEmpty || $0.indent > 0 }).map(\.indent).min() else { return }
-        for (i, line) in lines.enumerated().reversed() where !(line.isContentEmpty && line.indent == 0) {
-            let indent = i == 0 && !firstLineAtStart ? 0 : base + line.indent - least
-            guard indent != line.indent else { continue }
-            let attrs = line.contentEnd > line.start ? text.attributes(at: line.start, effectiveRange: nil) : [:]
-            text.replaceCharacters(in: NSRange(location: line.start, length: line.indent),
-                                   with: NSAttributedString(string: String(repeating: "\t", count: indent), attributes: attrs))
+    /// Looks up the pages of the chips `paste` makes.
+    func lookingUpNewChips(_ wanted: Bool = true, _ paste: () -> Void) {
+        let chips = { self.ownedStorage.attachments(LinkChipAttachment.self).map(\.attachment.chip) }
+        let before = wanted ? Set(chips().map(ObjectIdentifier.init) + tableAttachments.map { ObjectIdentifier($0.1.block) }) : []
+        paste()
+        guard wanted else { return }
+        for chip in chips() where !before.contains(ObjectIdentifier(chip)) { lookUp(chip, title: chip.title.isEmpty, icon: true) }
+        for (_, attachment) in tableAttachments where !before.contains(ObjectIdentifier(attachment.block)) {
+            positionTables()
+            tableView(for: attachment.block)?.lookUpMissing(in: attachment.block.content.allLinks)
         }
+    }
+
+    /// `s`, text from another app, as it's pasted: its Markdown made structure.
+    func imported(_ s: NSAttributedString, firstLine: FirstLine) -> NSMutableAttributedString {
+        guard let note = try? NoteStore.decoder.decode(Note.self, from: Data(core.imported(note: Self.noteJSON(s), firstLine: firstLine).utf8))
+        else { return NSMutableAttributedString(attributedString: s) }
+        return NoteDocument.attributedString(note)
     }
 
     // MARK: Context menu

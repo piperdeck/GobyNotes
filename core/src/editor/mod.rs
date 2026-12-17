@@ -156,6 +156,9 @@ pub enum Input {
     Paste { text: String, plain: bool },
     /// Pastes Stickler's own format, a note holding what was copied (`Editor::copy`): everything kept.
     PasteNote { note: Note },
+    /// Text from another app with the formatting it came with (a note of nothing but text, marks and, where the app has
+    /// read them already, links and stamps): its Markdown is made structure, as `Paste`'s is.
+    PasteRich { note: Note },
     /// Changes the table at `at`.
     Table { at: usize, op: TableOp },
 }
@@ -267,7 +270,7 @@ impl Editor {
             if selection.iter().any(|s| self.refuses(&input, *s, &sections)) { return Edit { selection, ..Default::default() }; }
             self.guarded = sections.into_iter().map(|s| s.range).collect();
         }
-        let pasted = matches!(input, Input::Paste { .. } | Input::PasteNote { .. });
+        let pasted = matches!(input, Input::Paste { .. } | Input::PasteNote { .. } | Input::PasteRich { .. });
         // Tab goes between the numbers of a math area.
         let term = match (&input, &selection[..]) {
             (Input::Tab | Input::Backtab, [sel]) => self.next_math_term(*sel, input == Input::Tab),
@@ -356,6 +359,7 @@ impl Editor {
                 self.paste_text(&text, plain, sel, kinds)
             }
             Input::PasteNote { note } => self.paste_note(note, sel),
+            Input::PasteRich { note } => self.paste_rich(note, sel),
             // The rest take every selection together (`input`).
             _ => None,
         }
