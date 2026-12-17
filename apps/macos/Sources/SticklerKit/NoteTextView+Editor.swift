@@ -198,7 +198,12 @@ extension NoteTextView {
     /// Makes the changes an edit gave, and puts the cursors where it says. `sent`: the cursors as they were, if they
     /// were what the edit was made at.
     func apply(_ result: EditResult, sent: [TextSpan]? = nil) {
-        if !result.changes.isEmpty {
+        let tables = result.changes.compactMap(tableChange)
+        if !tables.isEmpty, tables.count == result.changes.count {
+            // Only what's in tables has changed: the text stays as it is, which saves laying the note out again.
+            take(tables)
+            verifyCore()
+        } else if !result.changes.isEmpty {
             isApplyingCore = true
             var pool = AttachmentPool()
             for change in result.changes { make(change, &pool) }
@@ -212,18 +217,34 @@ extension NoteTextView {
             isFromCore = false
             isTidyingChecklists = tidying
             pendingFoldReveal = false
-            isApplyingCore = true
-            for (block, content) in pool.changedTables {
-                block.content = content
-                tableDidChange(block)
-            }
-            isApplyingCore = false
+            take(pool.changedTables)
             verifyCore()
         }
         if !result.selection.isEmpty, !(result.changes.isEmpty && result.selection == sent) { place(result.selection.map(NSRange.init)) }
         // An empty last line's look comes from the typing attributes, so they follow its style.
         if !result.changes.isEmpty, ownedStorage.lastParagraphStart == ns.length { typingAttributes = typingAttributes }
         if result.effects.contains(.beep) { NSSound.beep() }
+    }
+
+    /// The table a change leaves where it is, and what it makes of it, when that's all the change does.
+    private func tableChange(_ c: TextChange) -> (TableBlock, TableBlock)? {
+        let at = Int(c.location)
+        guard c.length == 1, c.text == "\u{FFFC}", c.marks.isEmpty, c.objects.count == 1, c.lines.count == 1, c.objects[0].list == "tables", at < ns.length,
+              let old = ownedStorage.attribute(.attachment, at: at, effectiveRange: nil) as? TableAttachment,
+              Self.lineStyle(c.lines[0]) == ownedStorage.lineStyle(atParagraph: ns.paragraphRange(for: NSRange(location: at, length: 0)).location) ?? .body,
+              let new = AttachmentPool.attachment(c.objects[0]) as? TableAttachment else { return nil }
+        return (old.block, new.block)
+    }
+
+    /// Makes each table what the core says it is now.
+    private func take(_ tables: [(TableBlock, TableBlock)]) {
+        isApplyingCore = true
+        for (block, new) in tables {
+            block.extras = new.extras
+            block.content = new.content
+            tableDidChange(block)
+        }
+        isApplyingCore = false
     }
 
     /// Puts the cursors at `ranges`, the main one first.
@@ -520,7 +541,7 @@ extension NoteTextView {
 struct AttachmentPool {
     private var out: [(list: String, json: NSDictionary, attachment: NSTextAttachment)] = []
     /// Tables changed where they are, and what they hold now.
-    private(set) var changedTables: [(TableBlock, TableContent)] = []
+    private(set) var changedTables: [(TableBlock, TableBlock)] = []
 
     mutating func add(_ attachment: NSTextAttachment) {
         let s = NSAttributedString(string: "\u{FFFC}", attributes: [.attachment: attachment])
@@ -543,13 +564,13 @@ struct AttachmentPool {
         if object.list == "tables", let new = made as? TableAttachment, let k = out.firstIndex(where: { $0.list == "tables" }),
            let old = out[k].attachment as? TableAttachment {
             out.remove(at: k)
-            changedTables.append((old.block, new.block.content))
+            changedTables.append((old.block, new.block))
             return old
         }
         return made
     }
 
-    private static func attachment(_ object: PlacedObject) -> NSTextAttachment? {
+    static func attachment(_ object: PlacedObject) -> NSTextAttachment? {
         let file = """
         {"id":"\(UUID().uuidString)","formatVersion":2,"text":"\\uFFFC","\(object.list)":[{"location":0\(object.json == "{}" ? "" : ",")\(object.json.dropFirst())]}
         """
