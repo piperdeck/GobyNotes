@@ -298,7 +298,7 @@ extension TableCellEditor: CompletionMenuHost {
         // The word being typed: letters back from the caret, after a colon.
         var start = sel.location
         while start > 0, let c = Unicode.Scalar(ns.character(at: start - 1)), CharacterSet.letters.contains(c) { start -= 1 }
-        guard start > 0, ns.character(at: start - 1) == 0x3A else { return nil }
+        guard start > 0, ns.character(at: start - 1) == NoteWidget.character.utf16.first else { return nil }
         let colon = start - 1
         if colon > 0 {
             // Only where a word could start: after a space or a line break, or an opening bracket or quote.
@@ -356,8 +356,8 @@ extension TableCellEditor: CompletionMenuHost {
             CompletionMenu.Content(
                 rows: completion.matches.map { macro in
                     let offered = macro.offeredName(for: completion.query) ?? macro.name
-                    let detail = offered == macro.name ? macro.summary : "\(macro.summary) (:\(macro.name))"
-                    return CompletionMenu.Row(title: ":" + offered, detail: detail)
+                    let detail = offered == macro.name ? macro.summary : "\(macro.summary) (\(NoteWidget.character)\(macro.name))"
+                    return CompletionMenu.Row(title: NoteWidget.character + offered, detail: detail)
                 },
                 selected: completion.selected, anchor: completion.range.location)
         }

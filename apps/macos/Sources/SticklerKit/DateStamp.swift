@@ -312,7 +312,7 @@ final class StampEditor: NSViewController {
         }
         kindMenu.target = self
         kindMenu.action = #selector(kindPicked(_:))
-        kindMenu.toolTip = "Show a time with the date (:now), or the date alone (:today)"
+        kindMenu.toolTip = "Show a time with the date (\(NoteWidget.character)now), or the date alone (\(NoteWidget.character)today)"
         nowButton.target = self
         nowButton.action = #selector(setToNow(_:))
         nowButton.bezelStyle = .push

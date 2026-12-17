@@ -19,7 +19,7 @@ extension NoteTextView {
         var start = sel.location
         while start > prefix.contentStart, let c = Unicode.Scalar(ns.character(at: start - 1)),
               CharacterSet.letters.contains(c) { start -= 1 }
-        guard start < sel.location, start > prefix.contentStart, ns.character(at: start - 1) == 0x3A else { return nil }
+        guard start < sel.location, start > prefix.contentStart, ns.character(at: start - 1) == NoteWidget.character.utf16.first else { return nil }
         let colon = start - 1
         if colon > prefix.contentStart {
             // Only where a word could start: after a space or an opening bracket or quote.
@@ -181,7 +181,7 @@ extension NoteStamp.Kind {
     /// kind and copy as text, each sent to `target` with `object` as the item's represented object.
     func menu(target: AnyObject, object: Any, actions: [Selector]) -> NSMenu {
         let titles = [showsTime ? "Change Date and Time…" : "Change Date…", showsTime ? "Set to Now" : "Set to Today",
-                      showsTime ? "Change to :today (Date Only)" : "Change to :now (Date and Time)", "Copy as Text"]
+                      showsTime ? "Change to \(NoteWidget.character)today (Date Only)" : "Change to \(NoteWidget.character)now (Date and Time)", "Copy as Text"]
         let menu = NSMenu()
         for (n, (title, action)) in zip(titles, actions).enumerated() {
             if n == 2 || n == 3 { menu.addItem(.separator()) }

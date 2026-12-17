@@ -612,8 +612,30 @@ struct WidgetEditorTests {
     }
 }
 
+/// The character that starts a widget's name is a setting: `;` unless another's chosen.
+@MainActor
+enum WidgetCharacterTests {
+    static func anotherCharacterStartsWidgets() {
+        defer { NoteWidget.character = ":" }
+        NoteWidget.character = NoteWidget.defaultCharacter
+        let e = Editor()
+        e.type("2\n3\n;su")
+        expect(e.view.completionMenuContent?.rows.first?.title == ";sum")
+        e.type("m ")
+        expect(e.view.widgets.map(\.kind) == [.sum])
+        e.type("at ;now :today ")
+        expect(e.view.stamps.count == 1 && e.text.hasSuffix(" :today "))
+        // Written with it, and read with it or the colon older exports have.
+        expect(NoteWidget(location: 0, kind: .sum).text == ";sum")
+        expect(NoteWidget.parse(";sum ↑")?.1 == .up && NoteWidget.parse(":sum")?.0 == .sum && NoteWidget.parse("/sum") == nil)
+        expect(["/", ";", ":", "§"].allSatisfy(Settings.isWidgetCharacter))
+        expect(!["", "a", "1", " ", "#", "-", "[", "\"", ";;"].contains(where: Settings.isWidgetCharacter))
+    }
+}
+
 @MainActor
 let widgetChecks: [(String, () throws -> Void)] = [
+    ("WidgetCharacterTests.anotherCharacterStartsWidgets", { WidgetCharacterTests.anotherCharacterStartsWidgets() }),
     ("WidgetEditorTests.systemMathResultsOffInMathAreas", { WidgetEditorTests().systemMathResultsOffInMathAreas() }),
     ("WidgetEngineTests.sumLooksDownToEnd", { WidgetEngineTests().sumLooksDownToEnd() }),
     ("WidgetEngineTests.sumLooksUp", { WidgetEngineTests().sumLooksUp() }),

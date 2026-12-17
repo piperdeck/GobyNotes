@@ -128,7 +128,7 @@ extension NoteTextView {
         let formats = (0..<max(1, Settings.shared.numlistLevels.count)).map { OpenNote.format(Settings.shared.numlistFormat(forIndent: $0)) }
         return EditSettings(autoPairs: autoPairsEnabled ? autoPairOpeners.sorted().map { String(utf16CodeUnits: [$0], count: 1) } : [],
                             smartQuotes: quotes.count == 4 ? quotes.map { String(utf16CodeUnits: [$0], count: 1) } : nil,
-                            tabTypesTab: Settings.shared.tabKey == .typesTab, numberedFormats: formats, widgetChar: ":",
+                            tabTypesTab: Settings.shared.tabKey == .typesTab, numberedFormats: formats, widgetChar: NoteWidget.character,
                             widgetAliases: Settings.shared.widgetAliases.flatMap { name, aliases in aliases.map { WidgetAlias(alias: $0, name: name) } }
                                 .sorted { ($0.name, $0.alias) < ($1.name, $1.alias) },
                             smartChecklists: smartChecklistsEnabled)

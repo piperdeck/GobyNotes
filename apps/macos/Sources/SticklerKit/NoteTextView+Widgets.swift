@@ -457,7 +457,7 @@ extension NoteTextView {
         let prefix = LineParser.parse(ownedStorage, paragraphContaining: sel.location)
         guard prefix.marker == nil, sel.location == prefix.contentEnd, !prefix.isContentEmpty, !isInCodeBlock(prefix) else { return nil }
         let content = ns.substring(with: prefix.contentRange)
-        guard content.hasPrefix(":") else { return nil }
+        guard content.hasPrefix(NoteWidget.character) else { return nil }
         let query = String(content.dropFirst())
         guard query.allSatisfy({ $0.isLetter }) else { return nil }
         let matches = NoteMacro.all.filter { $0.offeredName(for: query) != nil }
@@ -599,8 +599,8 @@ extension NoteTextView {
             return CompletionMenu.Content(
                 rows: completion.matches.map { macro in
                     let offered = macro.offeredName(for: completion.query) ?? macro.name
-                    let detail = offered == macro.name ? macro.summary : "\(macro.summary) (:\(macro.name))"
-                    return CompletionMenu.Row(title: ":" + offered, detail: detail)
+                    let detail = offered == macro.name ? macro.summary : "\(macro.summary) (\(NoteWidget.character)\(macro.name))"
+                    return CompletionMenu.Row(title: NoteWidget.character + offered, detail: detail)
                 },
                 selected: completion.selected, anchor: completion.range.location)
         }
@@ -945,7 +945,7 @@ final class DirectionPopUp: NSPopUpButton {
         self.onChange = onChange
         addItems(withTitles: Self.choices.map { $0.arrow + "  " + $0.title })
         selectItem(at: Self.choices.firstIndex(of: direction) ?? 0)
-        toolTip = "Which way it looks, to the nearest :end"
+        toolTip = "Which way it looks, to the nearest \(NoteWidget.character)end"
         target = self
         action = #selector(chose(_:))
     }

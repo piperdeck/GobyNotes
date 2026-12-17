@@ -236,20 +236,34 @@ struct AppearanceSettingsView: View {
 /// date stamps are written.
 struct WidgetSettingsView: View {
     @ObservedObject var settings: Settings
+    @State private var character = Settings.shared.widgetCharacter
 
     var body: some View {
         SettingsPane {
             Section {
+                TextField(text: $character, prompt: Text(NoteWidget.defaultCharacter)) {
+                    Text("Widget character")
+                    Text("Typed before a widget's name, like \(settings.widgetCharacter)sum")
+                }
+                .onChange(of: character) { _, typed in
+                    // The last character typed takes the old one's place.
+                    let new = typed.last.map(String.init) ?? ""
+                    if Settings.isWidgetCharacter(new) { settings.widgetCharacter = new }
+                    if !typed.isEmpty, character != settings.widgetCharacter { character = settings.widgetCharacter }
+                }
+            }
+
+            Section {
                 ForEach(NoteMacro.builtIn.map(\.name), id: \.self) { name in
                     TextField(text: binding(for: name), prompt: Text("none")) {
-                        Text(":" + name).font(.body.monospaced())
+                        Text(settings.widgetCharacter + name).font(.body.monospaced())
                         Text(NoteMacro.named(name)?.summary ?? "")
                     }
                 }
             } header: {
                 Text("Aliases")
             } footer: {
-                Text("Other names to type after the colon, like :total for :sum. Separate several with commas.")
+                Text("Other names to type after \(settings.widgetCharacter), like \(settings.widgetCharacter)total for \(settings.widgetCharacter)sum. Separate several with commas.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.leading)
@@ -301,7 +315,7 @@ struct WidgetSettingsView: View {
             } header: {
                 Text("Numbered Lists")
             } footer: {
-                Text("How a :numlist looks at each level of indentation. Deeper levels take turns with these. "
+                Text("How a \(settings.widgetCharacter)numlist looks at each level of indentation. Deeper levels take turns with these. "
                     + "A list whose look you’ve changed by clicking one of its numbers keeps it.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -355,10 +369,10 @@ struct StampFormatSection: View {
             }
             if settings.stampFormat == .custom {
                 TextField(text: $settings.stampCustomDateTime, prompt: Text(StampFormat.defaultCustomDateTime)) {
-                    Text(":now").font(.body.monospaced())
+                    Text(settings.widgetCharacter + "now").font(.body.monospaced())
                 }
                 TextField(text: $settings.stampCustomDate, prompt: Text(StampFormat.defaultCustomDate)) {
-                    Text(":today").font(.body.monospaced())
+                    Text(settings.widgetCharacter + "today").font(.body.monospaced())
                 }
             }
             LabeledContent("Example") {
@@ -369,7 +383,7 @@ struct StampFormatSection: View {
         } header: {
             Text("Date Stamps")
         } footer: {
-            Text("How :now and :today are written, between square brackets, when copied to other apps or exported. "
+            Text("How \(settings.widgetCharacter)now and \(settings.widgetCharacter)today are written, between square brackets, when copied to other apps or exported. "
                 + "Pasting one back makes the stamp again."
                 + (settings.stampFormat == .custom ? " Patterns use Unicode date symbols, like yyyy-MM-dd HH:mm." : ""))
                 .font(.callout)

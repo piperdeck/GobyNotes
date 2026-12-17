@@ -391,12 +391,16 @@ public struct NoteWidget: Codable, Equatable {
         return "?"
     }
 
+    /// What a widget's name starts with, typed or written as text (`;sum`): the one chosen in Settings.
+    nonisolated(unsafe) public static var character = defaultCharacter
+    public static let defaultCharacter = ";"
+
     /// The widget as text, for other apps: `:sum`, or `:sum ↑` when it looks only up. A rule is
     /// Markdown's `---`.
     public var text: String {
         if kind == .hr { return "---" }
-        if kind == .unknown { return ":" + name }
-        return ":" + kind.name + (kind.hasDirection && direction != kind.defaultDirection ? " " + direction.arrow : "")
+        if kind == .unknown { return Self.character + name }
+        return Self.character + kind.name + (kind.hasDirection && direction != kind.defaultDirection ? " " + direction.arrow : "")
     }
 
     /// Whether `line` is a Markdown horizontal rule: three or more `-`, `*` or `_` and nothing else.

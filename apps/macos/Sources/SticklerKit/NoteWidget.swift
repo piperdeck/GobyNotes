@@ -478,7 +478,7 @@ extension NoteWidget {
     public static func parse(_ line: String) -> (Kind, Direction)? {
         if isMarkdownRule(line) { return (.hr, .down) }
         let parts = line.trimmingCharacters(in: .whitespaces).split(separator: " ", omittingEmptySubsequences: true)
-        guard (1...2).contains(parts.count), parts[0].hasPrefix(":"),
+        guard (1...2).contains(parts.count), parts[0].hasPrefix(":") || parts[0].hasPrefix(character),
               case let typed = String(parts[0].dropFirst()).lowercased(),
               let kind = Kind(rawValue: typed == "wc" ? "count" : typed) ?? Settings.shared.widgetName(forAlias: typed).flatMap(Kind.init(rawValue:)),
               kind != .unknown

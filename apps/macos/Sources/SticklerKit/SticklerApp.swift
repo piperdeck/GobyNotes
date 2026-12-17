@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NoteWidget.character = Settings.shared.widgetCharacter
         WindowLevels.start()
         notes.start()
         NSApp.activate()

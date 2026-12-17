@@ -386,7 +386,7 @@ final class PasteOptionsEditor: NSViewController {
                 : "Each thing you copy goes in a new row (or column, pointing sideways) where the widget is, and the widget moves on the way the arrow points."
         }
         return options.overwrite
-            ? "Each thing you copy replaces the next line the arrow points at, and the widget moves past it. At an :end it switches to inserting lines."
+            ? "Each thing you copy replaces the next line the arrow points at, and the widget moves past it. At an \(NoteWidget.character)end it switches to inserting lines."
             : "Each thing you copy goes on a new line where the widget is, and the widget moves on the way the arrow points."
     }
 
