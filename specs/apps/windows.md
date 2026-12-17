@@ -306,3 +306,4 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 - 2026-12-16 — Math: answers, outlined numbers, Tab between them, the operation and variable lists, Ctrl+. and renaming variables.
 - 2026-12-16 — Tables, with cells' text styles.
 - 2026-12-16 — Several cursors in a table.
+- 2026-12-16 — The editor takes changes from another device in place (`NoteEdit::receive`), keeping the cursors, scrolling and undo; nothing calls it until there's sync.

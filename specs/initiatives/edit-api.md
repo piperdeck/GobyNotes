@@ -2,29 +2,29 @@
 
 **Goal:** what an edit does to a note is decided once, in the core, for every app. The editing rules are the core's: Enter in a list, Tab, auto-pairing, typing triggers, joining lines and the rest. So are undo and redo. A front end draws the note, reads the keyboard and the input method, and applies the changes the core gives back. It's the first part of the [Rust core](rust-core.md)'s step 7, so the Windows editor ([windows.md](../apps/windows.md), decision 1) is built on it instead of porting the rules to C++. iOS (step 8) is its second user, and Android and the Mac move onto it after Windows.
 
-**State (2026-12-16):** architecture decided; **phases 1–3 done** (every rule, steps 3a–3h, in the core and on Windows). **Next: phase 4**, changes from elsewhere, then phase 5 (Android, then the Mac). Branch `cross-platform/rust-core/changes-6` (worktree `.worktrees/edit-api`), unmerged until Android and the Mac are on the editor (decision 4). Start from "Handover".
+**State (2026-12-16):** architecture decided; **phases 1–4 done** (every rule, and changes from elsewhere, in the core and on Windows). **Next: phase 5** (Android, then the Mac). Branch `cross-platform/rust-core/changes-6` (worktree `.worktrees/edit-api`), unmerged until Android and the Mac are on the editor (decision 4). Start from "Handover".
 
 Today the rules exist twice: in the Mac's `NoteTextView` and its extensions (about 9,000 lines of Swift, the reference for behaviour), and Android's port in `NoteEditText`. Undo is `NSUndoManager` on the Mac and a stack of note snapshots on Android. The core's `OpenNote` mirrors each editor's text and line styles to answer questions about structure (code blocks, folds, numbering, widgets), but it decides nothing.
 
 ## Handover (for the next session)
 
-**Where things stand (2026-12-16).** Phase 3 is finished. Everything is committed on `cross-platform/rust-core/changes-6` and nothing is half done; the Windows app on the VM is that commit's. The branch has all of `main` (merged in on 2026-12-16, for 3h's format change). Nothing has been pushed or merged into `main`.
+**Where things stand (2026-12-16).** Phase 4 is finished. Everything is committed on `cross-platform/rust-core/changes-6` and nothing is half done; the Windows app on the VM is that commit's. The branch has all of `main` (merged in on 2026-12-16, for 3h's format change). Nothing has been pushed or merged into `main`.
 
 **Work in the worktree** `.worktrees/edit-api`, never the main checkout. The branch is merged only once Android and the Mac are on the editor (phase 5). Merge `main` into it again before a phase that builds the Mac app.
 
 **The code:**
 
-- `core/src/editor/`: `mod.rs` (`Editor`, `Input`, `Edit`, `Settings`, undo; `input` is the way in, `act` does one at one cursor), `content.rs` (the model and `Change`), and a module per feature: `editing.rs`, `triggers.rs`, `lists.rs`, `indentation.rs`, `pairing.rs`, `formatting.rs`, `checklists.rs`, `smart_checklists.rs`, `cursors.rs`, `math.rs`, `tables.rs`, `folding.rs`, `objects.rs`, `paste.rs`, `markdown.rs` (export, import, plain). `ffi.rs` is UniFFI's (Swift, Kotlin), `tests.rs` the notation and every test. `core/cxx/` is the `cxx` bridge for Qt: keep it and `ffi.rs` in step. `core/tests/edit_speed.rs` measures a keystroke.
+- `core/src/editor/`: `mod.rs` (`Editor`, `Input`, `Edit`, `Settings`, undo; `input` is the way in, `act` does one at one cursor), `content.rs` (the model and `Change`), and a module per feature: `editing.rs`, `triggers.rs`, `lists.rs`, `indentation.rs`, `pairing.rs`, `formatting.rs`, `checklists.rs`, `smart_checklists.rs`, `cursors.rs`, `math.rs`, `tables.rs`, `folding.rs`, `objects.rs`, `paste.rs`, `markdown.rs` (export, import, plain), `received.rs` (changes from elsewhere). `ffi.rs` is UniFFI's (Swift, Kotlin), `tests.rs` the notation and every test. `core/cxx/` is the `cxx` bridge for Qt: keep it and `ffi.rs` in step. `core/tests/edit_speed.rs` measures a keystroke.
 - `apps/desktop/src/`: `NoteEdit` (the editor, for a note or a cell), `Text` (the core's changes put in a document, shared with cells), `TableView` (a table, its cells and its cursors), `Objects` (objects drawn), `Bridge.h`, `main.cpp`. Checks in `tests/EditorChecks.cpp`. Its `CLAUDE.md` says how to build in the VM.
 
 **Checking it:**
 
 | What | How | Now |
 | --- | --- | --- |
-| The rules | `cargo test --lib editor`, in `core/` | 89 pass |
+| The rules | `cargo test --lib editor`, in `core/` | 97 pass |
 | The bridge for Qt | `cargo test -p stickler-core-cxx` | 4 pass |
-| Speed (budget: 1 ms a keystroke) | `cargo test --release --test edit_speed -- --ignored --nocapture` | 0.02 ms in a 44,000-character note; 1.0–1.1 ms with 400 Done sections; 1.5 ms in 2,400 lines of math, with 0.3 ms more for what's drawn |
-| Windows | commit, then `ssh wvm "cd /d C:\src\stickler && git pull -q && apps\desktop\scripts\install.cmd"` | 27 Qt checks pass; installed |
+| Speed (budget: 1 ms a keystroke) | `cargo test --release --test edit_speed -- --ignored --nocapture` | 0.02 ms in a 44,000-character note; 1.0–1.1 ms with 400 Done sections; 1.5 ms in 2,400 lines of math, with 0.3 ms more for what's drawn. A change from elsewhere: 2.4 ms in the 44,000-character note with over 200 undo steps |
+| Windows | commit, then `ssh wvm "cd /d C:\src\stickler && git pull -q && apps\desktop\scripts\install.cmd"` | 29 Qt checks pass; installed |
 | Every app, after a change to `format/` | `scripts/check-all.sh`, with `ANDROID_HOME` set to the `sdk.dir` in the main checkout's `apps/android/local.properties`, which this worktree doesn't have | all passed on 2026-12-16 with 3h's format change (before several cursors in tables, which didn't touch the format) |
 
 `cargo` is rustup's: `export PATH="/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:$PATH"`. **Install on the VM after every change to the Windows app** (Piper, for this whole initiative). The Mac and Android aren't installed from this worktree.
@@ -38,15 +38,11 @@ Today the rules exist twice: in the Mac's `NoteTextView` and its extensions (abo
 - How several cursors in a table look (their checks pass; no picture was taken).
 - The x64 build, since phase 2.
 
-**Next: phase 4, changes from elsewhere.** Nothing is started. Read `specs/features/live-editing.md` and `sync.md`; "Undo" and "Structure, saving and sync" below; the Mac's `NoteTextView+Changes.swift` and `LiveEditTests`; and `core/src/live.rs` (the socket), `session.rs` and `sync.rs`. The plan so far: a note from sync goes into the open editor as `Change`s, not as a whole note, and comes out as an `Edit` the front end applies; every step on the undo and redo stacks is moved through them; a step whose text someone else changed is dropped, with every step under it. To work out first:
-- **Where the changes come from:** a diff of the two notes (the Mac's finds one span between an unchanged start and end), or Automerge's patches, which would be exact.
-- **Tables.** A table is one object, so undoing an edit to a cell puts the whole table back as it was, and with it any cell someone else has changed since. Either the steps for tables become finer (a cell's old and new content), or a step for a table changed elsewhere is dropped.
-- **What's open besides the text:** the cell being edited and the several cursors in cells are editors of their own (`cell_editor`, `cell_cursors`), and need the change too.
-- **Smart checklists:** whether `tidy` runs after someone else's change. Both devices tidying the same groups would make the same moves twice (`smart-checklists.md`, `live-editing.md`).
+- Changes from elsewhere against a real server: the Windows app has no sync yet, so `receive` is checked only by tests.
 
-The Windows app has no sync yet, so phase 4 can be tested only in the core until it does, or with the Mac in phase 5.
+**Next: phase 5.** Nothing is started. Merge `main` in first. Both apps get changes from elsewhere through `NoteEditor.receive` (see "Phase 4"), in place of the Mac's `applyChange` and Android's own. To look at with it: leaving a cell drops a table's empty rows and columns at its edges (`prune_table`, as the Mac does), which would take away an empty row someone else has just added and is about to type in.
 
-**Then phase 5:** Android first, since its rules are the port, then the Mac. Their own rules, undo, Markdown export and `OpenNote` mirroring go. They also get, with it, what changed on the way: `x]` no longer checks an item, the widget character `;`, cells' text styles (then `cell-styles.json` gets its `.expected.md`), and lists started at every cursor.
+Android first, since its rules are the port, then the Mac. Their own rules, undo, Markdown export and `OpenNote` mirroring go. They also get, with it, what changed on the way: `x]` no longer checks an item, the widget character `;`, cells' text styles (then `cell-styles.json` gets its `.expected.md`), and lists started at every cursor.
 
 **Left out of phase 3**, under each "Not done" below. The larger ones are Windows', and wait for other parts of the app: images (shown as a file's name everywhere), clicking objects (a widget's options, a stamp's date, opening a link), the Settings window (so smart checklists are off, and a note that relies on the setting has its Done sections taken apart when it's opened and edited), a `:paste` collecting, and HTML in and out of the clipboard.
 
@@ -169,8 +165,28 @@ Each phase leaves every app building. Windows' editor waits for phase 2, and the
    - **3g** (done 2026-12-16, "Step 3g: where it's got to"): math (boxes, Tab between numbers, renaming, `@` operations).
    - **3h** (done 2026-12-16, "Step 3h: where it's got to"): tables, each cell an editor of its own (decision 5).
    - **The widget character becomes `;`** (Piper, 2026-12-16), in place of `:`, with a setting to choose another character ([widgets](../features/widgets.md), "Planned"). The rules that start widgets, tables, numbered lists and date stamps read it from `Settings`. Settled 2026-12-16 (widgets.md, "Planned: the widget character"): everything in the list uses it (`;now`, `;today`, `;table` too), `:=` stays; Markdown is written with the current character and read with either; the setting takes punctuation no other trigger uses; it's per device, not synced.
-4. **Changes from elsewhere:** live editing and sync through the editor, with undo moved through others' changes.
+4. **Changes from elsewhere** (done 2026-12-16, "Phase 4: where it's got to"): live editing and sync through the editor, with undo moved through others' changes.
 5. **Android, then the Mac, move onto it:** their rules and undo go, and so does `OpenNote`'s mirroring. Android goes first, since its rules are the port. Then iOS starts on it (step 8).
+
+### Phase 4: where it's got to
+
+Done 2026-12-16 on this branch; the Windows app installed on the VM with it.
+
+- **The core** (`received.rs`): `Editor::receive` takes the note as it now is, finds what's different, makes those changes and gives them back with where the selection goes. The text is compared by grapheme (as `sync.rs` does), so changes in several places at once stay apart; then objects, formatting and lines' data. `note` has to hold what was done here too, so **the front end saves first** (as the Mac does), and waits while an input method is composing.
+- **Undo:** each step keeps each change with what undoes it and the line it starts in (`Made`). A change from elsewhere isn't a step. Every step on both stacks is moved through it (`pass`: two changes to the same note, each made what it is after the other), and so are the selections undo puts back. A run of typing carries on. A step goes, with those under it, when the change is inside the text it changed, or gave the same line a different style.
+- **Tables:** steps are settled cell by cell, so undoing an edit to one cell leaves what someone else did to another. A step goes when both changed the same cell, or when the table's rows or columns have changed in number since.
+- **Cells being edited:** given the table and the cursors in its cells, `receive` says where those go (rows and columns put in or taken out before them, and changes to their text), or that their cells are gone. The front end opens the cell again.
+- **Carets:** one stays before what someone puts in at it, and goes down with its line when lines are put in above. A caret hidden by a fold from the person's other device goes to the folded line.
+- **Smart checklists aren't tidied** after a change from elsewhere: the device that made it did that, and two doing it would both move the same items. The next edit here tidies the groups it touches.
+- **The bridges:** `receive`, through UniFFI and `cxx`.
+- **Windows:** `NoteEdit::receive`, with the first line in view staying where it is, and the cell being edited carried on with. Nothing calls it until the app has sync. 29 Qt checks.
+- Tests: 97 in all. One has two editors do anything at random, and checks that every step left fits the note exactly.
+
+**Choices made without asking**, to confirm:
+- The changes come from comparing the notes rather than from Automerge's patches. A letter typed among the same letters can be placed at another of them, which changes nothing but where a caret there ends up.
+- When someone adds or removes a table's rows or columns, earlier edits to that table can't be undone, nor anything before them.
+
+**Not done:** others' cursors, which come with sync on Windows.
 
 ### Step 3h: where it's got to
 
@@ -371,3 +387,4 @@ Done 2026-12-16 on this branch. Nothing in the apps uses it yet.
 - 2026-12-16 — Step 3h done except several cursors in a table: tables in the core and on Windows, each cell an editor of its own, and cells' text styles in the format.
 - 2026-12-16 — Several cursors in a table done, which finishes phase 3. Confirmed by Piper: lists started and nested lines indented at every cursor, `↑` and `↓` leaving a cell from its first or last line, and pasted lines becoming rows.
 - 2026-12-16 — The handover rewritten: what's checked and what isn't, and phase 4's open questions.
+- 2026-12-16 — Phase 4 done: changes from elsewhere go into the open editor in place (`receive`), with every undo step moved through them, tables' cell by cell, and on Windows ready for sync.
