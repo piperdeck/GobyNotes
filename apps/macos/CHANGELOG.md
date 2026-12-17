@@ -9,6 +9,8 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 ## Unreleased
 
+## 0.7.2 - 2026-12-16
+
 ### Bugs
 
 - Signing in to a Stickler Server with a temporary password from its admin now lets you choose a new one, instead of only saying you have to.
