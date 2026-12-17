@@ -19,6 +19,15 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 - Widgets, tables, numbered lists and date stamps now start with `;` (`;sum`, `;now`) instead of `:`. Settings ▸ Widgets lets you choose another character, `:` included.
 - Typing `[x]` no longer makes a checked item: `-[` makes the item, and checking it is a click or ⇧⌘U.
 - Typing `- `, `# ` and the like with several cursors starts a list or heading at each of them.
+
+## 0.7.2 - 2026-12-16
+
+### Bugs
+
+- Signing in to a Stickler Server with a temporary password from its admin now lets you choose a new one, instead of only saying you have to.
+
+### Tweaks
+
 - Settings ▸ Sync says plainly that notes are encrypted on their way to the server and that whoever runs it can read them.
 
 ## 0.7.1 - 2026-12-15

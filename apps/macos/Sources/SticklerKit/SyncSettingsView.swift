@@ -26,6 +26,10 @@ private struct ConnectSection: View {
     @State private var problem: String?
     @State private var username = ""
     @State private var password = ""
+    /// The password is a temporary one from the admin: the person chooses their own to go on.
+    @State private var choosingPassword = false
+    @State private var newPassword = ""
+    @State private var newPasswordAgain = ""
     @State private var joining = false
     @State private var inviteCode = ""
     @State private var displayName = ""
@@ -40,7 +44,7 @@ private struct ConnectSection: View {
                     TextField("Server", text: $address, prompt: Text("notes.example.com"))
                         .labelsHidden()
                         .onSubmit(lookUp)
-                        .onChange(of: address) { found = nil; problem = nil }
+                        .onChange(of: address) { found = nil; problem = nil; choosingPassword = false }
                     Button("Connect", action: lookUp).disabled(address.isEmpty || looking)
                 }
             }
@@ -62,8 +66,16 @@ private struct ConnectSection: View {
         if let found {
             Section {
                 TextField("Username", text: $username)
-                SecureField("Password", text: $password)
-                Toggle("Have an invite code?", isOn: $joining)
+                    .onChange(of: username) { choosingPassword = false }
+                SecureField(choosingPassword ? "Temporary password" : "Password", text: $password)
+                if choosingPassword {
+                    SecureField("New password", text: $newPassword)
+                    SecureField("New password again", text: $newPasswordAgain)
+                    Text("Your password is a temporary one. Choose your own, at least 10 characters, to keep using this account.")
+                        .font(.callout).foregroundStyle(.secondary)
+                } else {
+                    Toggle("Have an invite code?", isOn: $joining)
+                }
                 if joining {
                     TextField("Invite code", text: $inviteCode)
                     TextField("Your name", text: $displayName, prompt: Text("As others will see it"))
@@ -71,11 +83,12 @@ private struct ConnectSection: View {
                 HStack {
                     Spacer()
                     if signingIn { ProgressView().controlSize(.small) }
-                    Button(joining ? "Join" : "Sign In") {
+                    Button(choosingPassword ? "Change Password and Sign In" : joining ? "Join" : "Sign In") {
                         if found.url.scheme == "http" { confirmingHTTP = true } else { signIn() }
                     }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(username.isEmpty || password.isEmpty || signingIn || (joining && inviteCode.isEmpty))
+                    .disabled(username.isEmpty || password.isEmpty || signingIn || (joining && inviteCode.isEmpty)
+                        || (choosingPassword && (newPassword.count < 10 || newPassword != newPasswordAgain)))
                 }
             } header: {
                 Text(found.info.name)
@@ -121,6 +134,13 @@ private struct ConnectSection: View {
         Task {
             defer { signingIn = false }
             do {
+                if choosingPassword {
+                    try await session.replaceTemporaryPassword(server: found.url, username: username, current: password, new: newPassword)
+                    password = newPassword
+                    newPassword = ""
+                    newPasswordAgain = ""
+                    choosingPassword = false
+                }
                 let result = try await session.signIn(server: found.url, info: found.info, username: username, password: password,
                                                       invite: joining ? (inviteCode, displayName.isEmpty ? username : displayName) : nil)
                 password = ""
@@ -131,6 +151,9 @@ private struct ConnectSection: View {
                 } else {
                     pending = result
                 }
+            } catch let failure as ServerAPI.Failure where failure.code == "password_change_required" {
+                joining = false
+                choosingPassword = true
             } catch { problem = error.localizedDescription }
         }
     }

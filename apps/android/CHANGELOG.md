@@ -4,6 +4,12 @@ Stickler for Android shares its version line with the other Stickler apps (see "
 
 ## Unreleased
 
+## 0.7.3 - 2026-12-16
+
+### Bugs
+
+- Signing in to a Stickler Server with a temporary password from its admin now lets you choose a new one, instead of only saying you have to.
+
 ### Tweaks
 
 - Settings ▸ Sync says plainly that notes are encrypted on their way to the server and that whoever runs it can read them.
