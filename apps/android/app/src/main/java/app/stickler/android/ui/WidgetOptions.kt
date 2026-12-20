@@ -35,8 +35,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import app.stickler.android.editor.NoteEditText
 import app.stickler.android.editor.ObjectSpan
-import app.stickler.android.format.Completion
-import app.stickler.android.format.Completions
+import app.stickler.android.format.Macro
 import app.stickler.android.format.CountOptions
 import app.stickler.android.format.MathOptions
 import app.stickler.android.format.Obj
@@ -60,21 +59,22 @@ fun Suggestions(editor: NoteEditText, selection: Int, tags: @Composable () -> Un
     val text = editor.text ?: return
     val caret = editor.selectionStart
     if (caret < 0 || caret != editor.selectionEnd) return
-    val s = app.stickler.android.editor.NoteContent.lines(text)
-    val c: Completion = Completions.macros(s, caret, editor.aliases)
-        ?: Completions.operations(s, caret, editor.widgetResults)
-        ?: Completions.variables(s, caret, editor.widgetResults)
-        ?: return tags()
+    val c = editor.completion()?.takeIf { it.kind != "tags" } ?: return tags()
+    // (title, detail, what choosing it completes)
+    val rows: List<Triple<String, String, String>> = when (c.kind) {
+        "widgets", "stamps" -> editor.macros(c.query, c.kind == "stamps").map { m ->
+            val summary = Macro.all.firstOrNull { it.name == m.name }?.summary ?: ""
+            Triple(editor.widgetChar + m.alias, if (m.alias == m.name) summary else "$summary (${editor.widgetChar}${m.name})", m.name)
+        }
+        "operations" -> uniffi.stickler_core.mathOperations(c.query).map { Triple(it.title, it.detail, it.detail) }
+        "variables" -> editor.variables((c.range.location + c.range.length).toInt()).map { Triple(it.title, "= " + it.detail, it.title) }
+        else -> return tags()
+    }
+    if (rows.isEmpty()) return tags()
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
-        c.rows.forEachIndexed { i, (title, detail) ->
-            AssistChip(onClick = {
-                when (c) {
-                    is Completion.Macros -> editor.insertMacro(c.matches[i], c.range)
-                    is Completion.Operations -> editor.applyEdit(Completions.operationEdit(s, c.matches[i], c.range))
-                    is Completion.Variables -> c.matches[i].name.let { editor.applyEdit(Completions.Edit(c.range, it, Span(c.range.location + it.length, 0))) }
-                }
-            }, label = { Text(buildAnnotatedString { append(title); withStyle(SpanStyle(color = muted)) { append("  $detail") } }) },
+        for ((title, detail, name) in rows) {
+            AssistChip(onClick = { editor.complete(name) }, label = { Text(buildAnnotatedString { append(title); withStyle(SpanStyle(color = muted)) { append("  $detail") } }) },
                 modifier = Modifier.padding(end = 8.dp))
         }
     }
