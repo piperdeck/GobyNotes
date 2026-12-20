@@ -1,5 +1,29 @@
 # Initiative: the edit API (the editing rules and undo in the core)
 
+## Phases
+
+Each phase leaves every app building; all of them are on `cross-platform/rust-core/changes-6`, merged once phase 5 is done (decision 4). The details are under "Phases in detail" below.
+
+| # | Phase | State |
+| --- | --- | --- |
+| 1 | **The model and the basics**: `NoteEditor` (content, changes, undo with grouping), the test notation, and typing, Return, line breaks, deleting, triggers, lists, indentation, moving lines and pairing; UniFFI and `edit_speed.rs` | Done 2026-12-16 ("Phase 1: where it's got to") |
+| 2 | **Qt on it**: the `cxx` bridge (`core/cxx`) and `apps/desktop/`'s first editor, built on the Windows VM | Done 2026-12-16 ("Phase 2: where it's got to") |
+| 3a | Deleting words, formatting, inline code, text styles, checking items, numbered labels | Done 2026-12-16 ("Step 3a: where it's got to") |
+| 3b | Folding | Done 2026-12-16 ("Step 3b: where it's got to") |
+| 3c | Objects: tags, stamps, links, images, widgets, the widget list | Done 2026-12-16 ("Step 3c: where it's got to") |
+| 3d | Paste and copy, the Markdown export | Done 2026-12-16 ("Step 3d: where it's got to") |
+| 3e | Smart checklists | Done 2026-12-16 ("Step 3e: where it's got to") |
+| 3f | Several cursors | Done 2026-12-16 ("Step 3f: where it's got to") |
+| 3g | Math: boxes, Tab between numbers, renaming, `@` operations | Done 2026-12-16 ("Step 3g: where it's got to") |
+| 3h | Tables, each cell an editor of its own (decision 5) | Done 2026-12-16 ("Step 3h: where it's got to") |
+| 3 | The widget character becomes `;`, with a setting | Done 2026-12-16 in the core and on the Mac; no setting yet on Android or Windows |
+| 4 | **Changes from elsewhere** (live editing and sync) through the editor, with undo moved through them | Done 2026-12-16 ("Phase 4: where it's got to") |
+| 5 | **The Mac** moves onto it: its rules and undo go | Done 2026-12-17 ("Phase 5: where it's got to") |
+| 5 | **Android** moves onto it | Done 2026-12-20 ("Android: where it's got to") |
+| — | **The merge** into `main` | Ready, when Piper asks ("Handover") |
+
+## Goal and state
+
 **Goal:** what an edit does to a note is decided once, in the core, for every app. The editing rules are the core's: Enter in a list, Tab, auto-pairing, typing triggers, joining lines and the rest. So are undo and redo. A front end draws the note, reads the keyboard and the input method, and applies the changes the core gives back. It's the first part of the [Rust core](rust-core.md)'s step 7, so the Windows editor ([windows.md](../apps/windows.md), decision 1) is built on it instead of porting the rules to C++. iOS (step 8) is its second user, and Android and the Mac move onto it after Windows.
 
 **State (2026-12-20):** architecture decided; **phases 1–5 done**: every rule, and changes from elsewhere, in the core, and Windows, the Mac and Android on it. Branch `cross-platform/rust-core/changes-6` (worktree `.worktrees/edit-api`), **ready to merge when Piper asks** (decision 4). Start from "Handover".
@@ -148,7 +172,7 @@ A keystroke's cost mustn't grow with the note ([editing](../features/editing.md)
 - **Undo is tested on every rule test:** undo after the input gives back the note as it was, exactly (formatting, objects and lines included), and redo gives the result again.
 - **A front end tests its adapter**, not the rules: that it applies changes faithfully, and sends what was typed and composed. Qt's checks run on the Windows VM.
 
-## Phases
+## Phases in detail
 
 Each phase leaves every app building. Windows' editor waits for phase 2, and the apps on their own rules don't change until phase 5. All five happen on this initiative's branch, which is merged once phase 5 is done (decision 4).
 
