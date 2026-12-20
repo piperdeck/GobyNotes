@@ -439,6 +439,41 @@ class EditorTest {
         }
     }
 
+    /** Typing as a keyboard that composes words does: the word being composed stays composing as letters reach the
+     * core, and what the core does differently (a trigger, a pair, a list carried on) still happens. */
+    @Test fun typingThroughAComposingKeyboard() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val e = editor(Note.new())
+            val ic = e.onCreateInputConnection(android.view.inputmethod.EditorInfo())!!
+            fun composing() = android.view.inputmethod.BaseInputConnection.getComposingSpanStart(e.text!!)
+            ic.commitText("-", 1); ic.commitText(" ", 1)
+            for (w in listOf("m", "mi", "mil")) ic.setComposingText(w, 1)
+            assertEquals(0, composing())
+            ic.setComposingText("milk", 1)
+            assertEquals("milk", e.text.toString())
+            assertEquals(0, composing())
+            ic.finishComposingText()
+            ic.commitText("\n", 1)
+            ic.commitText("(", 1)
+            assertEquals("milk\n()", e.text.toString())
+            assertEquals(6, e.selectionStart)
+            ic.setComposingText("oat", 1)
+            ic.setComposingText("oats", 1)
+            ic.commitText("oats", 1)
+            ic.commitText(")", 1)
+            assertEquals("milk\n(oats)", e.text.toString())
+            assertEquals(listOf(0 to "bullet", 1 to "bullet"), styles(e))
+            // A keyboard's Backspace at the start of an item's text takes its bullet off.
+            e.setSelection(5)
+            ic.deleteSurroundingText(1, 0)
+            assertEquals("milk\n(oats)", e.text.toString())
+            assertEquals(listOf(0 to "bullet"), styles(e))
+            // Undo goes back a step at a time.
+            e.undo()
+            assertEquals(listOf(0 to "bullet", 1 to "bullet"), styles(e))
+        }
+    }
+
     /** Each line as the tests read it: its text (a Done header as "[Done]", a copy as "[copy of …]"), and its style. */
     private fun shown(e: NoteEditText): List<String> {
         val n = e.content(Note.new())
