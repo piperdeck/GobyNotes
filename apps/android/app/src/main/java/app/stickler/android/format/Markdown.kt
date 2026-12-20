@@ -1,6 +1,7 @@
 package app.stickler.android.format
 
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
@@ -279,6 +280,8 @@ class Markdown(
     private val stampFormat: StampFormat = StampFormat.ISO,
     private val zone: ZoneId = ZoneId.systemDefault(),
     private val noteTitle: (NoteLinkTarget) -> String? = { null },
+    /** What starts the list of widgets, as the export writes widgets' names. */
+    private val widgetChar: String = ";",
 ) {
     fun stampText(stamp: JsonObject): String =
         "[" + stampFormat.string(parseDate(stamp.str("date")) ?: Instant.EPOCH, stamp.str("kind") ?: "now", zone) + "]"
@@ -297,100 +300,30 @@ class Markdown(
 
     private fun linkTitle(link: JsonObject) = Links.displayTitle(link.str("title") ?: "", link.str("url") ?: "", noteTitle)
 
+    /** The note as a Markdown text file (specs/features/export.md), as the core writes it for every app. Links to other
+     * notes without titles of their own get those notes' titles, which only the app knows. */
     fun export(note: Note): String {
-        val s = Styled.of(note)
-        // The structure, from the core, before anything moves: numbered items' numbers and quotes' nesting go into their
-        // lines' styles for `listMarkers`, and lines in code blocks have none.
-        val core = note.coreNote()
-        try {
-            for (item in core.numbering(NumberedLists.coreDefaults, emptyList())) {
-                val at = item.location.toInt()
-                s.lineStyle(at)?.let { s.setLineStyle(at, it.with("number" to json(item.number.toInt()))) }
-            }
-            for (run in core.quoteRuns(0u, note.text.length.toUInt())) for (line in run.lines) {
-                val at = line.paragraph.location.toInt()
-                s.lineStyle(at)?.let { s.setLineStyle(at, it.with("quoteDepth" to json((line.indent - run.base).toInt() + 1), "quoteBase" to json(run.base.toInt()))) }
-            }
-            for (block in core.fencedBlocks()) for (start in Note.lineStarts(note.text)) {
-                if (start >= block.location.toInt() && start < (block.location + block.length).toInt()) s.setLineStyle(start, null)
-            }
-        } finally { core.destroy() }
-        // Tags are their text, `#name`, formatted as the character they're on.
-        s.spellOut({ o -> if (o is Obj.Tag) "#" + (o.json.str("name") ?: "") else null })
-        // Links to headings in this note go to them by their Markdown names.
-        val headings by lazy { Headings.headings(note, ::stampText) }
-        for ((loc, o) in s.objects()) {
-            if (o !is Obj.Link) continue
-            val target = NoteLinkTarget.parse(o.json.str("url") ?: "") ?: continue
-            if (target.note != note.id.uppercase() || target.fragment == null) continue
-            val heading = Headings.resolve(target.fragment, headings) ?: continue
-            val title = (o.json.str("title") ?: "").let { if (it.isBlank()) heading.text else it }
-            s.attrs[loc] = s.attrs[loc].copy(obj = Obj.Link(JsonObject(mapOf("url" to json("#" + heading.slug), "title" to json(title)))))
+        fun titled(link: JsonObject): JsonObject {
+            val url = link.str("url") ?: return link
+            val target = NoteLinkTarget.parse(url) ?: return link
+            if (target.note == note.id.uppercase() && target.fragment != null) return link
+            return link.with("title" to json(Links.displayTitle(link.str("title") ?: "", url, noteTitle)))
         }
-        emphasize(s)
-        // forOtherApps: checklists flattened, images removed, widgets, tables and stamps spelled out.
-        s.spellOut({ o -> if (o is Obj.Check) (if (o.json.str("kind") == "done") "Done" else o.json.str("text") ?: "") else null })
-        for ((loc, o) in s.objects().reversed()) {
-            if (o !is Obj.Image) continue
-            var len = 1
-            if (loc + 1 < s.length && s.chars[loc + 1] == '\n' && (loc == 0 || s.chars[loc - 1] == '\n')) len = 2
-            s.replace(loc, len, "")
+        fun titledAll(e: JsonElement): JsonElement = when (e) {
+            is JsonObject -> if (e.containsKey("url")) titled(e) else e
+            is JsonArray -> JsonArray(e.map(::titledAll))
+            else -> e
         }
-        s.spellOut({ o -> if (o is Obj.Widget) widgetText(o.json) else null })
-        s.spellOut({ o -> if (o is Obj.Table) table(o.json) else null }, plain = true)
-        s.spellOut({ o -> if (o is Obj.Stamp) stampText(o.json) else null })
-        // Chips: their Markdown, or the bare address when a chip is all there is.
-        val links = s.objects().filter { it.second is Obj.Link }
-        val lone = links.size == 1 && s.length == 1
-        s.spellOut({ o -> if (o is Obj.Link) (if (lone) o.json.str("url") ?: "" else "[${linkTitle(o.json)}](${o.json.str("url") ?: ""})") else null })
-        var text = listMarkers(s)
-        if (text.isNotEmpty() && !text.endsWith("\n")) text += "\n"
-        return text
-    }
-
-    /** NoteDocument.markdownExport: each line's style as Markdown: list markers, heading marks, nested quotes as `> > `. */
-    private fun listMarkers(s: Styled): String {
-        val ns = s.chars
-        val edits = ArrayList<Pair<Span, String>>()
-        for (start in Note.lineStarts(ns)) {
-            val style = s.lineStyle(start) ?: continue
-            var tabs = start
-            while (tabs < ns.length && ns[tabs] == '\t') tabs++
-            val at = Span(tabs, 0)
-            when (style.str("style")) {
-                "heading" -> edits += at to "#".repeat((style.int("level") ?: 1).coerceIn(1, HeadingParser.MAX_LEVEL)) + " "
-                "bullet" -> edits += at to "- "
-                "checklist" -> edits += at to if (style.bool("checked") == true) "- [x] " else "- [ ] "
-                "numbered" -> edits += at to "${maxOf(1, style.int("number") ?: 1)}. "
-                // A quote within a quote is written `> > `, its tabs beyond the outer quote's going.
-                "quote" -> {
-                    val base = minOf(style.int("quoteBase") ?: (tabs - start), tabs - start)
-                    edits += Span(start + base, tabs - start - base) to "> ".repeat(style.int("quoteDepth") ?: 1)
-                }
-            }
+        val tables = note.tables.map { t -> t["links"]?.let { t.with("links" to titledAll(it)) } ?: t }
+        val file = note.with("links" to JsonArray(note.links.map(::titled)), "tables" to JsonArray(tables)).encode()
+        val stamps = object : uniffi.stickler_core.StampWriter {
+            override fun text(kind: String, date: String) = stampText(JsonObject(mapOf("kind" to json(kind), "date" to json(date))))
         }
-        val out = StringBuilder(ns)
-        for ((range, text) in edits.sortedBy { it.first.location }.reversed()) out.replace(range.location, range.end, text)
-        return out.toString()
+        return try { uniffi.stickler_core.noteMarkdown(file, widgetChar, stamps) } catch (e: uniffi.stickler_core.CoreException) { "" }
     }
 
     private val marks = listOf("==", "**", "*", "~~")
     private fun flags(a: Styled.Attr) = listOf(a.highlight != null, a.bold, a.italic, a.strike)
-
-    /** Highlights, bold, italic and strikethrough as `==`, `**`, `*` and `~~`, line by line. */
-    private fun emphasize(s: Styled) {
-        val inserts = ArrayList<Pair<Int, String>>()
-        for (para in paragraphs(s.chars)) {
-            val p = LineParser.parse(s.chars, para)
-            // After the tabs: the line's marker goes in front of its marks.
-            inserts += emphasisMarks(s, p.start + p.indent, p.contentEnd)
-        }
-        for ((index, text) in inserts.reversed()) {
-            val attr = (s.attrs.getOrNull(index) ?: Styled.Attr()).copy(obj = null)
-            s.chars.insert(index, text)
-            s.attrs.addAll(index, List(text.length) { attr })
-        }
-    }
 
     /** NoteDocument.emphasisMarks: where the marks go between `start` and `end`, on one line. */
     private fun emphasisMarks(s: Styled, start: Int, end: Int, flagsOf: (Int) -> List<Boolean> = { i ->
