@@ -463,7 +463,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
             confirmButton = { TextButton({ dialog = null; library.delete(current.id); back() }) { Text("Delete") } },
             dismissButton = { TextButton({ dialog = null }) { Text("Cancel") } })
     }
-    tableEditing?.let { span -> TableEditor((span.obj as Obj.Table).json, settings) { edited -> if (edited != span.obj.json) editor.update(span, edited); tableEditing = null } }
+    tableEditing?.let { span -> TableEditor(editor, span, settings) { tableEditing = null } }
     imageSheet?.let { ImageSheet(editor, it) { imageSheet = null } }
     stampSheet?.let { StampSheet(editor, it, settings.stampFormat) { stampSheet = null } }
     widgetOptions?.let { WidgetOptionsSheet(editor, it) { widgetOptions = null } }

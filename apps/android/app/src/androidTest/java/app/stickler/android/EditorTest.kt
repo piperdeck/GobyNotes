@@ -328,6 +328,33 @@ class EditorTest {
         }
     }
 
+    /** A table's cell is edited by the core's editor for it, and put back into the note after each edit: a cell keeps to
+     * one line, and the table's changes are the note's to undo. */
+    @Test fun tableCellsAreEditedThroughTheCore() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val table = kotlinx.serialization.json.Json.parseToJsonElement("""{"location": 0, "cells": [["a", "b"], ["c", "d"]]}""") as JsonObject
+            val e = editor(Note.new().with("text" to JsonPrimitive("\uFFFC"), "tables" to JsonArray(listOf(table))))
+            val span = e.text!!.getSpans(0, 1, app.stickler.android.editor.ObjectSpan::class.java).single()
+            val mark = e.markTable(span)!!
+            val at = e.tableAt(mark)!!
+            fun cell(r: Int, c: Int) = app.stickler.android.format.TableModel.cellNote(e.tableJson(at)!!, r, c)["text"].let { (it as JsonPrimitive).content }
+            val cellView = NoteEditText(context).also { editors += it }
+            cellView.onChanged = { e.putCell(at, 0, 0, cellView.editor!!) }
+            cellView.loadCell(e.cellEditor(at, 0, 0)!!)
+            cellView.setSelection(1)
+            type(cellView, "x\n(")
+            assertEquals(false, cell(0, 0).contains('\n'))
+            assertTrue(cell(0, 0), cell(0, 0).startsWith("ax"))
+            e.editTable(at, uniffi.stickler_core.TableEdit.InsertRow(1u))
+            assertEquals(3, app.stickler.android.format.TableModel.rows(e.tableJson(at)!!))
+            e.undo()
+            assertEquals(2, app.stickler.android.format.TableModel.rows(e.tableJson(at)!!))
+            e.undo()
+            assertEquals("a", cell(0, 0))
+            e.unmarkTable(mark)
+        }
+    }
+
     /** Widgets show what the core works out, and follow edits. */
     @Test fun widgetsShowTheCoresAnswers() {
         InstrumentationRegistry.getInstrumentation().runOnMainSync {

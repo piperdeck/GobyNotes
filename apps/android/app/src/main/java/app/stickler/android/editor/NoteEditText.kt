@@ -11,6 +11,7 @@ import uniffi.stickler_core.ListRow
 import uniffi.stickler_core.NoteEditor
 import uniffi.stickler_core.PastePiece
 import uniffi.stickler_core.RecordedEdit
+import uniffi.stickler_core.TableEdit
 import uniffi.stickler_core.TextChange
 import uniffi.stickler_core.TextSpan
 import uniffi.stickler_core.WidgetAlias
@@ -911,6 +912,64 @@ class NoteEditText(context: Context) : EditText(context) {
     fun remove(span: ObjectSpan) {
         val at = text?.getSpanStart(span) ?: return
         if (at >= 0) perform(EditInput.DeleteSelection, Span(at, 1))
+    }
+
+    // MARK: Tables
+
+    /** Marks where a table is while it's edited on its own screen, as the note changes around it. */
+    private class TableMark
+
+    /** Starts keeping track of the table on `span`, for [tableAt]. */
+    fun markTable(span: ObjectSpan): Any? {
+        val e = text ?: return null
+        val at = e.getSpanStart(span)
+        if (at < 0) return null
+        // Exclusive at its start, so text put in front moves it on; inclusive at its end, so it outlasts the table's
+        // character being replaced when the table changes.
+        return TableMark().also { e.setSpan(it, at, at + 1, Spanned.SPAN_EXCLUSIVE_INCLUSIVE) }
+    }
+
+    /** Where the table marked by `mark` is now, if it's still there. */
+    fun tableAt(mark: Any): Int? {
+        val e = text ?: return null
+        val at = e.getSpanStart(mark)
+        return at.takeIf { it >= 0 && it < e.length && (spanAt(it)?.obj is Obj.Table) }
+    }
+
+    fun unmarkTable(mark: Any) { text?.removeSpan(mark) }
+
+    /** The table at `at`, as the note holds it. */
+    fun tableJson(at: Int): JsonObject? = (spanAt(at)?.obj as? Obj.Table)?.json
+
+    /** An editor of its own for a cell of the table at `at` (specs/initiatives/edit-api.md, decision 5). */
+    fun cellEditor(at: Int, row: Int, column: Int): NoteEditor? = editor?.cellEditor(at.toUInt(), row.toUInt(), column.toUInt())
+
+    /** Puts a cell back into the note from its editor, after an edit to it: a run of these is one undo step. */
+    fun putCell(at: Int, row: Int, column: Int, cell: NoteEditor) {
+        val ed = editor ?: return
+        apply(ed.setCell(at.toUInt(), row.toUInt(), column.toUInt(), cell, selection()), select = false)
+    }
+
+    /** Changes the table at `at`: rows, columns, sizes, freezing. */
+    fun editTable(at: Int, edit: TableEdit) {
+        val ed = editor ?: return
+        ed.breakRun()
+        apply(ed.editTable(at.toUInt(), edit, selection()), select = false)
+    }
+
+    /** Shows what `cell`, a table cell's editor, holds, and edits it from now on. */
+    fun loadCell(cell: NoteEditor) {
+        applying = true
+        setText(NoteText(""), BufferType.EDITABLE)
+        val e = text!!
+        make(e, cell.whole())
+        applying = false
+        editor?.destroy()
+        editor = cell
+        sentSettings = coreSettings()
+        reloadCore()
+        restyle()
+        verifyCore()
     }
 
     // MARK: Widgets
