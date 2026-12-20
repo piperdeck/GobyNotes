@@ -431,7 +431,7 @@ class NoteEditText(context: Context) : EditText(context) {
         for (o in c.objects) {
             val obj = obj(o.list, Json.parseToJsonElement(o.json).jsonObject) ?: continue
             val a = at + o.location.toInt()
-            e.setSpan(ObjectSpan(obj), a, a + 1, flags)
+            e.setSpan(objectSpan(obj), a, a + 1, flags)
         }
     }
 
@@ -452,6 +452,9 @@ class NoteEditText(context: Context) : EditText(context) {
             if (line.folded) e.setSpan(PlaceMark("collapsed", JsonObject(emptyMap())), start, start, Spanned.SPAN_MARK_MARK)
         }
     }
+
+    /** A span for an object, ready to draw: Android measures its line as soon as it's in the text. */
+    private fun objectSpan(o: Obj) = ObjectSpan(o).also { it.renderer = renderer }
 
     /** The object a list holds, as the view keeps it. */
     private fun obj(list: String, json: JsonObject): Obj? = when (list) {
@@ -491,7 +494,7 @@ class NoteEditText(context: Context) : EditText(context) {
         val copy = SpannableStringBuilder(s.subSequence(a, b).toString())
         for (span in s.getSpans(a, b, Any::class.java)) {
             val kept: Any = when (span) {
-                is ObjectSpan -> ObjectSpan(span.obj)
+                is ObjectSpan -> objectSpan(span.obj)
                 is BoldMark -> BoldMark(); is ItalicMark -> ItalicMark(); is StrikeMark -> StrikeMark()
                 is HighlightMark -> HighlightMark(span.color, highlightColor(span.color))
                 is LineStyleMark, is PlaceMark -> span
@@ -635,7 +638,7 @@ class NoteEditText(context: Context) : EditText(context) {
             val x = maxOf(s.getSpanStart(span), from); val y = minOf(s.getSpanEnd(span), from + n)
             if (y <= x) continue
             val copy: Any = when (span) {
-                is ObjectSpan -> ObjectSpan(span.obj); is BoldMark -> BoldMark(); is ItalicMark -> ItalicMark(); is StrikeMark -> StrikeMark()
+                is ObjectSpan -> objectSpan(span.obj); is BoldMark -> BoldMark(); is ItalicMark -> ItalicMark(); is StrikeMark -> StrikeMark()
                 is HighlightMark -> HighlightMark(span.color, highlightColor(span.color)); else -> continue
             }
             e.setSpan(copy, to + x - from, to + y - from, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
