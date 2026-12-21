@@ -668,7 +668,6 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     private func draw(_ marker: Marker, indent: Int, faded: Bool = false, in box: NSRect) {
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
-        let d = box.width
         switch marker {
         case .bullet:
             let b = style.bulletDiameter
@@ -682,28 +681,34 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                 ring.lineWidth = 1.2
                 ring.stroke()
             }
-        case .unchecked:
-            let lineWidth = max(1.1, d / 13)
-            let circle = NSBezierPath(ovalIn: box.insetBy(dx: lineWidth / 2, dy: lineWidth / 2))
-            circle.lineWidth = lineWidth
-            (faded ? Theme.checkedText : Theme.checkboxStroke).setStroke()
-            circle.stroke()
-        case .checked:
-            Theme.checkboxFill.setFill()
-            NSBezierPath(ovalIn: box).fill()
-            let check = NSBezierPath()
-            check.move(to: NSPoint(x: box.minX + d * 0.28, y: box.minY + d * 0.52))
-            check.line(to: NSPoint(x: box.minX + d * 0.44, y: box.minY + d * 0.67))
-            check.line(to: NSPoint(x: box.minX + d * 0.73, y: box.minY + d * 0.35))
-            check.lineWidth = max(1.4, d / 9)
-            check.lineCapStyle = .round
-            check.lineJoinStyle = .round
-            palette.paper.setStroke()
-            check.stroke()
+        case .unchecked, .checked:
+            Self.drawCheckbox(checked: marker == .checked, faded: faded, paper: palette.paper, in: box)
         case .quote:
             break  // Quote bars are drawn with the background, joined up line to line.
         case .numbered:
             break  // Drawn by `drawNumlistLabel`, from its item.
         }
+    }
+
+    static func drawCheckbox(checked: Bool, faded: Bool = false, paper: NSColor, in box: NSRect) {
+        let d = box.width
+        guard checked else {
+            let lineWidth = max(1.1, d / 13)
+            let circle = NSBezierPath(ovalIn: box.insetBy(dx: lineWidth / 2, dy: lineWidth / 2))
+            circle.lineWidth = lineWidth
+            (faded ? Theme.checkedText : Theme.checkboxStroke).setStroke()
+            return circle.stroke()
+        }
+        Theme.checkboxFill.setFill()
+        NSBezierPath(ovalIn: box).fill()
+        let check = NSBezierPath()
+        check.move(to: NSPoint(x: box.minX + d * 0.28, y: box.minY + d * 0.52))
+        check.line(to: NSPoint(x: box.minX + d * 0.44, y: box.minY + d * 0.67))
+        check.line(to: NSPoint(x: box.minX + d * 0.73, y: box.minY + d * 0.35))
+        check.lineWidth = max(1.4, d / 9)
+        check.lineCapStyle = .round
+        check.lineJoinStyle = .round
+        paper.setStroke()
+        check.stroke()
     }
 }

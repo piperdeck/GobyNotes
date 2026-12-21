@@ -33,7 +33,7 @@ extension NoteTextView {
     /// widgets), in a line that isn't a numbered item, code, collapsed or hidden.
     func proposeTextEdit(_ ranges: [NSRange], _ strings: [String]?) {
         proposedTextEdit = nil
-        guard ranges.count == 1, let strings, strings.count == 1, !isChangingHistory, !isApplyingChange else { return }
+        guard ranges.count == 1, let strings, strings.count == 1, composing == nil else { return }
         let range = ranges[0], replacement = strings[0] as NSString
         guard NSMaxRange(range) <= ns.length, !Self.breaksStructure(replacement),
               !Self.breaksStructure(ns.substring(with: range) as NSString) else { return }

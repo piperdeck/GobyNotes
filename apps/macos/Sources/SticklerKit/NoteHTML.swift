@@ -100,12 +100,12 @@ enum NoteHTML {
         let widgetValues: [Int: String]
         let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
-        /// Each table's cell text, by where the table is, for sums that look in tables.
-        static func tableCells(in s: NSAttributedString) -> [Int: [[String]]] {
-            var cells: [Int: [[String]]] = [:]
+        /// Each table, by where it is, for sums that look in tables.
+        static func tableCells(in s: NSAttributedString) -> [Int: TableContent] {
+            var cells: [Int: TableContent] = [:]
             s.enumerateAttribute(.attachment, in: NSRange(location: 0, length: s.length), options: []) { value, range, _ in
                 guard let table = value as? TableAttachment else { return }
-                cells[range.location] = table.block.content.cells
+                cells[range.location] = table.block.content
             }
             return cells
         }
@@ -128,7 +128,7 @@ enum NoteHTML {
             let results = WidgetEngine.evaluate(core, widgets: found.map {
                 WidgetEngine.Widget(location: $0.0, kind: $0.1.kind, direction: $0.1.direction,
                                     count: $0.1.count, math: $0.1.math, sum: $0.1.sum)
-            }, tables: Self.tableCells(in: s), folded: FoldParser.merged(core.foldSections(of: s.foldedParagraphs).map(\.hidden)))
+            }, tables: Self.tableCells(in: s).mapValues(\.cells), headingCells: Self.tableCells(in: s).mapValues(\.headingCells), folded: FoldParser.merged(core.foldSections(of: s.foldedParagraphs).map(\.hidden)))
             widgetValues = results.values
             answers = Dictionary(results.answers.map { ($0.location, $0.text) }, uniquingKeysWith: { a, _ in a })
         }
@@ -335,11 +335,14 @@ enum NoteHTML {
                 out += "<tr>"
                 let cellTag = row == 0 ? "th" : "td"
                 for column in 0..<content.columnCount {
-                    out += "<\(cellTag)>"
+                    let style = content.styles[row][column].stored
+                    let isTask = style.marker?.isCheckbox == true && content.image(row: row, column: column) == nil
+                    out += isTask ? "<\(cellTag) class=\"task\(style.marker == .checked ? " checked" : "")\"><span class=\"checkbox\" aria-hidden=\"true\"></span>" : "<\(cellTag)>"
                     if row < content.images.count, column < content.images[row].count, let image = content.images[row][column] {
                         out += imageTag(image.block, cls: "cell-image")
                     } else {
-                        out += cellText(content.attributedText(row: row, column: column))
+                        let text = cellText(content.attributedText(row: row, column: column))
+                        out += style.heading > 0 ? "<strong>\(text)</strong>" : isTask ? "<span class=\"task-text\">\(text)</span>" : text
                     }
                     out += "</\(cellTag)>"
                 }

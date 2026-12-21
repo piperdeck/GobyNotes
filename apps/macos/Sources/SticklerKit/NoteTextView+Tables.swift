@@ -1,5 +1,6 @@
 import AppKit
 import SticklerCore
+import SticklerRust
 
 extension NoteTextView {
     // MARK: Finding tables
@@ -97,6 +98,7 @@ extension NoteTextView {
             needsDisplay = true
         }
         tableView(for: block)?.contentDidChange()
+        if notify { recordTable(block) }
         // An animated image may have come into the table, or gone.
         updateImageAnimation()
         // So may a `:paste`.
@@ -108,17 +110,19 @@ extension NoteTextView {
         }
     }
 
-    /// Records the table's contents before a change, so undo puts them back (and redo the change).
-    func registerTableUndo(_ block: TableBlock, restoring old: TableContent, actionName: String) {
-        guard let undo = undoManager else { return }
-        breakUndoCoalescing()
-        undo.registerUndo(withTarget: self) { view in
-            let current = block.content
-            view.registerTableUndo(block, restoring: current, actionName: actionName)
-            block.content = old
-            view.tableDidChange(block)
-        }
-        undo.setActionName(actionName)
+    /// The table's next change is an undo step called `actionName`. (Other changes to it are none.)
+    func registerTableUndo(actionName: String) {
+        noteUndo.part()
+        tableStep = (.step, actionName)
+    }
+
+    /// Gives the core the table as it now is.
+    func recordTable(_ block: TableBlock, cellsBefore: [CellCaret] = [], cellsAfter: [CellCaret] = []) {
+        guard let index = location(of: block) else { return }
+        let step = tableStep ?? (.unrecorded, "")
+        tableStep = nil
+        flushRestyle()
+        recordObject(at: index, how: step.how, name: step.name, cellsBefore: cellsBefore, cellsAfter: cellsAfter)
     }
 
     /// Before a table starts editing a cell, any other table stops.
@@ -134,34 +138,6 @@ extension NoteTextView {
         for (index, attachment) in tableAttachments {
             tableView(for: attachment.block)?.isSelectedAsObject = selection == NSRange(location: index, length: 1)
         }
-    }
-
-    // MARK: Making tables
-
-    /// Replaces `range` (a line's text) with a new 1×1 table, and starts editing its cell.
-    func insertTable(replacing range: NSRange) {
-        dismissedWidgetCompletion = nil
-        hideCompletionMenu()
-        var attrs = attributesForInsertion(at: range)
-        attrs[.stBold] = nil
-        attrs[.stItalic] = nil
-        attrs[.stHighlight] = nil
-        attrs[.stStrikethrough] = nil
-        let block = TableBlock()
-        let out = TableAttachment.string(for: block, attributes: attrs)
-        let end = NSMaxRange(range)
-        if end >= ns.length || ns.character(at: end) != 0x0A {
-            out.append(NSAttributedString(string: "\n", attributes: attrs))
-        }
-        asSeparateUndoStep {
-            guard shouldChangeText(in: range, replacementString: out.string) else { return }
-            ownedStorage.replaceCharacters(in: range, with: out)
-            didChangeText()
-            undoManager?.setActionName("Insert Table")
-        }
-        setSelectedRange(NSRange(location: min(range.location + 2, ns.length), length: 0))
-        positionTables()
-        tableView(for: block)?.activate(TableView.Cell(row: 0, column: 0))
     }
 
     // MARK: Moving in and out of tables

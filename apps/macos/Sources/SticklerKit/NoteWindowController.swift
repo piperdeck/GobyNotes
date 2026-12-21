@@ -12,6 +12,8 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     weak var notes: NotesController?
 
     private var isDirty = false
+    /// Where this Mac's cursors are is about to be sent (`reportPresence`).
+    var isPresenceScheduled = false
     /// Others' devices in this note, from Stickler Server (`showPeers(_:)`).
     var peers: [SyncSession.Peer] = []
     /// A note shared with this person to view only: it can't be edited (spec, "Receiving a shared note").
@@ -82,6 +84,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         textView.noteID = note.id
         textView.setContent(NoteDocument.attributedString(note))
         textView.onFoldChange = { [weak self] in self?.scheduleSave() }
+        textView.onPlaceChange = { [weak self] in self?.reportPresence() }
         textView.onAnchorChange = { [weak self] in self?.scheduleSave() }
         textView.onTypingAttributesChange = { [weak self] in self?.chrome.bar.refreshFormatting() }
         let id = note.id
@@ -745,8 +748,9 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
 
     // MARK: Undo
 
-    /// The note's undo history: the window's, shared by the text and its tables' cells.
-    private var noteUndoManager: UndoManager? { window?.undoManager ?? textView.undoManager }
+    /// The note's undo history: its text's (and its tables' cells'), which is the window's too.
+    private var noteUndoManager: UndoManager? { textView.undoManager }
+    public func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { noteUndoManager }
     var canUndo: Bool { noteUndoManager?.canUndo ?? false }
     var undoTitle: String { noteUndoManager?.undoMenuItemTitle ?? "Undo" }
 
@@ -830,7 +834,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     func textStyleMenu() -> NSMenu {
         let menu = NSMenu(title: "Text Style")
         let current = textView.currentTextStyle
-        for style in NoteTextView.TextStyle.allCases {
+        for style in NoteTextView.TextStyle.allCases where textView.editingTable == nil || style.fitsCell {
             let item = NSMenuItem(title: style.rawValue, action: #selector(chooseTextStyle(_:)), keyEquivalent: "")
             item.representedObject = style.rawValue
             item.state = style == current ? .on : .off
@@ -1976,7 +1980,7 @@ final class NoteWindow: NSWindow {
         super.sendEvent(event)
         // Checklists an edit left out of order are put in order while the event's undo group
         // is still open, so undo takes back both at once.
-        (firstResponder as? NoteTextView)?.flushChecklistTidy()
+        (firstResponder as? NoteTextView)?.settleNativeEdits()
     }
 
     override func performClose(_ sender: Any?) {

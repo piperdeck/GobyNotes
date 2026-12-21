@@ -198,7 +198,7 @@ pub mod tag_parser {
         ch.is_alphanumeric() || matches!(c, 0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F)
     }
 
-    fn can_precede(c: u16) -> bool {
+    pub fn can_precede(c: u16) -> bool {
         char::from_u32(c as u32).is_some_and(|c| c.is_whitespace() || "([{\"'“‘«".contains(c))
     }
 

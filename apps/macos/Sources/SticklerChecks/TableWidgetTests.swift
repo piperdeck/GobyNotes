@@ -235,8 +235,7 @@ struct TableWidgetTests {
         expect(t.links[0][0].first?.url == "https://a.dev")
         expect(t.links[0][0].count == 1)
         // A table copied in is written out as Markdown, a line to a cell.
-        let markdown = NSMutableAttributedString(string: "| a | b |\n| --- | --- |\n| 1 | 2 |")
-        NoteDocument.makeTables(in: markdown)
+        let markdown = Editor().view.imported(NSMutableAttributedString(string: "| a | b |\n| --- | --- |\n| 1 | 2 |"), firstLine: .convert)
         let rows = TableView.pastePieces(from: markdown)
         expect(rows.count == 3)
         guard case .text(let flat)? = rows.first else { return expect(false) }

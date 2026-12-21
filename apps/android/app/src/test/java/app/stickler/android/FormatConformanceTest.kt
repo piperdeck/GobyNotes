@@ -23,7 +23,7 @@ class FormatConformanceTest {
 
     @Test fun everyFixtureLoadsSavesAndExports() {
         assertTrue(fixtures.size >= 5)
-        val markdown = Markdown(StampFormat.ISO, ZoneOffset.UTC)
+        val markdown = Markdown(StampFormat.ISO, ZoneOffset.UTC, widgetChar = ":")
         for (file in fixtures) {
             val note = Note.load(file.readText())
             assertNotNull("${file.name} doesn't load", note)

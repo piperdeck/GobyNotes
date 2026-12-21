@@ -4,6 +4,20 @@ Stickler for Android shares its version line with the other Stickler apps (see "
 
 ## Unreleased
 
+### Bugs
+
+- Undo keeps working when a note changes on another device, and takes back only what you did here.
+- A table's cell stays one line: Return no longer puts a line break in it.
+- A table edited on its own screen is part of the note's undo, and reaches your other devices as you type rather than when you close it.
+- A new Done section starts closed, as on the Mac.
+
+### Tweaks
+
+- Widgets, tables, numbered lists and date stamps now start with `;` (`;sum`, `;now`) instead of `:`.
+- Typing `[x]` no longer makes a checked item: `-[` makes the item, and checking it is a tap on its box.
+- Typing, lists, brackets, pasting and Markdown export now work exactly as on the Mac, since every app shares the same editing rules.
+- In a table's cell, brackets and quotes close themselves, as they do in the note.
+
 ## 0.7.3 - 2026-12-16
 
 ### Bugs

@@ -104,7 +104,8 @@ struct FormatTests {
         e.event { e.view.toggleStrikethrough(nil) }
         expect(e.attribute(.foregroundColor, at: 0) as? NSColor == Theme.text)
         let checked = Editor()
-        checked.type("-[x] done gone")
+        checked.type("-[done gone")
+        checked.event { checked.view.toggleChecked(nil) }
         checked.select(checked.text.utf16.count - 4, 4)
         checked.event { checked.view.toggleStrikethrough(nil) }
         expect(!checked.view.strikethroughSpans.isEmpty)

@@ -24,11 +24,13 @@ Install Git.Git
 Install Kitware.CMake
 Install Ninja-build.Ninja
 Install Rustlang.Rustup
+# clang: `ring` (the core's TLS) builds its ARM64 assembly with it; Visual Studio's own LLVM folder has no compiler.
+Install LLVM.LLVM
 # C++ for ARM64 and x64, with the Windows SDK (in the recommended set).
 Install Microsoft.VisualStudio.2022.BuildTools @('--override',
     '--quiet --wait --norestart --nocache --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended --add Microsoft.VisualStudio.Component.VC.Tools.ARM64 --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64')
 
-$env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') + ";$env:USERPROFILE\.cargo\bin"
+$env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') + ";$env:USERPROFILE\.cargo\bin;C:\Program Files\LLVM\bin"
 
 Write-Host '== Rust'
 rustup toolchain install stable --profile minimal

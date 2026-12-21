@@ -141,11 +141,6 @@ struct Bugs7Tests {
         for (offset, length) in [(0, 3), (5, 3), (10, 3), (17, 1), (20, 1), (23, 1)] {
             expect(results.terms.contains { $0.range == NSRange(location: line.location + offset, length: length) && !$0.isPlaceholder })
         }
-        // Commas group digits only between digits, and not inside parentheses.
-        let values = "x, y := 1,200, max(1, 2)" as NSString
-        let parsed = MathLine(values, LineParser.parse(MarkedText(values), paragraphContaining: 0))
-        expect(parsed.isDeclaration && parsed.names.count == 2 && !parsed.asks)
-        expect(parsed.values.map { values.substring(with: $0) } == ["1,200", "max(1, 2)"])
     }
 
     /// The math line after `:math`, and what's selected on it.

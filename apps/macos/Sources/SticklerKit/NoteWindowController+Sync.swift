@@ -8,9 +8,23 @@ import SticklerSync
 extension NoteWindowController {
     /// Tells the others in the note where this Mac's cursor and selection are, as offsets in the saved text, which is
     /// what they have: typing that hasn't gone up yet is left out (as Android does). Sent again after each save.
+    /// A cursor in a table's cell is the table's own character, selected. Worked out at most every 50 ms, as often as
+    /// it's sent: it goes over the whole text.
     func reportPresence() {
+        guard !isPresenceScheduled else { return }
+        isPresenceScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            guard let self else { return }
+            self.isPresenceScheduled = false
+            // (Once the window has closed, this would put this Mac back in the note.)
+            if self.window?.isVisible == true { self.sendPresence() }
+        }
+    }
+
+    private func sendPresence() {
         let now = textView.string as NSString, saved = note.text as NSString
-        let ranges = textView.selectedRanges.map(\.rangeValue).map { r in
+        let table = textView.tableViews.values.first { $0.active != nil }.flatMap { textView.location(of: $0.block) }
+        let ranges = (table.map { [NSRange(location: $0, length: 1)] } ?? textView.selectedRanges.map(\.rangeValue)).map { r in
             let a = Self.keptOffset(now, saved, r.location)
             return NSRange(location: a, length: max(0, Self.keptOffset(now, saved, NSMaxRange(r)) - a))
         }

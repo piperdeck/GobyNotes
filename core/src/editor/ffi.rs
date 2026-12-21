@@ -1,0 +1,659 @@
+//! The edit API through UniFFI (Swift, Kotlin): `NoteEditor`, a note open for editing, with plain records for its
+//! inputs and edits (specs/old/edit-api.md, "The wire"). The `cxx` bridge for Qt carries the same records.
+
+use super::content::{Change, Content, LineData, Placed};
+use super::{CellRange, Edit, Editor, Effect, Input, Recorded, Settings, SmartQuotes, Table, TableOp};
+use crate::CoreError;
+use crate::open_note::{FirstLine, NumberFormat, TextSpan};
+use crate::parse::Span;
+use serde_json::Value as Json;
+use std::sync::{Arc, Mutex};
+
+/// What the person did (`Input`).
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum EditInput {
+    /// Typed text; `kinds` is the formatting it gets when the front end has set it (none: the formatting before it).
+    Type { text: String, kinds: Option<Vec<String>> },
+    Return,
+    LineBreak,
+    Tab,
+    Backtab,
+    Backspace,
+    Delete,
+    /// Deletes what's selected, and nothing at a caret (Cut).
+    DeleteSelection,
+    Indent,
+    Outdent,
+    MoveLinesUp,
+    MoveLinesDown,
+    DeleteLines,
+    DeleteWordBackward,
+    DeleteWordForward,
+    ToggleFormat { kind: String },
+    ClearFormatting,
+    ToggleCode,
+    ToggleCodeBlock,
+    SetHeading { level: u8 },
+    ToggleList { kind: String },
+    SetTextStyle { style: String },
+    /// `at`: the item on the line holding it, clicked; the selection stays where it is (none: the selected items).
+    ToggleChecked { nested: bool, at: Option<u32> },
+    /// Deletes the checked item on the line holding `at`, in a Done section, with what's under it.
+    DeleteDoneItem { at: u32 },
+    /// Unchecks everything in the Done section holding `at`.
+    UncheckDone { at: u32 },
+    /// Deletes the Done section holding `at`.
+    DeleteDone { at: u32 },
+    ToggleFold { recursive: bool },
+    Reveal,
+    Complete { name: String },
+    /// One of math's operations, by its name, in place of the selection (which goes in its first box).
+    InsertOperation { name: String },
+    /// `json` is the object's JSON without `location`.
+    InsertObject { list: String, json: String },
+    Paste { text: String, plain: bool },
+    /// `note` is Stickler's own format, as `NoteEditor::copy` gives it.
+    PasteNote { note: String },
+    /// Text from another app with the formatting it came with, as a note: its Markdown is made structure.
+    PasteRich { note: String },
+}
+
+/// A change to a table (`TableOp`): rows and columns are counted from 0, sizes in points (none: the default).
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum TableEdit {
+    /// Before the one at `at`, or after the last.
+    InsertRow { at: u32 },
+    InsertColumn { at: u32 },
+    RemoveRows { first: u32, last: u32 },
+    RemoveColumns { first: u32, last: u32 },
+    MoveRow { from: u32, to: u32 },
+    MoveColumn { from: u32, to: u32 },
+    SetWidths { first: u32, last: u32, size: Option<f64> },
+    SetHeights { first: u32, last: u32, size: Option<f64> },
+    FreezeRows { count: u32 },
+    FreezeColumns { count: u32 },
+    Clear { range: CellArea },
+    /// `cells` is a table's JSON, as `clipboard_cells` gives it.
+    Paste { row: u32, column: u32, cells: String },
+}
+
+/// A rectangle of cells, its last row and column included.
+#[derive(Debug, Clone, Copy, uniffi::Record)]
+pub struct CellArea {
+    pub top: u32,
+    pub left: u32,
+    pub bottom: u32,
+    pub right: u32,
+}
+
+/// A cell to draw: everything it holds as one change into an empty view, and the image it holds instead, as JSON.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct CellInfo {
+    pub whole: TextChange,
+    pub image: Option<String>,
+}
+
+/// A table to draw: its cells row by row, the most each column is wide and row tall (none: the default), and how many
+/// of each are frozen.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct TableInfo {
+    pub cells: Vec<Vec<CellInfo>>,
+    pub widths: Vec<Option<f64>>,
+    pub heights: Vec<Option<f64>>,
+    pub frozen_rows: u32,
+    pub frozen_columns: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum EditEffect { Beep }
+
+/// The settings the rules read. `auto_pairs` are the straight openers whose pairs close themselves; `smart_quotes`, the
+/// curly quotes `"` and `'` become outside code (each a single character: double opening, double closing, single
+/// opening, single closing), when smart quotes are on.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct EditSettings {
+    pub auto_pairs: Vec<String>,
+    pub smart_quotes: Option<Vec<String>>,
+    pub tab_types_tab: bool,
+    pub numbered_formats: Vec<NumberFormat>,
+    /// What starts the list of widgets (one character; empty: `;`).
+    pub widget_char: String,
+    pub widget_aliases: Vec<WidgetAlias>,
+    /// Smart checklists, for notes that don't choose themselves.
+    pub smart_checklists: bool,
+}
+
+/// A smart checklist's Done section: where its header's line starts, everything it takes up, and how many checked
+/// items it holds.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DoneSectionInfo {
+    pub header: u32,
+    pub range: TextSpan,
+    pub count: u32,
+}
+
+/// What a list could complete at the caret.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct CompletionInfo {
+    pub kind: String,
+    pub range: TextSpan,
+    pub query: String,
+}
+
+/// What a list could complete in a table's cell, and its rows.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct CellCompletion {
+    pub info: CompletionInfo,
+    pub rows: Vec<WidgetAlias>,
+}
+
+/// Another name for something in the list of widgets: `alias` for `name` (`total` for `sum`).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct WidgetAlias {
+    pub alias: String,
+    pub name: String,
+}
+
+/// A row of math's lists.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ListRow {
+    pub title: String,
+    pub detail: String,
+}
+
+/// A math line's answer, drawn after the character at `location`.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct MathAnswer {
+    pub location: u32,
+    pub text: String,
+    pub error: bool,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct MathInfo {
+    pub answers: Vec<MathAnswer>,
+    pub terms: Vec<TextSpan>,
+}
+
+/// A formatting kind's range in a change's text.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct MarkRange {
+    pub kind: String,
+    pub location: u32,
+    pub length: u32,
+}
+
+/// An object on a U+FFFC in a change's text: the list it's in, and its JSON without `location`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PlacedObject {
+    pub location: u32,
+    pub list: String,
+    pub json: String,
+}
+
+/// A line's data: its `styles` entry and its `anchors` entry, as JSON without `line` (none: body text, no anchor), and
+/// whether it's folded.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LineInfo {
+    pub style: Option<String>,
+    pub anchor: Option<String>,
+    pub folded: bool,
+}
+
+/// The characters from `location` (`length` of them) replaced by `text`, which has exactly the formatting `marks` and
+/// the objects `objects`; then every line from the one holding `location` through the last the text reaches has the
+/// data in `lines`, in order.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TextChange {
+    pub location: u32,
+    pub length: u32,
+    pub text: String,
+    pub marks: Vec<MarkRange>,
+    pub objects: Vec<PlacedObject>,
+    pub lines: Vec<LineInfo>,
+}
+
+/// What an input did: the changes to apply in order, the selection afterwards (the main one first), and anything else
+/// to do. Nothing in it: the input did nothing.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EditResult {
+    pub changes: Vec<TextChange>,
+    pub selection: Vec<TextSpan>,
+    pub effects: Vec<EditEffect>,
+    /// Where the cursors in the table at the selection go (the main one first), when undo or redo puts several back.
+    pub cells: Vec<CellCaret>,
+}
+
+/// A cursor in a table's cell: a caret or a selection in its text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct CellCaret {
+    pub row: u32,
+    pub column: u32,
+    pub span: TextSpan,
+}
+
+/// How an edit the text view made counts for undo: a step of its own, part of the last one, or no step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum RecordedEdit { Step, Joined, Unrecorded }
+
+/// What an input did at several cells' cursors, and where those go.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CellsEdit {
+    pub edit: EditResult,
+    pub cursors: Vec<CellCaret>,
+}
+
+/// The editor for several cursors in a table's cells, kept while they stay in the same ones.
+#[derive(uniffi::Object)]
+pub struct CellCursorsEditor(Mutex<super::CellCursors>);
+
+fn caret(c: &super::CellCursor) -> CellCaret { CellCaret { row: c.row as u32, column: c.column as u32, span: c.span.into() } }
+
+fn core_carets(c: &[CellCaret]) -> Vec<super::CellCursor> {
+    c.iter().map(|c| super::CellCursor { row: c.row as usize, column: c.column as usize, span: spans(&[c.span.clone()])[0] }).collect()
+}
+
+/// Cursors that overlap or meet made one: the main one first (as given), then the rest in the text's order.
+#[uniffi::export]
+pub fn merge_cursors(cursors: Vec<TextSpan>) -> Vec<TextSpan> { super::merged(&spans(&cursors)).into_iter().map(Into::into).collect() }
+
+/// Writes date stamps as text, brackets included, in the format chosen in settings and the device's zone.
+#[uniffi::export(with_foreign)]
+pub trait StampWriter: Send + Sync {
+    /// `kind` is `now` or `today`, `date` as a note has it.
+    fn text(&self, kind: String, date: String) -> String;
+}
+
+/// The note in `file` as a Markdown text file (specs/features/export.md). Links to other notes have to have their titles.
+#[uniffi::export]
+pub fn note_markdown(file: String, widget_char: String, stamps: Arc<dyn StampWriter>) -> Result<String, CoreError> {
+    let note = crate::note::load(&file).map_err(|e| CoreError::NotANote(e.0))?;
+    let string = |o: &serde_json::Map<String, Json>, key: &str| o.get(key).and_then(Json::as_str).unwrap_or("").to_string();
+    Ok(super::markdown::export(&Content::from_note(note.clone()), &super::markdown::MarkdownOptions {
+        note_id: string(&note, "id"), widget_char: widget_char.chars().next().unwrap_or(';'),
+        stamp_text: &|stamp| stamps.text(string(stamp, "kind"), string(stamp, "date")), note_title: &|_| None,
+    }))
+}
+
+/// Math's operations for `query`: what each puts in, with `□` for each number, and its name.
+#[uniffi::export]
+pub fn math_operations(query: String) -> Vec<ListRow> { super::operations(&query).into_iter().map(|(t, n)| ListRow { title: t.into(), detail: n.into() }).collect() }
+
+/// A note open for editing: the core holds its content, and the front end applies what each input changes.
+#[derive(uniffi::Object)]
+pub struct NoteEditor {
+    editor: Mutex<Editor>,
+}
+
+#[uniffi::export]
+impl NoteEditor {
+    /// The note in `file` (its file's JSON, any format version), open for editing.
+    #[uniffi::constructor]
+    pub fn new(file: String, settings: EditSettings) -> Result<Arc<Self>, CoreError> {
+        let note = crate::note::load(&file).map_err(|e| CoreError::NotANote(e.0))?;
+        let mut editor = Editor::new(Content::from_note(note), settings.into());
+        editor.conform(&[]);
+        Ok(Arc::new(NoteEditor { editor: Mutex::new(editor) }))
+    }
+
+    pub fn input(&self, input: EditInput, selection: Vec<TextSpan>) -> EditResult {
+        self.editor.lock().unwrap().input(input.into(), &spans(&selection)).into()
+    }
+
+    pub fn undo(&self) -> EditResult { self.editor.lock().unwrap().undo().into() }
+    pub fn redo(&self) -> EditResult { self.editor.lock().unwrap().redo().into() }
+    pub fn can_undo(&self) -> bool { self.editor.lock().unwrap().can_undo() }
+    pub fn can_redo(&self) -> bool { self.editor.lock().unwrap().can_redo() }
+    /// Makes the note what `file` is: this note as it now is, with changes from elsewhere in it (and everything done
+    /// here: save first). Undo still takes back only what was done here. With `table`, the one at that place and the
+    /// cursors in its cells, gives where those go in `cells` (none: their cells are gone), the selection then at the
+    /// table. While an input method is composing, wait until it's done.
+    pub fn receive(&self, file: String, selection: Vec<TextSpan>, table: Option<u32>, cells: Vec<CellCaret>) -> Result<EditResult, CoreError> {
+        let note = crate::note::load(&file).map_err(|e| CoreError::NotANote(e.0))?;
+        let cells = core_carets(&cells);
+        Ok(self.editor.lock().unwrap().receive(note, &spans(&selection), table.map(|at| (at as usize, &cells[..]))).into())
+    }
+    /// Takes in an edit the text view made itself: the `length` characters at `location` are now what the note `with`
+    /// holds (its text, formatting and objects), and the lines from the one holding `location` on have the data `lines`.
+    /// `cells`: the cursors in a table's cells, before and after. `settle` gives what follows from it.
+    pub fn record(&self, location: u32, length: u32, with: String, lines: Vec<LineInfo>, before: Vec<TextSpan>, after: Vec<TextSpan>,
+                  how: RecordedEdit, cells_before: Vec<CellCaret>, cells_after: Vec<CellCaret>) {
+        let change = change_from(location, length, &with, lines);
+        let cells = (!cells_after.is_empty()).then(|| (core_carets(&cells_before), core_carets(&cells_after)));
+        let how = match how { RecordedEdit::Step => Recorded::Step, RecordedEdit::Joined => Recorded::Joined, RecordedEdit::Unrecorded => Recorded::Unrecorded };
+        self.editor.lock().unwrap().record(change, &spans(&before), &spans(&after), how, cells);
+    }
+    /// What follows from the edits recorded since the last input, to apply, once the selection is at `after`.
+    pub fn settle(&self, after: Vec<TextSpan>) -> EditResult { self.editor.lock().unwrap().settle(&spans(&after)).into() }
+    pub fn forget_undo(&self) { self.editor.lock().unwrap().forget_undo() }
+    /// Starts again with the text, formatting and objects of the note `with` and its lines' data, with nothing to undo.
+    pub fn load(&self, with: String, lines: Vec<LineInfo>) { self.editor.lock().unwrap().load(&change_from(0, 0, &with, lines)); }
+    pub fn undo_count(&self) -> u32 { self.editor.lock().unwrap().undo_count() as u32 }
+    /// Ends the run of typing or deleting, so the next input is undone on its own.
+    pub fn break_run(&self) { self.editor.lock().unwrap().break_run() }
+    /// The formatting a caret at `at` types with.
+    pub fn typing_kinds(&self, at: u32) -> Vec<String> { self.editor.lock().unwrap().typing_kinds(at as usize) }
+    /// The text style of the line holding `at`, as `SetTextStyle` names them.
+    pub fn text_style(&self, at: u32) -> String { self.editor.lock().unwrap().text_style(at as usize) }
+    /// What a list could complete at a caret at `at`: `widgets`, `stamps`, `operations` (math's), `variables` or `tags`, what a choice replaces, and what's
+    /// typed after the character or `#`.
+    pub fn completion(&self, at: u32) -> Option<CompletionInfo> {
+        let c = self.editor.lock().unwrap().completion(at as usize)?;
+        Some(CompletionInfo { kind: c.kind.name().into(), range: c.range.into(), query: c.query })
+    }
+    /// The widget list's rows for `query`: (the name offered, its own name).
+    pub fn macros(&self, query: String, stamps_only: bool) -> Vec<WidgetAlias> {
+        self.editor.lock().unwrap().macros(&query, stamps_only).into_iter().map(|(alias, name)| WidgetAlias { alias, name }).collect()
+    }
+    /// The rows for `variables` at a caret at `at` (each name, which chooses it, and its value).
+    pub fn variables(&self, at: u32) -> Vec<ListRow> {
+        self.editor.lock().unwrap().variables(at as usize).into_iter().map(|(title, detail)| ListRow { title, detail }).collect()
+    }
+    /// Whether `InsertOperation` can put one in place of `selection`.
+    pub fn takes_operation(&self, selection: TextSpan) -> bool { self.editor.lock().unwrap().takes_operation(spans(&[selection])[0]) }
+    /// Where the variable whose name is selected where it's set is set and used, `selection` first; empty when that's not
+    /// what's selected. A cursor at each renames it.
+    pub fn variable_uses(&self, selection: TextSpan) -> Vec<TextSpan> {
+        self.editor.lock().unwrap().variable_uses(spans(&[selection])[0]).into_iter().map(Into::into).collect()
+    }
+    /// What math draws: its answers, and the numbers, names and empty boxes it outlines.
+    pub fn math(&self) -> MathInfo {
+        let m = self.editor.lock().unwrap().math();
+        MathInfo {
+            answers: m.answers.into_iter().map(|a| MathAnswer { location: a.location as u32, error: a.text == "err", text: a.text }).collect(),
+            terms: m.terms.into_iter().map(|t| t.range.into()).collect(),
+        }
+    }
+    pub fn tag_names(&self) -> Vec<String> { self.editor.lock().unwrap().tag_names() }
+    /// Gives what changes in the note for the new settings (smart checklists turned on or off).
+    pub fn set_settings(&self, settings: EditSettings, selection: Vec<TextSpan>) -> EditResult {
+        let mut ed = self.editor.lock().unwrap();
+        ed.settings = settings.into();
+        ed.conform(&spans(&selection)).into()
+    }
+    /// Whether this note uses smart checklists, by its own choice or the setting.
+    pub fn smart_checklists(&self) -> bool { self.editor.lock().unwrap().smart_checklists() }
+    /// Turns them on or off for this note (none: the setting decides).
+    pub fn set_smart_checklists(&self, choice: Option<bool>, selection: Vec<TextSpan>) -> EditResult {
+        self.editor.lock().unwrap().set_smart_checklists(choice, &spans(&selection)).into()
+    }
+    pub fn done_sections(&self) -> Vec<DoneSectionInfo> {
+        let ed = self.editor.lock().unwrap();
+        ed.done_sections().into_iter().map(|s| DoneSectionInfo { header: s.range.location as u32, range: s.range.into(), count: s.count as u32 }).collect()
+    }
+    /// Where a caret moved from `from` to `at` goes: one can't sit on a Done section's items.
+    pub fn off_done_items(&self, at: u32, from: u32) -> u32 { self.editor.lock().unwrap().off_done_items(at as usize, from as usize) as u32 }
+
+    /// The note as its file, to save.
+    pub fn file(&self) -> String { crate::note::save(&self.editor.lock().unwrap().content.to_note()) }
+
+    /// Everything the front end shows, as one change from an empty note: what it applies to start.
+    pub fn whole(&self) -> TextChange {
+        whole(&self.editor.lock().unwrap().content)
+    }
+
+    /// Text from another app (as `PasteRich` takes it) as the note it's pasted as, its first line as `first_line` says.
+    pub fn imported(&self, note: String, first_line: FirstLine) -> String {
+        let first_line = match first_line {
+            FirstLine::Convert => super::markdown::FirstLine::Convert,
+            FirstLine::Strip => super::markdown::FirstLine::Strip,
+            FirstLine::Untouched => super::markdown::FirstLine::Keep,
+        };
+        Json::Object(self.editor.lock().unwrap().imported_rich(object(&note).unwrap_or_default(), first_line).to_note()).to_string()
+    }
+
+    /// Where the note's tables are.
+    pub fn tables(&self) -> Vec<u32> { self.editor.lock().unwrap().tables().into_iter().map(|at| at as u32).collect() }
+    pub fn table(&self, at: u32) -> Option<TableInfo> {
+        let t = self.editor.lock().unwrap().table(at as usize)?;
+        let sizes = |s: &[Json]| s.iter().map(Json::as_f64).collect();
+        Some(TableInfo {
+            cells: t.cells.iter().map(|r| r.iter().map(|c| CellInfo { whole: whole(&c.content()), image: json(&c.image) }).collect()).collect(),
+            widths: sizes(&t.widths), heights: sizes(&t.heights), frozen_rows: t.frozen_rows as u32, frozen_columns: t.frozen_columns as u32,
+        })
+    }
+    /// An editor of its own for a cell's text, put back with `set_cell` after each edit.
+    pub fn cell_editor(&self, at: u32, row: u32, column: u32) -> Option<Arc<NoteEditor>> {
+        let cell = self.editor.lock().unwrap().cell_editor(at as usize, row as usize, column as usize)?;
+        Some(Arc::new(NoteEditor { editor: Mutex::new(cell) }))
+    }
+    /// Puts a cell back from its editor. A run of these is one undo step, until `break_run`.
+    pub fn set_cell(&self, at: u32, row: u32, column: u32, cell: Arc<NoteEditor>, selection: Vec<TextSpan>) -> EditResult {
+        let cell = cell.editor.lock().unwrap().content.to_note();
+        self.change_table(at, TableOp::SetCell { row: row as usize, column: column as usize, cell }, selection)
+    }
+    pub fn edit_table(&self, at: u32, edit: TableEdit, selection: Vec<TextSpan>) -> EditResult { self.change_table(at, edit.into(), selection) }
+    /// Does `input` (formatting, a text style, checking) to all of each cell's text.
+    pub fn format_cells(&self, at: u32, range: CellArea, input: EditInput, selection: Vec<TextSpan>) -> EditResult {
+        self.change_table(at, TableOp::Format { range: range.into(), input: Box::new(input.into()) }, selection)
+    }
+    /// Drops the empty rows and columns at a table's edges, up to the ones given (where the cursor is), as no undo step.
+    pub fn prune_table(&self, at: u32, keep_row: Option<u32>, keep_column: Option<u32>) -> EditResult {
+        self.editor.lock().unwrap().prune_table(at as usize, keep_row.map(|k| k as usize), keep_column.map(|k| k as usize)).into()
+    }
+    /// What a list could complete at a caret in a cell, and its rows (as `completion` and `macros` give a note's).
+    pub fn cell_completion(&self, at: u32, cursor: CellCaret) -> Option<CellCompletion> {
+        let cell = self.cell_editor(at, cursor.row, cursor.column)?;
+        let info = cell.completion(cursor.span.location)?;
+        Some(CellCompletion { rows: cell.macros(info.query.clone(), info.kind == "stamps"), info })
+    }
+    pub fn cell_cursors(&self, at: u32, cursors: Vec<CellCaret>) -> Option<Arc<CellCursorsEditor>> {
+        let many = self.editor.lock().unwrap().cell_cursors(at as usize, &core_carets(&cursors))?;
+        Some(Arc::new(CellCursorsEditor(Mutex::new(many))))
+    }
+    /// Does `input` at every one of `cursors` (the main one first).
+    pub fn input_at_cells(&self, many: Arc<CellCursorsEditor>, input: EditInput, cursors: Vec<CellCaret>, selection: Vec<TextSpan>) -> CellsEdit {
+        let mut many = many.0.lock().unwrap();
+        let (edit, after) = self.editor.lock().unwrap().input_at_cells(&mut many, input.into(), &core_carets(&cursors), &spans(&selection));
+        CellsEdit { edit: edit.into(), cursors: after.iter().map(caret).collect() }
+    }
+    /// The cells as a table of their own (its JSON), for the clipboard.
+    pub fn cells_json(&self, at: u32, range: CellArea) -> Option<String> {
+        Some(Json::Object(self.editor.lock().unwrap().table(at as usize)?.part(range.into()).to_json()).to_string())
+    }
+    /// What's pasted (Stickler's own format, or with `rich` text from another app, as `PasteRich` takes it) as cells for
+    /// `TableEdit::Paste`; none when it goes into one cell.
+    pub fn pasted_cells(&self, note: String, rich: bool) -> Option<String> {
+        self.editor.lock().unwrap().pasted_cells(object(&note)?, rich).map(|t| Json::Object(t).to_string())
+    }
+    /// What's on the clipboard (Stickler's own format and its text) as cells for `TableEdit::Paste`; none when it goes
+    /// into one cell, through its own editor.
+    pub fn clipboard_cells(&self, note: Option<String>, text: String) -> Option<String> {
+        self.editor.lock().unwrap().clipboard_cells(note.and_then(|n| object(&n)), &text).map(|t| Json::Object(t).to_string())
+    }
+}
+
+/// Changes from the parts a front end has them in (`record`).
+fn change_from(location: u32, length: u32, with: &str, lines: Vec<LineInfo>) -> Change {
+    let c = Content::from_note(object(with).unwrap_or_default());
+    let all = c.fragment(Span::new(0, c.text.len()));
+    let data = |json: Option<String>| json.and_then(|j| object(&j)).map(|mut o| { o.remove("line"); o });
+    let mut lines: Vec<LineData> = lines.into_iter().map(|l| LineData { style: data(l.style), anchor: data(l.anchor), folded: l.folded }).collect();
+    lines.resize(all.text.iter().filter(|c| **c == super::content::NEWLINE).count() + 1, LineData::default());
+    Change { at: location as usize, removed: length as usize, text: all.text, marks: all.marks, objects: all.objects, lines }
+}
+
+impl NoteEditor {
+    fn change_table(&self, at: u32, op: TableOp, selection: Vec<TextSpan>) -> EditResult {
+        self.editor.lock().unwrap().input(Input::Table { at: at as usize, op }, &spans(&selection)).into()
+    }
+}
+
+fn whole(c: &Content) -> TextChange {
+    let all = c.fragment(Span::new(0, c.text.len()));
+    (&Change { at: 0, removed: 0, text: all.text, marks: all.marks, objects: all.objects, lines: c.lines.clone() }).into()
+}
+
+fn object(json: &str) -> Option<serde_json::Map<String, Json>> { serde_json::from_str::<Json>(json).ok()?.as_object().cloned() }
+
+impl From<CellArea> for CellRange {
+    fn from(a: CellArea) -> Self { CellRange { rows: (a.top as usize, a.bottom as usize), columns: (a.left as usize, a.right as usize) } }
+}
+
+impl From<TableEdit> for TableOp {
+    fn from(e: TableEdit) -> Self {
+        let n = |v: u32| v as usize;
+        match e {
+            TableEdit::InsertRow { at } => TableOp::InsertRow { at: n(at) },
+            TableEdit::InsertColumn { at } => TableOp::InsertColumn { at: n(at) },
+            TableEdit::RemoveRows { first, last } => TableOp::RemoveRows { first: n(first), last: n(last) },
+            TableEdit::RemoveColumns { first, last } => TableOp::RemoveColumns { first: n(first), last: n(last) },
+            TableEdit::MoveRow { from, to } => TableOp::MoveRow { from: n(from), to: n(to) },
+            TableEdit::MoveColumn { from, to } => TableOp::MoveColumn { from: n(from), to: n(to) },
+            TableEdit::SetWidths { first, last, size } => TableOp::SetWidths { first: n(first), last: n(last), size },
+            TableEdit::SetHeights { first, last, size } => TableOp::SetHeights { first: n(first), last: n(last), size },
+            TableEdit::FreezeRows { count } => TableOp::FreezeRows { count: n(count) },
+            TableEdit::FreezeColumns { count } => TableOp::FreezeColumns { count: n(count) },
+            TableEdit::Clear { range } => TableOp::Clear { range: range.into() },
+            TableEdit::Paste { row, column, cells } => TableOp::Paste { row: n(row), column: n(column), table: Table::from_json(&object(&cells).unwrap_or_default()).to_json() },
+        }
+    }
+}
+
+fn spans(selection: &[TextSpan]) -> Vec<Span> { selection.iter().map(|s| Span::new(s.location as usize, s.length as usize)).collect() }
+
+fn utf16_char(s: &str) -> Option<u16> { let mut u = s.encode_utf16(); let c = u.next()?; u.next().is_none().then_some(c) }
+
+impl From<EditSettings> for Settings {
+    fn from(s: EditSettings) -> Self {
+        let smart = s.smart_quotes.and_then(|q| {
+            let q: Vec<u16> = q.iter().map(|c| utf16_char(c)).collect::<Option<_>>()?;
+            (q.len() == 4).then(|| SmartQuotes { double: (q[0], q[1]), single: (q[2], q[3]) })
+        });
+        let format = |f: NumberFormat| {
+            let mut o = serde_json::Map::new();
+            o.insert("style".into(), f.style.into());
+            o.insert("punctuation".into(), f.punctuation.into());
+            o.insert("background".into(), f.background.into());
+            if let Some(c) = f.background_color { o.insert("backgroundColor".into(), c.into()); }
+            o
+        };
+        let defaults = Settings::default();
+        Settings {
+            auto_pairs: s.auto_pairs.iter().filter_map(|c| utf16_char(c)).collect(),
+            smart_quotes: smart,
+            tab_types_tab: s.tab_types_tab,
+            numbered_formats: if s.numbered_formats.is_empty() { defaults.numbered_formats } else { s.numbered_formats.into_iter().map(format).collect() },
+            widget_char: utf16_char(&s.widget_char).unwrap_or(defaults.widget_char),
+            widget_aliases: s.widget_aliases.into_iter().map(|a| (a.alias.to_lowercase(), a.name)).collect(),
+            utc_offset_minutes: 0,
+            smart_checklists: s.smart_checklists,
+        }
+    }
+}
+
+impl From<EditInput> for Input {
+    fn from(i: EditInput) -> Self {
+        match i {
+            EditInput::Type { text, kinds } => Input::Type { text, kinds },
+            EditInput::Return => Input::Return,
+            EditInput::LineBreak => Input::LineBreak,
+            EditInput::Tab => Input::Tab,
+            EditInput::Backtab => Input::Backtab,
+            EditInput::Backspace => Input::Backspace,
+            EditInput::Delete => Input::Delete,
+            EditInput::DeleteSelection => Input::DeleteSelection,
+            EditInput::Indent => Input::Indent,
+            EditInput::Outdent => Input::Outdent,
+            EditInput::MoveLinesUp => Input::MoveLinesUp,
+            EditInput::MoveLinesDown => Input::MoveLinesDown,
+            EditInput::DeleteLines => Input::DeleteLines,
+            EditInput::DeleteWordBackward => Input::DeleteWordBackward,
+            EditInput::DeleteWordForward => Input::DeleteWordForward,
+            EditInput::ToggleFormat { kind } => Input::ToggleFormat(kind),
+            EditInput::ClearFormatting => Input::ClearFormatting,
+            EditInput::ToggleCode => Input::ToggleCode,
+            EditInput::ToggleCodeBlock => Input::ToggleCodeBlock,
+            EditInput::SetHeading { level } => Input::SetHeading(level as usize),
+            EditInput::ToggleList { kind } => Input::ToggleList(kind),
+            EditInput::SetTextStyle { style } => Input::SetTextStyle(style),
+            EditInput::ToggleChecked { nested, at } => Input::ToggleChecked { nested, at: at.map(|a| a as usize) },
+            EditInput::DeleteDoneItem { at } => Input::DeleteDoneItem { at: at as usize },
+            EditInput::UncheckDone { at } => Input::UncheckDone { at: at as usize },
+            EditInput::DeleteDone { at } => Input::DeleteDone { at: at as usize },
+            EditInput::ToggleFold { recursive } => Input::ToggleFold { recursive },
+            EditInput::Reveal => Input::Reveal,
+            EditInput::Complete { name } => Input::Complete { name },
+            EditInput::InsertOperation { name } => Input::InsertOperation { name },
+            EditInput::Paste { text, plain } => Input::Paste { text, plain },
+            EditInput::PasteRich { note } => Input::PasteRich { note: object(&note).unwrap_or_default() },
+            EditInput::PasteNote { note } => Input::PasteNote {
+                note: serde_json::from_str::<Json>(&note).ok().and_then(|j| j.as_object().cloned()).unwrap_or_default(),
+            },
+            EditInput::InsertObject { list, json } => Input::InsertObject {
+                list, json: serde_json::from_str::<Json>(&json).ok().and_then(|j| j.as_object().cloned()).unwrap_or_default(),
+            },
+        }
+    }
+}
+
+fn json(o: &Option<serde_json::Map<String, Json>>) -> Option<String> { o.as_ref().map(|o| Json::Object(o.clone()).to_string()) }
+
+impl From<&Change> for TextChange {
+    fn from(c: &Change) -> Self {
+        TextChange {
+            location: c.at as u32,
+            length: c.removed as u32,
+            text: String::from_utf16_lossy(&c.text),
+            marks: c.marks.iter().map(|(k, s)| MarkRange { kind: k.clone(), location: s.location as u32, length: s.length as u32 }).collect(),
+            objects: c.objects.iter().map(|(at, o): &(usize, Placed)| PlacedObject {
+                location: *at as u32, list: o.list.clone(), json: Json::Object(o.json.clone()).to_string(),
+            }).collect(),
+            lines: c.lines.iter().map(|l: &LineData| LineInfo { style: json(&l.style), anchor: json(&l.anchor), folded: l.folded }).collect(),
+        }
+    }
+}
+
+impl From<Edit> for EditResult {
+    fn from(e: Edit) -> Self {
+        EditResult {
+            changes: e.changes.iter().map(Into::into).collect(),
+            selection: e.selection.into_iter().map(Into::into).collect(),
+            cells: e.cells.iter().map(caret).collect(),
+            effects: e.effects.into_iter().map(|e| match e { Effect::Beep => EditEffect::Beep }).collect(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_note_is_edited_through_the_ffi() {
+        let file = r#"{"id": "6F9619FF-8B86-D011-B42D-00C04FC964FF", "formatVersion": 2, "text": "one", "styles": [{"line": 0, "style": "bullet"}]}"#;
+        let settings = EditSettings { auto_pairs: vec!["(".into()], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
+            widget_char: String::new(), widget_aliases: vec![], smart_checklists: false };
+        let ed = NoteEditor::new(file.into(), settings).unwrap();
+        let e = ed.input(EditInput::Return, vec![TextSpan { location: 3, length: 0 }]);
+        assert_eq!(e.selection, vec![TextSpan { location: 4, length: 0 }]);
+        assert_eq!(e.changes[0].text, "\n");
+        assert_eq!(e.changes[0].lines[1].style.as_deref(), Some(r#"{"style":"bullet"}"#));
+        assert!(ed.file().contains("\"text\" : \"one\\n\""));
+        ed.undo();
+        assert!(ed.file().contains("\"text\" : \"one\""));
+        assert_eq!(ed.whole().lines.len(), 1);
+        // Changed on another device.
+        let e = ed.receive(file.replace("one", "zero one"), vec![TextSpan { location: 3, length: 0 }], None, vec![]).unwrap();
+        assert_eq!((e.changes[0].text.as_str(), e.selection[0].location), ("zero ", 8));
+        ed.redo();
+        assert!(ed.file().contains("\"text\" : \"zero one\\n\""));
+        assert!(ed.receive("{".into(), vec![], None, vec![]).is_err());
+    }
+
+    #[test]
+    fn a_cell_is_edited_through_the_ffi() {
+        let file = r#"{"id": "6F9619FF-8B86-D011-B42D-00C04FC964FF", "formatVersion": 2, "text": "\uFFFC", "tables": [{"location": 0, "cells": [["1", "2"]]}]}"#;
+        let settings = EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
+            widget_char: String::new(), widget_aliases: vec![], smart_checklists: false };
+        let ed = NoteEditor::new(file.into(), settings).unwrap();
+        let cell = ed.cell_editor(0, 0, 1).unwrap();
+        cell.input(EditInput::Type { text: "0".into(), kinds: None }, vec![TextSpan { location: 1, length: 0 }]);
+        let e = ed.set_cell(0, 0, 1, cell, vec![TextSpan { location: 0, length: 0 }]);
+        assert_eq!(e.changes.len(), 1);
+        ed.edit_table(0, TableEdit::InsertRow { at: 1 }, vec![TextSpan { location: 0, length: 0 }]);
+        let t = ed.table(0).unwrap();
+        assert_eq!((t.cells.len(), t.cells[0][1].whole.text.as_str()), (2, "20"));
+        assert!(ed.cell_editor(0, 5, 0).is_none());
+    }
+}

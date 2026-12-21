@@ -317,6 +317,17 @@ enum Snapshots {
         return note
     }
 
+    /// A table whose cells have text styles: headings, checklist items (one over two lines, one empty) and a quote.
+    static func tableStylesNote() -> Note {
+        func heading(_ level: Int) -> CellStyle { CellStyle(["style": .string("heading"), "level": .int(level)]) }
+        let quote = CellStyle(["style": .string("quote")])
+        let content = TableContent(cells: [["Trip", "Cost"], ["Book the cabin", "120"], ["Call Sam\(CellText.softBreak)about the car", "any time you like, really any time"], ["", "Later"]],
+                                   styles: [[heading(1), heading(3)], [.checklist(checked: true), CellStyle()], [.checklist(checked: false), quote], [.checklist(checked: false), CellStyle()]])
+        var note = Note(version1: Note(text: "Plans\n\u{FFFC}\n[ ] in the note\n[x] done in the note", tables: [NoteTable(location: 6, content: content)]))
+        note.frame = NSRect(x: 200, y: 300, width: 360, height: 300)
+        return note
+    }
+
     /// A table with date stamps in its cells and a `:paste` in one, pointing left, under a
     /// frozen header row.
     static func tableWidgetsNote() -> Note {
@@ -535,6 +546,14 @@ enum Snapshots {
                 view.tableView(at: 9)?.activate(TableView.Cell(row: 3, column: 1), caret: .end)
             }
             try capture(tableWidgets.window!, to: out.appendingPathComponent("note-table-widgets-editing-\(name).png"))
+
+            let tableStyles = NoteWindowController(note: tableStylesNote(), store: store)
+            tableStyles.window?.appearance = NSAppearance(named: appearance)
+            try capture(tableStyles.window!, to: out.appendingPathComponent("note-table-styles-\(name).png"))
+            if let view = tableStyles.window?.contentView?.firstDescendant(of: NoteTextView.self) {
+                view.tableView(at: 6)?.activate(TableView.Cell(row: 2, column: 0), caret: .end)
+            }
+            try capture(tableStyles.window!, to: out.appendingPathComponent("note-table-styles-editing-\(name).png"))
 
             // A table `:paste`'s options: overwriting, going back and forth, and once it has started.
             for (state, options) in [("overwrite", NoteWidget.PasteOptions(overwrite: true)),

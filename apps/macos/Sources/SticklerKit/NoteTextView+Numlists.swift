@@ -57,72 +57,7 @@ extension NoteTextView {
 
     // MARK: Making items
 
-    /// Makes the line holding `range` (the text of an otherwise empty line) a numbered item, throwing that text away,
-    /// and leaves the caret at its start. With `startsOver`, it starts a list of its own rather than carrying on from
-    /// one directly above.
-    func insertNumlist(replacing range: NSRange, format: NumlistFormat? = nil, startsOver: Bool = false) {
-        dismissedWidgetCompletion = nil
-        hideCompletionMenu()
-        let prefix = LineParser.parse(ownedStorage, paragraphContaining: range.location)
-        let target = NSRange(location: prefix.contentStart, length: max(0, NSMaxRange(range) - prefix.contentStart))
-        asSeparateUndoStep {
-            if target.length > 0 {
-                guard shouldChangeText(in: target, replacementString: "") else { return }
-                ownedStorage.replaceCharacters(in: target, with: "")
-                didChangeText()
-            }
-            var options = NumlistOptions(format: format)
-            setLineStyles([(prefix.start, .numbered(options))])
-            if startsOver {
-                if numberedItems()[prefix.start]?.continues == true {
-                    options.start = .restart
-                    setLineStyles([(prefix.start, .numbered(options))])
-                }
-            }
-            undoManager?.setActionName("Numbered List")
-        }
-        setSelectedRange(NSRange(location: target.location, length: 0))
-        scrollRangeToVisible(selectedRange())
-    }
-
-    /// After a space typed at the start of a line, turns a list's first label typed before it
-    /// (`1. `, `a) `, `(i) `…) into a numbered item that looks like that. Returns whether it did.
-    func applyNumlistShortcut(lead: String, prefix: LinePrefix, caret: Int) -> Bool {
-        guard prefix.marker == nil, lead.hasSuffix(" "),
-              let typed = NumlistFormat.typedStart(String(lead.dropLast())) else { return false }
-        let level = Settings.shared.numlistFormat(forIndent: prefix.indent)
-        var format = level
-        format.style = typed.style
-        format.punctuation = typed.punctuation
-        insertNumlist(replacing: NSRange(location: prefix.contentStart, length: caret - prefix.contentStart),
-                      format: format == level ? nil : format, startsOver: true)
-        return true
-    }
-
     @objc public func toggleNumberedList(_ sender: Any?) { toggleList(.numbered) }
-
-    /// The edit that moves a line `delta` levels in or out. A numbered item is given a fresh
-    /// item as it goes, so it counts and looks like its new level (or carries on from the list
-    /// it joins); out from the top level, it stops being numbered.
-    func indentEdit(_ prefix: LinePrefix, by delta: Int) -> (NSRange, String)? {
-        let indent = prefix.indent + delta
-        if prefix.marker == .numbered {
-            if indent < 0 {
-                // The style goes straight away; the edit changes nothing.
-                return markerChanges([prefix], to: nil).first ?? (NSRange(location: prefix.start, length: 0), "")
-            }
-            guard indent <= LineParser.maxIndent else { return nil }
-            // A fresh marker, made the line's style once it's in (`liftMarkers`).
-            return (NSRange(location: prefix.start, length: prefix.indent + prefix.markerLength),
-                    String(repeating: "\t", count: indent) + Marker.numbered.text)
-        }
-        if delta > 0, prefix.indent < LineParser.maxIndent {
-            return (NSRange(location: prefix.start, length: 0), "\t")
-        } else if delta < 0, prefix.indent > 0 {
-            return (NSRange(location: prefix.start, length: 1), "")
-        }
-        return nil
-    }
 
     // MARK: Options
 

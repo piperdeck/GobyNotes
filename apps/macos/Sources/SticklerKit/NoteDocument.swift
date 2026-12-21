@@ -80,42 +80,6 @@ enum NoteDocument {
                     dropping: [.stBold, .stItalic, .stHighlight, .stStrikethrough])
     }
 
-    /// Turns Markdown tables (a `| header |` line, a `| --- |` line, then `| … |` rows) back
-    /// into tables, e.g. in pasted text.
-    static func makeTables(in s: NSMutableAttributedString) {
-        let ns = s.string as NSString
-        var lines: [(range: NSRange, content: NSRange, text: String)] = []
-        for para in ns.paragraphs() {
-            let prefix = LineParser.parse(s, paragraphRange: para)
-            // Chips already made of the links in it are read as the Markdown links they were.
-            lines.append((para, NSRange(location: para.location, length: prefix.contentEnd - para.location),
-                          chipsAsMarkdown(s.attributedSubstring(from: prefix.contentRange))))
-        }
-        var found: [(NSRange, TableContent)] = []
-        var i = 0
-        while i < lines.count {
-            var j = i
-            while j < lines.count, lines[j].text.trimmingCharacters(in: .whitespaces).hasPrefix("|") { j += 1 }
-            if j - i >= 2, let content = TableContent.parseMarkdown(lines[i..<j].map(\.text)) {
-                let range = NSRange(location: lines[i].range.location, length: NSMaxRange(lines[j - 1].content) - lines[i].range.location)
-                found.append((range, content))
-                i = j
-            } else {
-                i = max(j, i + 1)
-            }
-        }
-        for (range, content) in found.reversed() {
-            var attrs = s.attributes(at: range.location, effectiveRange: nil)
-            attrs[.stBold] = nil
-            attrs[.stItalic] = nil
-            attrs[.stHighlight] = nil
-            attrs[.stStrikethrough] = nil
-            let block = TableBlock(content)
-            block.needsLookUp = !content.allLinks.isEmpty
-            s.replaceCharacters(in: range, with: TableAttachment.string(for: block, attributes: attrs))
-        }
-    }
-
     /// The widgets in `s`, with their locations. Numbered list items are widgets too.
     static func widgets(in s: NSAttributedString) -> [NoteWidget] {
         s.attachments(NSTextAttachment.self).compactMap { location, attachment in
@@ -128,27 +92,6 @@ enum NoteDocument {
     /// for `markdownExport`, which writes them as `1. `.
     static func flatteningWidgets(_ s: NSAttributedString) -> NSAttributedString {
         spellingOut(s, widgets(in: s).filter { $0.kind != .numlist }.map { ($0.location, $0.text) })
-    }
-
-    /// Turns lines that spell a widget (`:sum`, `:count ↑`…, or a Markdown rule like `---`) back
-    /// into widgets, e.g. in pasted text. Lines in code blocks stay as they are.
-    static func makeWidgets(in s: NSMutableAttributedString) {
-        let ns = s.string as NSString
-        var found: [(NSRange, NoteWidget.Kind, NoteWidget.Direction)] = []
-        let code = s.coreNote.fencedRanges
-        for para in ns.paragraphs() {
-            let prefix = LineParser.parse(s, paragraphRange: para)
-            if prefix.marker == nil, !code.contains(where: { NSLocationInRange(para.location, $0) }),
-               let (kind, direction) = NoteWidget.parse(ns.substring(with: prefix.contentRange)),
-               kind != .numlist {
-                found.append((NSRange(location: para.location, length: prefix.contentEnd - para.location), kind, direction))
-            }
-        }
-        for (range, kind, direction) in found.reversed() {
-            let attrs = s.attributes(at: range.location, effectiveRange: nil)
-            s.replaceCharacters(in: range, with: WidgetAttachment.string(for: WidgetBlock(kind: kind, direction: direction),
-                                                                         attributes: attrs))
-        }
     }
 
     /// The date stamps in `s`, with their locations.
@@ -346,16 +289,6 @@ enum NoteDocument {
         flatteningChips(flatteningWidgets(flatteningStamps(s)))
     }
 
-    /// The text of `s` with each chip as the Markdown link it was made from, `[title](address)`
-    /// (with its title as it is, even empty).
-    static func chipsAsMarkdown(_ s: NSAttributedString) -> String {
-        let out = NSMutableString(string: s.string)
-        for link in links(in: s).reversed() {
-            out.replaceCharacters(in: NSRange(location: link.location, length: 1), with: "[\(link.title)](\(link.url))")
-        }
-        return out as String
-    }
-
     /// For RTF: each chip becomes its title, linked to its address.
     static func linkingChips(_ s: NSAttributedString) -> NSAttributedString {
         let links = links(in: s)
@@ -430,18 +363,27 @@ enum NoteDocument {
     /// The whole note as a Markdown text file: lists, headings, code, bold, italic,
     /// strikethrough (`~~…~~`), highlights (`==…==`), links as `[title](address)`, widgets as their names and tables as
     /// Markdown tables. Images are left out. Collapsed paragraphs are written out in full.
+    /// The core writes it, as it does every app's.
     static func markdown(for note: Note) -> String {
-        let s = attributedString(text: note.text, bold: note.bold, italic: note.italic, strikethrough: note.strikethrough,
-                                 highlights: note.highlights,
-                                 links: note.links, images: note.images, widgets: note.widgets, tables: note.tables,
-                                 stamps: note.stamps, tags: note.tagObjects)
-        apply(note.styles, to: s)
-        SmartChecklists.apply(note.checklist, to: s)
-        // Links to headings in this note go to them by their Markdown names.
-        let local = HeadingLinks.localizingLinks(expandingTags(s), noteID: note.id, headings: HeadingLinks.headings(of: note))
-        var text = markdownExport(flatteningChips(forOtherApps(emphasizing(local))), trailing: s.trailingLineStyle).string
-        if !text.isEmpty, !text.hasSuffix("\n") { text += "\n" }
-        return text
+        var note = note
+        // A link to another note with no title of its own is shown with that note's, which only the app knows.
+        func titled(_ link: NoteLink) -> NoteLink {
+            guard let target = NoteLinkTarget(link.url), target.note != note.id || target.fragment == nil else { return link }
+            var link = link
+            link.title = link.displayTitle
+            return link
+        }
+        note.links = note.links.map(titled)
+        for i in note.tables.indices { note.tables[i].content.links = note.tables[i].content.links.map { $0.map { $0.map(titled) } } }
+        guard let file = try? NoteStore.encoder.encode(note) else { return "" }
+        return (try? noteMarkdown(file: String(decoding: file, as: UTF8.self), widgetChar: NoteWidget.character, stamps: Stamps())) ?? ""
+    }
+
+    private final class Stamps: StampWriter {
+        func text(kind: String, date: String) -> String {
+            let json = #"{"location":0,"kind":"\#(kind)","date":"\#(date)"}"#
+            return (try? NoteStore.decoder.decode(NoteStamp.self, from: Data(json.utf8)))?.text ?? "[\(date)]"
+        }
     }
 
     /// Writes highlights as `==` around the text they cover (and nothing else), for plain text
@@ -603,26 +545,6 @@ enum NoteDocument {
         return out
     }
 
-    /// `==text==`, as some Markdown editors write highlighted text: two equals signs on either
-    /// side, hugging the text, all on one line, and not part of a longer run of `=`.
-    static let highlightPattern = try! NSRegularExpression(pattern: #"(?<![=\\])==(?=[^\s=])([^\n]*?[^\s=\\])==(?!=)"#)
-
-    /// Turns `==text==` into highlighted text (in the default color), e.g. in pasted text.
-    /// Code is left as it is.
-    static func makeHighlights(in s: NSMutableAttributedString) {
-        let ns = s.string as NSString
-        let code = s.coreNote.fencedRanges + ns.paragraphs().flatMap {
-            CodeParser.inlineSpans(ns, in: LineParser.parse(s, paragraphRange: $0).contentRange)
-        }
-        let matches = highlightPattern.matches(in: s.string, range: NSRange(location: 0, length: ns.length))
-        for match in matches.reversed() where !code.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) {
-            let inner = match.range(at: 1)
-            s.addAttribute(.stHighlight, value: HighlightColor.yellow.rawValue, range: inner)
-            s.deleteCharacters(in: NSRange(location: NSMaxRange(inner), length: 2))
-            s.deleteCharacters(in: NSRange(location: match.range.location, length: 2))
-        }
-    }
-
     /// Turns pasted web addresses into chips: a paste that is only an address, and any
     /// Markdown links `[title](https://…)`. Returns the chips made, so their pages can be looked up.
     @discardableResult
@@ -659,81 +581,5 @@ enum NoteDocument {
         let traits = font.fontDescriptor.object(forKey: .traits) as? [NSFontDescriptor.TraitKey: Any]
         let weight = (traits?[.weight] as? NSNumber)?.doubleValue ?? 0
         return weight >= Double(NSFont.Weight.semibold.rawValue) - 0.01
-    }
-
-    enum FirstLineMode { case convert, strip, keep }
-
-    private static let checkboxPattern = try! NSRegularExpression(
-        pattern: #"^([ \t]*)(?:[-*+•◦▪‣⁃]\s+)?\[([ xX])\][ \t]+"#)
-    private static let bulletPattern = try! NSRegularExpression(
-        pattern: #"^([ \t]*)[-*+•◦▪‣⁃][ \t]+"#)
-    private static let orderedPattern = try! NSRegularExpression(
-        pattern: #"^([ \t]*)\d{1,9}[.)][ \t]+"#)
-
-    /// ">", "> > " and the like: a Markdown quote, as deep as it has ">"s.
-    private static let quotePattern = try! NSRegularExpression(
-        pattern: #"^([ \t]*)((?:>[ \t]?)+)"#)
-
-    /// Turns Markdown-ish list lines ("- item", "* item", "- [ ] task", "1. step") into note
-    /// markers, converting leading spaces to indentation levels, and Markdown quotes (">quote",
-    /// "> > nested") into quote lines, each ">" after the first nesting one level deeper.
-    /// Lines in fenced code are left alone. A numbered marker gets its item once it's in the
-    /// note (see `NumberedLists.attachMissing`).
-    static func normalizeLists(_ s: NSMutableAttributedString, firstLine: FirstLineMode) {
-        let ns = s.string as NSString
-        struct Match { var range: NSRange; var whitespace: String; var marker: Marker; var line: Int; var nesting = 0 }
-        var matches: [Match] = []
-        var loc = 0
-        var lineNumber = 0
-        let isCode = s.coreNote.codeTest
-        while loc < ns.length || (loc == 0 && ns.length == 0) {
-            let para = ns.paragraphRange(for: NSRange(location: loc, length: 0))
-            let prefix = LineParser.parse(s, paragraphRange: para)
-            let line = ns.substring(with: NSRange(location: para.location, length: prefix.contentEnd - para.location))
-            let lineRange = NSRange(location: 0, length: (line as NSString).length)
-            if ns.length > 0, isCode(para.location) {
-                // Code stays exactly as it is.
-            } else if let m = quotePattern.firstMatch(in: line, range: lineRange) {
-                let marks = (line as NSString).substring(with: m.range(at: 2)).filter { $0 == ">" }.count
-                matches.append(Match(range: NSRange(location: para.location, length: m.range.length),
-                                     whitespace: (line as NSString).substring(with: m.range(at: 1)),
-                                     marker: .quote, line: lineNumber, nesting: marks - 1))
-            } else if let m = checkboxPattern.firstMatch(in: line, range: lineRange) {
-                let mark = (line as NSString).substring(with: m.range(at: 2)) == " " ? Marker.unchecked : .checked
-                matches.append(Match(range: NSRange(location: para.location, length: m.range.length),
-                                     whitespace: (line as NSString).substring(with: m.range(at: 1)),
-                                     marker: mark, line: lineNumber))
-            } else if let m = bulletPattern.firstMatch(in: line, range: lineRange) {
-                matches.append(Match(range: NSRange(location: para.location, length: m.range.length),
-                                     whitespace: (line as NSString).substring(with: m.range(at: 1)),
-                                     marker: .bullet, line: lineNumber))
-            } else if let m = orderedPattern.firstMatch(in: line, range: lineRange) {
-                matches.append(Match(range: NSRange(location: para.location, length: m.range.length),
-                                     whitespace: (line as NSString).substring(with: m.range(at: 1)),
-                                     marker: .numbered, line: lineNumber))
-            }
-            lineNumber += 1
-            guard NSMaxRange(para) > loc else { break }
-            loc = NSMaxRange(para)
-        }
-        guard !matches.isEmpty else { return }
-
-        let spaceCounts = matches.map { $0.whitespace.filter { $0 == " " }.count }.filter { $0 > 0 }
-        let unit = max(2, min(4, spaceCounts.min() ?? 4))
-
-        for match in matches.reversed() {
-            if match.line == 0 && firstLine == .keep { continue }
-            let replacement: String
-            if match.line == 0 && firstLine == .strip {
-                replacement = ""
-            } else {
-                let tabs = match.whitespace.filter { $0 == "\t" }.count
-                let spaces = match.whitespace.filter { $0 == " " }.count
-                let level = min(LineParser.maxIndent, tabs + spaces / unit + match.nesting)
-                replacement = String(repeating: "\t", count: level) + match.marker.text
-            }
-            let attrs = match.range.length > 0 ? s.attributes(at: match.range.location, effectiveRange: nil) : [:]
-            s.replaceCharacters(in: match.range, with: NSAttributedString(string: replacement, attributes: attrs))
-        }
     }
 }

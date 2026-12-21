@@ -45,44 +45,11 @@ extension TableContent {
     /// A cell's text set in its fonts, formatting and chips and all. The chips are fresh ones,
     /// so hovering one doesn't touch the table's layout.
     func displayText(row: Int, column: Int, fonts: CellFonts) -> NSAttributedString {
-        CellText.styled(attributedText(row: row, column: column), fonts: fonts)
-    }
-
-    /// Sets a cell's text, formatting and chips from text with `LinkChipAttachment`s in it.
-    mutating func setCell(_ s: NSAttributedString, row: Int, column: Int) {
-        setText(s, row: row, column: column)
-    }
-
-    /// Sets a cell to `text` as it would be pasted into it: an address on its own, or a
-    /// Markdown link `[title](https://…)`, becomes a chip. Returns whether it made any.
-    @discardableResult
-    mutating func setPasted(_ text: String, row: Int, column: Int) -> Bool {
-        let s = TableCellEditor.chipping(text)
-        setCell(s, row: row, column: column)
-        return hasLinks(row: row, column: column)
-    }
-
-    /// Sets a cell to pasted formatted text. Text with links in it becomes chips (losing its bold
-    /// and italic, which the links' Markdown would have thrown out of line); other text keeps its
-    /// formatting, and any chips it already has.
-    mutating func setPasted(_ s: NSAttributedString, row: Int, column: Int) {
-        if NoteDocument.links(in: s).isEmpty, TableCellEditor.chipping(s.string).containsAttachments {
-            setPasted(s.string, row: row, column: column)
-        } else {
-            setText(s, row: row, column: column)
-        }
-    }
-
-    /// Cells read from Markdown (or other text), whose links become chips.
-    init(markdownCells rows: [[String]]) {
-        self.init(cells: rows)
-        for r in cells.indices {
-            for c in cells[r].indices { setPasted(cells[r][c], row: r, column: c) }
-        }
+        CellText.styled(attributedText(row: row, column: column), fonts: fonts.styled(styles[row][column].stored))
     }
 
     /// A cell's text for a Markdown table: bold and italic as `**` and `*`, chips as Markdown
-    /// links, `[title](address)`.
+    /// links, `[title](address)`, a checkbox as `[ ] ` or `[x] ` and a heading in bold.
     func markdownCell(row: Int, column: Int) -> String {
         let s = NSMutableAttributedString(attributedString: attributedText(row: row, column: column))
         var objects = spelledObjects(row: row, column: column)
@@ -94,7 +61,10 @@ extension TableContent {
             attrs[.attachment] = nil
             s.replaceCharacters(in: NSRange(location: location, length: 1), with: NSAttributedString(string: text, attributes: attrs))
         }
-        return NoteDocument.emphasizedCell(s)
+        let style = styles[row][column].stored
+        if style.heading > 0 { s.addAttribute(.stBold, value: true, range: NSRange(location: 0, length: s.length)) }
+        let box = style.marker == .checked ? "[x] " : style.marker == .unchecked ? "[ ] " : ""
+        return box + NoteDocument.emphasizedCell(s)
     }
 
     /// A cell's text as archive search sees it: chips as their titles and addresses, and
@@ -195,7 +165,7 @@ extension TableView {
                 update("Remove Link") { content in
                     let s = content.attributedCell(row: cell.row, column: cell.column)
                     s.replaceCharacters(in: range, with: "")
-                    content.setCell(s, row: cell.row, column: cell.column)
+                    content.setText(s, row: cell.row, column: cell.column)
                 }
             }
             return
@@ -281,20 +251,6 @@ extension TableView {
 // MARK: - Chips in the cell editor
 
 extension TableCellEditor {
-    /// `text` as it goes into a cell when pasted: an address on its own, or
-    /// each Markdown link `[title](https://…)`, as a chip; each date and time in square
-    /// brackets as a stamp; and a cell that's just `:paste` as a paste widget.
-    static func chipping(_ text: String) -> NSMutableAttributedString {
-        if let (kind, direction) = NoteWidget.parse(text), TableContent.cellWidgetKinds.contains(kind) {
-            return NSMutableAttributedString(attributedString:
-                WidgetAttachment.string(for: WidgetBlock(kind: kind, direction: direction), attributes: [:]))
-        }
-        let s = NSMutableAttributedString(string: text)
-        NoteDocument.makeChips(in: s)
-        NoteDocument.makeStamps(in: s)
-        return s
-    }
-
     func chipAttachment(at index: Int) -> LinkChipAttachment? {
         guard let storage = textStorage, index >= 0, index < storage.length else { return nil }
         return storage.attribute(.attachment, at: index, effectiveRange: nil) as? LinkChipAttachment
@@ -322,14 +278,6 @@ extension TableCellEditor {
         return layout.boundingRect(forGlyphRange: glyphs, in: container).offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
     }
 
-    /// Inserts `s` (text, maybe with chips) in place of the selection, as typing would, set in
-    /// the cell's font.
-    func insertChipped(_ s: NSAttributedString) {
-        let out = NSMutableAttributedString(attributedString: s)
-        out.addAttributes(typingAttributes, range: NSRange(location: 0, length: out.length))
-        insertText(out, replacementRange: selectedRange())
-    }
-
     /// ⌘K in a cell: makes a new chip at the caret and opens its editor, as in a note's text,
     /// starting from the address on the clipboard. Selected text becomes its title (or its
     /// address, if it is one). With just a chip selected, edits that chip.
@@ -352,10 +300,8 @@ extension TableCellEditor {
             }
         }
         // Its own undoable step, apart from any typing before or after it.
-        table.commitSession()
-        insertChipped(LinkChipAttachment.string(for: LinkChip(url: url, title: title)))
-        table.textView?.undoManager?.setActionName(NoteTextView.insertLinkActionName)
-        table.commitSession()
+        table.perform(.pasteNote(note: NoteTextView.noteJSON(LinkChipAttachment.string(for: LinkChip(url: url, title: title)))),
+                      name: NoteTextView.insertLinkActionName, alone: true)
         table.editChip(in: cell, at: sel.location, isNew: true)
     }
 

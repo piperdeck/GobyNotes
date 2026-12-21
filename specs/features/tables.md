@@ -11,9 +11,9 @@ A small spreadsheet in the note. What a cell can hold is in [table-cells](table-
 - Going into a cell selects its text, so typing replaces it.
 - **Next and previous cell:** Tab and Shift-Tab (right and left). **Return** goes down; like a spreadsheet, it goes back to the column you started tabbing from, which is faintly marked. A command with each arrow moves a cell that way.
 - Tab from the last column adds a column; Return from the last row adds a row. Another command adds a row below or a column to the right and moves into it.
-- **The arrow keys** move into a table from the line above or below, and through it as though its cells were one text: across cell edges, wrapping between rows, and out of the first or last cell. Out of the top or bottom row they go to the line above or below (making one if there's none).
+- **The arrow keys** move into a table from the line above or below, and through it as though its cells were one text: across cell edges, wrapping between rows, and out of the first or last cell. `↑` goes from anywhere on a cell's first line of text, and `↓` from anywhere on its last. Out of the top or bottom row they go to the line above or below (making one if there's none).
 - **Leaving:** to the line after, to the line before (from the top row), or selecting the whole table.
-- Empty columns at the right and empty rows at the bottom are dropped once the cursor leaves them.
+- Empty columns at the right and empty rows at the bottom are dropped once no cursor is in them, anyone's: while someone else is in the table, none are.
 
 ## Rows and columns
 
@@ -27,7 +27,7 @@ A small spreadsheet in the note. What a cell can hold is in [table-cells](table-
 
 - Drag across cells, extend from a cell, or extend with the keyboard (a cell's text first, then on into cells). Rows and columns are selected by their handles.
 - Deleting empties the selected cells; a stronger delete removes the selected rows or columns, or the whole table when all of it is selected. Backspace in a table down to one empty cell deletes the table.
-- Copying or cutting cells gives tab-separated text. Pasting text with tabs and line breaks (from a spreadsheet) fills cells from the current one, adding rows and columns as needed.
+- Copying or cutting cells gives tab-separated text. Pasting text with tabs and line breaks (from a spreadsheet) fills cells from the current one, adding rows and columns as needed. With [several cursors](multi-cursor.md), each takes a line, in order, and the last pastes any left over this way.
 - Undo takes back a cell's whole edit at once.
 - Search in [All Notes](all-notes.md) finds text in tables. [Exported](export.md) and copied, a table is a Markdown table (a line break in a cell as `<br>`).
 
@@ -43,3 +43,7 @@ A small spreadsheet in the note. What a cell can hold is in [table-cells](table-
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
 - 2026-12-04 — With reader layout, a table wider than the column is centred in the note (Mac).
 - 2026-12-04 — Frozen rows stick below stuck headings, not under them.
+- 2026-12-16 — `↑` and `↓` leave a cell from anywhere on its first or last line (Windows first; the Mac goes to the text's start or end before leaving).
+- 2026-12-16 — Empty edges are dropped only once nobody's cursor is in them, and not when a note opens.
+- 2026-12-17 — `↑` and `↓` leave a cell from anywhere on its first or last line on the Mac too.
+- 2026-12-17 — Pasting more lines than there are cursors in a table puts what's left in the last cursor's cell and those below, adding rows.

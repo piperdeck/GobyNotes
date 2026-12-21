@@ -307,12 +307,51 @@ class EditorTest {
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             val e = editor(note("x", 0 to "h2"))
             e.setSelection(0)
-            val pasted = app.stickler.android.format.Styled(app.stickler.android.format.Paste.sanitize("- a\n1. b\n> c\n"))
-            app.stickler.android.format.Paste.convert(pasted, app.stickler.android.format.Paste.FirstLine.CONVERT, false, app.stickler.android.format.StampFormat.ISO)
-            e.insertPasted(NoteContent.spannable(pasted) { 0 })
+            e.perform(uniffi.stickler_core.EditInput.Paste("- a\n1. b\n> c\n", false))
             assertEquals("a\nb\nc\nx", e.text.toString())
             assertEquals(listOf(0 to "bullet", 1 to "numbered", 2 to "quote", 3 to "heading2"), styles(e))
             assertEquals("- a\n1. b\n> c\n## x\n", app.stickler.android.format.Markdown().export(e.content(Note.new())))
+        }
+    }
+
+    /** `;` and a widget's name, then a space, makes the widget (specs/features/widgets.md); undo gives the typing back. */
+    @Test fun typedWidgetNames() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val e = editor(Note.new())
+            type(e, "1 2\n;sum ")
+            assertEquals(listOf("sum"), e.content(Note.new()).widgets.map { it.str("kind") })
+            assertEquals("3", e.widgetResults.values.values.single())
+            e.undo()
+            assertEquals("1 2\n;sum", e.text.toString())
+            e.redo()
+            assertEquals(1, e.content(Note.new()).widgets.size)
+        }
+    }
+
+    /** A table's cell is edited by the core's editor for it, and put back into the note after each edit: a cell keeps to
+     * one line, and the table's changes are the note's to undo. */
+    @Test fun tableCellsAreEditedThroughTheCore() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val table = kotlinx.serialization.json.Json.parseToJsonElement("""{"location": 0, "cells": [["a", "b"], ["c", "d"]]}""") as JsonObject
+            val e = editor(Note.new().with("text" to JsonPrimitive("\uFFFC"), "tables" to JsonArray(listOf(table))))
+            val span = e.text!!.getSpans(0, 1, app.stickler.android.editor.ObjectSpan::class.java).single()
+            val mark = e.markTable(span)!!
+            val at = e.tableAt(mark)!!
+            fun cell(r: Int, c: Int) = app.stickler.android.format.TableModel.cellNote(e.tableJson(at)!!, r, c)["text"].let { (it as JsonPrimitive).content }
+            val cellView = NoteEditText(context).also { editors += it }
+            cellView.onChanged = { e.putCell(at, 0, 0, cellView.editor!!) }
+            cellView.loadCell(e.cellEditor(at, 0, 0)!!)
+            cellView.setSelection(1)
+            type(cellView, "x\n(")
+            assertEquals(false, cell(0, 0).contains('\n'))
+            assertTrue(cell(0, 0), cell(0, 0).startsWith("ax"))
+            e.editTable(at, uniffi.stickler_core.TableEdit.InsertRow(1u))
+            assertEquals(3, app.stickler.android.format.TableModel.rows(e.tableJson(at)!!))
+            e.undo()
+            assertEquals(2, app.stickler.android.format.TableModel.rows(e.tableJson(at)!!))
+            e.undo()
+            assertEquals("a", cell(0, 0))
+            e.unmarkTable(mark)
         }
     }
 
@@ -427,6 +466,41 @@ class EditorTest {
         }
     }
 
+    /** Typing as a keyboard that composes words does: the word being composed stays composing as letters reach the
+     * core, and what the core does differently (a trigger, a pair, a list carried on) still happens. */
+    @Test fun typingThroughAComposingKeyboard() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val e = editor(Note.new())
+            val ic = e.onCreateInputConnection(android.view.inputmethod.EditorInfo())!!
+            fun composing() = android.view.inputmethod.BaseInputConnection.getComposingSpanStart(e.text!!)
+            ic.commitText("-", 1); ic.commitText(" ", 1)
+            for (w in listOf("m", "mi", "mil")) ic.setComposingText(w, 1)
+            assertEquals(0, composing())
+            ic.setComposingText("milk", 1)
+            assertEquals("milk", e.text.toString())
+            assertEquals(0, composing())
+            ic.finishComposingText()
+            ic.commitText("\n", 1)
+            ic.commitText("(", 1)
+            assertEquals("milk\n()", e.text.toString())
+            assertEquals(6, e.selectionStart)
+            ic.setComposingText("oat", 1)
+            ic.setComposingText("oats", 1)
+            ic.commitText("oats", 1)
+            ic.commitText(")", 1)
+            assertEquals("milk\n(oats)", e.text.toString())
+            assertEquals(listOf(0 to "bullet", 1 to "bullet"), styles(e))
+            // A keyboard's Backspace at the start of an item's text takes its bullet off.
+            e.setSelection(5)
+            ic.deleteSurroundingText(1, 0)
+            assertEquals("milk\n(oats)", e.text.toString())
+            assertEquals(listOf(0 to "bullet"), styles(e))
+            // Undo goes back a step at a time.
+            e.undo()
+            assertEquals(listOf(0 to "bullet", 1 to "bullet"), styles(e))
+        }
+    }
+
     /** Each line as the tests read it: its text (a Done header as "[Done]", a copy as "[copy of …]"), and its style. */
     private fun shown(e: NoteEditText): List<String> {
         val n = e.content(Note.new())
@@ -442,7 +516,7 @@ class EditorTest {
         }.filter { it.isNotEmpty() }
     }
 
-    /** Smart checklists: checked items move to a Done section, a nested one leaving a copy of its parent; unchecking
+    /** Smart checklists: checked items move to a collapsed Done section, a nested one leaving a copy of its parent; unchecking
      * brings them back; checking a copy checks its item; turning them off puts everything back. */
     @Test fun smartChecklists() {
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
@@ -477,11 +551,13 @@ class EditorTest {
                 for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP))
                     android.view.MotionEvent.obtain(0, 50, action, x, y, 0).also { e.onTouchEvent(it); it.recycle() }
             }
-            tapDone()
+            // (A Done section starts collapsed: specs/features/smart-checklists.md.)
             assertEquals(listOf(3), e.content(Note.new()).collapsed)
-            assertEquals(2, e.selectionStart)
             tapDone()
             assertEquals(emptyList<Int>(), e.content(Note.new()).collapsed)
+            assertEquals(2, e.selectionStart)
+            tapDone()
+            assertEquals(listOf(3), e.content(Note.new()).collapsed)
             // Typing a new item keeps the caret where it's typing.
             e.setSelection(e.text.toString().indexOf("eggs") + 4)
             type(e, "\nbutter")

@@ -59,6 +59,7 @@ public final class Settings: ObservableObject {
         static let pdfStylesheetPath = "pdfStylesheetPath"
         static let theme = "theme"
         static let tabKey = "tabKey"
+        static let widgetCharacter = "widgetCharacter"
     }
 
     /// Settings changed underneath (another device's, through sync): everything showing them follows.
@@ -366,6 +367,24 @@ public final class Settings: ObservableObject {
 
     // MARK: Widgets
 
+    /// What's typed to start a widget, a table, a numbered item or a date stamp (`;sum`): one punctuation mark or symbol
+    /// that nothing else typed uses. It stays on this Mac.
+    public var widgetCharacter: String {
+        get { string(Key.widgetCharacter).flatMap { Self.isWidgetCharacter($0) ? $0 : nil } ?? NoteWidget.defaultCharacter }
+        set {
+            guard Self.isWidgetCharacter(newValue) else { return }
+            set(newValue, Key.widgetCharacter)
+            NoteWidget.character = newValue
+        }
+    }
+
+    /// Whether `text` can be the widget character: not a letter, digit or space, nor what starts lists, headings, quotes,
+    /// tags or code, or closes itself.
+    static func isWidgetCharacter(_ text: String) -> Bool {
+        guard text.utf16.count == 1, let c = text.first else { return false }
+        return (c.isPunctuation || c.isSymbol) && !"#-*>[]`(){}<\"'“”‘’".contains(c)
+    }
+
     /// Other names for each widget (and for tables), as typed in Settings, by the name they
     /// stand for (`sum`, `table`…): several names separated by commas or spaces.
     public var widgetAliasText: [String: String] {
@@ -383,7 +402,7 @@ public final class Settings: ObservableObject {
         for macro in NoteMacro.builtIn {
             let words = (text[macro.name] ?? "").lowercased()
                 .split(whereSeparator: { $0 == "," || $0.isWhitespace })
-                .map { String($0.drop { $0 == ":" }) }
+                .map { String($0.drop { $0 == ":" || String($0) == NoteWidget.character }) }
                 .filter { !$0.isEmpty && $0.allSatisfy(\.isLetter) }
             for word in words where !taken.contains(word) {
                 taken.insert(word)

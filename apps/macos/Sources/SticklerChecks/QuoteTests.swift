@@ -101,9 +101,10 @@ struct QuoteTests {
     }
 
     func pastedMarkdownQuotesBecomeQuoteLines() {
+        let e = Editor()
         let s = NSMutableAttributedString(string: "> a\n>b\n> > c\n>\n  > d\n```\n> code\n```\nx > y")
-        NoteDocument.normalizeLists(s, firstLine: .convert)
-        expect(s.string == "> a\n> b\n\t> c\n> \n\t> d\n```\n> code\n```\nx > y")
+        e.event { e.view.insertPasted(s) }
+        expect(e.text == "> a\n> b\n\t> c\n> \n\t> d\n```\n> code\n```\nx > y")
     }
 
     func copyAndPasteRoundTrips() throws {

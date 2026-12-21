@@ -330,7 +330,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
         shared.text?.takeIf { it.isNotBlank() }?.let { text ->
             val url = NoteEditText.webURL(text)
             editor.moveToEnd()
-            if (url != null) fetch(editor, editor.insertObject(Obj.Link(JsonObject(mapOf("url" to json(url), "title" to json(""))))), scope)
+            if (url != null) editor.insertObject(Obj.Link(JsonObject(mapOf("url" to json(url), "title" to json(""))))).let { if (it != null) fetch(editor, it, scope) }
             else editor.appendText(text)
         }
         for (file in shared.images) { editor.moveToEnd(); editor.insertObject(Obj.Image(JsonObject(mapOf("file" to json(file), "alignment" to json("left"))))) }
@@ -454,7 +454,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
         })
         "link" -> LinkDialog(null, { dialog = null }) { url, title ->
             val span = editor.insertObject(Obj.Link(JsonObject(mapOf("url" to json(url), "title" to json(title)))))
-            if (title.isBlank()) fetch(editor, span, scope)
+            if (title.isBlank() && span != null) fetch(editor, span, scope)
         }
         "pasteExplained" -> AlertDialog({ dialog = null }, title = { Text("Paste widget") },
             text = { Text("Android only lets Stickler read the clipboard while this note is open. Copy something in another app, come back to this note, and it's written here.") },
@@ -463,7 +463,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
             confirmButton = { TextButton({ dialog = null; library.delete(current.id); back() }) { Text("Delete") } },
             dismissButton = { TextButton({ dialog = null }) { Text("Cancel") } })
     }
-    tableEditing?.let { span -> TableEditor((span.obj as Obj.Table).json, settings) { edited -> if (edited != span.obj.json) editor.update(span, edited); tableEditing = null } }
+    tableEditing?.let { span -> TableEditor(editor, span, settings) { tableEditing = null } }
     imageSheet?.let { ImageSheet(editor, it) { imageSheet = null } }
     stampSheet?.let { StampSheet(editor, it, settings.stampFormat) { stampSheet = null } }
     widgetOptions?.let { WidgetOptionsSheet(editor, it) { widgetOptions = null } }
@@ -505,7 +505,7 @@ private fun fetch(editor: NoteEditText, span: ObjectSpan, scope: kotlinx.corouti
         if (page.title == null && page.icon == null) return@launch
         editor.update(span, json.with(
             "title" to (if ((json.str("title") ?: "").isBlank() && page.title != null) json(page.title) else json["title"]),
-            "icon" to (page.icon?.let { json(it) } ?: json["icon"])))
+            "icon" to (page.icon?.let { json(it) } ?: json["icon"])), step = false)
     }
 }
 

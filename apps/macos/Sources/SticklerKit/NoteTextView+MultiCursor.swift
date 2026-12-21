@@ -66,29 +66,6 @@ enum MultiEditKind {
     var coalesces: Bool { self == .typing || self == .deleting }
 }
 
-/// A change made at several cursors, which may grow as more is typed. It remembers what the
-/// part of the text it touched held before, so undo puts that back in one step.
-final class MultiEditRun: NSObject {
-    let kind: MultiEditKind
-    /// The stretch of text the run has changed, as it is now.
-    var start: Int
-    var length: Int
-    /// What that stretch held before the run.
-    let original: NSMutableAttributedString
-    let cursorsBefore: [TextCursor]
-    let primaryBefore: Int
-
-    init(kind: MultiEditKind, start: Int, length: Int, original: NSAttributedString,
-         cursorsBefore: [TextCursor], primaryBefore: Int) {
-        self.kind = kind
-        self.start = start
-        self.length = length
-        self.original = NSMutableAttributedString(attributedString: original)
-        self.cursorsBefore = cursorsBefore
-        self.primaryBefore = primaryBefore
-    }
-}
-
 /// Multi-cursor editing. The text view's own selection is the primary cursor (the one the
 /// view scrolls to and takes bold and italic from); ⌘-click adds others, kept in
 /// `extraCursors`. Typing, deleting, arrowing, pasting and copying act at all of them.
@@ -152,7 +129,6 @@ extension NoteTextView {
 
     /// Goes back to just the primary cursor.
     func clearExtraCursors() {
-        multiEditRun = nil
         guard !extraCursors.isEmpty else { return }
         extraCursors = []
         refreshExtraCursorDisplay()
@@ -249,7 +225,6 @@ extension NoteTextView {
     /// elsewhere (by a widget, say), and a run of typing ends.
     func textDidChangeUnderCursors(editedRange: NSRange, delta: Int) {
         guard !isEditingAtCursors else { return }
-        multiEditRun = nil
         guard !extraCursors.isEmpty else { return }
         let oldEnd = NSMaxRange(editedRange) - delta
         func map(_ p: Int) -> Int {
@@ -318,26 +293,36 @@ extension NoteTextView {
         case #selector(cancelOperation(_:)), #selector(complete(_:)):
             clearExtraCursors()
             return true
-        case #selector(deleteBackward(_:)), #selector(deleteBackwardByDecomposingPreviousCharacter(_:)),
-             #selector(deleteForward(_:)), #selector(deleteWordBackward(_:)), #selector(deleteWordForward(_:)),
-             #selector(deleteToBeginningOfLine(_:)), #selector(deleteToEndOfLine(_:)),
+        case #selector(deleteBackward(_:)), #selector(deleteBackwardByDecomposingPreviousCharacter(_:)):
+            if !perform(.backspace) { NSSound.beep() }
+            return true
+        case #selector(deleteForward(_:)):
+            if !perform(.delete) { NSSound.beep() }
+            return true
+        case #selector(deleteWordBackward(_:)):
+            perform(.deleteWordBackward, name: "Delete")
+            return true
+        case #selector(deleteWordForward(_:)):
+            perform(.deleteWordForward, name: "Delete")
+            return true
+        case #selector(deleteToBeginningOfLine(_:)), #selector(deleteToEndOfLine(_:)),
              #selector(deleteToBeginningOfParagraph(_:)), #selector(deleteToEndOfParagraph(_:)):
             deleteAtCursors(selector)
             return true
         case #selector(insertNewline(_:)), #selector(insertParagraphSeparator(_:)):
-            insertNewlineAtCursors(continuingLists: true)
+            insertNewline(nil)
             return true
         case #selector(insertLineBreak(_:)):
-            insertAtCursors(CellText.softBreak)
+            perform(.lineBreak)
             return true
         case #selector(insertNewlineIgnoringFieldEditor(_:)):
-            insertNewlineAtCursors(continuingLists: false)
+            perform(.type(text: "\n", kinds: []))
             return true
         case #selector(insertTab(_:)), #selector(insertTabIgnoringFieldEditor(_:)):
-            shiftIndentAtCursors(by: 1)
+            perform(.tab, name: "Indent")
             return true
         case #selector(insertBacktab(_:)):
-            shiftIndentAtCursors(by: -1)
+            perform(.backtab, name: "Outdent")
             return true
         default:
             break
@@ -374,7 +359,6 @@ extension NoteTextView {
             }
         }
         isDrivingCursors = false
-        multiEditRun = nil
         setCursors(moved, primary: primary, scroll: true)
     }
 
@@ -382,209 +366,22 @@ extension NoteTextView {
     private func deletionRange(for cursor: TextCursor, _ selector: Selector) -> NSRange {
         let range = cursor.range
         if range.length > 0 { return range }
-        let loc = range.location
-        switch selector {
-        case #selector(deleteBackward(_:)), #selector(deleteBackwardByDecomposingPreviousCharacter(_:)):
-            let prefix = LineParser.parse(ownedStorage, paragraphContaining: loc)
-            // At the start of an item's text, Backspace takes off its marker, then its indentation.
-            if prefix.length > 0 || prefix.marker != nil, loc == prefix.contentStart {
-                if prefix.marker != nil, prefix.markerLength == 0 {
-                    // shortcut: a marker kept beside the text comes off straight away, before the cursors' edits.
-                    setLineStyles([(prefix.start, .body)])
-                    return NSRange(location: loc, length: 0)
-                }
-                return prefix.markerRange ?? NSRange(location: prefix.start, length: 1)
-            }
-            guard loc > 0 else { return NSRange(location: 0, length: 0) }
-            // In an empty pair that closed itself, both go.
-            if loc < ns.length, ownedStorage.attribute(.stAutoCloser, at: loc, effectiveRange: nil) != nil,
-               isEmptyPair(ns.character(at: loc - 1), ns.character(at: loc)) {
-                return NSRange(location: loc - 1, length: 2)
-            }
-            return ns.rangeOfComposedCharacterSequence(at: loc - 1)
-        case #selector(deleteForward(_:)):
-            guard loc < ns.length else { return NSRange(location: loc, length: 0) }
-            // At the end of a line, the next line's marker goes too, joining just its text.
-            let prefix = LineParser.parse(ownedStorage, paragraphContaining: loc)
-            let paraEnd = NSMaxRange(prefix.paragraphRange)
-            if loc == prefix.contentEnd, paraEnd > loc, paraEnd < ns.length {
-                let next = LineParser.parse(ownedStorage, paragraphContaining: paraEnd)
-                if next.length > 0 { return NSRange(location: loc, length: paraEnd - loc + next.length) }
-            }
-            return ns.rangeOfComposedCharacterSequence(at: loc)
-        default:
-            let name = NSStringFromSelector(selector)
-            let move = Selector("move" + String(name.dropFirst("delete".count).dropLast()) + "AndModifySelection:")
-            isDrivingCursors = true
-            setSelectedRange(range)
-            if responds(to: move) { _ = perform(move, with: nil) }
-            let result = selectedRange()
-            isDrivingCursors = false
-            return result
-        }
+        let name = NSStringFromSelector(selector)
+        let move = Selector("move" + String(name.dropFirst("delete".count).dropLast()) + "AndModifySelection:")
+        isDrivingCursors = true
+        setSelectedRange(range)
+        if responds(to: move) { _ = perform(move, with: nil) }
+        let result = selectedRange()
+        isDrivingCursors = false
+        return result
     }
 
     func deleteAtCursors(_ selector: Selector) {
-        guard isEditable else { return }
         let (cursors, primary) = cursorsWithPrimary()
-        let ranges = cursors.map { deletionRange(for: $0, selector) }
-        let empty = NSAttributedString()
-        if !performMultiEdit(ranges.map { ($0, empty) }, cursors: cursors, primary: primary, kind: .deleting) {
-            NSSound.beep()
-        }
-    }
-
-    /// Types `text` at every cursor, replacing their selections.
-    func insertAtCursors(_ text: String) {
-        guard isEditable else { return }
-        let (cursors, primary) = cursorsWithPrimary()
-        let pieces = cursors.enumerated().map { i, cursor -> (NSRange, NSAttributedString) in
-            (cursor.range, NSAttributedString(string: text, attributes: i == primary ? typingAttributes : typingAttributes(at: cursor.range)))
-        }
-        performMultiEdit(pieces, cursors: cursors, primary: primary, kind: .typing)
-    }
-
-    /// What typing at an extra cursor picks up: the text's own attributes there, with the
-    /// primary caret's bold, italic, strikethrough and highlighting (except in code).
-    func typingAttributes(at range: NSRange) -> [NSAttributedString.Key: Any] {
-        var attrs = attributesForInsertion(at: range)
-        let index = range.length > 0 ? range.location : range.location - 1
-        let inCode = index >= 0 && index < ownedStorage.length
-            && (ownedStorage.attribute(.stInlineCode, at: index, effectiveRange: nil) != nil
-                || ownedStorage.attribute(.stCodeBlock, at: index, effectiveRange: nil) != nil)
-        if !inCode { for key in Self.clearableKeys { attrs[key] = typingAttributes[key] } }
-        return attrs
-    }
-
-    /// Surrounds each cursor with the pair `pair` gives for it, keeping what's surrounded
-    /// selected (a caret goes between the two). Where it gives none, a caret gets
-    /// `caretText` typed and a selection is left alone.
-    func surroundAtCursors(caretText: String?, stripFormatting: Bool = false, kind: MultiEditKind,
-                           _ pair: (NSRange) -> (open: String, close: String)?) {
-        guard isEditable else { return }
-        let (cursors, primary) = cursorsWithPrimary()
-        // Each cursor's edit, and where its selection goes from the start of what replaces it.
-        var pieces: [(NSRange, NSAttributedString)?] = []
-        var inner: [NSRange?] = []
-        var paired: Set<Int> = []  // carets given a pair
-        for (i, cursor) in cursors.enumerated() {
-            let attrs = i == primary ? typingAttributes : typingAttributes(at: cursor.range)
-            guard let (open, close) = pair(cursor.range) else {
-                if cursor.range.length == 0, let caretText {
-                    pieces.append((cursor.range, NSAttributedString(string: caretText, attributes: attrs)))
-                    inner.append(NSRange(location: (caretText as NSString).length, length: 0))
-                } else {
-                    pieces.append(nil)
-                    inner.append(nil)
-                }
-                continue
-            }
-            let (range, openText, closeText) = surrounding(cursor.range, open: open, close: close)
-            let edge = Self.withoutDerivedKeys(attributesForInsertion(at: NSRange(location: range.location, length: 0)))
-            let body = NSMutableAttributedString(attributedString: ownedStorage.attributedSubstring(from: range))
-            let all = NSRange(location: 0, length: body.length)
-            for key in [NSAttributedString.Key.stInlineCode, .stAutoCloser] + (stripFormatting ? Self.clearableKeys : []) {
-                body.removeAttribute(key, range: all)
-            }
-            let text = NSMutableAttributedString(string: openText, attributes: edge)
-            text.append(body)
-            text.append(NSAttributedString(string: closeText, attributes: edge))
-            pieces.append((range, text))
-            inner.append(NSRange(location: (openText as NSString).length, length: range.length))
-            if cursor.range.length == 0 { paired.insert(i) }
-        }
-        let edits = pieces.compactMap { $0 }.sorted { $0.0.location < $1.0.location }
-        guard performMultiEdit(pieces, cursors: cursors, primary: primary, kind: kind) else { return NSSound.beep() }
-        let plain = edits.map { ($0.0, $0.1.string) }
-        let after = cursors.enumerated().map { i, cursor -> TextCursor in
-            guard let (range, _) = pieces[i], let inner = inner[i] else {
-                return TextCursor(anchor: Self.map(cursor.anchor, through: plain), head: Self.map(cursor.head, through: plain))
-            }
-            // Where this edit starts once the ones before it are made.
-            let start = edits.prefix { $0.0.location < range.location }.reduce(range.location) { $0 + $1.1.length - $1.0.length }
-            return TextCursor(NSRange(location: start + inner.location, length: inner.length))
-        }
-        setCursors(after, primary: primary)
-        // A caret given a pair sits before its closer, which typing it steps over.
-        for i in paired { setAutoCloser(true, at: after[i].head) }
-    }
-
-    /// ⌘E at several cursors: when every one is in inline code, that code turns back into
-    /// text; otherwise each selection (and caret) not in code is made inline code, or a fenced
-    /// block for whole lines.
-    func toggleCodeAtCursors() {
-        let (cursors, primary) = cursorsWithPrimary()
-        func span(around range: NSRange) -> NSRange? {
-            let prefix = LineParser.parse(ownedStorage, paragraphContaining: range.location)
-            guard !isInCodeBlock(prefix) else { return nil }
-            return CodeParser.inlineSpans(ns, in: prefix.contentRange).first {
-                range.location >= $0.location && NSMaxRange(range) <= NSMaxRange($0)
-                    && (range.length > 0 || (range.location > $0.location && range.location < NSMaxRange($0)))
-            }
-        }
-        let spans = cursors.map { span(around: $0.range) }
-        if spans.allSatisfy({ $0 != nil }) {
-            var removed: [(NSRange, NSAttributedString)] = []
-            for span in Set(spans.compactMap { $0.map(NSValue.init(range:)) }).map(\.rangeValue) {
-                var ticks = 0
-                while ticks < span.length, ns.character(at: span.location + ticks) == 0x60 { ticks += 1 }
-                removed += [(NSRange(location: span.location, length: ticks), NSAttributedString()),
-                            (NSRange(location: NSMaxRange(span) - ticks, length: ticks), NSAttributedString())]
-            }
-            performMultiEdit(cursors.map { _ in nil }, others: removed, cursors: cursors, primary: primary, kind: .code)
-            return
-        }
-        surroundAtCursors(caretText: nil, stripFormatting: true, kind: .code) { range in
-            let prefix = LineParser.parse(ownedStorage, paragraphContaining: range.location)
-            guard !isInCodeBlock(prefix), codeRanges(overlapping: range).isEmpty, span(around: range) == nil else { return nil }
-            let fence = ns.substring(with: range).contains("`") ? "``" : "`"
-            return (fence, fence)
-        }
-    }
-
-    /// Return at every cursor. A list item's new line carries on the list, as with one cursor.
-    func insertNewlineAtCursors(continuingLists: Bool) {
-        guard isEditable else { return }
-        let (cursors, primary) = cursorsWithPrimary()
-        let pieces = cursors.map { cursor -> (NSRange, NSAttributedString) in
-            var line = "\n"
-            let prefix = LineParser.parse(ownedStorage, paragraphContaining: cursor.range.location)
-            if continuingLists, prefix.length > 0 || prefix.marker != nil, cursor.range.location >= prefix.contentStart, !prefix.isContentEmpty,
-               !isInCodeBlock(prefix) {
-                line += String(repeating: "\t", count: prefix.indent)
-                if let marker = prefix.marker { line += (marker == .checked ? Marker.unchecked : marker).text }
-            }
-            var attrs = attributesForInsertion(at: cursor.range)
-            attrs[.stBold] = nil
-            attrs[.stItalic] = nil
-            return (cursor.range, NSAttributedString(string: line, attributes: attrs))
-        }
-        performMultiEdit(pieces, cursors: cursors, primary: primary, kind: .typing)
-        var shift = 0
-        liftMarkers(in: pieces.sorted { $0.0.location < $1.0.location }.map { range, text in
-            defer { shift += text.length - range.length }
-            return NSRange(location: range.location + shift, length: text.length)
-        })
-    }
-
-    /// Tab and Shift-Tab indent or outdent every line a cursor is on.
-    func shiftIndentAtCursors(by delta: Int) {
-        guard isEditable else { return }
-        let (cursors, primary) = cursorsWithPrimary()
-        var starts = Set<Int>()
-        for cursor in cursors { starts.formUnion(LineParser.paragraphStarts(ns, covering: cursor.range)) }
-        var edits: [(NSRange, NSAttributedString)] = []
-        for start in starts.sorted() {
-            let prefix = LineParser.parse(ownedStorage, paragraphContaining: start)
-            if delta > 0, prefix.indent < LineParser.maxIndent {
-                edits.append((NSRange(location: start, length: 0),
-                              NSAttributedString(string: "\t", attributes: attributesForInsertion(at: NSRange(location: start, length: 0)))))
-            } else if delta < 0, prefix.indent > 0 {
-                edits.append((NSRange(location: start, length: 1), NSAttributedString()))
-            }
-        }
-        if edits.isEmpty { NSSound.beep(); return }
-        performMultiEdit([], others: edits, cursors: cursors, primary: primary, kind: delta > 0 ? .indent : .outdent)
+        var ranges = cursors.map { deletionRange(for: $0, selector) }
+        ranges.insert(ranges.remove(at: primary), at: 0)
+        setCursors(cursors, primary: primary)
+        if !perform(.deleteSelection, at: ranges, name: "Delete") { NSSound.beep() }
     }
 
     // MARK: Editing at every cursor
@@ -607,26 +404,17 @@ extension NoteTextView {
         merged.removeAll { $0.0.length == 0 && $0.1.length == 0 }
         guard !merged.isEmpty else { return false }
         let plain = merged.map { ($0.0, $0.1.string) }
-        // The run keeps its own undo record, so the text view doesn't make one.
-        undoManager?.disableUndoRegistration()
-        let allowed = shouldChangeText(inRanges: merged.map { NSValue(range: $0.0) }, replacementStrings: plain.map(\.1))
-        undoManager?.enableUndoRegistration()
-        guard allowed else { return false }
-        recordForUndo(kind: kind, covering: NSUnionRange(merged.first!.0, merged.last!.0), cursors: cursors, primary: primary)
-
+        noteUndo.part()
+        guard shouldChangeText(inRanges: merged.map { NSValue(range: $0.0) }, replacementStrings: plain.map(\.1)) else { return false }
         isEditingAtCursors = true
-        undoManager?.disableUndoRegistration()
         ownedStorage.beginEditing()
         for (range, string) in merged.reversed() {
             ownedStorage.replaceCharacters(in: range, with: string)
         }
         ownedStorage.endEditing()
-        undoManager?.enableUndoRegistration()
         isEditingAtCursors = false
-        let delta = merged.reduce(0) { $0 + $1.1.length - $1.0.length }
-        multiEditRun?.length += delta
-        let run = multiEditRun
         didChangeText()
+        noteUndo.setActionName(kind.actionName)
 
         let after = cursors.enumerated().map { i, cursor -> TextCursor in
             if perCursor.indices.contains(i), let (range, _) = perCursor[i] {
@@ -635,68 +423,7 @@ extension NoteTextView {
             return TextCursor(anchor: Self.map(cursor.anchor, through: plain), head: Self.map(cursor.head, through: plain))
         }
         setCursors(after, primary: primary, scroll: true)
-        multiEditRun = run
         return true
-    }
-
-    /// Starts a new undo step for a change covering `range`, or adds to the run of typing
-    /// (or deleting) in progress. The run's record of the old text grows to take in `range`:
-    /// whatever lies outside what the run has changed so far is still as it was.
-    private func recordForUndo(kind: MultiEditKind, covering range: NSRange, cursors: [TextCursor], primary: Int) {
-        if let run = multiEditRun, run.kind == kind, kind.coalesces {
-            if range.location < run.start {
-                let before = ownedStorage.attributedSubstring(from: NSRange(location: range.location, length: run.start - range.location))
-                run.original.insert(before, at: 0)
-                run.length += run.start - range.location
-                run.start = range.location
-            }
-            let end = run.start + run.length
-            if NSMaxRange(range) > end {
-                run.original.append(ownedStorage.attributedSubstring(from: NSRange(location: end, length: NSMaxRange(range) - end)))
-                run.length += NSMaxRange(range) - end
-            }
-            // The undo moves up to this keystroke's step, so it isn't left behind an empty one.
-            undoManager?.removeAllActions(withTarget: run)
-            registerUndo(of: run)
-            return
-        }
-        breakUndoCoalescing()
-        let run = MultiEditRun(kind: kind, start: range.location, length: range.length,
-                               original: ownedStorage.attributedSubstring(from: range),
-                               cursorsBefore: cursors, primaryBefore: primary)
-        multiEditRun = run
-        registerUndo(of: run)
-    }
-
-    private func registerUndo(of run: MultiEditRun) {
-        guard let undo = undoManager else { return }
-        // The undo manager doesn't keep its targets, so the step itself holds on to the run.
-        undo.registerUndo(withTarget: run) { [weak self, run] _ in self?.revert(run) }
-        undo.setActionName(run.kind.actionName)
-    }
-
-    /// Puts back what `run` replaced, and the cursors as they were, recording the reverse for redo.
-    private func revert(_ run: MultiEditRun) {
-        let span = NSRange(location: run.start, length: min(run.length, ownedStorage.length - run.start))
-        let current = ownedStorage.attributedSubstring(from: span)
-        let now = cursorsWithPrimary()
-        let reverse = MultiEditRun(kind: run.kind, start: run.start, length: run.original.length, original: current,
-                                   cursorsBefore: now.cursors, primaryBefore: now.primary)
-        registerUndo(of: reverse)
-        undoManager?.disableUndoRegistration()
-        let allowed = shouldChangeText(in: span, replacementString: run.original.string)
-        undoManager?.enableUndoRegistration()
-        guard allowed else { return }
-        isEditingAtCursors = true
-        undoManager?.disableUndoRegistration()
-        ownedStorage.beginEditing()
-        ownedStorage.replaceCharacters(in: span, with: run.original)
-        ownedStorage.endEditing()
-        undoManager?.enableUndoRegistration()
-        isEditingAtCursors = false
-        didChangeText()
-        setCursors(run.cursorsBefore, primary: run.primaryBefore, scroll: true)
-        multiEditRun = nil
     }
 
     // MARK: Copy and paste
@@ -744,26 +471,7 @@ extension NoteTextView {
 
     func cutAtCursors(to pboard: NSPasteboard) {
         guard isEditable, copyAtCursors(to: pboard) else { NSSound.beep(); return }
-        let (cursors, primary) = cursorsWithPrimary()
-        let empty = NSAttributedString()
-        performMultiEdit(cursors.map { ($0.range, empty) }, cursors: cursors, primary: primary, kind: .cut)
-    }
-
-    /// Reads the pasteboard's text the way pasting does: web addresses become chips and
-    /// widget lines widgets (outside code), and plain text picks up the current bold or italic.
-    private func pastedText(from pboard: NSPasteboard) -> (NSMutableAttributedString, [LinkChip])? {
-        guard let type = pboard.availableType(from: NoteDocument.readableTypes),
-              let incoming = NoteDocument.read(from: pboard, type: type) else { return nil }
-        if type == .string {
-            let range = NSRange(location: 0, length: incoming.length)
-            for key in [NSAttributedString.Key.stBold, .stItalic] where typingAttributes[key] != nil {
-                incoming.addAttribute(key, value: true, range: range)
-            }
-        }
-        let fragment = type == NoteDocument.noteFragmentType
-        let chips = fragment || isSelectionInCode ? [] : NoteDocument.makeChips(in: incoming)
-        if !fragment, !isSelectionInCode { NoteDocument.makeWidgets(in: incoming) }
-        return (incoming, chips)
+        perform(.deleteSelection, name: "Cut")
     }
 
     /// Pastes at every cursor. Text of several lines is shared out a line per cursor, in
@@ -772,50 +480,15 @@ extension NoteTextView {
     /// pasteboard has something else (images, tables), which is pasted at the primary cursor.
     @discardableResult
     func pasteAtCursors(from pboard: NSPasteboard) -> Bool {
-        guard isEditable, let (incoming, firstChips) = pastedText(from: pboard) else { return false }
-        guard !incoming.holdsLineObjects else { return false }
-        let (cursors, primary) = cursorsWithPrimary()
-        let text = incoming.string as NSString
-        // The lines, without a final line break.
-        var lines: [NSRange] = []
-        var loc = 0
-        while loc <= text.length {
-            let newline = text.rangeOfCharacter(from: .newlines, options: [], range: NSRange(location: loc, length: text.length - loc))
-            if newline.location == NSNotFound {
-                lines.append(NSRange(location: loc, length: text.length - loc))
-                break
+        guard isEditable, let type = pboard.availableType(from: NoteDocument.readableTypes),
+              let incoming = NoteDocument.read(from: pboard, type: type), !incoming.holdsLineObjects else { return false }
+        if type == .string {
+            let range = NSRange(location: 0, length: incoming.length)
+            for key in [NSAttributedString.Key.stBold, .stItalic] where typingAttributes[key] != nil {
+                incoming.addAttribute(key, value: true, range: range)
             }
-            lines.append(NSRange(location: loc, length: newline.location - loc))
-            loc = NSMaxRange(newline)
         }
-        if lines.count > 1, lines.last?.length == 0 { lines.removeLast() }
-
-        var pieces: [(NSRange, NSAttributedString)?] = []
-        var chips = lines.count == 1 ? [] : firstChips
-        for (i, cursor) in cursors.enumerated() {
-            let piece: NSMutableAttributedString
-            if lines.count == 1 {
-                // Each cursor gets its own copy, so no chip is in two places.
-                guard let (fresh, freshChips) = pastedText(from: pboard) else { return false }
-                piece = fresh
-                chips += freshChips
-            } else if i < lines.count {
-                let last = i == cursors.count - 1 ? lines[lines.count - 1] : lines[i]
-                let range = NSRange(location: lines[i].location, length: NSMaxRange(last) - lines[i].location)
-                piece = NSMutableAttributedString(attributedString: incoming.attributedSubstring(from: range))
-            } else {
-                pieces.append(nil)
-                continue
-            }
-            let prefix = LineParser.parse(ownedStorage, paragraphContaining: cursor.range.location)
-            let at = cursor.range.location
-            let mode: NoteDocument.FirstLineMode = at == prefix.start ? .convert
-                : at == prefix.contentStart ? (prefix.marker == nil ? .convert : .strip) : .keep
-            NoteDocument.normalizeLists(piece, firstLine: mode)
-            pieces.append((cursor.range, piece))
-        }
-        performMultiEdit(pieces, cursors: cursors, primary: primary, kind: .paste)
-        for chip in chips { lookUp(chip, title: chip.title.isEmpty, icon: true) }
+        insertPasted(incoming, isNote: type == NoteDocument.noteFragmentType)
         return true
     }
 }

@@ -28,17 +28,18 @@ Public access in `SticklerCore` was added by a compiler-error-driven script, so 
 - **`SticklerApp`**: the app delegate and main menu.
 - **`NotesController`**: owns every note and its window controller; opening, closing, archiving, trashing, the hourly trash purge, editing closed notes (an offscreen `NoteTextView`, for renaming tags across notes).
 - **`NoteWindowController`**: one note's window: the auto-hiding title bar and its buttons, collapse to a strip, pinning, sizing, the ⋯ menu, export, title. `NoteWindowController+Sync` adds the sync indicator and presence.
-- **`NoteTextView`**: the editor, an `NSTextView` subclass, split across `NoteTextView+*.swift` files by feature (Paste, Images, Tables, Widgets, Tags, Stamps, Numlists, SmartChecklists, MultiCursor, Highlights, MathDeclarations, TextEdits, Changes, Animation).
+- **`NoteTextView`**: the editor, an `NSTextView` subclass, split across `NoteTextView+*.swift` files by feature (Paste, Images, Tables, Widgets, Tags, Stamps, Numlists, SmartChecklists, MultiCursor, Highlights, TextEdits, Changes, Animation), with `NoteTextView+Editor.swift` its link to the core's editor and `NoteTextView+Core.swift` its mirror for structure.
 - **`NoteLayoutManager`**: custom drawing: hidden heading marks and folded text (null or zero-advance glyphs), quote bars, thread lines, chevrons, the ⋯ of folded lines, code backgrounds and line numbers, number highlights, math answers and terms.
 - **`NoteStyler`** (in `NoteStyle.swift`): derives every display attribute from the text after each edit.
-- **`NoteDocument`**: converts between a `Note` and the text storage (attachments, ranges), and writes Markdown.
+- **`NoteDocument`**: converts between a `Note` and the text storage (attachments, ranges), and to and from the clipboard.
 - **`TableView`**: a table, drawn and edited as its own view inside the note, split across `TableView+*.swift`.
 - **`AllNotesWindowController`**: All Notes.
 
 ## How the editor works
 
-- **The text is the truth.** Structure is the plain text (`format/NoteFormat.md`, "Text"); every display attribute (fonts, indents, quote bars, code, tags, heading marks hidden) is derived from it by `NoteStyler` after each edit. Objects are `NSTextAttachment`s on U+FFFC; `BlockAttachment` is the protocol for line objects (images, widgets, tables).
-- **After an edit** (`flushRestyle`): restyle, then folds, numbered lists, anchors, widgets, tables, checklist display, and the smart-checklist tidy, in the same undo group.
+- **What's shown is derived.** A note's content is the core's editor's (next point), and the text storage is its copy on screen. Structure is the plain text (`format/NoteFormat.md`, "Text"); every display attribute (fonts, indents, quote bars, code, tags, heading marks hidden) is derived from it by `NoteStyler` after each edit. Objects are `NSTextAttachment`s on U+FFFC; `BlockAttachment` is the protocol for line objects (images, widgets, tables).
+- **The core's editor decides what an edit does** (`NoteTextView+Editor.swift`; [edit-api.md](../old/edit-api.md), "Phase 5"). The view sends what the person did (`perform`) and makes the changes it gives back (`apply`). What AppKit or the app's own code changes in the text storage (inside `shouldChangeText` … `didChangeText`) is recorded in the core as it is. The core keeps undo; `NoteUndoManager` is the window's undo manager, and `beginUndoGrouping`, `asSeparateUndoStep` and the end of the event part the steps of edits the view made. Changes to a line's data or an object that aren't text edits call `recordLine` or `recordObject`. In a debug build `verifyCore` compares the two after every edit, and the checks fail on a mismatch.
+- **After an edit** (`flushRestyle`): restyle, then folds, numbered lists, anchors, widgets, tables and checklist display. Putting smart checklists in order is the core's, in the edit's own undo step.
 - **Text edits** (`NoteTextView+TextEdits.swift`): an edit inside one line's text that leaves the line's shape alone (indent, marker, heading marks, fence, empty or not) restyles only that line and skips the whole-note passes. Anything else is structural and recomputes everything. Done sections and headings are cached between edits.
 - **Derived values outside the text storage:** number highlights, math answers and terms live in `NoteLayoutManager`, drawn from the widget engine's results, so they don't edit the text and throw away layout. Room for an answer or a ⋯ is kerning, changed only where it changes.
 - Saves are debounced; `savedContent` reads the note once per save.
@@ -58,7 +59,7 @@ Public access in `SticklerCore` was added by a compiler-error-driven script, so 
 
 ## Performance
 
-Typing costs about 5.5 ms per keystroke in a 44,000-character note (release build), checked by `swift run -c release -Xswiftc -enable-testing SticklerChecks typing-perf` (an 8 ms budget, and no keystroke may edit more than 2,000 characters of text storage). Signposts (`Signposts.swift`, subsystem `app.stickler`) time every step after an edit in Instruments. Still to do: a cache of fold sections, and widgets that keep their value when an edit didn't touch their part of the note. Full story: [long/2026-12-04-macos-editor-performance.md](../long/2026-12-04-macos-editor-performance.md).
+Typing costs about 7.0–7.7 ms per keystroke in a 42,000-character note with a table in it, and about the same in the table's cells (release build, 2026-12-17), checked by `swift run -c release -Xswiftc -enable-testing SticklerChecks typing-perf` (an 8 ms budget, and no keystroke may edit more than 2,000 characters of text storage). Signposts (`Signposts.swift`, subsystem `app.stickler`) time every step after an edit in Instruments. Still to do: a cache of fold sections, and widgets that keep their value when an edit didn't touch their part of the note. Full story: [long/2026-12-04-macos-editor-performance.md](../long/2026-12-04-macos-editor-performance.md).
 
 ## Features
 
@@ -110,7 +111,7 @@ Choices made without asking: the line length is in points, not characters; a sma
 
 **Design.** ⇧⏎ inserts U+2028. The title bar's text style button names the line's style (Body, H1–H6, Bullet, Numlist, Checklist, Code, Quote) and picks another. Undo: ⌘Z, or the undo arrow in the title bar. ⌥⌘⌫ deletes a line with everything nested under it. Find: ⌘F, with Use Selection for Find on ⌥⌘E (⌘E exports). Spelling is the system's, under Edit ▸ Spelling and Grammar. Dragging a selection moves it, ⌥ copies; images show a drop line between paragraphs. Notes scroll 100 points past their last line, and typing near the bottom scrolls as arrow keys do (centering the caret, eased over 0.18 s).
 
-**Implementation.** `NoteTextView`, `NoteTextView+TextEdits`, `DropTarget`, `NoteTextView+Animation`. Markdown text style changes go through the same paths as typed triggers. `applyTextStyle` takes every selected line to body text before giving it a non-heading style; `toggleList` replaces a heading's marks and skips code-block lines; the Code command and a backtick typed over whole lines go through `applyTextStyle(.codeBlock)`, so lines lose their markers before being fenced.
+**Implementation.** `NoteTextView`, `NoteTextView+TextEdits`, `DropTarget`, `NoteTextView+Animation`. Typing, text styles and commands are the core's ("How the editor works").
 
 ### Formatting ([features/formatting.md](../features/formatting.md))
 
@@ -148,7 +149,7 @@ Choices made without asking: the line length is in points, not characters; a sma
 
 **Design.** The Done header shows "Done (n)" with a chevron on the left and a ⋯ on the right, shown on hover. ✕ beside each checked item. ⋯ ▸ Smart Checklists: Use Global Setting, On or Off.
 
-**Implementation.** `SmartChecklists.swift` (groups, Done sections, tidy) and `NoteTextView+SmartChecklists`. The tidy runs in the edit's undo group: `NoteWindow.sendEvent` and `NSMenu.didSendActionNotification` call `flushChecklistTidy()` synchronously, since run-loop ordering alone left it a separate undo step with hardware keys. Copies draw their item's text rather than holding it. `pendingFoldReveal` keeps undo from opening collapsed Done sections.
+**Implementation.** `SmartChecklists.swift` (groups, Done sections, copies and how they're drawn) and `NoteTextView+SmartChecklists`. Moving items and putting the groups in order is the core's, in the edit's undo step; after an edit the view made itself, `settleNativeEdits` asks for it once the event is over.
 
 ### Numbered lists ([features/numbered-lists.md](../features/numbered-lists.md))
 
@@ -184,19 +185,19 @@ Choices made without asking: the line length is in points, not characters; a sma
 
 **Design.** Settings ▸ General ▸ "Automatically close quotation marks and brackets", with a checkbox per pair. Pairs curly with Edit ▸ Substitutions ▸ Smart Quotes on.
 
-**Implementation.** `AutoPair` rules shared by one cursor and many (`pairsAtCaret`, `surroundAtCursors`). Table cells never auto-pair.
+**Implementation.** The core's (`pairing.rs`), in the note and in tables' cells; `coreSettings` gives it the pairs chosen in Settings (`AutoPair`) and the language's curly quotes.
 
 ### Several cursors ([features/multi-cursor.md](../features/multi-cursor.md))
 
 **Design.** ⌘-click adds a cursor, ⌘-drag a selection, ⌘-double/triple-click a word/paragraph. Extra carets are drawn in the text's color and blink with the real one. Escape or a plain click goes back to one.
 
-**Implementation.** `NoteTextView+MultiCursor` (`TextCursor`, `allSelectedRanges`), `TableView+MultiCursor` (`cellCursorTargets()`). Choices: Code with mixed cursors leaves ones already in code alone; Code can't remove fences at several cursors; table cells don't surround.
+**Implementation.** What's done at the cursors is the core's (`cursors.rs`; in tables, `input_at_cells`). `NoteTextView+MultiCursor` (`TextCursor`, `allSelectedRanges`) and `TableView+MultiCursor` (`CellCursor`) keep the cursors, move them and draw them. Code can't remove fences at several cursors.
 
 ### Copy and paste ([features/copy-and-paste.md](../features/copy-and-paste.md))
 
 **Design.** Edit ▸ Plain Copy (⇧⌘C) and Plain Paste (⇧⌘V); Paste and Match Style as usual.
 
-**Implementation.** `NoteTextView+Paste` (Markdown in, Markdown, RTF and HTML out), `NoteHTML` for HTML. Quotes, numbered items, stamps and widget names parsed on paste.
+**Implementation.** In: `NoteDocument.read` takes the clipboard down to text, bold, italic and strikethrough, `insertPasted` makes chips and stamps of what only the app can read (`makeChips`, `makeStamps`), and the core reads the rest as Markdown (`PasteRich`; Stickler's own format is `PasteNote`). In tables, `TableView.paste`. Out: `writeSelection`, with `NoteDocument.markdownExport` for other apps (highlights as `==`, and bold and italic only in the RTF beside it). `NoteTextView+Paste` is the `:paste` widget's.
 
 ### Break out to a new note ([features/break-out.md](../features/break-out.md))
 
@@ -208,7 +209,7 @@ Choices made without asking: the line length is in points, not characters; a sma
 
 **Design.** The list is a popover under the `#` (`CompletionMenu`), with `Create “name”` on top: ↑/↓, Return or Tab, Escape. Clicking in the note, or in another window or app, puts it away. Click a tag in a note to color it.
 
-**Implementation.** A tag is a `TagAttachment` (`TagChip.swift`) in the editor and a `NoteTag` in `Note.tagObjects` (key `tags`), so what's saved is what's shown: no conversion between saved and shown offsets. `NoteTextView+Tags`: `tagCompletionCandidate` (only with whitespace or the line's end after the caret), `nextTagCompletion` (typing reopens it; caret moves don't), `insertTag`. `mouseDown` and `NoteWindowController.windowDidResignKey` put the list away. `Note.makeTagsFromText` (core `Tags.swift`) reads a file without `tags` (`TagParser` is only for that now, and All Notes' tag names). `NoteDocument.expandingTags` spells tags out for other apps, Markdown and Plain Copy. HTML export draws a `TagAttachment` as `<span class="tag">`. Sync: `tags` is a placed list, and `NoteSync` writes and reads the `tagsAreObjects` prop. `TagColors` is stored under `TagColors` in user defaults. Renaming and deleting across notes go through `NotesController.editText`.
+**Implementation.** A tag is a `TagAttachment` (`TagChip.swift`) in the editor and a `NoteTag` in `Note.tagObjects` (key `tags`), so what's saved is what's shown: no conversion between saved and shown offsets. `NoteTextView+Tags`: `tagCompletionCandidate` (the core says when there's a `#tag` to complete; the app adds every note's tags), `nextTagCompletion` (typing reopens it; caret moves don't), `insertTag`. `mouseDown` and `NoteWindowController.windowDidResignKey` put the list away. `Note.makeTagsFromText` (core `Tags.swift`) reads a file without `tags` (`TagParser` is only for that now, and All Notes' tag names). `NoteDocument.expandingTags` spells tags out for other apps, Markdown and Plain Copy. HTML export draws a `TagAttachment` as `<span class="tag">`. Sync: `tags` is a placed list, and `NoteSync` writes and reads the `tagsAreObjects` prop. `TagColors` is stored under `TagColors` in user defaults. Renaming and deleting across notes go through `NotesController.editText`.
 
 ### Links ([features/links.md](../features/links.md))
 
@@ -246,13 +247,13 @@ Hovering a chip shows its address as a tooltip, in tables' cells too.
 
 **Design.** Tab, ⇧Tab, Return; ⌘ and an arrow to the next cell; ⌥Return and ⌥Tab add a row or column; ⌘Return leaves below, ⌘↑ from the top row above, Escape selects the table. ⌃⌥⌘-arrows move rows and columns; ⌃⌘-arrows size them by 10 points. Grab handles stick with frozen rows, below any stuck headings, and below the title bar when auto-hide is off; a bar showing for a moment covers them, as it does stuck headings. Delete empties cells; ⌘⌫ deletes rows, columns or the table.
 
-**Implementation.** `NoteTable` (core `TableContent` and its normalising), `NoteTable.swift` in Kit, `TableView` (2,400 lines) and `TableView+Formatting`, `+Images`, `+MultiCursor`, `+Widgets`; `NoteTextView+Tables` hosts them. What sticks is placed from `visibleTop`: the top of the visible text plus `NoteTextView.stickyInset`, or the bottom of `StickyHeadingView.area` if lower; the heading view tells tables to update when its area changes. Table positioning lays out the whole note, which is one thing blocking non-contiguous layout.
+**Implementation.** `NoteTable` (core `TableContent` and its normalising), `NoteTable.swift` in Kit, `TableView` (2,300 lines) and `TableView+Formatting`, `+Images`, `+MultiCursor`, `+Widgets`; `NoteTextView+Tables` hosts them. What sticks is placed from `visibleTop`: the top of the visible text plus `NoteTextView.stickyInset`, or the bottom of `StickyHeadingView.area` if lower; the heading view tells tables to update when its area changes. Table positioning lays out the whole note, which is one thing blocking non-contiguous layout.
 
 ### Table cells ([features/table-cells.md](../features/table-cells.md))
 
 **Design.** Formatting shortcuts as in the note; ⇧Return breaks a line; ⌘-drag an image's edge crops it.
 
-**Implementation.** `TableView+Formatting` (per-cell attributed text), `TableView+Images`, `TableLinks` (`CellObject<Value: CellPlaced>`; `CellLink` is a typealias), `TableObjects`, `TableView+Widgets`, `TablePaste`.
+**Implementation.** `TableView+Editor` (what's done in cells, sent to the core; text styles, their markers and clicks), `CellFonts.styled` (a style's faces, color and room for its marker), `TableView+Formatting` (what formatting applies to, and highlights), `TableView+Images`, `TableLinks` (`CellObject<Value: CellPlaced>`; `CellLink` is a typealias), `TableObjects`, `TableView+Widgets`, `TablePaste`.
 
 ### Widgets ([features/widgets.md](../features/widgets.md))
 
@@ -276,7 +277,7 @@ Hovering a chip shows its address as a tooltip, in tables' cells too.
 
 **Design.** Answers in the accent color; terms faintly outlined. `@` or ⌘. (Format ▸ Insert Math Operation…) for the operation list; with ⌘., typing narrows the list without typing into the note. Variable completion under the caret. Popover: Show fractions, Show as improper fraction, Ignore headings, direction. macOS's Math Results are turned off while the caret is in a math area.
 
-**Implementation.** `WidgetEngine` and `MathOperation` (core), `MathOperations` (the list), `NoteTextView+MathDeclarations` (`:=` boxes, `MathLine`).
+**Implementation.** `MathOperations` (terms clicked, and the list opened with ⌘.); the operations, variables, `:=` boxes, Tab and renaming are the core's (`math.rs`), as is the arithmetic (`WidgetEngine`).
 
 ### Paste widget ([features/paste-widget.md](../features/paste-widget.md))
 
@@ -292,7 +293,7 @@ Hovering a chip shows its address as a tooltip, in tables' cells too.
 
 **Design.** ⌘E or ⋯ ▸ Export…: a save panel with a Format menu (Markdown, Plain Text, PDF, HTML, Other…) and, for PDF and HTML, Show Stylesheet. ⋯ ▸ Show in Finder shows the note's file.
 
-**Implementation.** `NoteDocument.markdown`, `NoteExport`, `NoteHTML` (semantic HTML), `ExportStyles` (the base and default stylesheets; `stylesheetOverride` for checks), `NotePDF` (a `WKWebView` print operation). WebKit ignores `@page { size }`, hence `--paper-size`; headings use a `::after` spacer since `break-after: avoid` is unreliable.
+**Implementation.** `NoteDocument.markdown` (the core's `note_markdown`), `NoteExport`, `NoteHTML` (semantic HTML), `ExportStyles` (the base and default stylesheets; `stylesheetOverride` for checks), `NotePDF` (a `WKWebView` print operation). WebKit ignores `@page { size }`, hence `--paper-size`; headings use a `::after` spacer since `break-after: avoid` is unreliable.
 
 ### Sync ([features/sync.md](../features/sync.md))
 
@@ -345,4 +346,8 @@ Hovering a chip shows its address as a tooltip, in tables' cells too.
 - 2026-12-16 — `scripts/build.sh release`: Developer ID signing, notarization and stapling, for builds other Macs can open.
 - 2026-12-16 — `build.sh release` makes a laid-out disk image instead of a zip.
 - 2026-12-16 — The Settings notice about privacy now says notes are encrypted on their way to the server and that whoever runs it can read them, marked Beta (`cross-platform/sync/tweaks-2`).
+- 2026-12-16 — A note's text is edited through the core's editor, which keeps undo; changes from another device no longer clear it. Widgets start with `;`, or another character chosen in Settings. A table's empty edges stay while anyone's cursor is in the table.
 - 2026-12-16 — Settings ▸ Sync asks for a new password after a sign-in with a temporary one (`SyncSession.replaceTemporaryPassword`, on the server's `password_change_required`); a sign-in that fails after getting its token signs that device out again.
+- 2026-12-17 — Tables' cells are edited through the core (`TableView+Editor`), with text styles (headings, checklist items, quotes); pasting reads Markdown through it too. A change to a table's contents no longer lays the note out again; `typing-perf` times a cell.
+- 2026-12-17 — The lists under the caret, what's pasted into which cells, and the Markdown export are the core's.
+- 2026-12-20 — The edit API (the core's editor, undo, tables' cells, paste, Markdown export) merged into `main` and released in 0.7.3.

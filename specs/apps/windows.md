@@ -1,6 +1,15 @@
 # Stickler for Windows
 
-**Not started.** This spec is the design to build from: what's decided, what Piper still has to decide ("Decisions"), and a section per feature. It's [rust-core](../initiatives/rust-core.md)'s step 7, the roadmap's step 3 (`specs/project.md`). What this spec proposes, the shortcuts included, is Claude's suggestion until Piper confirms it.
+**Started 2026-12-16**, merged into `main` on 2026-12-20 (not released): one note's editor window on the core's edit API ([old/edit-api.md](../old/edit-api.md), its design and history). What's built is below; what's next is what's around the note: All Notes, settings, sync and the note window's own bar. Otherwise this spec is the design to build from: what's decided, what Piper still has to decide ("Decisions"), and a section per feature. It's [rust-core](../initiatives/rust-core.md)'s step 7, the roadmap's step 3 (`specs/project.md`). What this spec proposes, the shortcuts included, is Claude's suggestion until Piper confirms it.
+
+## What's built (2026-12-16)
+
+`apps/desktop/` (`CLAUDE.md` there says how to build): `stickler.exe [note.json]`, one note's window, saving each edit with `QSaveFile`; no All Notes, settings, sync or note window chrome yet.
+
+- **What works:** every text feature (lists, checklists, smart checklists, headings, folding, quotes, code, formatting, several cursors, copy and paste), tags, stamps, links (an address only), widgets with their values, math, and tables. **What's missing** is under each feature below: images, code colouring, clicking objects, find, and everything around the note (All Notes, settings, sync, the note window's own bar).
+- **`NoteEdit`** (a `QTextEdit`) sends keys, typed text and an input method's finished text to the core's `NoteEditor` (`core/cxx`) and applies the changes it gives back, and nothing else changes its document: a stray change (a Qt default not caught) reloads it from the core. Its own undo is off. Each character's formatting kinds and each line's data are kept on the document's formats (`KindsProperty`, `StyleProperty`…), and objects' JSON on their U+FFFC (`Objects.h`).
+- **Learned:** Qt restarts its caret's blink only for keys it handles itself, so the editor draws its own caret (steady while typing, blinking after a pause). Lines a change touches are laid out again (`markContentsDirty`), or an emptied line keeps a caret sized for no font. Folded lines are invisible blocks, and the caret is kept out of them by hand (`skipHidden`), stopping past a ⋯ where it's drawn. `ring` needs clang for ARM64, and with clang on the path CMake must be told to use MSVC (`build.cmd`).
+- **Shortcuts built:** those proposed under Formatting, Highlights (yellow), Headings, Lists, Quotes, Code (inline), Checklists, Indentation (Alt+↑/↓, Ctrl+]/[), Copy and paste, Links (Ctrl+K, an address only), Editing (Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z, Ctrl+Shift+K, Ctrl+Backspace/Delete for words), plus clicks on checklist circles, fold chevrons and ⋯, and a Done section's ⋯ and ✕.
 
 Notes are windows, as on the Mac, with All Notes as the home window. Notes **behave** exactly as the features describe (they hold the same things, compute the same answers, and round-trip byte for byte), and **look and handle** like a Windows 11 app. Wherever the Mac follows a macOS convention, Windows follows Windows'.
 
@@ -80,8 +89,8 @@ Code is written on the Mac; Windows only pulls and builds. Never commit or push 
 - **The VM:** Windows 11 on ARM64 (build 26300), in Parallels, on Shared networking, at `10.211.55.18`. Log in from the Mac with `ssh wvm`, which needs no password. OpenSSH Server runs in it, with an inbound firewall rule for port 22 on every profile. The account (`piperdeck`) is an administrator with no password, so SSH only works by key: the Mac's `~/.ssh/id_ed25519.pub` is in `C:\ProgramData\ssh\administrators_authorized_keys` (ASCII, permissions for Administrators and SYSTEM only). SSH's shell is `cmd`.
 - **The code:** the VM's clone pulls from the Mac's checkout over SSH, so `origin` in the VM is `piperdeck@10.211.55.2:/Users/piperdeck/Documents/stickler` (the Mac on Parallels' network), not GitHub. Parallels' shared folder works in File Explorer but can't be reached from SSH sessions, where builds run. The Mac's Remote Login is on, with "Allow full disk access for remote users" (System Settings ▸ General ▸ Sharing ▸ Remote Login ⓘ): without it macOS keeps SSH sessions out of `~/Documents`, and Git in the VM reports the checkout as "not a git repository" (a symlink from outside Documents doesn't get round it). The VM's own key (`C:\Users\piperdeck\.ssh\id_ed25519`, no passphrase, comment `wvm-git`) is in the Mac's `~/.ssh/authorized_keys`, limited to Git: `command="/usr/bin/git-shell -c \"$SSH_ORIGINAL_COMMAND\""`, with no forwarding and no terminal. So the VM can fetch (and push, if it ever must) but can't open a shell on the Mac. To build a branch: `git fetch`, then `git switch <branch>` (or `git pull`), in the VM's clone.
 - **Parallels pauses the VM** when no Windows app is active ("Pause idle"), and SSH sessions don't count, so a long install or build over SSH stops halfway. Turn it off in the VM's Configure ▸ Options ▸ Optimization. `prlctl resume` needs Parallels' Pro edition, so a paused VM is resumed from its window.
-- **Tools:** `apps/desktop/scripts/setup-windows.ps1` installs everything and clones the Mac's checkout into `C:\src\stickler` (run it as an administrator; safe to run again, skipping what's installed): Python 3.13, Git for Windows, CMake, Ninja, Rust (`rustup`, with the `aarch64-pc-windows-msvc` and `x86_64-pc-windows-msvc` targets), Visual Studio Build Tools 2022 (C++ for ARM64 and x64, and the Windows SDK), and Qt 6.12.1 for both processor types in `C:\Qt\6.12.1\msvc2022_arm64` and `msvc2022_64`, with `qtimageformats` (SVG is in the base). Qt comes from `download.qt.io` through `apps/desktop/scripts/get-qt.py`, which checks each archive's SHA-1: `aqtinstall` 3.3.0 can't find x64 packages since Qt moved them into per-compiler folders, and Qt's own installer needs an account. On a fresh VM, copy the two scripts across with `scp` first, since there's no Git to clone with.
-- **The app on the desktop:** a program started over SSH runs in a session with no desktop, so builds and tests run over SSH (`QT_QPA_PLATFORM=offscreen` for tests and snapshots) but nothing shows on screen. To install and relaunch the app where Piper sees it, the build script quits it cleanly, installs, and starts it through a scheduled task that runs in Piper's signed-in session (`schtasks /create /it …` once, then `schtasks /run`).
+- **Tools:** `apps/desktop/scripts/setup-windows.ps1` installs everything and clones the Mac's checkout into `C:\src\stickler` (run it as an administrator; safe to run again, skipping what's installed): Python 3.13, Git for Windows, CMake, Ninja, LLVM (clang, which `ring` needs for ARM64), Rust (`rustup`, with the `aarch64-pc-windows-msvc` and `x86_64-pc-windows-msvc` targets), Visual Studio Build Tools 2022 (C++ for ARM64 and x64, and the Windows SDK), and Qt 6.12.1 for both processor types in `C:\Qt\6.12.1\msvc2022_arm64` and `msvc2022_64`, with `qtimageformats` (SVG is in the base). Qt comes from `download.qt.io` through `apps/desktop/scripts/get-qt.py`, which checks each archive's SHA-1: `aqtinstall` 3.3.0 can't find x64 packages since Qt moved them into per-compiler folders, and Qt's own installer needs an account. On a fresh VM, copy the two scripts across with `scp` first, since there's no Git to clone with.
+- **The app on the desktop:** a program started over SSH runs in a session with no desktop, so builds and tests run over SSH (`QT_QPA_PLATFORM=offscreen` for tests and snapshots) but nothing shows on screen. To install and relaunch the app where Piper sees it, `apps\desktop\scripts\install.cmd` builds it, quits it cleanly, installs it in `%LOCALAPPDATA%\Programs\Stickler` with Qt's DLLs, and starts it, quitting and starting through scheduled tasks that run in Piper's signed-in session (`schtasks /create /it`, then `schtasks /run`).
 - **Checks:** the core's own tests (`cargo test`); the format fixtures loaded and saved byte for byte; Qt Test checks of the editor through real windows, offscreen. Typing speed measured as on the Mac (a 44,000-character note, 8 ms a keystroke).
 
 ## Features
@@ -150,6 +159,8 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 
 **Design.** As on the Mac: "Done (n)" with its chevron and ⋯, a ✕ beside each checked item, and ⋯ ▸ Smart Checklists (Use Setting, On, Off).
 
+**Implementation.** Built 2026-12-16, except the setting. The core does the work (`core/src/editor/smart_checklists.rs`); `NoteEdit` draws the header, its ⋯ menu and the ✕ (under the pointer), and keeps the caret off checked items (`keepOffDone`). The note's own choice is in the right-click menu until the note window has a ⋯ menu. Until there's a setting it's off, so a note that doesn't choose for itself has its Done sections taken apart when it's opened.
+
 ### Numbered lists ([features/numbered-lists.md](../features/numbered-lists.md))
 
 **Design.** Ctrl+Shift+O (for "ordered"). Click a number for a flyout with Sequence (Continue, Start Over) and Style, each choice drawn as it will look.
@@ -178,7 +189,9 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 
 ### Several cursors ([features/multi-cursor.md](../features/multi-cursor.md))
 
-**Design.** Alt+click adds a cursor, Alt+drag a selection (decision 13); Escape or a plain click goes back to one. Not in the first build (decision 22).
+**Design.** Alt+click adds a cursor, Alt+drag a selection (decision 13); Alt+double-click a word and Alt+triple-click a paragraph; Alt+click on a caret takes it away. Escape or a plain click goes back to one. Built 2026-12-16, ahead of the first build (decision 22), in tables too.
+
+**Implementation.** The core acts at every cursor (`core/src/editor/cursors.rs`). `NoteEdit`'s own cursor is the main one, and `m_extra` holds the others; the caret's keys run Qt's own handling at each in turn (`moveCursors`).
 
 ### Copy and paste ([features/copy-and-paste.md](../features/copy-and-paste.md))
 
@@ -218,11 +231,15 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 
 ### Tables ([features/tables.md](../features/tables.md))
 
-**Design.** Tab, Shift+Tab and Enter move between cells; Ctrl and an arrow go to the next cell. Alt+Enter adds a row and Alt+Shift+Enter a column. Ctrl+Shift+Enter leaves the table below it, and Ctrl+↑ in the top row leaves above. Escape selects the table. Alt+Shift and an arrow move rows and columns (as Alt+↑ and Alt+↓ move lines); sizes are dragged. Delete empties cells; Ctrl+Shift+Delete deletes rows, columns or the table.
+**Design.** Tab, Shift+Tab and Enter move between cells; Ctrl and an arrow go to the next cell. Alt+Enter adds a row and Alt+Shift+Enter a column. Ctrl+Shift+Enter leaves the table below it, and Ctrl+↑ in the top row leaves above. Escape selects the table. Alt+Shift and an arrow move rows and columns (as Alt+↑ and Alt+↓ move lines); sizes are dragged. Delete empties cells; Ctrl+Shift+Delete deletes rows, columns or the table. Handles: click to select (Shift for several), drag to move, drag an edge to size (double-click for the automatic size), right-click for the rest.
+
+**Implementation.** Built 2026-12-16. The core changes tables (`core/src/editor/tables.rs`). `TableView` is a widget over the room the text keeps for a table (`ObjectRenderer::tableSize`), placed again whenever the note scrolls or is laid out; it draws the cells from a `QTextDocument` each, and the frozen ones last, over what scrolls under them. The note's own cursor waits at the table while a cell is edited, where undo finds it. Of several cursors, the cell editor's is the main one, and `m_more` holds the rest, in any cell; every key goes to them all (`keyAtAll`).
 
 ### Table cells ([features/table-cells.md](../features/table-cells.md))
 
 **Design.** Formatting shortcuts as in the note; Shift+Enter breaks a line.
+
+**Implementation.** The cell being edited has a `NoteEdit` of its own (its second constructor) on the core's editor for the cell, put back into the table after each edit; `onKey`, `onPaste` and `onMenu` give the table the first say. Images are their file's name until images are drawn.
 
 ### Widgets ([features/widgets.md](../features/widgets.md))
 
@@ -241,6 +258,8 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 ### Math ([features/math.md](../features/math.md))
 
 **Design.** Answers in the accent colour; terms faintly outlined. `@` or Ctrl+. for the operation list. Variable completion under the caret. Options: Show fractions, Show as improper fraction, Ignore headings, direction.
+
+**Implementation.** Built 2026-12-16, except the options. The core does the editing (`core/src/editor/math.rs`). `NoteEdit` draws the answers and outlines (`refreshMath`, `drawMath`), a line with an answer keeping room for it with a right margin; an answer isn't in the document, so a selected one is the view's own state (`m_selectedAnswer`).
 
 ### Paste widget ([features/paste-widget.md](../features/paste-widget.md))
 
@@ -280,3 +299,12 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 - 2026-12-14 — Decided: the editing rules and undo move into the core as part of the Windows work; Qt Widgets; the LGPL with Qt linked dynamically; `apps/desktop/`; ARM64 and x64; Windows 11 only. The name waits for Piper, before any tester installs the app. The VM pulls from the Mac over SSH (Git only) rather than through the shared folder.
 - 2026-12-14 — Decided: the core is called through `cxx` (`uniffi-bindgen-cpp` can't do async or UniFFI 0.33). Qt 6.12.1, moving to each new Qt release about twice a year under the LGPL; the VM's tools installed by `apps/desktop/scripts/setup-windows.ps1`.
 - 2026-12-15 — The VM's clone pulls from the Mac; that needs full disk access for Remote Login, since macOS keeps SSH sessions out of `~/Documents`.
+- 2026-12-16 — A first editor window on the core's edit API, through `core/cxx`, built with `apps/desktop/scripts/build.cmd`; LLVM added to the VM's tools.
+- 2026-12-16 — `install.cmd` installs the app in the VM and starts it on its desktop.
+- 2026-12-16 — Smart checklists, on the core's; unchecked circles no longer drawn filled.
+- 2026-12-16 — Several cursors, with Alt+click and Alt+drag.
+- 2026-12-16 — Math: answers, outlined numbers, Tab between them, the operation and variable lists, Ctrl+. and renaming variables.
+- 2026-12-16 — Tables, with cells' text styles.
+- 2026-12-16 — Several cursors in a table.
+- 2026-12-16 — The editor takes changes from another device in place (`NoteEdit::receive`), keeping the cursors, scrolling and undo; nothing calls it until there's sync.
+- 2026-12-20 — The editor merged into `main` (`cross-platform/rust-core/changes-6`); not yet released.

@@ -1,5 +1,6 @@
 import AppKit
 import SticklerCore
+import SticklerRust
 
 // Date stamps and `:paste` widgets in table cells. A stamp works as it does in a note's text:
 // click it to pick another day, right-click it for its menu. A `:paste` is clicked for its
@@ -76,9 +77,11 @@ extension TableView {
         }
     }
 
-    /// Whether a click at `point` would act on a stamp or widget (so the pointer is a hand).
+    /// Whether a click at `point` would act on a stamp, widget or checkbox (so the pointer is a hand).
     func isOverCellWidgetOrStamp(_ point: NSPoint) -> Bool {
-        guard textView?.isEditable == true, let hit = cellObject(at: point) else { return false }
+        guard textView?.isEditable == true else { return false }
+        if checkbox(at: point) != nil { return true }
+        guard let hit = cellObject(at: point) else { return false }
         return hit.kind != .chip
     }
 
@@ -89,8 +92,9 @@ extension TableView {
     /// whether it did.
     func handleCellObjectClick(at point: NSPoint, event: NSEvent) -> Bool {
         guard textView?.isEditable == true, event.clickCount == 1,
-              event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,
-              let hit = cellObject(at: point) else { return false }
+              event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty else { return false }
+        if handleCheckboxClick(at: point, event: event) { return true }
+        guard let hit = cellObject(at: point) else { return false }
         switch hit.kind {
         case .chip:
             return false
@@ -288,41 +292,11 @@ extension TableCellEditor: CompletionMenuHost {
     /// (after a colon and the letters typed so far), and in a cell holding nothing but `:` and
     /// letters, `:paste` too.
     func cellCompletionCandidate() -> WidgetCompletion? {
-        guard let table, table.textView?.isEditable == true, !table.hasExtraCursors, table.activeImage == nil,
-              !hasMarkedText(), selectedRanges.count == 1 else { return nil }
-        let sel = selectedRange()
-        guard sel.length == 0, sel.location > 0 else { return nil }
-        let ns = string as NSString
-        guard !CodeParser.inlineSpans(ns, in: NSRange(location: 0, length: ns.length))
-            .contains(where: { sel.location > $0.location && sel.location < NSMaxRange($0) }) else { return nil }
-        // The word being typed: letters back from the caret, after a colon.
-        var start = sel.location
-        while start > 0, let c = Unicode.Scalar(ns.character(at: start - 1)), CharacterSet.letters.contains(c) { start -= 1 }
-        guard start > 0, ns.character(at: start - 1) == 0x3A else { return nil }
-        let colon = start - 1
-        if colon > 0 {
-            // Only where a word could start: after a space or a line break, or an opening bracket or quote.
-            guard let before = Unicode.Scalar(ns.character(at: colon - 1)),
-                  CharacterSet.whitespacesAndNewlines.contains(before) || "([{\"'“‘".unicodeScalars.contains(before)
-            else { return nil }
-        }
-        if sel.location < ns.length, let next = Unicode.Scalar(ns.character(at: sel.location)),
-           CharacterSet.alphanumerics.contains(next) { return nil }
-        let query = ns.substring(with: NSRange(location: start, length: sel.location - start))
-        let alone = colon == 0 && sel.location == ns.length
-        // Mid-text, a stamp needs a letter or two typed first, as in a note.
-        guard alone || !query.isEmpty else { return nil }
-        let matches = NoteMacro.all.filter { macro in
-            guard macro.offeredName(for: query) != nil else { return false }
-            switch macro {
-            case .stamp: return true
-            case .widget(let kind): return alone && TableContent.cellWidgetKinds.contains(kind)
-            case .table: return false
-            }
-        }
-        guard !matches.isEmpty else { return nil }
-        return WidgetCompletion(range: NSRange(location: colon, length: sel.location - colon), query: query,
-                                matches: matches, selected: 0)
+        guard let table, let textView = table.textView, textView.isEditable, let cell = table.active, !table.hasExtraCursors, table.activeImage == nil,
+              !hasMarkedText(), selectedRanges.count == 1, selectedRange().length == 0, string.contains(NoteWidget.character),
+              let index = textView.location(of: table.block),
+              let found = textView.core.cellCompletion(at: UInt32(index), cursor: CellCaret(cell, selectedRange())) else { return nil }
+        return WidgetCompletion(found.info, rows: found.rows)
     }
 
     /// Shows, updates or hides the list to match the text at the caret.
@@ -352,16 +326,7 @@ extension TableCellEditor: CompletionMenuHost {
     }
 
     private func showCellCompletion() {
-        let content = cellCompletion.map { completion in
-            CompletionMenu.Content(
-                rows: completion.matches.map { macro in
-                    let offered = macro.offeredName(for: completion.query) ?? macro.name
-                    let detail = offered == macro.name ? macro.summary : "\(macro.summary) (:\(macro.name))"
-                    return CompletionMenu.Row(title: ":" + offered, detail: detail)
-                },
-                selected: completion.selected, anchor: completion.range.location)
-        }
-        Self.presentCompletionMenu(self, content)
+        Self.presentCompletionMenu(self, cellCompletion?.menuContent)
     }
 
     /// Shows the list. Checks swap it out so no popover appears.
@@ -426,31 +391,6 @@ extension TableCellEditor: CompletionMenuHost {
     func insertMacro(_ macro: NoteMacro, replacing range: NSRange) {
         dismissedCellCompletion = nil
         hideCellCompletion()
-        guard let table, let storage = textStorage else { return }
-        let out: NSMutableAttributedString
-        let actionName: String
-        switch macro {
-        case .stamp(let kind):
-            out = StampAttachment.string(for: StampBlock(kind: kind, date: Date()))
-            let end = NSMaxRange(range)
-            if !(end < storage.length && (storage.string as NSString).character(at: end) == 0x20) {
-                out.append(NSAttributedString(string: " "))
-            }
-            actionName = kind.showsTime ? "Insert Date and Time" : "Insert Date"
-        case .widget(let kind) where TableContent.cellWidgetKinds.contains(kind):
-            out = WidgetAttachment.string(for: WidgetBlock(kind: kind))
-            actionName = "Insert Widget"
-        default:
-            return
-        }
-        // Not bold or italic, whatever's around it.
-        var attrs = typingAttributes
-        for key in CellFormatting.keys { attrs[key] = nil }
-        out.addAttributes(attrs, range: NSRange(location: 0, length: out.length))
-        table.commitSession()
-        insertText(out, replacementRange: range)
-        setSelectedRange(NSRange(location: range.location + out.length, length: 0))
-        table.textView?.undoManager?.setActionName(actionName)
-        table.commitSession()
+        table?.perform(.complete(name: macro.name), at: NSRange(location: NSMaxRange(range), length: 0), name: macro.actionName, alone: true)
     }
 }

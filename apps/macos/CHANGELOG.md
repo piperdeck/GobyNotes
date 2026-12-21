@@ -9,6 +9,25 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 ## Unreleased
 
+### Bugs
+
+- Undo keeps working when a note changes on another device, and takes back only what you did here.
+- A table's empty last rows and columns stay while anyone's cursor is in the table, so a row just added on one device isn't taken away by another.
+
+### Tweaks
+
+- Widgets, tables, numbered lists and date stamps now start with `;` (`;sum`, `;now`) instead of `:`. Settings ▸ Widgets lets you choose another character, `:` included.
+- Typing `[x]` no longer makes a checked item: `-[` makes the item, and checking it is a click or ⇧⌘U.
+- In a table, ↑ from a cell's first line goes straight to the cell above, and ↓ from its last to the one below.
+- Pasting more lines than there are cursors in a table puts the rest in the cells below the last one, adding rows as needed.
+- Bold, italic and strikethrough on inline code in a cell turn it back into text, as in a note.
+- Typing `- `, `# ` and the like with several cursors starts a list or heading at each of them.
+
+### Features
+
+- A table's cell can be a heading, a checklist item or a quote: type `# `, `-[` or `> ` at its start, or use the Format menu. Click a checkbox in a cell to tick it.
+- Brackets and quotes close themselves in tables' cells, as they do in the note.
+
 ## 0.7.2 - 2026-12-16
 
 ### Bugs

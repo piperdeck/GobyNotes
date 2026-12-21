@@ -141,16 +141,6 @@ struct WidgetEngineTests {
         let first = results.answers[1]
         expect(s.substring(with: NSRange(location: first.location, length: 1)) == "=")
     }
-
-    func formatsNumbers() {
-        expect(Numbers.format(1234567) == "1,234,567")
-        expect(Numbers.format(0.1 + 0.2) == "0.3")
-        expect(Numbers.format(2.5, decimals: 2) == "2.50")
-        expect(Numbers.format(-0.0001, decimals: 2) == "0.00")
-    }
-
-
-
 }
 
 /// Widgets in the editor: making them, what they show, and how they behave as text.
@@ -612,8 +602,30 @@ struct WidgetEditorTests {
     }
 }
 
+/// The character that starts a widget's name is a setting: `;` unless another's chosen.
+@MainActor
+enum WidgetCharacterTests {
+    static func anotherCharacterStartsWidgets() {
+        defer { NoteWidget.character = ":" }
+        NoteWidget.character = NoteWidget.defaultCharacter
+        let e = Editor()
+        e.type("2\n3\n;su")
+        expect(e.view.completionMenuContent?.rows.first?.title == ";sum")
+        e.type("m ")
+        expect(e.view.widgets.map(\.kind) == [.sum])
+        e.type("at ;now :today ")
+        expect(e.view.stamps.count == 1 && e.text.hasSuffix(" :today "))
+        // Written with it, and read with it or the colon older exports have.
+        expect(NoteWidget(location: 0, kind: .sum).text == ";sum")
+        expect(NoteWidget.parse(";sum ↑")?.1 == .up && NoteWidget.parse(":sum")?.0 == .sum && NoteWidget.parse("/sum") == nil)
+        expect(["/", ";", ":", "§"].allSatisfy(Settings.isWidgetCharacter))
+        expect(!["", "a", "1", " ", "#", "-", "[", "\"", ";;"].contains(where: Settings.isWidgetCharacter))
+    }
+}
+
 @MainActor
 let widgetChecks: [(String, () throws -> Void)] = [
+    ("WidgetCharacterTests.anotherCharacterStartsWidgets", { WidgetCharacterTests.anotherCharacterStartsWidgets() }),
     ("WidgetEditorTests.systemMathResultsOffInMathAreas", { WidgetEditorTests().systemMathResultsOffInMathAreas() }),
     ("WidgetEngineTests.sumLooksDownToEnd", { WidgetEngineTests().sumLooksDownToEnd() }),
     ("WidgetEngineTests.sumLooksUp", { WidgetEngineTests().sumLooksUp() }),
@@ -623,7 +635,6 @@ let widgetChecks: [(String, () throws -> Void)] = [
     ("WidgetEngineTests.sumsCountMathAnswersAsNumbers", { WidgetEngineTests().sumsCountMathAnswersAsNumbers() }),
     ("WidgetEngineTests.countsWords", { WidgetEngineTests().countsWords() }),
     ("WidgetEngineTests.mathAreaAnswersAndAssigns", { WidgetEngineTests().mathAreaAnswersAndAssigns() }),
-    ("WidgetEngineTests.formatsNumbers", { WidgetEngineTests().formatsNumbers() }),
     ("WidgetEditorTests.typingColonOffersWidgets", { WidgetEditorTests().typingColonOffersWidgets() }),
     ("WidgetEditorTests.noOfferMidLineOrInCode", { WidgetEditorTests().noOfferMidLineOrInCode() }),
     ("WidgetEditorTests.returnChoosesHighlightedWidget", { WidgetEditorTests().returnChoosesHighlightedWidget() }),

@@ -29,7 +29,7 @@ enum LiveEditTests {
         expect(e.text == "one\ntwo and more")
     }
 
-    static func aChangeAboveMovesTheCaretAndClearsUndo() {
+    static func aChangeAboveMovesTheCaretAndUndo() {
         let e = Editor()
         e.view.setContent(content("one\ntwo"))
         e.select(7)
@@ -37,11 +37,10 @@ enum LiveEditTests {
         e.view.applyChange(from: content("zero\none\ntwo!"))
         expect(e.text == "zero\none\ntwo!")
         expect(e.caret == 13)
-        expect(!e.undo.canUndo)
-        // Typing after it is undoable again, on its own.
         e.type("?")
         e.undo.undo()
-        expect(e.text == "zero\none\ntwo!")
+        // Undo takes back only what was typed here.
+        expect(e.text == "zero\none\ntwo")
     }
 
     static func aChangeInsideTheSelectionKeepsItsEnds() {
@@ -58,6 +57,86 @@ enum LiveEditTests {
         e.view.applyChange(from: NoteDocument.attributedString(Note(version1: Note(text: "bold plain text", bold: [Span(0, 4)]))))
         expect(e.view.boldSpans == [Span(0, 4)])
         expect(e.view.plainText == "bold plain text")
+    }
+
+    /// Text being composed is the view's until it's finished, and then typed, as one undoable edit.
+    static func composedTextIsTyped() {
+        let none = NSRange(location: NSNotFound, length: 0)
+        let e = Editor()
+        e.type("- ab")
+        e.view.setSelectedRange(NSRange(location: 0, length: 1))
+        e.view.setMarkedText("´", selectedRange: NSRange(location: 1, length: 0), replacementRange: none)
+        expect(e.view.string == "´b" && e.view.core.whole().text == "ab")
+        e.event { e.view.insertText("é", replacementRange: none) }
+        expect(e.text == "• éb" && !e.view.hasMarkedText())
+        expect(e.view.selectedRange() == NSRange(location: 1, length: 0))
+        e.undo.undo()
+        expect(e.text == "• ab")
+        // Left unfinished (a click elsewhere, say), it stays as typed.
+        e.view.setSelectedRange(NSRange(location: 2, length: 0))
+        e.view.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0), replacementRange: none)
+        e.view.setMarkedText("かな", selectedRange: NSRange(location: 2, length: 0), replacementRange: none)
+        e.view.unmarkText()
+        expect(e.text == "• abかな")
+        // At several cursors, it goes in at each.
+        e.view.setCursors([.caret(0), .caret(4)], primary: 1)
+        e.view.setMarkedText("¨", selectedRange: NSRange(location: 1, length: 0), replacementRange: none)
+        e.event { e.view.insertText("ü", replacementRange: none) }
+        expect(e.text == "• üabかなü")
+    }
+
+    /// What AppKit does to the text itself (a correction, Transpose) is the core's too, and undone like the rest.
+    static func theViewsOwnEditsAreUndone() {
+        let e = Editor()
+        e.type("teh cat")
+        e.event { e.view.insertText("the", replacementRange: NSRange(location: 0, length: 3)) }
+        expect(e.text == "the cat" && e.view.core.whole().text == "the cat")
+        e.view.setSelectedRange(NSRange(location: 1, length: 0))
+        e.press(#selector(NSResponder.transpose(_:)))
+        expect(e.text == "hte cat" && e.view.core.whole().text == "hte cat")
+        e.undo.undo()
+        expect(e.text == "the cat")
+        e.select(3)
+        e.press(#selector(NSResponder.deleteToEndOfParagraph(_:)))
+        expect(e.text == "the")
+        e.undo.undo()
+        e.undo.undo()
+        expect(e.text == "teh cat")
+    }
+
+    /// A change from elsewhere to an open note of any kind goes in place in its window: what was typed here can still be
+    /// undone, and only that.
+    static func undoOutlivesChangesInAWindow() throws {
+        let app = AppTests()
+        defer { app.cleanUp() }
+        let notes = app.makeNotes()
+        notes.store.load()
+        for name in ["text", "checklist", "objects", "table", "styles", "unknown", "window"] {
+            let file = FormatConformanceTests.directory.appendingPathComponent("\(name).json")
+            var note = try NoteStore.decoder.decode(Note.self, from: Data(contentsOf: file))
+            note.trashedAt = nil
+            note.archivedAt = nil
+            notes.store.save(note)
+            expect(notes.open(note.id))
+            let controller = try require(notes.controllers[note.id])
+            let view = controller.textView
+            view.setSelectedRange(NSRange(location: (view.string as NSString).length, length: 0))
+            app.type("here", into: view)
+            controller.saveNow()
+            let saved = try require(notes.store.note(note.id))
+            let other = Editor()
+            other.view.smartChecklistsEnabled = view.smartChecklistsEnabled
+            other.view.setContent(NoteDocument.attributedString(saved))
+            other.view.setSelectedRange(NSRange(location: 0, length: 0))
+            other.event { other.view.insertText("Elsewhere ", replacementRange: NSRange(location: NSNotFound, length: 0)) }
+            var incoming = saved
+            incoming.takeContent(from: other.view)
+            controller.receive(incoming)
+            expect(view.string == other.view.string)
+            guard view.undoManager!.canUndo else { fail("\(currentCheck): undo is gone in \(name)"); continue }
+            view.undoManager!.undo()
+            expect(view.string.contains("Elsewhere ") && !view.string.contains("here", after: "Elsewhere "))
+        }
     }
 
     static func othersCursorsDraw() {
@@ -79,8 +158,15 @@ enum LiveEditTests {
 let liveEditChecks: [(String, () throws -> Void)] = [
     ("LiveEditTests.cursorsAreSentInTheSavedText", { LiveEditTests.cursorsAreSentInTheSavedText() }),
     ("LiveEditTests.aChangeBelowKeepsUndoAndTheCaret", { LiveEditTests.aChangeBelowKeepsUndoAndTheCaret() }),
-    ("LiveEditTests.aChangeAboveMovesTheCaretAndClearsUndo", { LiveEditTests.aChangeAboveMovesTheCaretAndClearsUndo() }),
+    ("LiveEditTests.aChangeAboveMovesTheCaretAndUndo", { LiveEditTests.aChangeAboveMovesTheCaretAndUndo() }),
     ("LiveEditTests.aChangeInsideTheSelectionKeepsItsEnds", { LiveEditTests.aChangeInsideTheSelectionKeepsItsEnds() }),
     ("LiveEditTests.formattingStaysOnTheTextAround", { LiveEditTests.formattingStaysOnTheTextAround() }),
+    ("LiveEditTests.composedTextIsTyped", { LiveEditTests.composedTextIsTyped() }),
+    ("LiveEditTests.theViewsOwnEditsAreUndone", { LiveEditTests.theViewsOwnEditsAreUndone() }),
+    ("LiveEditTests.undoOutlivesChangesInAWindow", { try LiveEditTests.undoOutlivesChangesInAWindow() }),
     ("LiveEditTests.othersCursorsDraw", { LiveEditTests.othersCursorsDraw() }),
 ]
+
+private extension String {
+    func contains(_ part: String, after start: String) -> Bool { range(of: start).map { self[$0.upperBound...].contains(part) } ?? false }
+}

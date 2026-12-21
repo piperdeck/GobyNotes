@@ -8,6 +8,14 @@ Small live objects on lines of their own that work on the text around them: [sum
 - **Aliases:** other names for each widget and for tables, set in [settings](settings.md) (`total, add` for `:sum`), offered in the list beside the real names. A pasted line that spells one makes the widget. An alias can't be a widget's own name, and only the first widget to claim a name gets it.
 - While there are several cursors, the list stays out of the way.
 
+### The widget character
+
+The character that starts a widget is `;` (`;sum`, and `;` on an empty line for the list), and a [setting](settings.md) lets the person choose another. Built on the Mac and in the core; not yet on Android, which still uses `:`. Where this spec writes `:sum`, read it with the character chosen.
+- **Everything in the list uses it:** `;now`, `;today` and `;table` as well as the widgets. Math's `:=` stays as it is.
+- **Markdown:** exports write widgets with the current character; pasted Markdown reads lines with `:` (older exports) or the current character.
+- **The setting** takes any single punctuation or symbol character except those other triggers use (`#`, `-`, `*`, `>`, `[`, a backtick, and the auto-pairing brackets and quotes); no letters, digits or spaces.
+- **Per device:** the setting doesn't sync.
+
 ## Seeing
 
 - A widget sees the text **below** it, **above** it, or **both** (the default for sum, count and math), each way as far as the end of the note or the nearest `:end`. The direction is chosen in the widget's options.
@@ -36,3 +44,5 @@ Small live objects on lines of their own that work on the text around them: [sum
 - 2026-11-20 — `:hr`.
 - 2026-12-03 — Up & Down, the default for sum, count and math; options opened from anywhere on the chip, with a direction menu. Unknown widgets kept and shown.
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
+- 2026-12-16 — Planned: `;` as the widget character, with a setting to change it.
+- 2026-12-16 — `;` starts a widget, with a setting for another character, on the Mac and Windows (Windows has no Settings window yet).

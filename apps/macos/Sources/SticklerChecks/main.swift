@@ -74,6 +74,8 @@ MainActor.assumeIsolated {
     }
     let filter = CommandLine.arguments.dropFirst().first
     var ran = 0
+    // Most checks were written when widgets started with a colon, which the setting can still choose.
+    NoteWidget.character = ":"
     LinkChipTests.stubLookups()  // Checks never look pages up on the network.
     // For finding every failure while some checks crash: names to skip, one per line, and each name to stderr first.
     let skip = Set((ProcessInfo.processInfo.environment["STICKLER_SKIP"] ?? "").split(separator: "\n").map(String.init))

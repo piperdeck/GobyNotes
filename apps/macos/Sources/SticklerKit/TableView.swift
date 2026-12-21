@@ -1,5 +1,6 @@
 import AppKit
 import SticklerCore
+import SticklerRust
 
 /// A table in a note, laid over the attachment character that holds its place in the text.
 /// It spans the note's full width, so a table wider than the note runs on under the note's
@@ -48,10 +49,11 @@ final class TableView: NSView {
     var extraCellCursors: [CellCursor] = []
     /// Where the primary cursor's selection started, once there are several cursors.
     var primaryCellAnchor: Int?
-    /// The run of typing (or deleting) at several cursors that one undo takes back.
-    var cellEditRun: CellEditRun?
-    /// Set while the cursors' own edits change the table.
-    var isEditingAtCellCursors = false
+    /// The core's editor for the cells with cursors in them, kept while they're the same ones and nothing else changes
+    /// the table.
+    var cellsEditor: (cells: [Cell], editor: CellCursorsEditor)?
+    /// Set while what's done in the cells changes the table.
+    var isEditingCells = false
     /// The extra cursors' carets, over the cells and the editor.
     let extraCaretsView = ExtraCaretsView()
     var hasEditorHighlights = false
@@ -85,10 +87,8 @@ final class TableView: NSView {
         didSet { if isSelectedAsObject != oldValue { needsDisplay = true } }
     }
 
-    /// The table as it was when the current cell was entered; the first change made in the
-    /// cell registers it for undo, so undo takes back the cell's edit as a whole.
-    private var sessionStart: TableContent?
-    private var sessionRegistered = false
+    /// Whether the cell being edited has changed since it was entered: undo takes back the cell's edit as a whole.
+    var sessionRegistered = false
 
     private var hovered: TableHit?
     /// The chip (or date stamp) the pointer is over, in a cell that isn't being edited.
@@ -112,14 +112,6 @@ final class TableView: NSView {
         extraCaretsView.host = self
         extraCaretsView.autoresizingMask = [.width, .height]
         addSubview(extraCaretsView)
-        // Tables saved before pruning existed may end in empty rows or columns.
-        var content = block.content
-        if content.pruneEmptyEdges() { block.content = content }
-        // A table pasted from Markdown has chips whose pages haven't been looked up.
-        if block.needsLookUp {
-            block.needsLookUp = false
-            lookUpMissing(in: content.allLinks)
-        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -196,7 +188,7 @@ final class TableView: NSView {
         if let image = content.image(row: row, column: column) {
             return TableLayout.imageSize(image, columnWidth: l.columnWidths[column], metrics: l.metrics).height
         }
-        return l.contentHeight(l.styledCells[row][column], column: column)
+        return l.contentHeight(l.styledCells[row][column], column: column, style: content.styles[row][column])
     }
 
     /// How far down a cell's contents are moved to stay in sight (see `contentShift`).
@@ -396,10 +388,11 @@ final class TableView: NSView {
         // The cell being edited shows its editor instead.
         if let cell = active, cell.row == element.row, cell.column == element.column { return }
         let text = layout.styledCells[element.row][element.column]
-        guard text.length > 0 else { return }
         element.rect.clip()
         let shift = contentShift(of: Cell(row: element.row, column: element.column))
         let origin = NSPoint(x: element.rect.minX + m.padX, y: element.rect.minY + m.padY + shift)
+        drawMarker(of: Cell(row: element.row, column: element.column), at: origin, height: contentHeight(row: element.row, column: element.column))
+        guard text.length > 0 else { return }
         var styled = text
         // A cell with chips is set afresh, so a hovered chip (or stamp) shows as hovered just this once.
         if let hovered = hoveredChip, hovered.cell == Cell(row: element.row, column: element.column),
@@ -568,7 +561,7 @@ final class TableView: NSView {
     private func editorFrame(for element: Element) -> NSRect {
         var rect = element.rect
         guard element.column >= 0, element.column < layout.columnWidths.count else { return rect }
-        let needed = layout.contentHeight(editor.textStorage ?? NSAttributedString(), column: element.column) + 2 * layout.metrics.padY
+        let needed = layout.contentHeight(editor.textStorage ?? NSAttributedString(), column: element.column, style: editor.cellStyle) + 2 * layout.metrics.padY
         if needed > rect.height { rect.size.height = needed }
         return rect
     }
@@ -584,7 +577,7 @@ final class TableView: NSView {
         var frame = editorFrame(for: element)
         // Short text in a tall row stays in sight, as it does in the cells around it.
         if frame.height <= element.rect.height, activeImage == nil {
-            let shift = contentShift(element, height: layout.contentHeight(editor.textStorage ?? NSAttributedString(), column: cell.column))
+            let shift = contentShift(element, height: layout.contentHeight(editor.textStorage ?? NSAttributedString(), column: cell.column, style: editor.cellStyle))
             frame.origin.y += shift
             frame.size.height -= shift
         }
@@ -618,6 +611,7 @@ final class TableView: NSView {
         cellSelection = nil
         textView.tableWillActivate(self)
         active = cell
+        textView.onPlaceChange?()
         pruneEmptyEdges()
         loadEditor()
         commitSession()
@@ -654,15 +648,17 @@ final class TableView: NSView {
         commitSession()
         active = nil
         startCell = nil
+        textView?.onPlaceChange?()
         editorClip.isHidden = true
         needsDisplay = true
         pruneEmptyEdges()
     }
 
-    /// Drops empty columns at the right and empty rows at the bottom, except those the cursor
-    /// is in. It isn't an undoable step of its own: undo goes back to the edit before.
+    /// Drops empty columns at the right and empty rows at the bottom, except those a cursor is in: this note's, or someone
+    /// else's. Others' cursors only say which table they're in, so a table with one in it keeps all its edges.
+    /// It isn't an undoable step of its own: undo goes back to the edit before.
     func pruneEmptyEdges() {
-        guard !holdsPruning else { return }
+        guard !holdsPruning, !othersAreIn else { return }
         var pruned = content
         let keepRow = ([active?.row, cellSelection?.rows.upperBound].compactMap { $0 } + extraCellCursors.map(\.cell.row)).max()
         let keepColumn = ([active?.column, cellSelection?.columns.upperBound].compactMap { $0 }
@@ -673,6 +669,11 @@ final class TableView: NSView {
         textView?.tableDidChange(block)
     }
 
+    private var othersAreIn: Bool {
+        guard let textView, let index = textView.location(of: block) else { return false }
+        return textView.remoteCursorsView.cursors.contains { $0.ranges.contains { NSLocationInRange(index, $0) } }
+    }
+
     /// The image in the cell being edited, if it holds one.
     var activeImage: TableImage? { active.flatMap { content.image(row: $0.row, column: $0.column) } }
 
@@ -681,29 +682,32 @@ final class TableView: NSView {
         // A cell with an image shows no caret: typing replaces the image, as it would selected text.
         editor.showsCaret = activeImage == nil
         guard !editorMatchesCell else { return }
-        editor.load(content.attributedText(row: cell.row, column: cell.column))
+        editor.load(content.attributedText(row: cell.row, column: cell.column), style: content.styles[cell.row][cell.column])
     }
 
     /// Whether the editor holds the active cell's text, formatting and chips.
     private var editorMatchesCell: Bool {
         guard let cell = active, cell.row < content.rowCount, cell.column < content.columnCount else { return true }
-        guard editor.string == content.cells[cell.row][cell.column],
+        guard editor.string == content.cells[cell.row][cell.column], editor.cellStyle == content.styles[cell.row][cell.column],
               editor.formatting == content.formatting[cell.row][cell.column] else { return false }
         return content.objectsMatch(editor.textStorage ?? NSAttributedString(), row: cell.row, column: cell.column)
     }
 
     /// A new cell starts a new undoable edit.
     func commitSession() {
-        sessionStart = content
         sessionRegistered = false
+        cellsEditor = nil
+        textView?.core.breakRun()
     }
 
     func editorTextDidChange() {
-        cellEditRun = nil
+        cellsEditor = nil
         guard let cell = active, let textView, cell.row < content.rowCount, cell.column < content.columnCount else { return }
-        if !sessionRegistered, let start = sessionStart {
-            textView.registerTableUndo(block, restoring: start, actionName: "Typing")
+        if !sessionRegistered {
+            textView.registerTableUndo(actionName: "Typing")
             sessionRegistered = true
+        } else {
+            textView.tableStep = (.joined, "")
         }
         let replacesImage = activeImage != nil
         block.content.setText(editor.textStorage ?? NSAttributedString(), row: cell.row, column: cell.column)
@@ -725,15 +729,14 @@ final class TableView: NSView {
                 loadEditor()
                 let length = (editor.string as NSString).length
                 editor.setSelectedRange(NSMaxRange(selection) <= length ? selection : NSRange(location: length, length: 0))
-                commitSession()
+                if !isEditingCells { commitSession() }
             }
         }
+        if !isEditingCells { cellsEditor = nil }
         if let selection = cellSelection {
             cellSelection = clamped(selection)
         }
         cellCursorsFollowContent()
-        // Undo or redo can bring back empty rows or columns the cursor isn't in.
-        if active == nil && cellSelection == nil { pruneEmptyEdges() }
         setScrollX(scrollX)
         layoutEditor()
         needsDisplay = true
@@ -748,7 +751,7 @@ final class TableView: NSView {
         change(&new)
         new.normalize()
         guard new != old else { return }
-        textView.registerTableUndo(block, restoring: old, actionName: actionName)
+        textView.registerTableUndo(actionName: actionName)
         block.content = new
         textView.tableDidChange(block)
         commitSession()
@@ -873,8 +876,8 @@ final class TableView: NSView {
     }
 
     /// A plain arrow at the edge of a cell's text carries on into the next cell: left from the
-    /// start (or up) lands at the end of the cell before; right from the end (or down) at the
-    /// start of the next. Left and right wrap between rows, in reading order. Out of the top
+    /// start (or up from its first line) lands at the end of the cell before; right from the end (or down from its last
+    /// line) at the start of the next. Left and right wrap between rows, in reading order. Out of the top
     /// row, the bottom row, or the first or last cell, the arrow leaves the table. Returns false where the arrow just moves within the text.
     func arrowOutOfText(_ direction: Direction) -> Bool {
         guard let cell = active, let textView else { return false }
@@ -901,14 +904,14 @@ final class TableView: NSView {
                 textView.leaveTable(self, below: true, byArrow: true)
             }
         case .up:
-            guard sel.location == 0 else { return false }
+            guard editor.isOnSameLine(sel.location, 0) else { return false }
             if cell.row > 0 {
                 activate(Cell(row: cell.row - 1, column: cell.column), caret: .end)
             } else {
                 textView.leaveTable(self, below: false, byArrow: true)
             }
         case .down:
-            guard sel.location == length else { return false }
+            guard editor.isOnSameLine(sel.location, length) else { return false }
             if cell.row + 1 < content.rowCount {
                 activate(Cell(row: cell.row + 1, column: cell.column), caret: .start)
             } else {
@@ -975,7 +978,7 @@ final class TableView: NSView {
     /// A line break within the cell's text (Shift-Return).
     func insertSoftBreak() {
         guard active != nil else { return }
-        editor.insertText(CellText.softBreak, replacementRange: editor.selectedRange())
+        perform(.lineBreak)
     }
 
     /// Option-Return adds a row below the current one, and Option-Tab a column to its right,
@@ -1056,40 +1059,20 @@ final class TableView: NSView {
         selectCells(CellRange(anchor: range.anchor, head: head))
     }
 
-    /// Pasted text split into cells: a row per line, a column per tab. Nil when it all fits in one
-    /// cell. A final line break doesn't make an extra row.
-    static func grid(from text: String) -> [[String]]? {
-        grid(from: NSAttributedString(string: text))?.map { $0.map(\.string) }
-    }
-
-    func pasteCells(_ grid: [[String]], at origin: Cell) {
-        pasteCells(grid.map { $0.map { NSAttributedString(string: $0) } }, at: origin)
-    }
-
-    /// Puts cells copied from a table into this one, text, formatting, chips and images.
+    /// Puts cells copied from a table into this one, text, formatting, styles, chips and images.
     func pasteCells(_ cells: TableContent, at origin: Cell) {
-        pasteCells(TableClip.grid(of: cells), images: cells.images, at: origin)
+        guard let data = try? NoteStore.encoder.encode(NoteTable(location: 0, content: cells)) else { return }
+        pasteTable(String(decoding: data, as: UTF8.self), at: origin)
     }
 
-    /// Puts `grid` (text with its formatting) into the table with its first cell at `origin`,
-    /// adding rows and columns where it runs past the edge, as one undoable step, and selects the
-    /// cells it filled. Any `images` (in the grid's shape) go in their cells in place of text.
-    func pasteCells(_ grid: [[NSAttributedString]], images: [[TableImage?]]? = nil, at origin: Cell) {
-        guard let width = grid.first?.count, width > 0 else { return }
-        let end = Cell(row: origin.row + grid.count - 1, column: origin.column + width - 1)
-        update("Paste") { content in
-            while content.rowCount <= end.row { content.insertRow(at: content.rowCount) }
-            while content.columnCount <= end.column { content.insertColumn(at: content.columnCount) }
-            for (r, row) in grid.enumerated() {
-                for (c, text) in row.enumerated() {
-                    content.setPasted(text, row: origin.row + r, column: origin.column + c)
-                    if let images, r < images.count, c < images[r].count, let image = images[r][c] {
-                        content.setImage(image, row: origin.row + r, column: origin.column + c)
-                    }
-                }
-            }
+    /// Puts a table's cells (its JSON) over these from `origin` on, with rows and columns added where it runs past the
+    /// edge, as one undoable step, and selects the cells it filled.
+    func pasteTable(_ table: String, at origin: Cell) {
+        guard let cells = (try? JSONSerialization.jsonObject(with: Data(table.utf8)) as? [String: Any])?["cells"] as? [[Any]], let first = cells.first else { return }
+        edit(name: "Paste") { core, at, selection in
+            core.editTable(at: at, edit: .paste(row: UInt32(origin.row), column: UInt32(origin.column), cells: table), selection: selection)
         }
-        selectCells(CellRange(anchor: origin, head: end))
+        selectCells(CellRange(anchor: origin, head: Cell(row: origin.row + cells.count - 1, column: origin.column + first.count - 1)))
         lookUpMissing(in: content.allLinks)
     }
 
@@ -1103,7 +1086,10 @@ final class TableView: NSView {
         guard let selection = cellSelection else { return }
         update(actionName) { content in
             for row in selection.rows where row < content.rowCount {
-                for column in selection.columns where column < content.columnCount { content.setText("", row: row, column: column) }
+                for column in selection.columns where column < content.columnCount {
+                    content.setText("", row: row, column: column)
+                    content.styles[row][column] = CellStyle()
+                }
             }
         }
         needsDisplay = true
@@ -1213,13 +1199,11 @@ final class TableView: NSView {
         switch TableClip.read(from: .general) {
         case .cells(let cells)?:
             return pasteCells(cells, at: selection.topLeft)
-        case .text(let text, _)?:
-            if let grid = Self.grid(from: text) { return pasteCells(grid, at: selection.topLeft) }
+        case .text(let text, let isNote, let plain)?:
+            paste(text, isNote: isNote, plain: plain)
         case nil:
-            return NSSound.beep()
+            NSSound.beep()
         }
-        activate(selection.topLeft)
-        editor.paste(sender)
     }
 
     private func extendSelection(_ direction: Direction) {
@@ -1435,7 +1419,7 @@ final class TableView: NSView {
         resizeGuide = nil
         needsDisplay = true
         guard moved, content != original else { return }
-        textView.registerTableUndo(block, restoring: original, actionName: column != nil ? "Column Width" : "Row Height")
+        textView.registerTableUndo(actionName: column != nil ? "Column Width" : "Row Height")
         textView.tableDidChange(block)
         commitSession()
     }
@@ -1858,6 +1842,10 @@ final class TableCellEditor: NSTextView {
         }
     }
 
+    /// The cell's text style, and the faces it's set in with it.
+    private(set) var cellStyle = CellStyle()
+    var styledFonts: CellFonts { fonts.styled(cellStyle.stored) }
+
     /// The panel color behind inline code.
     var codeBackground: NSColor? {
         get { (layoutManager as? CellLayoutManager)?.codeBackground }
@@ -1929,6 +1917,9 @@ final class TableCellEditor: NSTextView {
     /// The extra cursors' carets blink along with this one.
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
+        if let table, let cell = table.active {
+            table.drawMarker(of: cell, at: textContainerOrigin, height: table.layout.contentHeight(textStorage ?? NSAttributedString(), column: cell.column, style: cellStyle))
+        }
         if selectedRanges.count == 1, selectedRange().length == 0 { table?.extraCaretsView.textViewDrew(dirtyRect) }
     }
 
@@ -2001,8 +1992,9 @@ final class TableCellEditor: NSTextView {
     }
 
     /// Puts a cell's text (with its formatting flags) in the editor. Loading isn't an edit.
-    func load(_ text: NSAttributedString) {
+    func load(_ text: NSAttributedString, style: CellStyle) {
         isLoading = true
+        cellStyle = style
         textStorage?.setAttributedString(text)
         restyle()
         typingAttributes = [:]
@@ -2012,7 +2004,7 @@ final class TableCellEditor: NSTextView {
     /// Derives the fonts and colors from the formatting flags and the code in the text.
     func restyle() {
         guard let textStorage else { return }
-        CellText.restyle(textStorage, fonts: fonts)
+        CellText.restyle(textStorage, fonts: styledFonts)
     }
 
     /// Only the formatting flags carry over into typed text; the font and color follow from
@@ -2024,7 +2016,8 @@ final class TableCellEditor: NSTextView {
             if newValue[.stInlineCode] == nil {
                 for key in CellFormatting.keys { flags[key] = newValue[key] }
             }
-            var attrs = CellText.attributes(fonts.font(bold: flags[.stBold] != nil, italic: flags[.stItalic] != nil))
+            let fonts = styledFonts
+            var attrs = CellText.attributes(fonts.font(bold: flags[.stBold] != nil, italic: flags[.stItalic] != nil), color: fonts.color, indent: fonts.indent)
             if flags[.stStrikethrough] != nil { attrs.merge(CellText.struckAttributes) { $1 } }
             attrs.merge(flags) { $1 }
             let oldShape = caretShape
@@ -2047,21 +2040,13 @@ final class TableCellEditor: NSTextView {
         (window?.windowController as? NoteWindowController)?.chrome.bar.refreshFormatting()
     }
 
-    /// Typing a backtick with text selected makes the text code, as in a note.
+    /// What's typed goes in by the core's rules, at every cursor. (Text an input method composes goes in as it is.)
     override func insertText(_ string: Any, replacementRange: NSRange) {
-        let text = (string as? String) ?? (string as? NSAttributedString)?.string
-        if let table, table.hasExtraCursors, let text {
-            if replacementRange.location == NSNotFound, !hasMarkedText() { return table.insertAtCellCursors(text) }
-            // Composed characters and the like go in at the primary cursor alone.
-            table.clearExtraCellCursors()
-        }
-        let sel = replacementRange.location == NSNotFound ? selectedRange() : replacementRange
-        if let text, replacementRange.location == NSNotFound, !hasMarkedText(), completeCellMacro(onTyping: text) { return }
-        if text == "`", sel.length > 0, !hasMarkedText(), !(textStorage?.string ?? "").isEmpty {
-            setSelectedRange(sel)
-            return makeSelectionCode()
-        }
-        super.insertText(string, replacementRange: replacementRange)
+        let text = (string as? String) ?? (string as? NSAttributedString)?.string ?? ""
+        guard let table, table.active != nil, !hasMarkedText() else { return super.insertText(string, replacementRange: replacementRange) }
+        let at = replacementRange.location == NSNotFound ? nil : replacementRange
+        if at != nil { table.clearExtraCellCursors() } else if completeCellMacro(onTyping: text) { return }
+        table.perform(.type(text: text, kinds: typingKinds), at: at)
     }
 
     override func resignFirstResponder() -> Bool {
@@ -2180,10 +2165,12 @@ final class TableCellEditor: NSTextView {
         case _ where table.activeImage != nil && NSStringFromSelector(selector).hasPrefix("delete"):
             // Backspace, Delete and the like take out the cell's image.
             table.removeActiveImage()
-        case _ where NSStringFromSelector(selector).hasPrefix("delete") && string.isEmpty
+        case _ where NSStringFromSelector(selector).hasPrefix("delete") && string.isEmpty && cellStyle == CellStyle()
             && table.content.rowCount == 1 && table.content.columnCount == 1:
             // A table that's down to one empty cell goes altogether.
             table.deleteTable(nil)
+        case _ where TableView.deletions.contains(NSStringFromSelector(selector)):
+            table.deleteAtCellCursors(NSStringFromSelector(selector))
         default:
             super.doCommand(by: selector)
         }
@@ -2218,7 +2205,6 @@ final class TableCellEditor: NSTextView {
 
     override func pasteAsPlainText(_ sender: Any?) {
         guard let text = NSPasteboard.general.string(forType: .string) else { return }
-        if let table, table.hasExtraCursors, table.pasteAtCellCursors(text: text) { return }
         paste(text: text)
     }
 
@@ -2250,14 +2236,20 @@ final class TableCellEditor: NSTextView {
 
     override func cut(_ sender: Any?) {
         if let table, table.hasExtraCursors { return table.cutAtCellCursors(to: .general) }
-        guard let table, let image = table.activeImage else { return super.cut(sender) }
+        guard let table else { return super.cut(sender) }
+        guard let image = table.activeImage else {
+            guard selectedRange().length > 0 else { return NSSound.beep() }
+            copy(sender)
+            table.perform(.deleteSelection, name: "Cut", alone: true)
+            return
+        }
         table.copyImage(image)
         table.removeActiveImage()
     }
 
     override func delete(_ sender: Any?) {
-        guard let table, table.activeImage != nil else { return super.delete(sender) }
-        table.removeActiveImage()
+        guard let table else { return super.delete(sender) }
+        if table.activeImage != nil { table.removeActiveImage() } else { table.perform(.deleteSelection, name: "Delete", alone: true) }
     }
 
     /// Cells copied from a table go into this one and on from it. Other text with tabs or line
@@ -2270,66 +2262,17 @@ final class TableCellEditor: NSTextView {
             if let image = cells.image(row: 0, column: 0), let table, let cell = table.active {
                 return table.putImages([image], at: cell, actionName: "Paste Image")
             }
-            insertCellText(cells.attributedText(row: 0, column: 0))
+            table?.paste(TableAttachment.string(for: TableBlock(cells), attributes: [:]), isNote: true)
         case .cells(let cells):
             if let table, let cell = table.active { table.pasteCells(cells, at: cell) }
-        case .text(let text, let plain):
-            if let grid = TableView.grid(from: text), let table, let cell = table.active {
-                table.pasteCells(grid, at: cell)
-            } else if case let chipped = Self.chipping(Self.singleLine(text.string)), chipped.containsAttachments {
-                // An address on its own, and links (which come as Markdown), become chips, as
-                // they do in a note. Like `TableContent.setPasted`, that leaves bold and italic behind.
-                insertChipped(chipped)
-                table?.lookUpMissing(in: NoteDocument.links(in: chipped))
-            } else if plain {
-                insertText(Self.singleLine(text.string), replacementRange: selectedRange())
-            } else {
-                insertCellText(Self.singleLine(text))
-            }
+        case .text(let text, let isNote, let plain):
+            table?.paste(text, isNote: isNote, plain: plain)
         }
     }
 
-    /// Plain text with tabs or line breaks fills cells; anything else goes into this cell's text
-    /// as one line, picking up the current bold and italic like typing would.
+    /// Pastes text without formatting.
     func paste(text: String) {
-        if let grid = TableView.grid(from: text), let table, let cell = table.active {
-            table.pasteCells(grid, at: cell)
-        } else {
-            // An address on its own, and Markdown links, become chips.
-            let s = Self.chipping(Self.singleLine(text))
-            insertChipped(s)
-            table?.lookUpMissing(in: NoteDocument.links(in: s))
-        }
-    }
-
-    /// Inserts text with its own formatting flags (and no others) in place of the selection.
-    func insertCellText(_ text: NSAttributedString) {
-        let clean = NSMutableAttributedString(string: text.string)
-        CellFormatting(of: text).apply(to: clean)
-        insertText(clean, replacementRange: selectedRange())
-    }
-
-    static func singleLine(_ text: String) -> String {
-        text.components(separatedBy: .newlines).map { $0.replacingOccurrences(of: "\t", with: " ") }
-            .filter { !$0.isEmpty }.joined(separator: " ")
-    }
-
-    /// The same, keeping the text's formatting.
-    static func singleLine(_ text: NSAttributedString) -> NSAttributedString {
-        let ns = text.string as NSString
-        let out = NSMutableAttributedString()
-        var start = 0
-        for i in 0...ns.length {
-            let isBreak = i < ns.length && Unicode.Scalar(ns.character(at: i)).map { CharacterSet.newlines.contains($0) } == true
-            guard i == ns.length || isBreak else { continue }
-            if i > start {
-                if out.length > 0 { out.append(NSAttributedString(string: " ")) }
-                out.append(text.attributedSubstring(from: NSRange(location: start, length: i - start)))
-            }
-            start = i + 1
-        }
-        out.mutableString.replaceOccurrences(of: "\t", with: " ", options: [.literal], range: NSRange(location: 0, length: out.length))
-        return out
+        table?.paste(NoteDocument.sanitized(NSAttributedString(string: text)), isNote: false, plain: true)
     }
 
     // Copying (or dragging) text out of a cell takes its formatting along: back into a table,
@@ -2349,19 +2292,12 @@ final class TableCellEditor: NSTextView {
 
     /// A drop goes into this cell's text as one line.
     override func readSelection(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
-        guard let clip = TableClip.read(from: pboard, types: [type]) else { return false }
-        switch clip {
-        case .cells(let cells):
-            let text = NSMutableAttributedString()
-            for row in 0..<cells.rowCount {
-                for column in 0..<cells.columnCount {
-                    if text.length > 0 { text.append(NSAttributedString(string: " ")) }
-                    text.append(cells.attributedText(row: row, column: column))
-                }
-            }
-            insertCellText(Self.singleLine(text))
-        case .text(let text, _):
-            insertCellText(Self.singleLine(text))
+        switch TableClip.read(from: pboard, types: [type]) {
+        case nil: return false
+        case .cells(let cells)?: table?.perform(.pasteNote(note: NoteTextView.noteJSON(TableAttachment.string(for: TableBlock(cells), attributes: [:]))), name: "Paste", alone: true)
+        case .text(let text, let isNote, _)?:
+            let json = NoteTextView.noteJSON(text)
+            table?.perform(isNote ? .pasteNote(note: json) : .pasteRich(note: json), name: "Paste", alone: true)
         }
         return true
     }

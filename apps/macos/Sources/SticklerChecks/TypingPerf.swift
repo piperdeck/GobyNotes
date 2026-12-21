@@ -76,6 +76,27 @@ enum TypingPerf {
                          fine ? "✓" : "✗", fraction * 100, ms, budget, widest, widestEdit,
                          typed == keystrokes ? "" : ", but \(typed) of \(keystrokes) characters went in"))
         }
+        // In a table's cell, whose every edit is one to the table as a whole.
+        if let table = view.tableViews.values.first {
+            table.activate(TableView.Cell(row: 0, column: 0), caret: .end)
+            settle(window)
+            let start = table.editor.string.utf16.count
+            var total: TimeInterval = 0
+            for i in 0..<keystrokes {
+                autoreleasepool {
+                    let t = Date()
+                    key(i % 2 == 0 ? "a" : "e", in: window)
+                    window.displayIfNeeded()
+                    view.layoutManager!.ensureLayout(for: view.textContainer!)
+                    total += Date().timeIntervalSince(t)
+                    settle(window)
+                }
+            }
+            let ms = total * 1000 / Double(keystrokes)
+            let fine = ms <= budget && table.editor.string.utf16.count - start == keystrokes
+            ok = ok && fine
+            print(String(format: "%@ in a table's cell: %.2f ms per keystroke (budget %.1f)", fine ? "✓" : "✗", ms, budget))
+        }
         controller.close()
         return ok
     }
@@ -93,6 +114,8 @@ enum TypingPerf {
         // Widgets (a sum, math, a count, a table of contents, numbered lists, chips, an image) once,
         // as a long note has a few: each one looks over its part of the note on every keystroke.
         if let objects = fixture("objects") { all.append(NoteDocument.attributedString(objects)); all.append(NSAttributedString(string: "\n")) }
+        all.append(TableAttachment.string(for: TableBlock(TableContent(cells: (0..<10).map { r in (0..<4).map { "Cell \(r), \($0)" } })), attributes: [:]))
+        all.append(NSAttributedString(string: "\n"))
         let prose = "\(proseMarker), in a line of ordinary prose that runs on long enough to wrap onto a second line in a note of the usual width.\n"
         for _ in 0..<repetitions {
             // Under a heading of its own: otherwise it'd be under the collapsed section in the

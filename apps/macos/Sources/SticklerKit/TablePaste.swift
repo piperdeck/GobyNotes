@@ -189,7 +189,7 @@ extension NoteTextView {
         // The cell being edited stays the same cell, wherever the new rows and columns put it.
         let editing = table?.active.map { active in steps.reduce(active) { $1.map($0) } }
         table?.commitSession()
-        registerTableUndo(block, restoring: old, actionName: "Paste Copied Item")
+        registerTableUndo(actionName: "Paste Copied Item")
         block.content = content
         if let table, let editing { table.follow(to: editing) }
         tableDidChange(block)

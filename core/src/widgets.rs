@@ -27,6 +27,8 @@ pub trait Lines {
     fn text(&self) -> &[u16];
     fn line(&self, paragraph: Span) -> Line;
     fn fenced_blocks(&self) -> Vec<Span>;
+    /// Whether a cell of the table at `table` is a heading, which widgets that ignore headings skip.
+    fn is_heading_cell(&self, _table: usize, _row: usize, _column: usize) -> bool { false }
     /// Every paragraph, in order.
     fn paragraphs(&self) -> Vec<Span> { paragraphs_in(self.text(), Span::new(0, self.text().len())) }
 }
@@ -337,6 +339,7 @@ pub fn evaluate(source: &dyn Lines, widgets: &[Widget], tables: &BTreeMap<usize,
                         if !range.contains(location) || (options.ignore_collapsed && folded.iter().any(|f| f.contains(location))) { continue; }
                         for (r, row) in rows.iter().enumerate() {
                             for (c, cell) in row.iter().enumerate() {
+                                if options.ignore_headings && source.is_heading_cell(location, r, c) { continue; }
                                 let text: Vec<u16> = cell.encode_utf16().collect();
                                 let mut at = 0;
                                 while at < text.len() {
@@ -541,7 +544,8 @@ pub fn counted_lines(source: &dyn Lines, range: Span, options: &CountOptions, ta
         if options.ignore_tables { continue; }
         for (&location, rows) in tables {
             if !content.contains(location) { continue; }
-            for cell in rows.iter().flatten() {
+            for (r, c, cell) in rows.iter().enumerate().flat_map(|(r, row)| row.iter().enumerate().map(move |(c, cell)| (r, c, cell))) {
+                if options.ignore_headings && source.is_heading_cell(location, r, c) { continue; }
                 let cell: Vec<u16> = cell.encode_utf16().collect();
                 for p in crate::parse::paragraphs(&cell) {
                     add(kept(&cell, line_parser::parse(&cell, p).content()));

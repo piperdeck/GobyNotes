@@ -1,8 +1,28 @@
 # Initiative: one engine in Rust, native front ends
 
+## Steps
+
+Extract, don't rewrite. Each step moves one piece into `core/`, replacing Android's Kotlin port first (it's smaller), then the Mac's `SticklerCore` and `SticklerSync`. Each step's done when `scripts/check-all.sh` passes with the fixtures unchanged.
+
+| # | Step | State |
+| --- | --- | --- |
+| 1 | Spike: `core/` crate, UniFFI into both apps, a WebAssembly build, and how it fits each build (an XCFramework for SwiftPM, `cargo-ndk` for Gradle) | Done 2026-12-13 ([writeup](../long/2026-12-13-rust-core-spike.md)) |
+| 2 | The note ↔ Automerge mapping as **mapping version 2 (blocks)**, on the `automerge` crate directly: **used for Android's sync** ([server-sync](../old/server-sync.md), step 5), by the Mac in place of `SticklerSync`'s mapping, and by the server through the WebAssembly build. Protocol 2 cuts older apps off (approved 2026-12-13). Sync moves into the core on `samod` | Done 2026-12-13 ([writeup](../long/2026-12-13-sync-on-the-core.md)) |
+| 3 | Note storage: the core owns the library, as Automerge documents on disk, behind a storage interface each platform supplies (files on desktops and phones, the server on the web). Done with step 2 if Android's sync needs it | Decided 2026-12-14 (see "Decided (2026-12-14)"): the Automerge documents become the library, with a JSON file written beside each for reading and recovery. Built as step 7.5, after Windows and before iOS. **Includes the links table** for [Linked from](../features/linked-from.md) |
+| 4 | Loading, normalising and writing notes: formatVersion conversion, and JSON byte-identical to today's (`AppleJson`) | Done 2026-12-14 ("Step 4: where it's got to") |
+| 5 | Parsers (line, code, quote, heading, fold, tag), titles, previews and search | Done 2026-12-14 ("Step 5: where it's got to") |
+| 6 | Widgets: evaluation, dependencies, the display model, actions | Done 2026-12-14 ("Step 6: where it's got to") |
+| 7 | **Windows**: the editing rules and undo move into the core as an edit API (decided 2026-12-14, so the Windows editor doesn't port them to C++), then the Qt front end on it ([windows.md](../apps/windows.md)) | Spec written 2026-12-14. The edit API ([edit-api.md](../old/edit-api.md)) done 2026-12-20, with Windows, the Mac and Android on it, on `cross-platform/rust-core/changes-6`, ready to merge. Next for Windows: All Notes, settings, sync and the note window's bar |
+| 7.5 | Complete step 3: Automerge documents owned by the core become the source of truth. | Not done |
+| 8 | **iOS** ([ios.md](../apps/ios.md)), the edit API's second user | Not started |
+| Later | The web client ([web.md](../apps/web.md)); Linux on the Windows front end | Not started |
+| Aspirational | [P2P sync](../features/p2p-sync.md) and [Stickler Monitor](../apps/monitor.md), if there's ever a team | — |
+
+## Goal and state
+
 **Goal:** a note's logic is written once, in Rust, in `core/`, and every app is a front end on top of it. That logic is loading, normalising and converting notes, the parsers, widgets, folding and numbering, the editing rules, and the note ↔ Automerge mapping. Adding a platform then means writing its front end, not porting the model again. Today Android is a line-by-line port of the Mac's model (`Parsers.kt`, `WidgetEngine.kt`, `FormatV2`, `NoteSync.kt`), and the server keeps a third copy of the mapping (`apps/server/src/mapping.ts`).
 
-**State (2026-12-14):** steps 1, 2, 4, 5 and 6 are done, all in `main` (1, 2 and parts of 5 released in 0.6–0.7; 4, the rest of 5, and 6 merged, not yet released or pushed). **Windows (step 7) is next.** Step 3 is decided (Automerge documents as the library with a JSON copy beside each, and the links table for [Linked from](../features/linked-from.md); "Decided (2026-12-14)") and is built before step 8, not before Windows. Then Windows (step 7) and iOS (step 8), as the roadmap in `specs/project.md` orders them. The initiative took over [markdown-characters](../old/markdown-characters.md)'s last steps (see "Taken over from Markdown characters").
+**State (2026-12-20):** steps 1, 2, 4, 5 and 6 are done, in `main` and released (the last of them in the Mac's 0.7.2 and Android's 0.7.3) and pushed. **Windows (step 7) is under way:** the edit API is finished (all five phases: the rules and undo in the core, and Windows, the Mac and Android on it), merged into `main` on 2026-12-20 and released in the Mac's 0.7.3 and Android's 0.7.4 ([edit-api.md](../old/edit-api.md)). Windows' Qt app has a note's editor but nothing around it yet (All Notes, settings, sync: [windows.md](../apps/windows.md), "What's built"). Step 3 is decided (Automerge documents as the library with a JSON copy beside each, and the links table for [Linked from](../features/linked-from.md); "Decided (2026-12-14)") and is built as step 7.5, after Windows and before iOS (step 8), as the roadmap in `specs/project.md` orders them. The initiative took over [markdown-characters](../old/markdown-characters.md)'s last steps (see "Taken over from Markdown characters").
 
 ## The shape
 
@@ -31,22 +51,7 @@ The engine decides **what** the note is and what an edit does. The front end dec
 - **Front ends send edits, not the whole note**, once per keystroke at most. UniFFI copies data across the boundary, so many small calls, or the whole note on each keystroke, would show up in typing speed.
 - **Performance isn't the reason for this initiative.** Typing speed is mostly text layout and drawing, which stay native. Widget maths takes microseconds in any language. Redrawing only the widgets that changed comes from dependency tracking, which could be added to the current apps too. Measure with the Mac's `TypingPerf` before and after each step.
 
-## Steps
-
-Extract, don't rewrite. Each step moves one piece into `core/`, replacing Android's Kotlin port first (it's smaller), then the Mac's `SticklerCore` and `SticklerSync`. Each step's done when `scripts/check-all.sh` passes with the fixtures unchanged.
-
-| # | Step | State |
-| --- | --- | --- |
-| 1 | Spike: `core/` crate, UniFFI into both apps, a WebAssembly build, and how it fits each build (an XCFramework for SwiftPM, `cargo-ndk` for Gradle) | Done 2026-12-13 ([writeup](../long/2026-12-13-rust-core-spike.md)) |
-| 2 | The note ↔ Automerge mapping as **mapping version 2 (blocks)**, on the `automerge` crate directly: **used for Android's sync** ([server-sync](../old/server-sync.md), step 5), by the Mac in place of `SticklerSync`'s mapping, and by the server through the WebAssembly build. Protocol 2 cuts older apps off (approved 2026-12-13). Sync moves into the core on `samod` | Done 2026-12-13 ([writeup](../long/2026-12-13-sync-on-the-core.md)) |
-| 3 | Note storage: the core owns the library, as Automerge documents on disk, behind a storage interface each platform supplies (files on desktops and phones, the server on the web). Done with step 2 if Android's sync needs it | Decided 2026-12-14 (see "Decided (2026-12-14)"): the Automerge documents become the library, with a JSON file written beside each for reading and recovery. Built before step 8, not before Windows. **Includes the links table** for [Linked from](../features/linked-from.md) |
-| 4 | Loading, normalising and writing notes: formatVersion conversion, and JSON byte-identical to today's (`AppleJson`) | Done 2026-12-14 ("Step 4: where it's got to") |
-| 5 | Parsers (line, code, quote, heading, fold, tag), titles, previews and search | Done 2026-12-14 ("Step 5: where it's got to") |
-| 6 | Widgets: evaluation, dependencies, the display model, actions | Done 2026-12-14 ("Step 6: where it's got to") |
-| 7 | **Windows**: the editing rules and undo move into the core as an edit API (decided 2026-12-14, so the Windows editor doesn't port them to C++), then the Qt front end on it ([windows.md](../apps/windows.md)) | Not started. Spec written 2026-12-14 |
-| 8 | **iOS** ([ios.md](../apps/ios.md)), the edit API's second user | Not started |
-| Later | The web client ([web.md](../apps/web.md)); Linux on the Windows front end | Not started |
-| Aspirational | [P2P sync](../features/p2p-sync.md) and [Stickler Monitor](../apps/monitor.md), if there's ever a team | — |
+## How each step went
 
 ### Step 6: where it's got to
 
@@ -54,7 +59,7 @@ Branch `cross-platform/rust-core/changes-3`, started 2026-12-13 from `android/ru
 
 **Done: evaluation.** `core/src/widgets.rs` is a port of the Mac's `WidgetEngine.swift` (sums, counts, math: numbers, expressions, `:=` lines, math areas, sightlines), reading lines through a `Lines` trait: the open note's text and styles (`OpenNote.widgets`), or text in formatVersion 1's form (`Marked`; `widgets_in_marked_text`, which the Mac's checks use). Its tests are the Mac's widget checks, as Android's `WidgetEngineTest` had them, with the same inputs and answers. Words and sentences are counted with `unicode-segmentation`; numbers and `:count`'s regular expressions use `fancy-regex` (look-around and back-references, as ICU has).
 - **Android:** `WidgetEngine` is a thin adapter over `OpenNote.widgets`; the Kotlin engine is gone. Completions use the core's `mathNeedsParentheses` and `formatNumber`.
-- **The Mac:** `WidgetEngine.evaluate` (SticklerKit, `WidgetEngine+Core.swift`) asks the editor's `OpenNote`, or one made for other text; Swift's evaluation is gone. `SticklerCore` keeps the result types, `Numbers.format`, `MathLine` and math's term and name helpers (`termRanges`, `variableName`, `needsParentheses`), which editing math uses (boxes, Tab, renaming, `@` operations) until the editing rules move into the core (step 8). 646 checks pass (the 7 that tested the Swift engine's internals are the core's tests now); `typing-perf` 4.9–5.7 ms a keystroke.
+- **The Mac:** `WidgetEngine.evaluate` (SticklerKit, `WidgetEngine+Core.swift`) asks the editor's `OpenNote`, or one made for other text; Swift's evaluation is gone. `SticklerCore` keeps the result types, `Numbers.format`, `MathLine` and math's term and name helpers (`termRanges`, `variableName`, `needsParentheses`), which editing math used (boxes, Tab, renaming, `@` operations) until the editing rules moved into the core (gone since 2026-12-17, step 7). 646 checks pass (the 7 that tested the Swift engine's internals are the core's tests now); `typing-perf` 4.9–5.7 ms a keystroke.
 
 **Done: speed.** Evaluating every widget cost 16.8 ms an edit in 44,000 characters with a sum, a count and math (`core/tests/widget_speed.rs`, ignored; `--release --ignored --nocapture`), more than the Mac's whole keystroke budget; now 4.3 ms, and 1.8 ms in a note of prose. A sum's numbers are found by hand, as the Mac's pattern finds them (checked against the regex over 20,000 strings: its look-behind made `fancy-regex` slow); the numbers in a line, and a line's words, sentences or characters, are remembered by a hash of the line's text, so a keystroke works out again only the lines it changed. This is the "dependencies" part of the step, done per line rather than per widget: front ends already redraw only the widgets whose values changed. Math is now the biggest part (about 2 ms there): its lines depend on the variables above them, so it isn't remembered.
 
@@ -260,3 +265,12 @@ The questions it set out with:
 - 2026-12-14 — Step 7: Windows' spec written, proposing that the editing rules and undo move into the core at the start of step 7 rather than with iOS (to decide).
 - 2026-12-14 — Decided: the editing rules and undo move into the core at the start of step 7, with Windows as the edit API's first user, rather than at step 8 with iOS.
 - 2026-12-14 — Decided: Qt reaches the core through `cxx`.
+- 2026-12-16 — Step 7: the edit API's architecture written, as an initiative of its own ([edit-api.md](../old/edit-api.md)).
+- 2026-12-16 — Step 7: the edit API's phase 1 (the model, undo and the basic rules) done in the core.
+- 2026-12-16 — Step 7: the edit API's phases 1–3 done (the core's editor, `core/cxx`, and Windows' first editor on it), unmerged.
+- 2026-12-16 — Step 7: the edit API's phase 4 (changes from elsewhere) done, unmerged.
+- 2026-12-16 — Step 7: the edit API's phase 5 begun, the Mac first: its note text is edited through the core.
+- 2026-12-17 — Step 7: the edit API's phase 5 done on the Mac: tables' cells, pasting, the lists under the caret and the Markdown export are the core's too.
+- 2026-12-17 — Step 7.5 added: step 3 (the core's Automerge documents as the source of truth) completed after Windows and before iOS.
+- 2026-12-20 — Step 7: the edit API is done, with Android on it too (its phase 5), and ready to merge; Windows goes on with what's around the note. Steps 4–6 noted as released (the Mac's 0.7.2, Android's 0.7.3).
+- 2026-12-20 — Step 7: the edit API merged into `main` (the Mac's 0.7.3, Android's 0.7.4), its initiative moved to `old/`; Windows' front end goes on.

@@ -1,5 +1,6 @@
 import AppKit
 import SticklerCore
+import SticklerRust
 
 extension NSAttributedString.Key {
     /// Display-only: a number seen by one or more sums. The value is where the sums are, `[Int]`.
@@ -30,20 +31,22 @@ enum NoteMacro: Equatable {
         return builtIn.first { $0.name == own }
     }
 
-    /// What it's offered as for a typed `query`: its name if that matches, otherwise the first
-    /// alias that does. Nil when neither does.
-    func offeredName(for query: String) -> String? {
-        let query = query.lowercased()
-        if name.hasPrefix(query) { return name }
-        return (Settings.shared.widgetAliases[name] ?? []).first { $0.hasPrefix(query) }
-    }
-
     /// What it's typed as, after the colon.
     var name: String {
         switch self {
         case .widget(let kind): return kind.name
         case .table: return "table"
         case .stamp(let kind): return kind.name
+        }
+    }
+
+    /// What making it is called, for undo.
+    var actionName: String {
+        switch self {
+        case .widget(.numlist): return "Numbered List"
+        case .widget: return "Insert Widget"
+        case .table: return "Insert Table"
+        case .stamp(let kind): return kind.showsTime ? "Insert Date and Time" : "Insert Date"
         }
     }
 
@@ -64,7 +67,25 @@ struct WidgetCompletion: Equatable {
     /// What was typed after the colon.
     var query: String
     var matches: [NoteMacro]
+    /// What each is offered as: its name, or the alias that matches.
+    var offered: [String]
     var selected: Int
+
+    /// What the core offers for `info`.
+    init?(_ info: CompletionInfo, rows: [WidgetAlias]) {
+        let found = rows.compactMap { row in NoteMacro.named(row.name).map { ($0, row.alias) } }
+        guard !found.isEmpty else { return nil }
+        (range, query, matches, offered, selected) = (NSRange(info.range), info.query, found.map(\.0), found.map(\.1), 0)
+    }
+
+    var menuContent: CompletionMenu.Content {
+        CompletionMenu.Content(
+            rows: zip(matches, offered).map { macro, offered in
+                let detail = offered == macro.name ? macro.summary : "\(macro.summary) (\(NoteWidget.character)\(macro.name))"
+                return CompletionMenu.Row(title: NoteWidget.character + offered, detail: detail)
+            },
+            selected: selected, anchor: range.location)
+    }
 
     var selectedMacro: NoteMacro { matches[selected] }
 }
@@ -74,10 +95,16 @@ struct VariableCompletion: Equatable {
     /// The part of the name typed so far: what a chosen variable replaces.
     var range: NSRange
     var query: String
-    var matches: [WidgetEngine.Variable]
+    var matches: [Match]
     var selected: Int
 
-    var selectedVariable: WidgetEngine.Variable { matches[selected] }
+    /// A variable's name, and its value as it's shown.
+    struct Match: Equatable {
+        var name: String
+        var value: String
+    }
+
+    var selectedVariable: Match { matches[selected] }
 }
 
 extension NoteTextView {
@@ -106,7 +133,9 @@ extension NoteTextView {
             WidgetEngine.Widget(location: $0.0, kind: $0.1.block.kind, direction: $0.1.block.direction,
                                 count: $0.1.block.count, math: $0.1.block.math, sum: $0.1.block.sum, json: $0.1.block.json)
         }, tables: Dictionary(tableAttachments.map { ($0.0, $0.1.block.content.cells) },
-                              uniquingKeysWith: { a, _ in a }), folded: foldedRanges, objects: objects)
+                              uniquingKeysWith: { a, _ in a }),
+           headingCells: Dictionary(tableAttachments.map { ($0.0, $0.1.block.content.headingCells) }, uniquingKeysWith: { a, _ in a }),
+           folded: foldedRanges, objects: objects)
 
         var changed: [Int] = []
         for (location, attachment) in found {
@@ -209,74 +238,12 @@ extension NoteTextView {
         return attachment is WidgetAttachment || attachment is TableAttachment
     }
 
-    /// Typing right after a widget starts a new line first; typing right before one (at the
-    /// start of its line) pushes it down a line.
-    func keepTypingOffWidgetLines() {
-        let sel = selectedRange()
-        guard isEditable, selectedRanges.count == 1, sel.length == 0 else { return }
-        if sel.location > 0, isLineBlock(at: sel.location - 1),
-           sel.location == ns.length || LineParser.isNewline(ns.character(at: sel.location)) {
-            super.insertText("\n", replacementRange: sel)
-        } else if sel.location < ns.length,
-                  isLineBlock(at: sel.location),
-                  sel.location == 0 || LineParser.isNewline(ns.character(at: sel.location - 1)) {
-            super.insertText("\n", replacementRange: sel)
-            setSelectedRange(NSRange(location: sel.location, length: 0))
-        }
-    }
-
-    /// Backspace at the start of a line that follows a widget selects the widget, rather than
-    /// pulling the line up beside it. Returns false when that doesn't apply.
-    func selectWidgetBeforeLine() -> Bool {
-        let sel = selectedRange()
-        guard sel.length == 0, sel.location >= 2, ns.character(at: sel.location - 1) == 0x0A,
-              isLineBlock(at: sel.location - 2) else { return false }
-        let prefix = LineParser.parse(ownedStorage, paragraphContaining: sel.location)
-        guard prefix.start == sel.location, !(prefix.isContentEmpty && prefix.length == 0) else { return false }
-        setSelectedRange(NSRange(location: sel.location - 2, length: 1))
-        return true
-    }
-
-    /// Where the variable whose name is selected on the line that sets it appears in its math
-    /// area: that name, then every other place it's set or used, in order. Nil unless exactly
-    /// the name of a variable being set is selected.
-    func variableAppearances(of selection: NSRange) -> [NSRange]? {
-        guard selection.length > 0, NSMaxRange(selection) <= ns.length else { return nil }
-        let para = ns.paragraphRange(for: NSRange(location: selection.location, length: 0))
-        let selected = MathLine(ns, LineParser.parse(ownedStorage, paragraphRange: para))
-        guard selected.isDeclaration, selected.names.contains(selection),
-              let key = MathExpression.variableName(ns.substring(with: selection)),
-              let variable = widgetResults.variables.first(where: { $0.line == para.location && $0.key == key }) else { return nil }
-        // Every variable in the area, so a longer name (`unit price`) isn't taken for a shorter one.
-        var known: [String: Double] = [:]
-        for v in widgetResults.variables where v.area == variable.area { known[v.key] = v.value }
-        var found: [NSRange] = []
-        func uses(in piece: NSRange) {
-            for term in MathExpression.termRanges(in: ns.substring(with: piece), variables: known) {
-                let range = NSRange(location: piece.location + term.location, length: term.length)
-                if MathExpression.variableName(ns.substring(with: range)) == key { found.append(range) }
-            }
-        }
-        for lineRange in ns.paragraphs(in: variable.area) {
-            let prefix = LineParser.parse(ownedStorage, paragraphRange: lineRange)
-            let line = MathLine(ns, prefix)
-            if line.isDeclaration {
-                found += line.names.filter { MathExpression.variableName(ns.substring(with: $0)) == key }
-                for value in line.values { uses(in: value) }
-            } else {
-                uses(in: prefix.contentRange)
-            }
-        }
-        return found.count > 1 ? found : nil
-    }
-
     /// Selecting a variable's name on the line that sets it selects it everywhere else in its
     /// math area too, with a cursor at each, so it can be renamed in one go.
     func selectVariableEverywhere() {
         guard isEditable, !hasExtraCursors, selectedRanges.count == 1,
-              let found = variableAppearances(of: selectedRange()) else { return }
-        let primary = found.firstIndex(of: selectedRange()) ?? 0
-        setCursors(found.map { TextCursor($0) }, primary: primary)
+              case let found = core.variableUses(selection: selectedRange().span).map({ NSRange($0) }), found.count > 1 else { return }
+        setCursors(found.map { TextCursor($0) }, primary: 0)
     }
 
     /// Highlights the numbers the sum chip `hit` adds up, while the pointer is on it.
@@ -476,28 +443,19 @@ extension NoteTextView {
 
     // MARK: Making widgets
 
-    /// What would be offered for the text at the caret: a line holding only `:` and letters,
-    /// with the caret at its end, outside code.
-    func widgetCompletionCandidate() -> WidgetCompletion? {
+    /// What a list could complete at the caret, as the core finds it.
+    private var completionInfo: CompletionInfo? {
         let sel = selectedRange()
-        guard isEditable, !hasMarkedText(), !hasExtraCursors, selectedRanges.count == 1, sel.length == 0 else { return nil }
-        if let inline = stampCompletionCandidate() { return inline }
-        let prefix = LineParser.parse(ownedStorage, paragraphContaining: sel.location)
-        guard prefix.marker == nil, sel.location == prefix.contentEnd, !prefix.isContentEmpty, !isInCodeBlock(prefix) else { return nil }
-        let content = ns.substring(with: prefix.contentRange)
-        guard content.hasPrefix(":") else { return nil }
-        let query = String(content.dropFirst())
-        guard query.allSatisfy({ $0.isLetter }) else { return nil }
-        let matches = NoteMacro.all.filter { $0.offeredName(for: query) != nil }
-        guard !matches.isEmpty else { return nil }
-        return WidgetCompletion(range: NSRange(location: prefix.start, length: prefix.contentEnd - prefix.start),
-                                query: query, matches: matches, selected: 0)
+        guard isEditable, composing == nil, !hasMarkedText(), !hasExtraCursors, selectedRanges.count == 1, sel.length == 0, sectionPastEllipsis == nil,
+              nativeEdit == nil else { return nil }
+        return core.completion(at: UInt32(sel.location))
     }
 
     /// Shows, updates or hides the list of widgets, or of variables, to match the text at the
     /// caret. Only typing opens the list of variables; moving the caret just keeps it up to date.
     func updateWidgetCompletion(typing: Bool = true) {
-        var next = widgetCompletionCandidate()
+        let info = completionInfo
+        var next = info.flatMap { $0.kind == "widgets" || $0.kind == "stamps" ? WidgetCompletion($0, rows: core.macros(query: $0.query, stampsOnly: $0.kind == "stamps")) : nil }
         if let dismissed = dismissedWidgetCompletion {
             if let candidate = next, candidate.range == dismissed.range, candidate.query == dismissed.query {
                 next = nil
@@ -512,7 +470,9 @@ extension NoteTextView {
             next = candidate
         }
 
-        var nextOperations = next == nil ? operationCompletionCandidate() : nil
+        var nextOperations = info.flatMap { info in
+            info.kind != "operations" ? nil : OperationCompletion(range: NSRange(info.range), query: info.query, matches: MathOperation.matching(info.query), selected: 0)
+        }
         if let dismissed = dismissedOperationCompletion {
             if let candidate = nextOperations, candidate.range.location == dismissed.range.location {
                 nextOperations = nil
@@ -532,7 +492,10 @@ extension NoteTextView {
             nextOperations = candidate
         }
 
-        var nextVariables = next == nil && nextOperations == nil ? variableCompletionCandidate() : nil
+        var nextVariables = info.flatMap { info in
+            info.kind != "variables" ? nil : VariableCompletion(range: NSRange(info.range), query: info.query,
+                matches: core.variables(at: info.range.location + info.range.length).map { .init(name: $0.title, value: $0.detail) }, selected: 0)
+        }
         if let dismissed = dismissedVariableCompletion {
             if let candidate = nextVariables, candidate.range.location == dismissed.range.location {
                 nextVariables = nil
@@ -542,13 +505,13 @@ extension NoteTextView {
         }
         if !typing && variableCompletion == nil { nextVariables = nil }
         if let current = variableCompletion, var candidate = nextVariables,
-           let kept = candidate.matches.firstIndex(where: { $0.key == current.selectedVariable.key }) {
+           let kept = candidate.matches.firstIndex(where: { $0.name.lowercased() == current.selectedVariable.name.lowercased() }) {
             candidate.selected = kept
             nextVariables = candidate
         }
 
         let nextTags = next == nil && nextOperations == nil && nextVariables == nil
-            ? nextTagCompletion(typing: typing) : nil
+            ? nextTagCompletion(info, typing: typing) : nil
 
         guard next != widgetCompletion || nextVariables != variableCompletion
                 || nextOperations != operationCompletion || nextTags != tagCompletion
@@ -580,58 +543,9 @@ extension NoteTextView {
         if mathExpressionCompletionType != wanted { mathExpressionCompletionType = wanted }
     }
 
-    /// The variables set above the caret's line in the math area it's in, matching the name
-    /// being typed. A name can be several words, so the longest typed run that matches wins.
-    func variableCompletionCandidate() -> VariableCompletion? {
-        let sel = selectedRange()
-        guard isEditable, !hasMarkedText(), !hasExtraCursors, selectedRanges.count == 1, sel.length == 0,
-              !widgetResults.variables.isEmpty else { return nil }
-        let prefix = LineParser.parse(ownedStorage, paragraphContaining: sel.location)
-        guard sel.location > prefix.contentStart, sel.location <= prefix.contentEnd, !isInCodeBlock(prefix) else { return nil }
-        let isWordChar: (Character) -> Bool = { $0.isLetter || $0.isNumber || $0 == "_" }
-        if sel.location < prefix.contentEnd,
-           let next = ns.substring(with: NSRange(location: sel.location, length: 1)).first, isWordChar(next) { return nil }
-
-        // What this line can use: the variables set on earlier lines of its area, latest value.
-        var known: [WidgetEngine.Variable] = []
-        for variable in widgetResults.variables
-        where variable.line < prefix.start && prefix.start >= variable.area.location && prefix.start <= NSMaxRange(variable.area) {
-            if let i = known.firstIndex(where: { $0.key == variable.key }) {
-                known[i].value = variable.value
-            } else {
-                known.append(variable)
-            }
-        }
-        guard !known.isEmpty else { return nil }
-
-        let typed = Array(ns.substring(with: NSRange(location: prefix.contentStart, length: sel.location - prefix.contentStart)))
-        guard let last = typed.last, isWordChar(last) else { return nil }
-        var runStart = typed.count
-        while runStart > 0, isWordChar(typed[runStart - 1]) || typed[runStart - 1] == " " { runStart -= 1 }
-        for start in runStart..<typed.count {
-            guard typed[start].isLetter || typed[start] == "_", start == 0 || !isWordChar(typed[start - 1]) else { continue }
-            let query = String(typed[start...])
-            let normalized = query.split(separator: " ").joined(separator: " ").lowercased()
-            let matches = known.filter { $0.key.hasPrefix(normalized) && $0.key != normalized }
-            guard !matches.isEmpty else { continue }
-            let length = (query as NSString).length
-            return VariableCompletion(range: NSRange(location: sel.location - length, length: length),
-                                      query: query, matches: matches, selected: 0)
-        }
-        return nil
-    }
-
     /// What the list shows now: widgets or variables, or nothing.
     var completionMenuContent: CompletionMenu.Content? {
-        if let completion = widgetCompletion {
-            return CompletionMenu.Content(
-                rows: completion.matches.map { macro in
-                    let offered = macro.offeredName(for: completion.query) ?? macro.name
-                    let detail = offered == macro.name ? macro.summary : "\(macro.summary) (:\(macro.name))"
-                    return CompletionMenu.Row(title: ":" + offered, detail: detail)
-                },
-                selected: completion.selected, anchor: completion.range.location)
-        }
+        if let completion = widgetCompletion { return completion.menuContent }
         if let completion = operationCompletion {
             return CompletionMenu.Content(
                 rows: completion.matches.map { CompletionMenu.Row(title: $0.template, detail: $0.name) },
@@ -640,7 +554,7 @@ extension NoteTextView {
         }
         if let completion = variableCompletion {
             return CompletionMenu.Content(
-                rows: completion.matches.map { CompletionMenu.Row(title: $0.name, detail: "= " + Numbers.format($0.value)) },
+                rows: completion.matches.map { CompletionMenu.Row(title: $0.name, detail: "= " + $0.value) },
                 selected: completion.selected, anchor: completion.range.location)
         }
         if let completion = tagCompletion { return completion.menuContent }
@@ -668,13 +582,13 @@ extension NoteTextView {
     /// Takes the row at `index` of whichever list is showing.
     func chooseCompletion(at index: Int) {
         if let completion = widgetCompletion, completion.matches.indices.contains(index) {
-            insertMacro(completion.matches[index], replacing: completion.range)
+            insertMacro(completion.matches[index])
         } else if let completion = operationCompletion, completion.matches.indices.contains(index) {
             insertOperation(completion.matches[index], completion: completion)
         } else if let completion = variableCompletion, completion.matches.indices.contains(index) {
-            insertVariable(completion.matches[index], replacing: completion.range)
+            insertVariable(completion.matches[index].name)
         } else if let completion = tagCompletion, let name = completion.name(at: index) {
-            insertTag(name, replacing: completion.range)
+            insertTag(name)
         }
     }
 
@@ -708,56 +622,22 @@ extension NoteTextView {
         return true
     }
 
-    /// Typing a space right after a widget's whole name (`:sum `) makes the widget.
-    func completeWidget(onTyping typed: String) -> Bool {
-        guard typed == " ", let candidate = widgetCompletionCandidate(),
-              let macro = NoteMacro.named(candidate.query), candidate.matches.contains(macro) else { return false }
-        insertMacro(macro, replacing: candidate.range)
-        return true
-    }
-
-    func insertMacro(_ macro: NoteMacro, replacing range: NSRange) {
-        switch macro {
-        case .widget(.numlist): insertNumlist(replacing: range)
-        case .widget(let kind): insertWidget(kind, replacing: range)
-        case .table: insertTable(replacing: range)
-        case .stamp(let kind): insertStamp(kind, replacing: range)
-        }
-    }
-
-    /// Replaces `range` (a line's text) with a widget, and leaves the caret on an empty line
-    /// below it.
-    func insertWidget(_ kind: NoteWidget.Kind, replacing range: NSRange) {
+    /// Makes the macro whose name is typed at the caret. A table made is gone into.
+    func insertMacro(_ macro: NoteMacro) {
         dismissedWidgetCompletion = nil
         hideCompletionMenu()
-        var attrs = attributesForInsertion(at: range)
-        attrs[.stBold] = nil
-        attrs[.stItalic] = nil
-        attrs[.stHighlight] = nil
-        attrs[.stStrikethrough] = nil
-        let out = WidgetAttachment.string(for: WidgetBlock(kind: kind), attributes: attrs)
-        let end = NSMaxRange(range)
-        let nextLine = end < ns.length ? LineParser.parse(ownedStorage, paragraphContaining: end + 1) : nil
-        let reuseNextLine = end < ns.length && nextLine.map { $0.start == end + 1 && $0.paragraphRange.length <= 1 && $0.isContentEmpty } == true
-        if !reuseNextLine { out.append(NSAttributedString(string: "\n", attributes: attrs)) }
-        asSeparateUndoStep {
-            guard shouldChangeText(in: range, replacementString: out.string) else { return }
-            ownedStorage.replaceCharacters(in: range, with: out)
-            didChangeText()
-            undoManager?.setActionName("Insert Widget")
+        perform(.complete(name: macro.name), name: macro.actionName)
+        if macro == .table, let index = tableJustAbove(selectedRange().location) {
+            tableView(at: index)?.activate(TableView.Cell(row: 0, column: 0))
+        } else {
+            scrollRangeToVisible(selectedRange())
         }
-        setSelectedRange(NSRange(location: range.location + 2, length: 0))
-        scrollRangeToVisible(selectedRange())
     }
 
-    /// Replaces the typed part of a name with the whole variable name.
-    func insertVariable(_ variable: WidgetEngine.Variable, replacing range: NSRange) {
+    /// Completes the typed part of a variable's name.
+    func insertVariable(_ name: String) {
         hideCompletionMenu()
-        let length = (variable.name as NSString).length
-        asSeparateUndoStep {
-            applyEdits([(range, variable.name)], selection: NSRange(location: range.location + length, length: 0),
-                       actionName: "Complete Name")
-        }
+        perform(.complete(name: name), name: "Complete Name")
         // Completing never reopens the list for the same name.
         hideCompletionMenu()
     }
@@ -981,7 +861,7 @@ final class DirectionPopUp: NSPopUpButton {
         self.onChange = onChange
         addItems(withTitles: Self.choices.map { $0.arrow + "  " + $0.title })
         selectItem(at: Self.choices.firstIndex(of: direction) ?? 0)
-        toolTip = "Which way it looks, to the nearest :end"
+        toolTip = "Which way it looks, to the nearest \(NoteWidget.character)end"
         target = self
         action = #selector(chose(_:))
     }

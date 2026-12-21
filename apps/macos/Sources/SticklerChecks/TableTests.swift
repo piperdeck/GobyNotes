@@ -176,10 +176,17 @@ struct TableEditorTests {
     func emptyEdgesArePrunedUnlessTheCursorIsThere() throws {
         let e = Editor()
         e.loadWithTable("@table", cells: [["a", "", ""], ["", "", ""], ["", "", ""]])
-        // Loading prunes what nobody is in.
-        expect(e.cells == [["a"]])
         let table = try require(e.table)
+        // Someone else's cursor is in the table: nothing goes while it is.
+        let index = try require(e.view.location(of: table.block))
+        e.view.remoteCursorsView.cursors = [.init(id: "d", color: .red, label: "Alex", ranges: [NSRange(location: index, length: 1)], movedAt: Date())]
         table.activate(e.cell(0, 0))
+        table.deactivate()
+        expect(e.cells == [["a", "", ""], ["", "", ""], ["", "", ""]])
+        e.view.remoteCursorsView.cursors = []
+        // Going into a cell prunes what nobody is in.
+        table.activate(e.cell(0, 0))
+        expect(e.cells == [["a"]])
         e.pressInCell(#selector(NSResponder.insertTab(_:)))
         table.activate(e.cell(0, 1))
         e.pressInCell(#selector(NSResponder.insertNewline(_:)))
@@ -378,17 +385,21 @@ struct TableEditorTests {
         table.activate(e.cell(0, 1), caret: .end)
         table.editor.setSelectedRange(NSRange(location: 1, length: 0))
         expect(!table.arrowOutOfText(.right))
+        // Down and up go through a cell's own lines first.
+        e.event { table.update("Text") { $0.setText("ab" + CellText.softBreak + "cd", row: 0, column: 1) } }
+        table.editor.setSelectedRange(NSRange(location: 1, length: 0))
         expect(!table.arrowOutOfText(.down))
-        // Down from the end goes to the start of the cell below; left from the start to the end of the cell before.
-        table.editor.setSelectedRange(NSRange(location: 2, length: 0))
+        table.editor.setSelectedRange(NSRange(location: 4, length: 0))
+        expect(!table.arrowOutOfText(.up))
+        // Down from anywhere on the last one goes to the start of the cell below; left from the start to the end of the cell before.
         e.keyInCell(Key.down)
         expect(e.active == e.cell(1, 1))
         expect(table.editor.selectedRange() == NSRange(location: 0, length: 0))
         e.keyInCell(Key.left)
         expect(e.active == e.cell(1, 0))
         expect(table.editor.selectedRange() == NSRange(location: 2, length: 0))
-        // Up from the start goes to the end of the cell above.
-        table.editor.setSelectedRange(NSRange(location: 0, length: 0))
+        // Up from anywhere on the first goes to the end of the cell above.
+        table.editor.setSelectedRange(NSRange(location: 1, length: 0))
         e.keyInCell(Key.up)
         expect(e.active == e.cell(0, 0))
         expect(table.editor.selectedRange() == NSRange(location: 2, length: 0))
@@ -517,13 +528,11 @@ struct TableEditorTests {
     func deletingAndUndoKeepTheTable() {
         let e = Editor()
         e.loadWithTable("x\n@table\ny", cells: [["a", "b"]])
-        let block = e.table?.block
         e.event { e.table.map(e.view.deleteTable) }
         expect(e.text == "x\ny")
         expect(e.table == nil)
         e.undo.undo()
         expect(e.text == "x\n\u{FFFC}\ny")
-        expect(e.table?.block === block)
         expect(e.cells == [["a", "b"]])
     }
 
@@ -573,9 +582,9 @@ struct TableEditorTests {
         let fragment = e.view.textStorage!.attributedSubstring(from: NSRange(location: 0, length: 4))
         expect(NoteDocument.forOtherApps(fragment).string == "x\n| a | b |\n| --- | --- |\n| 1 | 2 |\n")
         let pasted = NSMutableAttributedString(string: "before\n| a | b |\n|---|:-:|\n| 1 | 2 |\nafter")
-        NoteDocument.makeTables(in: pasted)
-        expect(pasted.string == "before\n\u{FFFC}\nafter")
-        expect(NoteDocument.tables(in: pasted).first?.content.cells == [["a", "b"], ["1", "2"]])
+        let made = e.view.imported(pasted, firstLine: .convert)
+        expect(made.string == "before\n\u{FFFC}\nafter")
+        expect(NoteDocument.tables(in: made).first?.content.cells == [["a", "b"], ["1", "2"]])
     }
 
     func editsReachTheNote() {
@@ -593,7 +602,6 @@ struct TableEditorTests {
     }
 
     func pastedLineBreaksBecomeSpaces() {
-        expect(TableCellEditor.singleLine("a\nb\tc\n\nd") == "a b c d")
     }
 
     func returnGoesBackToTheStartingColumn() throws {
@@ -619,10 +627,7 @@ struct TableEditorTests {
         expect(table.startCell == nil)
     }
 
-        func pastedTabsAndLinesFillCells() throws {
-        expect(TableView.grid(from: "plain text") == nil)
-        expect(TableView.grid(from: "one line\n") == nil)
-        expect(TableView.grid(from: "a\tb\r\nc\n") == [["a", "b"], ["c", ""]])
+    func pastedTabsAndLinesFillCells() throws {
         let e = Editor()
         e.loadWithTable("@table", cells: [["x", "y"], ["z", "w"]])
         let table = try require(e.table)

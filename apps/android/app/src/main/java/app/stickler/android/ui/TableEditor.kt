@@ -40,6 +40,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -65,6 +67,8 @@ import androidx.compose.ui.window.DialogProperties
 import app.stickler.android.AppSettings
 import app.stickler.android.Library
 import app.stickler.android.editor.NoteEditText
+import app.stickler.android.editor.ObjectSpan
+import uniffi.stickler_core.TableEdit
 import app.stickler.android.format.Links
 import app.stickler.android.format.Markdown
 import app.stickler.android.format.Note
@@ -87,10 +91,16 @@ import kotlinx.serialization.json.doubleOrNull
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TableEditor(initial: JsonObject, settings: AppSettings, done: (JsonObject) -> Unit) {
+fun TableEditor(note: NoteEditText, span: ObjectSpan, settings: AppSettings, done: () -> Unit) {
     val context = LocalContext.current
     val dark = isSystemInDarkTheme()
-    var table by remember { mutableStateOf(initial) }
+    // Where the table is in the note, kept as the note changes; each change to it is the note's, through its editor.
+    val mark = remember { note.markTable(span) }
+    DisposableEffect(mark) { onDispose { mark?.let(note::unmarkTable) } }
+    fun at(): Int? = mark?.let(note::tableAt)
+    /** Counts changes to the table, so the grid is drawn again. */
+    var version by remember { mutableIntStateOf(0) }
+    val table = remember(version) { at()?.let(note::tableJson) } ?: run { LaunchedEffect(Unit) { done() }; return }
     var row by remember { mutableIntStateOf(0) }
     var column by remember { mutableIntStateOf(0) }
     var selection by remember { mutableIntStateOf(0) }
@@ -99,38 +109,47 @@ fun TableEditor(initial: JsonObject, settings: AppSettings, done: (JsonObject) -
     val markdown = Markdown(settings.stampFormat)
     val ink = MaterialTheme.colorScheme.onSurface
 
-    /** The cell being edited, as a note the editor can hold. */
-    fun cellNoteFor(t: JsonObject, r: Int, c: Int): Note =
-        Note.new().with(*TableModel.cellNote(t, r, c).entries.map { it.key to it.value }.toTypedArray())
-
+    // The cell being edited has an editor of its own from the core, and each edit to it goes back into the note.
     val cellEditor = remember {
         NoteEditText(context).apply {
             onSelection = { selection++ }
             highlightColor = { Palette.highlight(it, dark) }
-            load(cellNoteFor(table, row, column))
         }
     }
-    /** Takes the edited cell's content into the table. */
-    fun commit(): JsonObject {
-        val edited = cellEditor.content(cellNoteFor(table, row, column)).json
-        table = TableModel.setCell(table, row, column, JsonObject(edited.filterKeys { it in listOf("text", "bold", "italic", "strikethrough", "highlights", "links", "widgets", "stamps") }))
-        return table
+    cellEditor.onChanged = {
+        val a = at(); val cell = cellEditor.editor
+        if (a != null && cell != null) { note.putCell(a, row, column, cell); version++ }
+    }
+    /** Edits the cell at `r`, `c` (kept within the table). */
+    fun open(r: Int, c: Int) {
+        val a = at() ?: return done()
+        val t = note.tableJson(a) ?: return done()
+        row = r.coerceIn(0, TableModel.rows(t) - 1); column = c.coerceIn(0, TableModel.columns(t) - 1)
+        cellEditor.loadCell(note.cellEditor(a, row, column) ?: return done())
     }
     fun select(r: Int, c: Int) {
-        commit()
-        row = r.coerceIn(0, TableModel.rows(table) - 1); column = c.coerceIn(0, TableModel.columns(table) - 1)
-        cellEditor.load(cellNoteFor(table, row, column))
+        open(r, c)
         // Once the cell's editor is in place: focus, and the keyboard up.
         cellEditor.post {
             cellEditor.requestFocus()
             context.getSystemService(android.view.inputmethod.InputMethodManager::class.java).showSoftInput(cellEditor, 0)
         }
     }
-    /** A change to the whole table, with the edited cell taken in first and the selection kept in the table. */
+    LaunchedEffect(Unit) { open(0, 0) }
+    /** A change to the table's rows, columns and sizes, as the core makes it, then the cell at `r`, `c` edited. */
+    fun change(edit: TableEdit, r: Int = row, c: Int = column) {
+        val a = at() ?: return done()
+        note.editTable(a, edit)
+        version++
+        open(r, c)
+    }
+    /** A change the table screen makes itself (an image in a cell, a grid pasted), recorded in the note. */
     fun change(r: Int = row, c: Int = column, edit: (JsonObject) -> JsonObject) {
-        table = edit(commit())
-        row = r.coerceIn(0, TableModel.rows(table) - 1); column = c.coerceIn(0, TableModel.columns(table) - 1)
-        cellEditor.load(cellNoteFor(table, row, column))
+        val a = at() ?: return done()
+        val t = note.tableJson(a) ?: return done()
+        note.text?.getSpans(a, a + 1, ObjectSpan::class.java)?.firstOrNull()?.let { note.update(it, edit(t)) }
+        version++
+        open(r, c)
     }
     cellEditor.apply {
         setTextColor(ink.toArgb())
@@ -145,7 +164,7 @@ fun TableEditor(initial: JsonObject, settings: AppSettings, done: (JsonObject) -
         change { TableModel.setImage(it, row, column, file) }
     }
 
-    fun close() = done(commit())
+    fun close() = done()
 
     Dialog(::close, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Surface(Modifier.fillMaxSize()) { Column(Modifier.fillMaxSize().imePadding()) {
@@ -156,22 +175,22 @@ fun TableEditor(initial: JsonObject, settings: AppSettings, done: (JsonObject) -
                         @Composable fun item(label: String, enabled: Boolean = true, action: () -> Unit) =
                             DropdownMenuItem(text = { Text(label) }, enabled = enabled, onClick = { menu = false; action() })
                         val rows = TableModel.rows(table); val columns = TableModel.columns(table)
-                        item("Insert row above") { change(row) { TableModel.insertRow(it, row) } }
-                        item("Insert row below") { change(row + 1) { TableModel.insertRow(it, row + 1) } }
-                        item("Insert column left") { change(c = column) { TableModel.insertColumn(it, column) } }
-                        item("Insert column right") { change(c = column + 1) { TableModel.insertColumn(it, column + 1) } }
+                        item("Insert row above") { change(TableEdit.InsertRow(row.toUInt()), row) }
+                        item("Insert row below") { change(TableEdit.InsertRow((row + 1).toUInt()), row + 1) }
+                        item("Insert column left") { change(TableEdit.InsertColumn(column.toUInt()), c = column) }
+                        item("Insert column right") { change(TableEdit.InsertColumn((column + 1).toUInt()), c = column + 1) }
                         HorizontalDivider()
-                        item("Move row up", row > 0) { change(row - 1) { TableModel.moveRow(it, row, -1) } }
-                        item("Move row down", row < rows - 1) { change(row + 1) { TableModel.moveRow(it, row, 1) } }
-                        item("Move column left", column > 0) { change(c = column - 1) { TableModel.moveColumn(it, column, -1) } }
-                        item("Move column right", column < columns - 1) { change(c = column + 1) { TableModel.moveColumn(it, column, 1) } }
+                        item("Move row up", row > 0) { change(TableEdit.MoveRow(row.toUInt(), (row - 1).toUInt()), row - 1) }
+                        item("Move row down", row < rows - 1) { change(TableEdit.MoveRow(row.toUInt(), (row + 1).toUInt()), row + 1) }
+                        item("Move column left", column > 0) { change(TableEdit.MoveColumn(column.toUInt(), (column - 1).toUInt()), c = column - 1) }
+                        item("Move column right", column < columns - 1) { change(TableEdit.MoveColumn(column.toUInt(), (column + 1).toUInt()), c = column + 1) }
                         HorizontalDivider()
                         val frozenRows = (table["frozenRows"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
                         val frozenColumns = (table["frozenColumns"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
-                        if (frozenRows > 0) item("Unfreeze rows") { change { TableModel.freeze(it, rows = true, count = 0) } }
-                        if (row < 3 && row < rows - 1) item("Freeze rows up to this one") { change { TableModel.freeze(it, rows = true, count = row + 1) } }
-                        if (frozenColumns > 0) item("Unfreeze columns") { change { TableModel.freeze(it, rows = false, count = 0) } }
-                        if (column < 3 && column < columns - 1) item("Freeze columns up to this one") { change { TableModel.freeze(it, rows = false, count = column + 1) } }
+                        if (frozenRows > 0) item("Unfreeze rows") { change(TableEdit.FreezeRows(0u)) }
+                        if (row < 3 && row < rows - 1) item("Freeze rows up to this one") { change(TableEdit.FreezeRows((row + 1).toUInt())) }
+                        if (frozenColumns > 0) item("Unfreeze columns") { change(TableEdit.FreezeColumns(0u)) }
+                        if (column < 3 && column < columns - 1) item("Freeze columns up to this one") { change(TableEdit.FreezeColumns((column + 1).toUInt())) }
                         HorizontalDivider()
                         item("Column width…") { sizing = true }
                         item("Row height…") { sizing = false }
@@ -180,8 +199,8 @@ fun TableEditor(initial: JsonObject, settings: AppSettings, done: (JsonObject) -
                             imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                         } else item("Remove the image") { change { TableModel.setImage(it, row, column, null) } }
                         HorizontalDivider()
-                        item("Delete row", rows > 1) { change(row) { TableModel.deleteRow(it, row) } }
-                        item("Delete column", columns > 1) { change(c = column) { TableModel.deleteColumn(it, column) } }
+                        item("Delete row", rows > 1) { change(TableEdit.RemoveRows(row.toUInt(), row.toUInt())) }
+                        item("Delete column", columns > 1) { change(TableEdit.RemoveColumns(column.toUInt(), column.toUInt())) }
                     }
                 }
             })
@@ -223,7 +242,7 @@ fun TableEditor(initial: JsonObject, settings: AppSettings, done: (JsonObject) -
             val key = if (isColumn) "columnWidths" else "rowHeights"
             val index = if (isColumn) column else row
             SizeDialog(isColumn, ((table[key] as? JsonArray)?.getOrNull(index) as? JsonPrimitive)?.doubleOrNull, { sizing = null }) { points ->
-                change { TableModel.setSize(it, isColumn, index, points) }
+                change(if (isColumn) TableEdit.SetWidths(index.toUInt(), index.toUInt(), points) else TableEdit.SetHeights(index.toUInt(), index.toUInt(), points))
             }
         }
     }

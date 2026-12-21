@@ -235,6 +235,21 @@
           "type": "array",
           "items": { "type": "array", "items": { "type": "object", "additionalProperties": { "$ref": "#/$defs/spans" } } }
         },
+        "styles": {
+          "type": "array",
+          "description": "Each cell's text style, {} for body text",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "style": { "type": "string", "description": "heading checklist quote; any other is kept and shown as body text" },
+                "level": { "type": "integer", "minimum": 1, "maximum": 6 },
+                "checked": { "type": "boolean" }
+              }
+            }
+          }
+        },
         "images": {
           "type": "array",
           "items": {

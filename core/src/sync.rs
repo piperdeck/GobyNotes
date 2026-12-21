@@ -441,7 +441,7 @@ fn objects<D: Transactable>(doc: &mut D, note: &Note, text: &ObjId, objects: &Ob
 }
 
 /// 16 random lowercase hex digits.
-fn new_key() -> String {
+pub(crate) fn new_key() -> String {
     ActorId::random().to_string()[..16].to_string()
 }
 

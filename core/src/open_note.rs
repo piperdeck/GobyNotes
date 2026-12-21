@@ -166,6 +166,9 @@ pub struct TocEntry {
 pub struct TableCells {
     pub location: u32,
     pub cells: Vec<Vec<String>>,
+    /// The cells that are headings, which widgets that ignore headings skip.
+    #[uniffi(default = [])]
+    pub headings: Vec<crate::table_paste::CellSpot>,
 }
 
 /// What a widget shows: a sum's total or a count's number, by the widget's location.
@@ -397,6 +400,7 @@ struct NoteLines<'a> {
     styles: &'a [Style],
     paras: &'a [Para],
     blocks: &'a [Span],
+    heading_cells: std::collections::HashSet<(usize, usize, usize)>,
 }
 
 impl widgets::Lines for NoteLines<'_> {
@@ -411,6 +415,7 @@ impl widgets::Lines for NoteLines<'_> {
         widgets::Line { paragraph, content: Span::new(start, end - start), heading }
     }
     fn fenced_blocks(&self) -> Vec<Span> { self.blocks.to_vec() }
+    fn is_heading_cell(&self, table: usize, row: usize, column: usize) -> bool { self.heading_cells.contains(&(table, row, column)) }
     fn paragraphs(&self) -> Vec<Span> { self.paras.iter().filter(|p| p.next > p.start).map(|p| Span::new(p.start, p.next - p.start)).collect() }
 }
 
@@ -621,7 +626,8 @@ impl OpenNote {
         let mut m = self.state.lock().unwrap();
         let s = m.current();
         s.structure();
-        let lines = NoteLines { text: &s.text, styles: &s.styles, paras: s.paras.as_ref().unwrap(), blocks: s.blocks.as_ref().unwrap() };
+        let heading_cells = tables.iter().flat_map(|t| t.headings.iter().map(|h| (t.location as usize, h.row as usize, h.column as usize))).collect();
+        let lines = NoteLines { text: &s.text, styles: &s.styles, paras: s.paras.as_ref().unwrap(), blocks: s.blocks.as_ref().unwrap(), heading_cells };
         widget_results(&lines, widgets, tables, folded, objects)
     }
 

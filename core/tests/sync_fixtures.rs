@@ -62,7 +62,7 @@ fn documents(note: &Note) -> (AutoCommit, AutoCommit) {
 #[test]
 fn every_fixture_round_trips() {
     let notes = notes();
-    assert_eq!(notes.len(), 16, "every note fixture");
+    assert_eq!(notes.len(), 17, "every note fixture");
     for (name, note) in notes {
         let (mut shared, mut personal) = documents(&note);
         same(&name, &sync::read(&shared, Some(&personal), Some(&note)).unwrap(), &note);

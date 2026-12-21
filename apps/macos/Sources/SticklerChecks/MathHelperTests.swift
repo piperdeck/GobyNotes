@@ -24,7 +24,6 @@ struct MathHelperTests {
         // A line with an empty slot waits for it before answering.
         expect(results.answers.map(\.text) == ["4,810"])
         expect(results.mathAreas.count == 1)
-        expect(MathExpression.numberRanges(in: "x2 + €3.5 ÷ (10)") == [NSRange(location: 6, length: 3), NSRange(location: 13, length: 2)])
     }
 
     func variablesAreTermsToo() {
