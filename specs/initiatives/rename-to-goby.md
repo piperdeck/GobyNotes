@@ -7,7 +7,7 @@ Piper is renaming the app from Stickler to Goby (name decided 2026-12-17). This 
 - 2026-12-14: what the rename touches researched and written up (this file). Nothing renamed yet.
 - 2026-12-17: the name is Goby. Conflicts searched the same day: usable with a qualifier, pending a trademark check (below).
 - 2026-12-21: the five US GOBY marks checked at TSDR (all live; two cover software); Canada not settled (below).
-- 2026-12-21: the server's deployment renamed Goby (step 4, item 3); its host name and address unchanged.
+- 2026-12-21: the server's deployment and its host renamed Goby (step 4, item 3); its public address unchanged.
 - 2026-12-21: step 4 begun: the GitHub repo is `piperdeck/GobyNotes` and the checkout `~/Documents/GobyNotes`.
 - 2026-12-21: **steps 2 and 3 done** on `cross-platform/various/changes-4` ([long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md)). Piper decided: the app is shown as "Goby"; IDs are `app.gobynotes.*`; links are written `goby://` and `stickler://` is read forever; **nothing keeps the old name**, with a migration wherever there's data; the branch changes only the repo. **Next: step 4**, the cutover outside the repo. The Windows build was checked in the VM the same day: it builds, passes its checks and the core's tests, and installs, with the old install removed and the scratch note moved.
 
@@ -101,7 +101,7 @@ Changing these without a migration loses data or breaks links for existing users
 
 1. ~~**GitHub repo**~~ Done 2026-12-21 (Piper): `piperdeck/stickler` is now **`piperdeck/GobyNotes`**. The `GitHub` remote, the clone URL in `Update Goby.command` and the note schema's `$id` point at it. Testers' updaters from before the rename keep working through GitHub's redirect.
 2. ~~**Checkout folder**~~ Done 2026-12-21: `~/Documents/stickler` is now **`~/Documents/GobyNotes`**. Claude's project folder was copied to `~/.claude/projects/-Users-piperdeck-Documents-GobyNotes` (the old one is kept until Piper deletes it), and the VM's clone pulls from the new path (it stays at `C:\src\stickler` in the VM).
-3. ~~**The server's deployment**~~ Done 2026-12-21: it runs Goby Server as `goby-server`, from the `goby-server` image, with `GOBY_*` env, on a new `goby-data` volume copied from the old one, built from a checkout that pulls from `piperdeck/GobyNotes`. The old container, images and volume are kept, stopped, as a fallback until Piper says they can go. Its host name and public address are unchanged, so every device's sign-in keeps working; renaming those means changing the proxy in front of it, and devices signing in again.
+3. ~~**The server's deployment**~~ Done 2026-12-21: it runs Goby Server as `goby-server`, from the `goby-server` image, with `GOBY_*` env, on a new `goby-data` volume copied from the old one, built from a checkout that pulls from `piperdeck/GobyNotes`. The old container, images and volume are kept, stopped, as a fallback until Piper says they can go. Its host was renamed Goby too (its Tailscale and Linux names). Its public address is unchanged, so every device's sign-in keeps working; changing that means changing the proxy in front of it, and every device signing in again.
 4. **Domains**: register gobynotes.app (goby.app is taken), then add DNS, Caddy, and the certificate.
 5. **Future accounts** (see "Name conflicts"): Google Play package name (decide A's applicationId first), Apple bundle ID and App Store name, Sparkle feed URL ([initiatives/ota-updates.md](ota-updates.md)), and Windows signing name.
 6. The Mac's local signing certificate "Stickler Dev": keep it, or make a new one. Since the Keychain trusts it by name, changing it re-prompts.
@@ -143,3 +143,4 @@ Answered on 2026-12-21: the name shown is "Goby"; IDs are `app.gobynotes.*`; eve
 - 2026-12-21 — Step 1 done for now (Piper): no money is spent on the name yet, so the lawyer, the Canadian search and claiming the domains and GitHub org wait until then.
 - 2026-12-21 — Step 4 begun: the GitHub repo renamed `piperdeck/GobyNotes`, and the checkout moved to `~/Documents/GobyNotes`.
 - 2026-12-21 — The server's deployment renamed Goby, keeping its host name and address; the host's name taken out of the specs.
+- 2026-12-21 — The server's host renamed Goby (its Tailscale and Linux names); its public address unchanged.
