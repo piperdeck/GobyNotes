@@ -2,11 +2,11 @@
 
 **Goal:** a release reaches every tester without them having to do anything. Each app updates through its platform's own channel, and an app the server has left behind says so and offers the update. This has to be done **before the first beta tester**: an updater only reaches people whose installed build already has one, so anyone who installs earlier has to reinstall by hand.
 
-**State (2026-12-21):** the Mac's part (steps 2–3) is built on `macos/ota-updates/changes`; what's left there is the end-to-end test: release a version, then another, and watch the first update itself. Step 1's Google Play account and step 4 onwards aren't started.
+**State (2026-12-21):** the Mac's part (steps 2–3 and 6) is done and released in 0.8; what's left there is the end-to-end test: install a release, release the next, and watch the first update itself. Step 1's Google Play account, step 4 and step 5 aren't started.
 
 ## Where things stand
 
-- **Mac (until steps 2–3):** testers run `Update Goby.command` (see [macos.md](../apps/macos.md), "Building, checks and distribution"), which installs the Command Line Tools, pulls `main` and builds from source. Builds are signed with an Apple Development certificate, "Stickler Dev" or ad hoc, without a hardened runtime or notarisation, so a downloaded copy would be stopped by Gatekeeper.
+- **Mac:** testers install a release's DMG from GitHub, and Sparkle updates it (steps 2–3). Before that they built `main` themselves, so a downloaded copy would have been stopped by Gatekeeper.
 - **Android:** no release signing (`app/build.gradle.kts` has no `signingConfig`) and no store listing. It installs only from a debug build.
 - **iOS, Windows:** not started ([ios.md](../apps/ios.md), [windows.md](../apps/windows.md)).
 - **Server:** Docker images for amd64 and arm64, tagged with the version, the release and `latest` ([server.md](../apps/server.md)). Piper updates it.
@@ -25,7 +25,7 @@ One channel per platform, chosen because the platform already trusts it, instead
 | Server | The Docker images as they are | `docker compose pull && docker compose up -d`. |
 
 - **Files live on GitHub Releases** (the repository is public): the Mac's notarised zip and its appcast, and later Velopack's feed. A release is named after the version, as the `*/v*` branches already name them.
-- **Testers get releases, not `main`.** This replaces "Beta testers only get what's on GitHub's `main`" (see `project.md`, "Working rules"), so pushing to `main` no longer ships anything.
+- **Testers get releases, not `main`**, so pushing to `main` ships nothing (see `project.md`, "Working rules").
 - **No downgrades.** An update may convert notes to a newer formatVersion or mapping version, so going back to an older build isn't supported.
 
 ### Keeping apps and server compatible
@@ -45,7 +45,7 @@ The apps won't update at the same time: a TestFlight build can wait for review w
 | 3 | **Mac, Sparkle:** the Swift package added to `Package.swift`, `Sparkle.framework` copied into the bundle by `build.sh`, `SUFeedURL` and `SUPublicEDKey` in `Info.plist`, "Check for Updates…" in the Goby menu, and automatic daily checks. A `scripts/release-macos.sh` runs `generate_appcast` and uploads the zip and appcast to a GitHub release. To test it: install version N, release N+1, and watch N update itself | Built 2026-12-21; the end-to-end test is still to do. The feed is the rolling `macos-updates` release and each DMG is in `macos-v<version>` ([macos.md](../apps/macos.md), "Releasing an update") |
 | 4 | **Android, on Play:** an upload key and a `release` `signingConfig` (read from a file outside the repository), `bundleRelease`, the app's Play listing (the minimum that internal testing needs), and the internal testing track with the testers' Google accounts. A `scripts/release-android.sh` builds the bundle, and Piper uploads it (or it goes up through the Play Developer API later). Production isn't needed: new personal accounts need 12 testers for 14 days on closed testing before production, but internal testing is exempt | Not started |
 | 5 | **Compatibility:** each app's "needs updating" message and Update button, built from the core's `app_too_old`. The server speaks two protocol versions when it moves to a new one (how a server handles an older protocol is designed when the first one comes up, since protocol 3 doesn't exist yet). Update the rules in `format/SyncFormat.md` and server.md. Write the release order (server, then apps) into the release scripts' output | Not started |
-| 6 | **Retire `Update Goby.command`** for testers: the README points them to the latest release instead. Piper still installs from the checkout with `build.sh install` | Not started |
+| 6 | **Retire the testers' build-from-`main` script**: the README points them to the latest release instead. Piper still installs from the checkout with `build.sh install` | Done 2026-12-21: the script is removed and the Mac README says where to download Goby |
 | Later | TestFlight with iOS (rust-core step 8). Velopack with Windows (step 7), in its first tester build. Code signing for Windows when paying customers are near (`project.md`, "Getting it to testers"). A GitHub Actions job per platform that builds on a version tag, if releasing by hand gets tedious | — |
 
 Steps 2–3 and 4 don't depend on each other. Once step 1's accounts exist, either can go first.
@@ -61,3 +61,4 @@ Steps 2–3 and 4 don't depend on each other. Once step 1's accounts exist, eith
 - 2026-12-14 — Initiative written: Sparkle on the Mac, Play internal testing on Android, TestFlight and Velopack later, releases on GitHub, and the server speaking the previous protocol version once there are testers.
 - 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).
 - 2026-12-21 — Mac steps 2–3 built: Sparkle, with the feed in the rolling `macos-updates` release and each version's DMG in `macos-v<version>`, published by `scripts/release-macos.sh`.
+- 2026-12-21 — Step 6 done on the Mac: testers' build-from-`main` script removed; they install a release.

@@ -100,7 +100,7 @@ These are also in the root `CLAUDE.md`, which every session reads.
 - **Ask which platforms.** When asked to change how a feature behaves, ask, where it isn't clear, whether the change is for every platform (the feature spec changes) or for one (only that app's spec changes).
 - **Work in Piper's checkout** (`~/Documents/GobyNotes`), on a new branch. Use a separate worktree only when Piper asks for one, in the checkout's untracked `.worktrees/` folder (`.worktrees/<name>`, ignored by Git): then don't install from it, since Piper judges other branches with the installed app; build and run checks only, do the merge there too, and remove the worktree afterwards.
 - **Never reword commits that have been pushed.**
-- **Push only when asked.** The GitHub remote is named `GitHub`, not `origin`. Beta testers only get what's on GitHub's `main`.
+- **Push only when asked.** The GitHub remote is named `GitHub`, not `origin`. Pushing ships nothing: testers get releases ([initiatives/ota-updates.md](initiatives/ota-updates.md)).
 - **Say what's ready.** At the end of a session, tell Piper what's ready to review, what wasn't checked, and any choices made without asking. Record those choices in the app spec (or the initiative), so they can be confirmed later.
 - **Android tests run on the emulator.** Android's device tests run on the `stickler` emulator, not on Piper's Pixel: start it at the start of Android work, and shut it down as part of the cleanup when the work is merged. The updated build is still installed on the Pixel ([apps/android.md](apps/android.md), "Building and testing").
 - **Windows builds from the Mac's checkout.** Code is written on the Mac, in Piper's checkout. The Windows VM pulls it straight from that checkout over SSH (not from GitHub), and builds it. Nothing is pushed from Windows unless there's no other way: fixes found on Windows are made on the Mac and pulled again ([apps/windows.md](apps/windows.md), "Building and testing").
@@ -128,7 +128,6 @@ spikes/automerge/     the Automerge spike and the multi-client sync simulation
 scripts/
   check-all.sh        every app's tests and the format checks
   check-versions.sh   every platform on the same release
-Update Goby.command   the Mac beta testers' updater
 ```
 
 Each app folder has its own `README.md` (for people), `CHANGELOG.md` (user-visible changes, under `## Unreleased` until a release), and `CLAUDE.md` where it has build steps a session needs (Mac and server so far; Android's are in its README).
@@ -180,3 +179,4 @@ Merge only when Piper asks. Always `git merge --no-ff` (even when asked to fast-
 - 2026-12-21 — The GitHub repository is `piperdeck/GobyNotes`, and the checkout is `~/Documents/GobyNotes`.
 - 2026-12-21 — The host of the server's deployment is no longer named in the specs.
 - 2026-12-21 — The rename to Goby finished; its initiative moved to `old/`, with the name check that's left in "Getting it to testers".
+- 2026-12-21 — Testers get releases, not `main`: the Mac testers' script that built `main` is gone, and pushing ships nothing.

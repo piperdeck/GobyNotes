@@ -9,6 +9,10 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 ## Unreleased
 
+### Tweaks
+
+- Goby is installed from a release's disk image and updates itself; the script that built it from source for testers is gone.
+
 ## 0.8 - 2026-12-21
 
 ### Tweaks
