@@ -4,6 +4,7 @@
 !core/Cargo.lock
 !core/bindgen
 !core/src
+!core/cxx
 !apps/server/package.json
 !apps/server/package-lock.json
 !apps/server/src

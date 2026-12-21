@@ -8,6 +8,8 @@ COPY core/Cargo.toml core/Cargo.lock ./
 RUN cargo install wasm-bindgen-cli --locked --version "$(grep -A1 'name = "wasm-bindgen"$' Cargo.lock | grep version | cut -d'"' -f2)"
 COPY core/bindgen ./bindgen
 COPY core/src ./src
+# A member of the core's workspace, which cargo reads even though only goby-core is built here.
+COPY core/cxx ./cxx
 RUN cargo build --release -p goby-core --target wasm32-unknown-unknown \
  && wasm-bindgen --target nodejs --out-dir build/wasm target/wasm32-unknown-unknown/release/goby_core.wasm
 
