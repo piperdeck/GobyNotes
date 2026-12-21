@@ -2,7 +2,7 @@
 
 A pinned note stays within reach while the person works in other apps.
 
-- On a desktop, a pinned note floats above other apps' windows. While the person works in Goby itself, the window they're using comes in front of pinned notes.
+- On a desktop, a pinned note floats above other apps' windows. While the person works in Goby itself, nothing floats: pinned notes stack like any of Goby's other windows, and every window Goby opens comes in front of them as it would in any app.
 - On a phone, a pinned note has its own floating bubble that opens straight into it.
 - Pinning or unpinning doesn't change the note's text or its last-changed date.
 - **Pins belong to each platform.** A note pinned on the Mac isn't pinned on Android, and the other way round. Whether two Macs share pins is still open.
@@ -19,3 +19,4 @@ A pinned note stays within reach while the person works in other apps.
 - 2026-12-02 — Pins are per platform; on Android a pin is a bubble. See [old/android-app.md](../old/android-app.md).
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
 - 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).
+- 2026-12-21 — While Goby is in use, pinned notes no longer float: every window stacks normally, so windows such as the update and share windows no longer open behind notes.

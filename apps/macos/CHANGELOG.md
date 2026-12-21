@@ -9,6 +9,10 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 ## Unreleased
 
+### Bugs
+
+- The update window, the share window and About no longer open hidden behind notes. While you're using Goby, pinned notes are ordinary windows. They float above other apps only once you've left Goby.
+
 ## 0.8 - 2026-12-21
 
 ### Tweaks
