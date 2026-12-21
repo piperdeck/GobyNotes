@@ -94,11 +94,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func showAbout(_ sender: Any?) {
         NSApp.orderFrontStandardAboutPanel(sender)
-        // The panel is an NSPanel, which WindowLevels leaves alone, so it'd open behind the floating window in use.
-        MainActor.assumeIsolated {
-            WindowLevels.aboutPanel = NSApp.keyWindow as? NSPanel
-            WindowLevels.updateAll()
-        }
     }
 
     @objc func showAllNotes(_ sender: Any?) {

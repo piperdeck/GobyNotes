@@ -421,24 +421,13 @@ struct AppTests {
         pinned.togglePinned(nil)
     }
 
-    /// While a sheet (such as the export panel) or a popover has the focus, the window it
-    /// belongs to is still the one in use, so it stays in front of pinned notes.
-    func windowWithASheetStaysInUse() {
-        defer { cleanUp() }
-        let notes = makeNotes()
-        notes.store.load()
-        let pinned = notes.newNote()
-        pinned.togglePinned(nil)
-        defer { pinned.togglePinned(nil) }
-        let used = notes.newNote()
-        for controller in [pinned, used] { WindowCycle.used(controller.window!) }
-        let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
-        used.window!.beginSheet(sheet)
-        wait(0.3)
-        sheet.makeKey()
-        wait(0.1)
-        expect(WindowLevels.windowInUse === used.window)
-        used.window!.endSheet(sheet)
+    /// Only a pinned note floats, and only while Goby is in the background: while it's active, every
+    /// window (Sparkle's and the share panel included) stacks normally.
+    func onlyPinnedNotesFloatAndOnlyInTheBackground() {
+        expect(WindowLevels.level(pinned: true, appActive: false) == .floating)
+        expect(WindowLevels.level(pinned: true, appActive: true) == .normal)
+        expect(WindowLevels.level(pinned: false, appActive: false) == .normal)
+        expect(WindowLevels.level(pinned: false, appActive: true) == .normal)
     }
 
     func themeSettingSetsTheAppsAppearance() {
@@ -897,7 +886,7 @@ let appChecks: [(String, () throws -> Void)] = [
     ("AppTests.shortcutsReachTheRightActions", { AppTests().shortcutsReachTheRightActions() }),
     ("AppTests.windowCycleVisitsEveryWindowInTurn", { AppTests().windowCycleVisitsEveryWindowInTurn() }),
     ("AppTests.closingANoteFocusesTheOneUsedBefore", { AppTests().closingANoteFocusesTheOneUsedBefore() }),
-    ("AppTests.windowWithASheetStaysInUse", { AppTests().windowWithASheetStaysInUse() }),
+    ("AppTests.onlyPinnedNotesFloatAndOnlyInTheBackground", { AppTests().onlyPinnedNotesFloatAndOnlyInTheBackground() }),
     ("AppTests.themeSettingSetsTheAppsAppearance", { AppTests().themeSettingSetsTheAppsAppearance() }),
     ("AppTests.settingsWindowOpensFullyOnScreen", { AppTests().settingsWindowOpensFullyOnScreen() }),
     ("AppTests.clickingCircleTogglesCheckbox", { AppTests().clickingCircleTogglesCheckbox() }),

@@ -3,15 +3,13 @@ import GobyCore
 
 /// Which of Goby's windows float above other apps' windows.
 ///
-/// Pinned notes always float. Lowering them while Goby is active and raising them again when
-/// it's left would let a click in another app put that app's window over a pinned note for a
-/// frame, before Goby hears it's been left, which shows as a flicker. Instead, while
-/// Goby is active the window being used floats too, so it still comes in front of pinned
-/// notes.
+/// Pinned notes float only while Goby is in the background. While it's active every window is at
+/// the normal level, so notes, Settings and windows Goby doesn't manage (Sparkle's, the share panel,
+/// About) stack as in any other app. A click in another app can show its window over a pinned note
+/// for a frame before Goby hears it's been left; floating the window in use instead hid those other
+/// windows behind it.
 enum WindowLevels {
     private static var observers: [NSObjectProtocol] = []
-    /// The About panel, managed like a document window so it comes in front of the others.
-    @MainActor static weak var aboutPanel: NSWindow?
 
     /// Starts keeping levels up to date as windows gain and lose focus and the app is
     /// entered and left.
@@ -41,35 +39,24 @@ enum WindowLevels {
         for window in NSApp.windows { apply(to: window) }
     }
 
-    /// The window being used: the key window, or while a sheet, popover, menu or panel has the
-    /// focus, the window it belongs to (or failing that, the one used last). So a note keeps
-    /// floating in front of pinned notes while its export sheet or a popover is up.
-    @MainActor static var windowInUse: NSWindow? {
-        if let key = NSApp.keyWindow {
-            var window: NSWindow? = key
-            while let w = window {
-                if manages(w) { return w }
-                window = w.sheetParent ?? w.parent
-            }
-        }
-        return WindowCycle.mostRecent
+    static func level(pinned: Bool, appActive: Bool) -> NSWindow.Level {
+        pinned && !appActive ? .floating : .normal
     }
 
     @MainActor static func apply(to window: NSWindow?) {
         guard let window, manages(window) else { return }
         let pinned = (window.windowController as? NoteWindowController)?.isPinned ?? false
-        let floats = pinned || (NSApp.isActive && window === windowInUse)
-        let level: NSWindow.Level = floats ? .floating : .normal
+        let level = level(pinned: pinned, appActive: NSApp.isActive)
         if window.level != level { window.level = level }
         // Mission Control and Spaces only manage normal-level windows by default, so a floating
-        // one (pinned, or the window in use) would vanish from Mission Control. Opt it back in.
+        // pinned note would vanish from Mission Control. Opt it back in.
         if !window.collectionBehavior.contains(.managed) { window.collectionBehavior.insert(.managed) }
     }
 
     /// Ordinary document-style windows: notes, All Notes, Settings. Menus, panels and
     /// other system windows keep their own levels.
     @MainActor static func manages(_ window: NSWindow) -> Bool {
-        if window.windowController is NoteWindowController || window === aboutPanel { return true }
+        if window.windowController is NoteWindowController { return true }
         return !(window is NSPanel) && window.styleMask.contains(.titled)
             && (window.level == .normal || window.level == .floating)
     }

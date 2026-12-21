@@ -84,9 +84,9 @@ Typing costs about 7.0–7.7 ms per keystroke in a 42,000-character note with a 
 
 ### Pinning ([features/pinning.md](../features/pinning.md))
 
-**Design.** The pin at the right of the title bar, or ⌥⌘P (Note ▸ Pin on Top). A pinned note floats above other apps and keeps a faint pin in its corner while the bar is hidden. While Goby is in use, its front window comes before pinned notes (sheets and popovers keep their window in front). The About window is treated as one of Goby's windows too, so it opens in front (`AppDelegate.showAbout` registers it as `WindowLevels.aboutPanel`).
+**Design.** The pin at the right of the title bar, or ⌥⌘P (Note ▸ Pin on Top). A pinned note floats above other apps and keeps a faint pin in its corner while the bar is hidden. Pinned notes float only while Goby is in the background. While it's active every window is at the normal level, so Sparkle's update window, the share panel and About open in front as in any app. (Until 2026-12-21 the window in use floated too, to keep it before pinned notes without changing their level, which hid every window Goby doesn't manage behind it.)
 
-**Implementation.** `WindowLevels.swift`; `pinned` in the note. Whether two Macs share `pinned` is open: today it's in no synced document, so they don't.
+**Implementation.** `WindowLevels.swift` (`level(pinned:appActive:)`, applied on every focus and activation change; `WindowCycle` still steps past a pinned note that's frontmost on coming back to Goby); `pinned` in the note. Whether two Macs share `pinned` is open: today it's in no synced document, so they don't.
 
 ### Collapsed notes ([features/collapsed-notes.md](../features/collapsed-notes.md))
 
@@ -354,3 +354,4 @@ Hovering a chip shows its address as a tooltip, in tables' cells too.
 - 2026-12-20 — The edit API (the core's editor, undo, tables' cells, paste, Markdown export) merged into `main` and released in 0.7.3.
 - 2026-12-21 — Stickler is now Goby (`app.gobynotes.Goby`, `/Applications/Goby.app`); `LegacyMigration` and the keychain move carry a Mac's data over. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).
 - 2026-12-21 — Goby updates itself through Sparkle, from GitHub Releases: a daily check, Goby ▸ Check for Updates…, and `scripts/release-macos.sh` to publish a version (see "Releasing an update").
+- 2026-12-21 — Pinned notes float only while Goby is in the background; while it's active nothing floats, so the update window and the share panel no longer open behind notes.
