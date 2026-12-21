@@ -147,7 +147,7 @@ async fn devices_sync_through_the_server() {
     until("both on the Mac", async || merged(mac.text(&id))).await;
 
     // An image put in the note on the Mac goes up, and comes down on the phone with the change that uses it.
-    let (image, bytes) = ("61f864d010f4c90c18036fde4a168d6b.png".to_string(), b"Goby test image bytes".to_vec());
+    let (image, bytes) = ("61f864d010f4c90c18036fde4a168d6b.png".to_string(), b"Stickler test image bytes".to_vec()); // its name is the hash of these bytes
     mac.images.lock().unwrap().insert(image.clone(), bytes.clone());
     let mut with_image = parse(mac.note(id.clone()).unwrap());
     let location = with_image["text"].as_str().unwrap().encode_utf16().count() + 1;
