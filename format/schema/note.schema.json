@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/piperdeck/stickler/format/schema/note.schema.json",
+  "$id": "https://github.com/piperdeck/GobyNotes/format/schema/note.schema.json",
   "title": "Goby note, formatVersion 2",
   "description": "What a Goby app must be able to read: formatVersion 2, and 1 (no formatVersion) for old files. See format/NoteFormat.md. Unknown keys are allowed everywhere.",
   "type": "object",

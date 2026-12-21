@@ -7,6 +7,7 @@ Piper is renaming the app from Stickler to Goby (name decided 2026-12-17). This 
 - 2026-12-14: what the rename touches researched and written up (this file). Nothing renamed yet.
 - 2026-12-17: the name is Goby. Conflicts searched the same day: usable with a qualifier, pending a trademark check (below).
 - 2026-12-21: the five US GOBY marks checked at TSDR (all live; two cover software); Canada not settled (below).
+- 2026-12-21: step 4 begun: the GitHub repo is `piperdeck/GobyNotes` and the checkout `~/Documents/GobyNotes`.
 - 2026-12-21: **steps 2 and 3 done** on `cross-platform/various/changes-4` ([long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md)). Piper decided: the app is shown as "Goby"; IDs are `app.gobynotes.*`; links are written `goby://` and `stickler://` is read forever; **nothing keeps the old name**, with a migration wherever there's data; the branch changes only the repo. **Next: step 4**, the cutover outside the repo. The Windows build was checked in the VM the same day: it builds, passes its checks and the core's tests, and installs, with the old install removed and the scratch note moved.
 
 "Stickler" appears on about 1,544 lines in the repo (`git grep -i stickler`, 2026-12-14), across every app, `core/`, `format/`, the specs and the scripts. Most of these are a find-and-replace. About a dozen are identifiers saved on devices, in note files or on the server (section A below), and each one needs either a migration or a deliberate choice to keep the old value.
@@ -97,8 +98,8 @@ Changing these without a migration loses data or breaks links for existing users
 
 ### E. Outside the repo
 
-1. **GitHub repo** `piperdeck/stickler` → `piperdeck/goby`. GitHub redirects the old URL, but update the `GitHub` remote, the URL in `Update Stickler.command` (and rename that file, since **existing testers' copies keep using the old name**, which works only thanks to the redirect), and the schema `$id`s.
-2. **Checkout folder** `~/Documents/stickler`: renaming it changes Claude's project-memory path, so move the memory folder as well.
+1. ~~**GitHub repo**~~ Done 2026-12-21 (Piper): `piperdeck/stickler` is now **`piperdeck/GobyNotes`**. The `GitHub` remote, the clone URL in `Update Goby.command` and the note schema's `$id` point at it. Testers' updaters from before the rename keep working through GitHub's redirect.
+2. ~~**Checkout folder**~~ Done 2026-12-21: `~/Documents/stickler` is now **`~/Documents/GobyNotes`**. Claude's project folder was copied to `~/.claude/projects/-Users-piperdeck-Documents-GobyNotes` (the old one is kept until Piper deletes it), and the VM's clone pulls from the new path (it stays at `C:\src\stickler` in the VM).
 3. **The server** (`ubuntu@stickler`): the container and image `stickler-server`, the `~/stickler` folder, the `STICKLER_*` env in its run command or compose file, any Caddy hostname, and the `stickler` SSH alias or hostname. Change these in one maintenance window. The data volume needs no change.
 4. **Domains**: register gobynotes.app (goby.app is taken), then add DNS, Caddy, and the certificate.
 5. **Future accounts** (see "Name conflicts"): Google Play package name (decide A's applicationId first), Apple bundle ID and App Store name, Sparkle feed URL ([initiatives/ota-updates.md](ota-updates.md)), and Windows signing name.
@@ -139,3 +140,4 @@ Answered on 2026-12-21: the name shown is "Goby"; IDs are `app.gobynotes.*`; eve
 - 2026-12-21 — Steps 2 and 3 done: the decisions made, and the repo renamed, with migrations (see [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md)). Step 4, the cutover, is next.
 - 2026-12-21 — US trademarks checked at TSDR: RideShark (class 9 software) and GOBY AS (class 42 software and SaaS) are live; the Canadian database couldn't be searched from a session.
 - 2026-12-21 — Step 1 done for now (Piper): no money is spent on the name yet, so the lawyer, the Canadian search and claiming the domains and GitHub org wait until then.
+- 2026-12-21 — Step 4 begun: the GitHub repo renamed `piperdeck/GobyNotes`, and the checkout moved to `~/Documents/GobyNotes`.

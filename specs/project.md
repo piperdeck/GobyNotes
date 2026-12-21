@@ -1,6 +1,6 @@
 # The Goby project
 
-Goby is sticky notes that do more: lists and checklists, headings that fold, tables, images, link chips, tags, date stamps, and small widgets that add up, count and work out sums. It's one product with several apps, a shared note format, and a self-hosted sync server. Designed by Piper Deck and built with Claude Code. It was called Stickler until 2026-12-21 ([initiatives/rename-to-goby.md](initiatives/rename-to-goby.md)); a few things outside the repository still carry the old name until the cutover: the GitHub repository, the checkout folder, the server host `ubuntu@stickler` and its deployment, the `stickler` emulator and the "Stickler Dev" signing certificate.
+Goby is sticky notes that do more: lists and checklists, headings that fold, tables, images, link chips, tags, date stamps, and small widgets that add up, count and work out sums. It's one product with several apps, a shared note format, and a self-hosted sync server. Designed by Piper Deck and built with Claude Code. It was called Stickler until 2026-12-21 ([initiatives/rename-to-goby.md](initiatives/rename-to-goby.md)); a few things outside the repository still carry the old name until the cutover: the server host `ubuntu@stickler` and its deployment, the `stickler` emulator and the "Stickler Dev" signing certificate.
 
 This file says how the project is organised, how the specs are organised, and the working rules that go with them. Read it first.
 
@@ -97,7 +97,7 @@ These are also in the root `CLAUDE.md`, which every session reads.
   - Commit regularly on it.
 - **Update the specs when a branch is merged.** When a branch is merged into `main`, update the specs for everything future sessions need to know: the feature spec when what a feature does changed, the app spec when how an app does it changed, and a changes-list entry in each file touched. Anything longer than a couple of sentences goes in a writeup in `long/`, linked from the entry.
 - **Ask which platforms.** When asked to change how a feature behaves, ask, where it isn't clear, whether the change is for every platform (the feature spec changes) or for one (only that app's spec changes).
-- **Work in Piper's checkout** (`~/Documents/stickler`), on a new branch. Use a separate worktree only when Piper asks for one, in the checkout's untracked `.worktrees/` folder (`.worktrees/<name>`, ignored by Git): then don't install from it, since Piper judges other branches with the installed app; build and run checks only, do the merge there too, and remove the worktree afterwards.
+- **Work in Piper's checkout** (`~/Documents/GobyNotes`), on a new branch. Use a separate worktree only when Piper asks for one, in the checkout's untracked `.worktrees/` folder (`.worktrees/<name>`, ignored by Git): then don't install from it, since Piper judges other branches with the installed app; build and run checks only, do the merge there too, and remove the worktree afterwards.
 - **Never reword commits that have been pushed.**
 - **Push only when asked.** The GitHub remote is named `GitHub`, not `origin`. Beta testers only get what's on GitHub's `main`.
 - **Say what's ready.** At the end of a session, tell Piper what's ready to review, what wasn't checked, and any choices made without asking. Record those choices in the app spec (or the initiative), so they can be confirmed later.
@@ -176,3 +176,4 @@ Merge only when Piper asks. Always `git merge --no-ff` (even when asked to fast-
 - 2026-12-16 — Roadmap step 3 under way: the edit API, on its own branch until Android and the Mac move onto it.
 - 2026-12-20 — Roadmap step 3: the edit API merged; the Mac and Android edit through the core, and Windows goes on with what's around the note.
 - 2026-12-21 — Stickler is now Goby, in the repository; the GitHub repo, the checkout folder, the server deployment, the emulator and the signing certificate keep the old name until the cutover. See [long/2026-12-21-rename-to-goby.md](long/2026-12-21-rename-to-goby.md).
+- 2026-12-21 — The GitHub repository is `piperdeck/GobyNotes`, and the checkout is `~/Documents/GobyNotes`.

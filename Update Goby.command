@@ -35,7 +35,7 @@ else
     REPO="$REPO_LOCATION"
     if [ ! -d "$REPO/.git" ]; then
         echo "▸ Downloading Goby into $REPO"
-        git clone https://github.com/piperdeck/stickler.git "$REPO"
+        git clone https://github.com/piperdeck/GobyNotes.git "$REPO"
     fi
 fi
 cd "$REPO"
