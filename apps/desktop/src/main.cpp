@@ -12,7 +12,10 @@
 #include "NoteEdit.h"
 
 static QString scratchNote() {
-    const QString folder = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/Goby";
+    const QString data = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+    const QString folder = data + "/Goby";
+    // The folder from before the rename to Goby, moved once.
+    if (!QFileInfo::exists(folder) && QFileInfo::exists(data + "/Stickler")) QDir().rename(data + "/Stickler", folder);
     QDir().mkpath(folder);
     const QString path = folder + "/scratch.json";
     if (!QFile::exists(path)) {

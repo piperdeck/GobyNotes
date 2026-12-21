@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 
 $QtVersion = '6.12.1'
 $QtRoot = 'C:\Qt'
-$Clone = 'C:\src\goby'
+$Clone = 'C:\src\stickler'
 $Origin = 'piperdeck@10.211.55.2:/Users/piperdeck/Documents/stickler'
 
 # winget's "already installed" and "no newer version" codes aren't failures.

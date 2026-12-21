@@ -20,6 +20,12 @@ for /l %%i in (1,1,20) do (
 echo Goby didn't quit; not installed.
 exit /b 1
 :quit
+rem The app from before the rename to Goby: quit it (its scratch note moves when Goby starts), then remove it.
+schtasks /run /tn "Stickler quit" >nul 2>&1 && ping -n 4 127.0.0.1 >nul
+schtasks /delete /tn "Stickler quit" /f >nul 2>&1
+schtasks /delete /tn "Stickler" /f >nul 2>&1
+if exist "%LOCALAPPDATA%\Programs\Stickler" rmdir /s /q "%LOCALAPPDATA%\Programs\Stickler"
+powershell -NoProfile -Command "Remove-Item -ErrorAction SilentlyContinue ([Environment]::GetFolderPath('Programs') + '\Stickler.lnk')"
 if not exist "%APP%" mkdir "%APP%"
 copy /y "%HERE%\build\arm64\goby.exe" "%APP%\" >nul || exit /b 1
 "%QT%\bin\windeployqt.exe" --release --no-translations --no-system-d3d-compiler --no-opengl-sw --no-compiler-runtime "%APP%\goby.exe" >nul || exit /b 1
