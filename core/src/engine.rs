@@ -92,9 +92,22 @@ struct State {
     pending_deletes: BTreeSet<String>,
     /// Images the server has.
     uploaded: BTreeSet<String>,
-    /// Notes whose syncing is paused on this device (specs/features/sync.md, "The sync indicator in a note").
+    /// Notes whose changes from elsewhere are held back on this device: they wait in its handles, and reach the
+    /// library when this direction is resumed.
     #[serde(default)]
+    paused_incoming: BTreeSet<String>,
+    /// Notes whose changes made here are held back: they wait in the library, and go up when this direction is resumed.
+    #[serde(default)]
+    paused_outgoing: BTreeSet<String>,
+    /// From before the two directions: paused both ways (read only, into the two above).
+    #[serde(default, skip_serializing)]
     paused: BTreeSet<String>,
+}
+
+impl State {
+    fn incoming(&self, id: &str) -> bool { self.paused_incoming.contains(id) }
+    fn outgoing(&self, id: &str) -> bool { self.paused_outgoing.contains(id) }
+    fn both(&self, id: &str) -> bool { self.incoming(id) && self.outgoing(id) }
 }
 
 struct Live {
@@ -131,7 +144,11 @@ impl Engine {
         let documents: Arc<std::sync::Mutex<HashMap<String, (String, Part)>>> = Arc::default();
         let storage = LibraryStorage { host: host.clone(), library: library.clone(), documents: documents.clone() };
         let repo = Repo::build_tokio().with_storage(storage).load().await;
-        let state: State = host.load(STATE_KEY.into()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let mut state: State = host.load(STATE_KEY.into()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        for id in std::mem::take(&mut state.paused) {
+            state.paused_incoming.insert(id.clone());
+            state.paused_outgoing.insert(id);
+        }
         let message = serde_json::json!({ "device": device, "user": user }).to_string();
         library.set_author(user.into(), device.into());
         let engine = Engine(Arc::new(Inner {
@@ -221,22 +238,38 @@ impl Engine {
 
     // Pausing
 
-    pub async fn paused(&self) -> BTreeSet<String> { self.0.live.lock().await.state.paused.clone() }
-
-    /// Stops the note's changes going up or coming down on this device: its edits stay in the library, and nothing is
-    /// exchanged with its handles. It stays paused across launches.
-    pub async fn pause(&self, id: &str) {
-        let mut live = self.0.live.lock().await;
-        if live.state.paused.insert(key(id)) { self.save_state(&live); }
+    /// The notes paused both ways on this device (specs/features/sync.md, "The sync indicator in a note").
+    pub async fn paused(&self) -> BTreeSet<String> {
+        let live = self.0.live.lock().await;
+        live.state.paused_incoming.intersection(&live.state.paused_outgoing).cloned().collect()
     }
 
+    /// Whether the note's changes from elsewhere, and its changes made here, are held back on this device.
+    pub async fn paused_directions(&self, id: &str) -> (bool, bool) {
+        let live = self.0.live.lock().await;
+        (live.state.incoming(&key(id)), live.state.outgoing(&key(id)))
+    }
+
+    /// Stops the note's changes going up and coming down on this device. It stays paused across launches.
+    pub async fn pause(&self, id: &str) -> Result<()> { self.set_paused(id, true, true).await }
+
     /// Exchanges both ways, as after being offline: the edits made while paused go up, others' come down.
-    pub async fn resume(&self, id: &str) -> Result<()> {
+    pub async fn resume(&self, id: &str) -> Result<()> { self.set_paused(id, false, false).await }
+
+    /// Holds back, or lets through, each direction on its own: `incoming` (changes from elsewhere coming into the
+    /// note here) and `outgoing` (changes made here going to everyone else). What a direction held back is exchanged
+    /// as soon as it's let through, so the note merges both ways. Kept across launches.
+    pub async fn set_paused(&self, id: &str, incoming: bool, outgoing: bool) -> Result<()> {
         let id = key(id);
         let mut live = self.0.live.lock().await;
-        if !live.state.paused.remove(&id) { return Ok(()); }
+        let was = (live.state.incoming(&id), live.state.outgoing(&id));
+        if was == (incoming, outgoing) { return Ok(()); }
+        let state = &mut live.state;
+        for (set, on) in [(&mut state.paused_incoming, incoming), (&mut state.paused_outgoing, outgoing)] {
+            if on { set.insert(id.clone()); } else { set.remove(&id); }
+        }
         self.save_state(&live);
-        if !live.docs.contains_key(&id) && live.connected && !live.state.entries.contains_key(&id) {
+        if !outgoing && !live.docs.contains_key(&id) && live.connected && !live.state.entries.contains_key(&id) {
             self.upload(&mut live, &id).await?;
         }
         self.render(&mut live, &id)
@@ -292,7 +325,7 @@ impl Engine {
         }
         let ids: Vec<String> = self.0.library.ids();
         for id in ids {
-            if remote.contains_key(&id) || live.state.paused.contains(&id) { continue; }
+            if remote.contains_key(&id) || live.state.outgoing(&id) { continue; }
             self.upload(&mut live, &id).await?;
         }
         self.save_state(&live);
@@ -347,7 +380,8 @@ impl Engine {
     fn drop_docs(&self, live: &mut Live, id: &str, entry: &NoteEntry) {
         live.docs.remove(id);
         live.seen.remove(id);
-        live.state.paused.remove(id);
+        live.state.paused_incoming.remove(id);
+        live.state.paused_outgoing.remove(id);
         self.0.library.set_role(id, None);
         for doc in [&entry.document, &entry.personal_document] {
             self.0.documents.lock().unwrap().remove(doc);
@@ -374,22 +408,25 @@ impl Engine {
             // Images go up first, so the server has them by the time others get the change that uses them.
             if live.connected { self.sync_images(&mut live).await; }
             self.exchange(&mut live, &id)?;
-        } else if live.connected && !live.state.entries.contains_key(&id) && !live.state.paused.contains(&id) {
+        } else if live.connected && !live.state.entries.contains_key(&id) && !live.state.outgoing(&id) {
             self.upload(&mut live, &id).await?;
         }
         Ok(())
     }
 
     /// Exchanges what's new between a note's handles and the library's documents: the library's own changes go to
-    /// the handles (and so up), and others' to the library (which tells the app). A paused note exchanges nothing. The
-    /// first time, the server's personal document is adopted, with this device's personal values written into it.
+    /// the handles (and so up), unless outgoing is paused, and others' to the library (which tells the app), unless
+    /// incoming is. The first time both are let through, the server's personal document is adopted, with this device's
+    /// personal values written into it.
     fn exchange(&self, live: &mut Live, id: &str) -> Result<()> {
-        if live.state.paused.contains(id) { return Ok(()); }
+        let (hold_in, hold_out) = (live.state.incoming(id), live.state.outgoing(id));
+        if hold_in && hold_out { return Ok(()); }
         let Some((shared, personal)) = live.docs.get(id) else { return Ok(()) };
         let Some(entry) = live.state.entries.get(id).cloned() else { return Ok(()) };
         let lib = &self.0.library;
         let Some(seen) = live.seen.get(id).cloned().filter(|_| lib.heads(id).is_some()) else {
-            // A note this device doesn't have yet: made from its documents.
+            // A note this device doesn't have yet: made from its documents, which is incoming.
+            if hold_in { return Ok(()); }
             let s = shared.with_document(|d: &mut Automerge| d.get_changes(&[]));
             let p = personal.with_document(|d: &mut Automerge| d.get_changes(&[]));
             if s.is_empty() { return Ok(()); } // Still arriving.
@@ -403,7 +440,9 @@ impl Engine {
             return Ok(());
         };
         let mut seen = seen;
-        if lib.personal_id(id).as_deref() != Some(&entry.personal_document) {
+        // Until it's adopted, the two personal documents have separate histories, and aren't exchanged.
+        let adopted = lib.personal_id(id).as_deref() == Some(&entry.personal_document);
+        if !adopted && !hold_in && !hold_out {
             // The server's personal document becomes the library's, with this device's values in it.
             let note = lib.note_value(id).unwrap_or_default();
             let owner = entry.role != "editor";
@@ -418,18 +457,30 @@ impl Engine {
             self.0.documents.lock().unwrap().insert(entry.personal_document.clone(), (id.to_string(), Part::Personal));
             seen.1 = personal.with_document(|p: &mut Automerge| p.get_heads());
         }
-        // The library's own changes up (a viewer's shared document has none), others' down.
-        if let Some((s, p)) = lib.changes_since(id, &seen) {
+        let personal_too = lib.personal_id(id).as_deref() == Some(&entry.personal_document);
+        // The library's own changes up (a viewer's shared document has none).
+        let mut sent = std::collections::HashSet::new();
+        if !hold_out && let Some((s, p)) = lib.changes_since(id, &seen) {
+            sent.extend(s.iter().chain(&p).map(|c| c.hash()));
             if !s.is_empty() && entry.role != "viewer" { shared.with_document(|d: &mut Automerge| d.apply_changes(s))?; }
-            if !p.is_empty() { personal.with_document(|d: &mut Automerge| d.apply_changes(p))?; }
+            if !p.is_empty() && personal_too { personal.with_document(|d: &mut Automerge| d.apply_changes(p))?; }
         }
-        // The handles have all the library has now, so what's after the library's heads is theirs.
+        // Others' down: what the handles have after `seen` that the library didn't just send.
+        if !hold_in {
+            let theirs = |c: Vec<automerge::Change>| c.into_iter().filter(|c| !sent.contains(&c.hash())).collect::<Vec<_>>();
+            let s = theirs(shared.with_document(|d: &mut Automerge| d.get_changes(&seen.0)));
+            let p = if personal_too { theirs(personal.with_document(|d: &mut Automerge| d.get_changes(&seen.1))) } else { vec![] };
+            if !s.is_empty() || !p.is_empty() { lib.take_in(id, s, p, &entry.personal_document, |n| n)?; }
+        }
+        // What both sides have now: everything, or, with a direction held back, all that the side it's held from has.
         let lib_heads = lib.heads(id).unwrap_or_default();
-        let s = shared.with_document(|d: &mut Automerge| d.get_changes(&lib_heads.0));
-        let p = personal.with_document(|d: &mut Automerge| d.get_changes(&lib_heads.1));
-        if !s.is_empty() || !p.is_empty() { lib.take_in(id, s, p, &entry.personal_document, |n| n)?; }
-        // Both sides have everything now: the handles' heads (a viewer's shared may lack only its own discarded ones).
-        live.seen.insert(id.to_string(), lib.heads(id).unwrap_or_default());
+        let handle_heads = heads(shared, personal);
+        let now = match (hold_in, hold_out) {
+            (false, false) => lib_heads,
+            (true, _) => (lib_heads.0, if personal_too { lib_heads.1 } else { seen.1 }),
+            (false, true) => (handle_heads.0, if personal_too { handle_heads.1 } else { seen.1 }),
+        };
+        live.seen.insert(id.to_string(), now);
         Ok(())
     }
 
@@ -457,7 +508,7 @@ impl Engine {
 
     /// Takes others' changes into the library, the window's waiting edits saved first so they merge.
     fn render(&self, live: &mut Live, id: &str) -> Result<()> {
-        if live.state.paused.contains(id) || !live.docs.contains_key(id) { return Ok(()); }
+        if live.state.both(id) || !live.docs.contains_key(id) { return Ok(()); }
         self.0.host.flush_edits(id.into());
         self.exchange(live, id)?;
         let _ = self.0.rendered.send(id.to_string());

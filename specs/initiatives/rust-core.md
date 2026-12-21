@@ -210,6 +210,7 @@ Filled in at each handover. Changes to the plan, as they're made, follow the pro
 - **Step 2 done in the core** (`866de7d`): `core/src/engine.rs` on the library, and `core/tests/server_sync.rs`'s three tests pass, with a new one for a note made signed out.
 - **The apps don't build against the core yet:** the Mac (`GobySync`, `NoteStore`) and Android (`Library.kt`, `LibraryHost.kt`) still use `NoteFiles`, the old `SyncHost` and `start_sync`'s old signature. That's step 5. `scripts/check-all.sh` fails until then; the core's own tests pass.
 - **Tests:** `cd core && cargo test -p goby-core`, then `scripts/build.sh wasm` once in a fresh worktree, then `cargo test --test server_sync -- --ignored`. Real notes: `GOBY_NOTES=<copy of Notes> cargo test --release --test real_notes -- --ignored --nocapture`.
+- **Pausing split into two directions in the engine** (Piper, 2026-12-21: for a later feature, pausing each direction on its own; nothing user-facing yet). `State` has `paused_incoming` and `paused_outgoing`, and an old state file's `paused` reads as both. `Engine::set_paused(id, incoming, outgoing)` sets them, `pause`/`resume` set both, `paused()` is the notes paused both ways (what the session and the apps use today), and `paused_directions` gives a note's two. `exchange` gates each half on its own, and `seen` advances only as far as the side something was held from, so what was held back is sent once it's let through. Tested by `server_sync.rs`'s `each_direction_pauses_on_its_own`. Left for the feature: what cursors show with one direction held, and whether personal values pause too.
 - **Next: step 3**, `sync::apply_change` and the editor bound to the library (`NoteLibrary::open`).
 
 
@@ -458,3 +459,4 @@ The questions it set out with:
 - 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).
 - 2026-12-21 — Step 7.5 planned: the documents as the only copy of each note (no JSON copy, revising 2026-12-14), the library on the `automerge` crate with `samod` only for the network, each edit as its own change, changes from elsewhere as patches, and the links table.
 - 2026-12-21 — Step 7.6 proposed: Goby's own sync protocol on both ends in place of `samod` and automerge-repo (protocol 3), to decide after 7.5.
+- 2026-12-21 — Step 7.5: the engine pauses each direction of a note's sync on its own (incoming, outgoing), for a later feature; today's pause is both.

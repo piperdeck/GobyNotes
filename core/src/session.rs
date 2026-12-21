@@ -359,7 +359,7 @@ impl Session {
         if paused == self.0.engine.paused().await.contains(&note) { return Ok(()); }
         if paused {
             self.send_leave(&note).await;
-            self.0.engine.pause(&note).await;
+            self.0.engine.pause(&note).await?;
             if self.0.state.lock().unwrap().peers.remove(&note).is_some() {
                 self.0.host.event(SyncEvent::Peers { note, peers: vec![] });
             }

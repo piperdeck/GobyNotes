@@ -353,3 +353,53 @@ async fn a_note_made_signed_out_keeps_its_history() {
     drop(server.stdin.take());
     server.wait().unwrap();
 }
+
+/// Each direction of a note's sync held back on its own, then let through: what was held back is exchanged, and both
+/// devices end with every edit.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn each_direction_pauses_on_its_own() {
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/server.mjs");
+    let mut server = Command::new("node").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("node");
+    let mut line = String::new();
+    BufReader::new(server.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    let info: Json = serde_json::from_str(&line).expect("the server's details");
+    let s = |k: &str| info[k].as_str().unwrap().to_string();
+    let (base, user, password) = (s("base"), s("username"), s("password"));
+
+    let (mac, mac_session) = device(&base, &user, &password, "Mac", json!({})).await;
+    let (phone, phone_session) = device(&base, &user, &password, "Pixel", json!({})).await;
+    let fixture = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../format/fixtures/notes/styles.json")).unwrap();
+    let id = serde_json::from_str::<Json>(&fixture).unwrap()["id"].as_str().unwrap().to_string();
+    mac.save_note(fixture);
+    mac_session.engine().note_changed(&id).await.unwrap();
+    until("the note on the phone", async || { phone_session.sync_now().await; phone.note(id.clone()).is_some() }).await;
+    let phone_engine = phone_session.engine();
+    let quiet = || tokio::time::sleep(Duration::from_millis(1500));
+
+    // The phone holds back what it types: the Mac's typing still reaches it.
+    phone_engine.set_paused(&id, false, true).await.unwrap();
+    edit(&phone, &phone_session, &id, format!("Phone. {}", phone.text(&id))).await;
+    edit(&mac, &mac_session, &id, format!("{} Mac.", mac.text(&id))).await;
+    until("the Mac's edit on the phone", async || phone.text(&id).ends_with(" Mac.")).await;
+    quiet().await;
+    assert!(!mac.text(&id).starts_with("Phone."), "the phone's edit was held back");
+    phone_engine.set_paused(&id, false, false).await.unwrap();
+    until("the phone's held-back edit on the Mac", async || mac.text(&id).starts_with("Phone.")).await;
+
+    // The phone holds back what comes in: its own typing still reaches the Mac.
+    phone_engine.set_paused(&id, true, false).await.unwrap();
+    edit(&mac, &mac_session, &id, format!("{} Again.", mac.text(&id))).await;
+    edit(&phone, &phone_session, &id, format!("Phone again. {}", phone.text(&id))).await;
+    until("the phone's edit on the Mac", async || mac.text(&id).starts_with("Phone again.")).await;
+    quiet().await;
+    assert!(!phone.text(&id).ends_with(" Again."), "the Mac's edit was held back");
+    phone_engine.set_paused(&id, false, false).await.unwrap();
+    until("the Mac's held-back edit on the phone", async || phone.text(&id).ends_with(" Again.")).await;
+    until("the two the same", async || phone.text(&id) == mac.text(&id)).await;
+    assert!(mac.text(&id).starts_with("Phone again. Phone.") && mac.text(&id).ends_with("Mac. Again."), "{}", mac.text(&id));
+
+    for s in [mac_session, phone_session] { s.stop().await; }
+    drop(server.stdin.take());
+    server.wait().unwrap();
+}
