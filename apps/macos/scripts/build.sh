@@ -38,8 +38,11 @@ fi
 
 echo "▸ Assembling $APP"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 cp "$BIN" "$APP/Contents/MacOS/Goby"
+# Sparkle, the updater (specs/apps/macos.md, "Releasing an update"). SwiftPM leaves it beside the binary.
+ditto "$BIN_DIR/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
+install_name_tool -add_rpath @executable_path/../Frameworks "$APP/Contents/MacOS/Goby"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 
 # The version comes from the newest version branch (macos/v0.5, or before the monorepo v0.4,
@@ -71,13 +74,22 @@ vtool -set-build-version macos 14.0 "$SDK_VERSION" -replace -output "$BIN_OUT" "
 # Allow" lasts. A certificate without one ("Stickler Dev", self-signed) keeps the app's identity, but
 # the Keychain's partition list still sees each build as new (its code hash) and asks again; ad hoc,
 # the last resort, changes everything every build (specs/apps/macos.md).
+# Sparkle's helpers are signed from the inside out, then the framework, then the app (codesign has no
+# reliable --deep). Usage: sign <identity> [codesign options…]
+sign() {
+    local id="$1"; shift
+    local fw="$APP/Contents/Frameworks/Sparkle.framework"
+    for code in "$fw"/Versions/B/XPCServices/*.xpc "$fw/Versions/B/Autoupdate" "$fw/Versions/B/Updater.app" "$fw" "$APP"; do
+        codesign --force "$@" --preserve-metadata=entitlements --sign "$id" "$code"
+    done
+}
 CERTS="$(security find-identity -v -p codesigning)"
 IDENTITY="$(echo "$CERTS" | sed -n 's/.*"\(Apple Development: [^"]*\)".*/\1/p' | head -1)"
 if [ -z "$IDENTITY" ]; then
     IDENTITY="Stickler Dev"
     security find-identity -p codesigning | grep -q "\"$IDENTITY\"" || IDENTITY=-
 fi
-codesign --force --sign "$IDENTITY" "$APP"
+sign "$IDENTITY"
 
 if [ "${1:-}" = "release" ]; then
     # Other Macs open only a Developer ID build that Apple has notarized. Notarizing needs the
@@ -89,7 +101,7 @@ if [ "${1:-}" = "release" ]; then
         exit 1
     fi
     echo "▸ Signing with $IDENTITY"
-    codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
+    sign "$IDENTITY" --options runtime --timestamp
     # The disk image opens on the app beside a link to Applications. Their window layout is a
     # .DS_Store arranged once in Finder and kept as Resources/dmg-DS_Store (specs/apps/macos.md).
     VERSION="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Contents/Info.plist")"
