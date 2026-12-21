@@ -12,13 +12,13 @@ run() {  # run <name> <command…>
 # The Rust core first: the Mac's package needs its XCFramework (core/README.md).
 export PATH="/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:$PATH"
 if command -v cargo >/dev/null; then
-    run "Rust core" bash -c 'cd core && cargo test -q -p stickler-core && scripts/build.sh mac wasm && node scripts/check-wasm.mjs'
+    run "Rust core" bash -c 'cd core && cargo test -q -p goby-core && scripts/build.sh mac wasm && node scripts/check-wasm.mjs'
 else
     echo "▸ Skipping the Rust core: cargo isn't installed"
 fi
 
 if command -v swift >/dev/null && [ "$(uname)" = Darwin ]; then
-    run "macOS checks" bash -c 'cd apps/macos && swift run SticklerChecks'
+    run "macOS checks" bash -c 'cd apps/macos && swift run GobyChecks'
 else
     echo "▸ Skipping the macOS checks: Swift on macOS isn't available"
 fi

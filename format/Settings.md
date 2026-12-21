@@ -1,6 +1,6 @@
-# Stickler synced settings
+# Goby synced settings
 
-**Settings version 1.** The settings that follow a person from device to device through Stickler Server (`specs/features/settings.md` and `specs/features/sync.md`), and how every app reads and writes them. They're one JSON object per account, read with `GET /api/settings` and changed with `PUT /api/settings` ([SyncFormat.md](SyncFormat.md), "Protocol"). [`schema/settings.schema.json`](schema/settings.schema.json) checks them, and [`fixtures/settings/settings.json`](fixtures/settings/settings.json) holds an example of every key.
+**Settings version 1.** The settings that follow a person from device to device through Goby Server (`specs/features/settings.md` and `specs/features/sync.md`), and how every app reads and writes them. They're one JSON object per account, read with `GET /api/settings` and changed with `PUT /api/settings` ([SyncFormat.md](SyncFormat.md), "Protocol"). [`schema/settings.schema.json`](schema/settings.schema.json) checks them, and [`fixtures/settings/settings.json`](fixtures/settings/settings.json) holds an example of every key.
 
 A setting is synced unless it's about the device's screen, platform, files or keyboard. So these stay on each device, and are never in the object: appearance (light, dark, match system), font families, the default note size, auto-hiding title bars, the PDF stylesheet path, global keyboard shortcuts, the device's name, and window state such as All Notes' layout and sort.
 

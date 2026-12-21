@@ -49,7 +49,7 @@ QTextCharFormat charFormat(const QFont& base, int level, const QStringList& kind
 
 QJsonObject styleOf(const QTextBlock& block) { return styleObject(block.blockFormat().property(StyleProperty).toString()); }
 
-static void styleLine(QTextDocument* doc, QTextBlock block, const stickler::Line& line, const Look& look) {
+static void styleLine(QTextDocument* doc, QTextBlock block, const goby::Line& line, const Look& look) {
     const QString json = qstr(line.style);
     const QJsonObject style = styleObject(json);
     const int level = headingLevel(style);
@@ -87,7 +87,7 @@ static void styleLine(QTextDocument* doc, QTextBlock block, const stickler::Line
     }
 }
 
-void apply(QTextDocument* doc, const stickler::Change& change, const Look& look) {
+void apply(QTextDocument* doc, const goby::Change& change, const Look& look) {
     const int at = int(change.location);
     QTextCursor c(doc);
     c.setPosition(at);

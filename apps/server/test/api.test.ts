@@ -250,7 +250,7 @@ test("the admin panel: first-run setup, signing in, invites, users", async () =>
 
 test("export writes a user's notes as note files with their images, and backup a tar", async () => {
   const s = await startServer()
-  const out = mkdtempSync(join(tmpdir(), "stickler-export-"))
+  const out = mkdtempSync(join(tmpdir(), "goby-export-"))
   try {
     const a = await user(s, "exp")
     const id = "00000000-0000-4000-8000-000000000003" // text.json
@@ -266,7 +266,7 @@ test("export writes a user's notes as note files with their images, and backup a
     await s.server.repo.flush()
 
     const main = new URL("../src/main.ts", import.meta.url).pathname
-    const env = { ...process.env, STICKLER_DATA: (s.server.config.dataDir) }
+    const env = { ...process.env, GOBY_DATA: (s.server.config.dataDir) }
     execFileSync("node", [main, "export", "exp", out], { env })
     const want = JSON.parse(readFileSync(`${fixtures}notes/text.json`, "utf8"))
     const got = JSON.parse(readFileSync(join(out, "Notes", `${id}.json`), "utf8"))
@@ -277,7 +277,7 @@ test("export writes a user's notes as note files with their images, and backup a
 
     execFileSync("node", [main, "backup", join(out, "backup.tar")], { env })
     const listing = execFileSync("tar", ["-tf", join(out, "backup.tar")]).toString()
-    assert.match(listing, /stickler\.db/)
+    assert.match(listing, /goby\.db/)
     assert.match(listing, /images\//)
     assert.ok(existsSync(join(out, "backup.tar")))
   } finally {

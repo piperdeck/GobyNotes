@@ -1,4 +1,4 @@
-// A real Stickler Server for core/tests/server_sync.rs: starts one on a temporary data folder (the server's test
+// A real Goby Server for core/tests/server_sync.rs: starts one on a temporary data folder (the server's test
 // helpers), makes two accounts and one with a temporary password, prints `{"base", "username", "password", "other",
 // "otherPassword", "temp", "tempPassword"}` on one line, and stops when stdin closes.
 import { hashPassword } from "../../apps/server/src/auth.ts"

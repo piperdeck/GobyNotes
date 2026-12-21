@@ -1,7 +1,7 @@
 //! The shared note fixtures (format/fixtures/notes), as every app's conformance tests check them: each `<name>.json`
 //! loads and saves back as the same bytes, or as `<name>.saved.json` for old files the format has moved on from.
 
-use stickler_core::note;
+use goby_core::note;
 use std::path::Path;
 
 #[test]
@@ -45,7 +45,7 @@ fn json_is_written_as_apple_writes_it() {
     assert_eq!(note::iso_date(1_795_970_956), "2026-11-29T16:49:16Z");
 }
 
-/// What the Mac's decoder does to a file that isn't as Stickler writes it.
+/// What the Mac's decoder does to a file that isn't as Goby writes it.
 #[test]
 fn a_file_is_read_as_the_mac_reads_it() {
     let file = serde_json::json!({

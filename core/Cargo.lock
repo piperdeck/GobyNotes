@@ -823,6 +823,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "goby-core"
+version = "0.0.1"
+dependencies = [
+ "automerge",
+ "base64 0.22.1",
+ "fancy-regex",
+ "futures",
+ "jni",
+ "reqwest",
+ "rustls",
+ "rustls-platform-verifier",
+ "samod",
+ "serde",
+ "serde_json",
+ "similar",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-tungstenite",
+ "unicode-normalization",
+ "unicode-segmentation",
+ "uniffi",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "goby-core-cxx"
+version = "0.0.1"
+dependencies = [
+ "cxx",
+ "cxx-build",
+ "goby-core",
+ "serde_json",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1963,41 +1998,6 @@ name = "static_assertions"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
-
-[[package]]
-name = "stickler-core"
-version = "0.0.1"
-dependencies = [
- "automerge",
- "base64 0.22.1",
- "fancy-regex",
- "futures",
- "jni",
- "reqwest",
- "rustls",
- "rustls-platform-verifier",
- "samod",
- "serde",
- "serde_json",
- "similar",
- "thiserror 2.0.21",
- "tokio",
- "tokio-tungstenite",
- "unicode-normalization",
- "unicode-segmentation",
- "uniffi",
- "wasm-bindgen",
-]
-
-[[package]]
-name = "stickler-core-cxx"
-version = "0.0.1"
-dependencies = [
- "cxx",
- "cxx-build",
- "serde_json",
- "stickler-core",
-]
 
 [[package]]
 name = "strsim"

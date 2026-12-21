@@ -16,7 +16,7 @@ pub struct MarkdownOptions<'a> {
     pub widget_char: char,
     /// A stamp's text, brackets included (`[2026-11-19 14:30]`): the format chosen in settings, in the device's zone.
     pub stamp_text: &'a dyn Fn(&Note) -> String,
-    /// The title of the note a `stickler://note/<id>` link goes to, if there is one.
+    /// The title of the note a `goby://note/<id>` link goes to, if there is one.
     pub note_title: &'a dyn Fn(&str) -> Option<String>,
 }
 
@@ -47,10 +47,10 @@ pub fn widget_text(w: &Note, wc: char) -> String {
     if has_direction && direction != default { format!("{wc}{kind} {arrow}") } else { format!("{wc}{kind}") }
 }
 
-/// Where a link to a note goes: `stickler://note/<id>`, or a heading in it, `…#<anchor>`.
+/// Where a link to a note goes: `goby://note/<id>` (or `stickler://note/<id>`, from before the rename), or a heading in it, `…#<anchor>`.
 fn note_link(url: &str) -> Option<(String, Option<String>)> {
-    let prefix = "stickler://note/";
-    if url.len() <= prefix.len() || !url[..prefix.len()].eq_ignore_ascii_case(prefix) { return None; }
+    let prefix = ["goby://note/", "stickler://note/"].into_iter()
+        .find(|p| url.len() > p.len() && url.is_char_boundary(p.len()) && url[..p.len()].eq_ignore_ascii_case(p))?;
     let mut rest = &url[prefix.len()..];
     let mut fragment = None;
     if let Some(k) = rest.find('#') {
@@ -381,7 +381,7 @@ pub struct ImportOptions<'a> {
     /// What starts a widget's name: `:` (older exports) and the current character.
     pub widget_chars: Vec<char>,
     pub aliases: &'a [(String, String)],
-    /// The title of the note a `stickler://note/<id>` link goes to, for a link titled just that (it follows the note).
+    /// The title of the note a `goby://note/<id>` link goes to, for a link titled just that (it follows the note).
     pub note_title: &'a dyn Fn(&str) -> Option<String>,
     /// Minutes east of UTC, for stamp text without a zone (`[2026-11-19 14:30]`).
     pub utc_offset_minutes: i32,
@@ -554,7 +554,7 @@ pub fn import_content(mut c: Content, o: &ImportOptions) -> Content {
         place(&mut c, all, "links", json!({"url": url, "title": ""}));
         return c;
     }
-    let link = fancy_regex::Regex::new(r"\[([^\[\]\n]*)\]\(((?:https?|stickler)://[^\s()]+)\)").unwrap();
+    let link = fancy_regex::Regex::new(r"\[([^\[\]\n]*)\]\(((?:https?|goby)://[^\s()]+)\)").unwrap();
     let string = String::from_utf16_lossy(&c.text);
     let found: Vec<(Span, String, String)> = link.captures_iter(&string).filter_map(|m| m.ok()).map(|m| {
         let all = m.get(0).unwrap();
@@ -721,4 +721,13 @@ pub fn plain(c: &Content, o: &MarkdownOptions) -> String {
         }
     }
     out
+}
+
+#[test]
+fn note_links_read_both_schemes() {
+    let id = "00000000-0000-4000-8000-000000000003";
+    assert_eq!(note_link(&format!("goby://note/{id}#h1")), Some((id.into(), Some("h1".into()))));
+    assert_eq!(note_link(&format!("Goby://note/{id}")), Some((id.into(), None)));
+    assert_eq!(note_link("goby://note/"), None);
+    assert_eq!(note_link("https://example.com"), None);
 }

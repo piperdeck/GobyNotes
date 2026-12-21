@@ -32,10 +32,10 @@ switch (command ?? "serve") {
   case "backup": {
     // A consistent copy of the database while the server runs, and the images, in one tar file.
     const file = resolve(args[0] ?? usage())
-    const tmp = mkdtempSync(join(tmpdir(), "stickler-backup-"))
+    const tmp = mkdtempSync(join(tmpdir(), "goby-backup-"))
     try {
-      open(config.dataDir).prepare("VACUUM INTO ?").run(join(tmp, "stickler.db"))
-      execFileSync("tar", ["-cf", file, "-C", tmp, "stickler.db", "-C", config.dataDir, "images"])
+      open(config.dataDir).prepare("VACUUM INTO ?").run(join(tmp, "goby.db"))
+      execFileSync("tar", ["-cf", file, "-C", tmp, "goby.db", "-C", config.dataDir, "images"])
       console.log(`Backed up to ${file}. To restore, stop the server and unpack it into the data volume.`)
     } finally {
       rmSync(tmp, { recursive: true, force: true })
@@ -44,7 +44,7 @@ switch (command ?? "serve") {
   }
 
   case "export": {
-    // A user's notes as ordinary note files and images, readable by any Stickler without the server.
+    // A user's notes as ordinary note files and images, readable by any Goby without the server.
     const [username, folder] = args
     if (!username || !folder) usage()
     const store = new Store(open(config.dataDir))
@@ -85,10 +85,10 @@ switch (command ?? "serve") {
 }
 
 function usage(): never {
-  console.error(`Stickler Server ${VERSION}
+  console.error(`Goby Server ${VERSION}
 
-  stickler-server [serve]                  run the server
-  stickler-server backup <file>            write a consistent snapshot (a tar of the database and images)
-  stickler-server export <user> <folder>   write a user's notes as note files and images`)
+  goby-server [serve]                  run the server
+  goby-server backup <file>            write a consistent snapshot (a tar of the database and images)
+  goby-server export <user> <folder>   write a user's notes as note files and images`)
   process.exit(2)
 }

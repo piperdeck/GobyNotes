@@ -1,25 +1,25 @@
 #!/bin/bash
-# Builds build/Stickler.app.  Usage: scripts/build.sh [install|release]
+# Builds build/Goby.app.  Usage: scripts/build.sh [install|release]
 #   install  also copies the app to /Applications
 #   release  signs with Developer ID and makes a notarized, stapled disk image to share (specs/apps/macos.md)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-APP="build/Stickler.app"
+APP="build/Goby.app"
 
 echo "▸ Building the Rust core"
 ../../core/scripts/build.sh mac
 
 echo "▸ Compiling"
-swift build -c release --product Stickler
+swift build -c release --product Goby
 BIN_DIR="$(swift build -c release --show-bin-path)"
-BIN="$BIN_DIR/Stickler"
+BIN="$BIN_DIR/Goby"
 
-# The icon is designed in Resources/Stickler.icon (Icon Composer). Compiling it the usual way
+# The icon is designed in Resources/Goby.icon (Icon Composer). Compiling it the usual way
 # needs Xcode's actool, so instead Icon Composer's ictool renders it, and the result is
 # committed as Resources/AppIcon.icns. It's regenerated whenever the .icon changes.
 ICTOOL="/Applications/Icon Composer.app/Contents/Executables/ictool"
-ICON_SRC="Resources/Stickler.icon"
+ICON_SRC="Resources/Goby.icon"
 if [ ! -f Resources/AppIcon.icns ] || [ -n "$(find "$ICON_SRC" -newer Resources/AppIcon.icns -print -quit)" ]; then
     if [ -x "$ICTOOL" ]; then
         echo "▸ Rendering icon from $ICON_SRC"
@@ -39,7 +39,7 @@ fi
 echo "▸ Assembling $APP"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN" "$APP/Contents/MacOS/Stickler"
+cp "$BIN" "$APP/Contents/MacOS/Goby"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 
 # The version comes from the newest version branch (macos/v0.5, or before the monorepo v0.4,
@@ -64,7 +64,7 @@ mv "$APP/Contents/Resources/LICENSE" "$APP/Contents/Resources/highlight.js-LICEN
 # decide which look to give the app: anything before 26 gets the old, pre-Liquid Glass look,
 # with an awkward toolbar and sidebar. Record the SDK it was really built with.
 SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
-BIN_OUT="$APP/Contents/MacOS/Stickler"
+BIN_OUT="$APP/Contents/MacOS/Goby"
 vtool -set-build-version macos 14.0 "$SDK_VERSION" -replace -output "$BIN_OUT" "$BIN_OUT"
 # The Keychain lets a build read the sync token without asking only if it's signed by the same team:
 # an "Apple Development" certificate (a free Apple ID's, made in Xcode) has a team ID, so "Always
@@ -93,13 +93,13 @@ if [ "${1:-}" = "release" ]; then
     # The disk image opens on the app beside a link to Applications. Their window layout is a
     # .DS_Store arranged once in Finder and kept as Resources/dmg-DS_Store (specs/apps/macos.md).
     VERSION="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Contents/Info.plist")"
-    DMG="build/Stickler-$VERSION.dmg"
+    DMG="build/Goby-$VERSION.dmg"
     echo "▸ Making $DMG"
     rm -rf build/dmg "$DMG" && mkdir build/dmg
-    ditto "$APP" build/dmg/Stickler.app
+    ditto "$APP" build/dmg/Goby.app
     ln -s /Applications build/dmg/Applications
     [ -f Resources/dmg-DS_Store ] && cp Resources/dmg-DS_Store build/dmg/.DS_Store
-    hdiutil create -quiet -volname Stickler -srcfolder build/dmg -format UDZO "$DMG"
+    hdiutil create -quiet -volname Goby -srcfolder build/dmg -format UDZO "$DMG"
     rm -rf build/dmg
     codesign --sign "$IDENTITY" --timestamp "$DMG"
     # Notarizing the image covers the app inside it too.
@@ -119,14 +119,16 @@ fi
 
 if [ "${1:-}" = "install" ]; then
     echo "▸ Installing to /Applications"
-    osascript -e 'tell application id "app.stickler.Stickler" to quit' >/dev/null 2>&1 || true
+    osascript -e 'tell application id "app.gobynotes.Goby" to quit' >/dev/null 2>&1 || true
+    # The app from before the rename to Goby: quit it and remove it. Its data moves on Goby's first launch.
+    if pgrep -qx Stickler; then osascript -e 'tell application id "app.stickler.Stickler" to quit' >/dev/null 2>&1 || true; fi
     # Quitting finishes a moment later; replacing or reopening it before then fails.
-    for _ in $(seq 50); do pgrep -qx Stickler || break; sleep 0.2; done
-    rm -rf /Applications/Stickler.app
-    ditto "$APP" /Applications/Stickler.app
+    for _ in $(seq 50); do pgrep -qx Goby || pgrep -qx Stickler || break; sleep 0.2; done
+    rm -rf /Applications/Goby.app /Applications/Stickler.app
+    ditto "$APP" /Applications/Goby.app
     # Register the app with Launch Services right away.
-    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f /Applications/Stickler.app
-    echo "✓ Installed. Open it with: open -a Stickler"
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f /Applications/Goby.app
+    echo "✓ Installed. Open it with: open -a Goby"
 else
     echo "✓ Built $APP"
 fi

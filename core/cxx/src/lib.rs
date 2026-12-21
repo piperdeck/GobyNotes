@@ -1,13 +1,13 @@
 //! The core for C++, through `cxx` (specs/old/edit-api.md, "Bindings"): the edit API's `NoteEditor` with the
-//! same records UniFFI gives Swift and Kotlin (`stickler_core::editor::ffi`), flattened where `cxx` needs it: no
+//! same records UniFFI gives Swift and Kotlin (`goby_core::editor::ffi`), flattened where `cxx` needs it: no
 //! `Option` (an empty string is none) and no enums with data (an input is a kind and its fields). Text is UTF-8 here;
-//! positions are UTF-16, as everywhere in Stickler. Kept in step with the core by hand, as the front end needs more.
+//! positions are UTF-16, as everywhere in Goby. Kept in step with the core by hand, as the front end needs more.
 
-use stickler_core::editor::content::{Change as CoreChange, Content};
-use stickler_core::editor::{Edit, Editor, TableOp, Effect, Input as CoreInput, Settings, SmartQuotes};
-use stickler_core::parse::Span as CoreSpan;
+use goby_core::editor::content::{Change as CoreChange, Content};
+use goby_core::editor::{Edit, Editor, TableOp, Effect, Input as CoreInput, Settings, SmartQuotes};
+use goby_core::parse::Span as CoreSpan;
 
-#[cxx::bridge(namespace = "stickler")]
+#[cxx::bridge(namespace = "goby")]
 mod ffi {
     /// A UTF-16 range.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,13 +130,13 @@ mod ffi {
         Paste,
         /// `text` is pasted exactly as it is.
         PastePlain,
-        /// `json` is Stickler's own format, a note holding what was copied (`Copied::note`).
+        /// `json` is Goby's own format, a note holding what was copied (`Copied::note`).
         PasteNote,
         /// `json` is a note, text from another app with the formatting it came with.
         PasteRich,
     }
 
-    /// What copying the selection gives: Stickler's own format (a note's JSON), Markdown, and plain text.
+    /// What copying the selection gives: Goby's own format (a note's JSON), Markdown, and plain text.
     struct Copied {
         note: String,
         markdown: String,
@@ -364,7 +364,7 @@ mod ffi {
         /// Drops the empty rows and columns at a table's edges, up to the ones given (-1: none), as no undo step.
         fn prune_table(self: &mut NoteEditor, at: u32, keep_row: i32, keep_column: i32) -> EditResult;
         fn copy_cells(self: &NoteEditor, at: u32, range: CellRange) -> Copied;
-        /// What's on the clipboard (Stickler's own format, or empty, and text) as cells for `paste_cells`; empty when it
+        /// What's on the clipboard (Goby's own format, or empty, and text) as cells for `paste_cells`; empty when it
         /// goes into one cell, through its own editor.
         fn clipboard_cells(self: &NoteEditor, note: &str, text: &str) -> String;
         fn paste_cells(self: &mut NoteEditor, at: u32, row: u32, column: u32, cells: &str, selection: &[Span]) -> PastedCells;
@@ -395,10 +395,10 @@ pub struct NoteEditor {
 }
 
 /// (None: there was no such table.)
-pub struct CellCursors(Option<stickler_core::editor::CellCursors>);
+pub struct CellCursors(Option<goby_core::editor::CellCursors>);
 
 fn open_editor(file: &str, settings: &EditSettings) -> Result<Box<NoteEditor>, String> {
-    let note = stickler_core::note::load(file).map_err(|e| e.0)?;
+    let note = goby_core::note::load(file).map_err(|e| e.0)?;
     let mut editor = Editor::new(Content::from_note(note), settings.into());
     editor.conform(&[]);
     Ok(Box::new(NoteEditor { editor }))
@@ -415,7 +415,7 @@ impl NoteEditor {
     fn can_redo(&self) -> bool { self.editor.can_redo() }
     fn break_run(&mut self) { self.editor.break_run() }
     fn receive(&mut self, file: &str, selection: &[Span], table: u32, cells: &[CellCursor]) -> Result<EditResult, String> {
-        let note = stickler_core::note::load(file).map_err(|e| e.0)?;
+        let note = goby_core::note::load(file).map_err(|e| e.0)?;
         let cells = core_cursors(cells);
         Ok(self.editor.receive(note, &core_spans(selection), (!cells.is_empty()).then_some((table as usize, &cells[..]))).into())
     }
@@ -436,7 +436,7 @@ impl NoteEditor {
         }).collect()
     }
     fn off_done_items(&self, at: u32, from: u32) -> u32 { self.editor.off_done_items(at as usize, from as usize) as u32 }
-    fn file(&self) -> String { stickler_core::note::save(&self.editor.content.to_note()) }
+    fn file(&self) -> String { goby_core::note::save(&self.editor.content.to_note()) }
     fn whole(&self) -> Change { whole(&self.editor.content) }
     fn text(&self) -> String { String::from_utf16_lossy(&self.editor.content.text) }
     fn folds(&self) -> Folds {
@@ -455,8 +455,8 @@ impl NoteEditor {
     /// paragraphs are the note's lines.
     /// shortcut: made for the whole note each time it's asked, a millisecond or so in a long one; keep one updated by
     /// each change when it shows in typing.
-    fn open_note(&self) -> std::sync::Arc<stickler_core::open_note::OpenNote> {
-        use stickler_core::open_note::{NumberingOptions, OpenNote, ParagraphStyle};
+    fn open_note(&self) -> std::sync::Arc<goby_core::open_note::OpenNote> {
+        use goby_core::open_note::{NumberingOptions, OpenNote, ParagraphStyle};
         let c = &self.editor.content;
         let mut styles = Vec::new();
         for k in 0..c.line_count() {
@@ -480,8 +480,8 @@ impl NoteEditor {
     }
 
     fn widgets(&self) -> Vec<WidgetChip> {
-        use stickler_core::open_note::{TableCells, TextSpan, WidgetInput};
-        use stickler_core::table_paste::CellSpot;
+        use goby_core::open_note::{TableCells, TextSpan, WidgetInput};
+        use goby_core::table_paste::CellSpot;
         let c = &self.editor.content;
         let inputs: Vec<WidgetInput> = c.objects.iter().filter(|(_, o)| o.list == "widgets")
             .map(|(at, o)| WidgetInput { location: *at as u32, json: serde_json::Value::Object(o.json.clone()).to_string() }).collect();
@@ -582,8 +582,8 @@ impl NoteEditor {
     }
     fn copy_cells(&self, at: u32, range: CellRange) -> Copied {
         let offset = self.editor.settings.utc_offset_minutes;
-        let stamp = |s: &serde_json::Map<String, serde_json::Value>| stickler_core::editor::markdown::iso_stamp_text_at(s, offset);
-        let options = stickler_core::editor::markdown::MarkdownOptions {
+        let stamp = |s: &serde_json::Map<String, serde_json::Value>| goby_core::editor::markdown::iso_stamp_text_at(s, offset);
+        let options = goby_core::editor::markdown::MarkdownOptions {
             note_id: String::new(), widget_char: char::from_u32(self.editor.settings.widget_char as u32).unwrap_or(';'), stamp_text: &stamp, note_title: &|_| None,
         };
         match self.editor.copy_cells(at as usize, core_range(&range), &options) {
@@ -596,7 +596,7 @@ impl NoteEditor {
     }
     fn paste_cells(&mut self, at: u32, row: u32, column: u32, cells: &str, selection: &[Span]) -> PastedCells {
         let table = object(cells).unwrap_or_default();
-        let size = stickler_core::editor::Table::from_json(&table);
+        let size = goby_core::editor::Table::from_json(&table);
         let edit = self.table_op(at, TableOp::Paste { row: row as usize, column: column as usize, table }, selection);
         PastedCells { edit, rows: size.rows() as u32, columns: size.columns() as u32 }
     }
@@ -613,7 +613,7 @@ impl NoteEditor {
     }
     fn copy_at_cells(&self, many: &CellCursors, cursors: &[CellCursor]) -> Copied {
         let offset = self.editor.settings.utc_offset_minutes;
-        let stamp = |s: &serde_json::Map<String, serde_json::Value>| stickler_core::editor::markdown::iso_stamp_text_at(s, offset);
+        let stamp = |s: &serde_json::Map<String, serde_json::Value>| goby_core::editor::markdown::iso_stamp_text_at(s, offset);
         match many.0.as_ref().map(|m| m.copy(&core_cursors(cursors), &stamp)) {
             Some(c) => Copied { note: serde_json::Value::Object(c.note).to_string(), markdown: c.markdown, plain: c.plain },
             None => Copied { note: String::new(), markdown: String::new(), plain: String::new() },
@@ -627,13 +627,13 @@ impl NoteEditor {
         let id = self.editor.content.to_note().get("id").and_then(|i| i.as_str()).unwrap_or("").to_string();
         // shortcut: stamps in ISO format, until the stamp format setting reaches Windows.
         let c = self.editor.copy(&core_spans(selection), &id,
-            &|s| stickler_core::editor::markdown::iso_stamp_text_at(s, offset), &|_| None);
+            &|s| goby_core::editor::markdown::iso_stamp_text_at(s, offset), &|_| None);
         Copied { note: serde_json::Value::Object(c.note).to_string(), markdown: c.markdown, plain: c.plain }
     }
 }
 
-fn number_format(f: &serde_json::Map<String, serde_json::Value>) -> stickler_core::open_note::NumberFormat {
-    stickler_core::open_note::NumberFormat {
+fn number_format(f: &serde_json::Map<String, serde_json::Value>) -> goby_core::open_note::NumberFormat {
+    goby_core::open_note::NumberFormat {
         style: f.get("style").and_then(|v| v.as_str()).unwrap_or("numbers").into(),
         punctuation: f.get("punctuation").and_then(|v| v.as_str()).unwrap_or("period").into(),
         background: f.get("background").and_then(|v| v.as_bool()).unwrap_or(true),
@@ -642,7 +642,7 @@ fn number_format(f: &serde_json::Map<String, serde_json::Value>) -> stickler_cor
 }
 
 fn operations(query: &str) -> Vec<ListRow> {
-    stickler_core::editor::operations(query).into_iter().map(|(t, n)| ListRow { title: t.into(), detail: n.into() }).collect()
+    goby_core::editor::operations(query).into_iter().map(|(t, n)| ListRow { title: t.into(), detail: n.into() }).collect()
 }
 
 fn whole(c: &Content) -> Change {
@@ -652,16 +652,16 @@ fn whole(c: &Content) -> Change {
 
 fn object(json: &str) -> Option<serde_json::Map<String, serde_json::Value>> { serde_json::from_str::<serde_json::Value>(json).ok()?.as_object().cloned() }
 
-fn core_range(r: &CellRange) -> stickler_core::editor::CellRange {
-    stickler_core::editor::CellRange { rows: (r.top as usize, r.bottom as usize), columns: (r.left as usize, r.right as usize) }
+fn core_range(r: &CellRange) -> goby_core::editor::CellRange {
+    goby_core::editor::CellRange { rows: (r.top as usize, r.bottom as usize), columns: (r.left as usize, r.right as usize) }
 }
 
-fn cell_cursor(c: &stickler_core::editor::CellCursor) -> CellCursor {
+fn cell_cursor(c: &goby_core::editor::CellCursor) -> CellCursor {
     CellCursor { row: c.row as u32, column: c.column as u32, location: c.span.location as u32, length: c.span.length as u32 }
 }
 
-fn core_cursors(c: &[CellCursor]) -> Vec<stickler_core::editor::CellCursor> {
-    c.iter().map(|c| stickler_core::editor::CellCursor {
+fn core_cursors(c: &[CellCursor]) -> Vec<goby_core::editor::CellCursor> {
+    c.iter().map(|c| goby_core::editor::CellCursor {
         row: c.row as usize, column: c.column as usize, span: CoreSpan::new(c.location as usize, c.length as usize),
     }).collect()
 }
@@ -670,7 +670,7 @@ fn core_span(s: &Span) -> CoreSpan { CoreSpan::new(s.location as usize, s.length
 
 fn core_spans(s: &[Span]) -> Vec<CoreSpan> { s.iter().map(core_span).collect() }
 
-fn merge_cursors(cursors: &[Span]) -> Vec<Span> { spans(stickler_core::editor::merged(&core_spans(cursors))) }
+fn merge_cursors(cursors: &[Span]) -> Vec<Span> { spans(goby_core::editor::merged(&core_spans(cursors))) }
 
 fn spans(s: Vec<CoreSpan>) -> Vec<Span> { s.iter().map(|s| Span { location: s.location as u32, length: s.length as u32 }).collect() }
 

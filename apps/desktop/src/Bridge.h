@@ -5,7 +5,7 @@
 #include <QString>
 #include <QStringList>
 #include "rust/cxx.h"
-#include "stickler/core.h"
+#include "goby/core.h"
 
 inline QString qstr(const rust::String& s) { return QString::fromUtf8(s.data(), qsizetype(s.size())); }
 inline rust::String rstr(const QString& s) { const QByteArray u = s.toUtf8(); return rust::String(u.constData(), size_t(u.size())); }

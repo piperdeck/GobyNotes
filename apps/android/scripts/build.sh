@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds Stickler for Android, installs it on the connected device (or running emulator) and
+# Builds Goby for Android, installs it on the connected device (or running emulator) and
 # relaunches it, like the Mac's `scripts/build.sh install`.
 set -e
 cd "$(dirname "$0")/.."
@@ -13,6 +13,6 @@ if ! "$ADB" devices | sed 1d | grep -qw device; then
     echo "Built, but no device or emulator is connected. Start one with: emulator -avd <name> (emulator -list-avds lists them)."
     exit 1
 fi
-"$ADB" shell am force-stop app.stickler.android || true
+"$ADB" shell am force-stop app.gobynotes.android || true
 ./gradlew :app:installDebug
-"$ADB" shell am start -n app.stickler.android/.MainActivity
+"$ADB" shell am start -n app.gobynotes.android/.MainActivity

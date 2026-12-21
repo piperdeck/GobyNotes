@@ -16,12 +16,12 @@ Copied text goes out as plain text in Markdown and as rich text (and HTML where 
 ## Pasting into a note
 
 - Markdown becomes structure: headings, lists, checklists, numbered items, quotes, `**bold**`, `*italic*`, `~~strikethrough~~`, `==highlights==`, `[title](url)` links, rules, Markdown tables, and widget names on lines of their own (or a widget's [alias](widgets.md)).
-- A web address becomes a [link chip](links.md), unless it's pasted into code or in the middle of other text. `#tag` text stays text (only typing makes a [tag](tags.md); tags copied within Stickler stay tags), and stamp text in any of the formats [settings](settings.md) offer becomes a [date stamp](date-stamps.md).
+- A web address becomes a [link chip](links.md), unless it's pasted into code or in the middle of other text. `#tag` text stays text (only typing makes a [tag](tags.md); tags copied within Goby stay tags), and stamp text in any of the formats [settings](settings.md) offer becomes a [date stamp](date-stamps.md).
 - Images (screenshots, images copied from a browser, image files) become images.
 - Nothing is converted inside a code block.
 - Pasted lines take the indentation of the line they're pasted on ([indentation](indentation.md)).
 - **Plain paste** pastes the clipboard's plain text exactly as it is.
-- Copying within Stickler (between notes, or note and table) keeps everything: formatting, objects, image crops and settings.
+- Copying within Goby (between notes, or note and table) keeps everything: formatting, objects, image crops and settings.
 
 ## Planned
 
@@ -36,3 +36,4 @@ Decided 2026-12-17, not built: Copy and Paste will each offer three choices, as 
 - 2026-12-12 — Pasted `#tag` text stays text; tags copied within Stickler stay tags.
 - 2026-12-17 — Pasting on the Mac is the core's, text with formatting included (specs/old/edit-api.md).
 - 2026-12-17 — Planned: copying and pasting as plain text, Markdown or rich text.
+- 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).

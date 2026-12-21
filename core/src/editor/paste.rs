@@ -1,4 +1,4 @@
-//! Copy and paste (specs/features/copy-and-paste.md): what the selection gives other apps and Stickler, and what
+//! Copy and paste (specs/features/copy-and-paste.md): what the selection gives other apps and Goby, and what
 //! pasting does with what comes back. The Mac's `insertPasted`, `reindent`, `styledFragment` and `plainCopy`.
 
 use super::content::{Change, Content, LineData, NEWLINE, TAB};
@@ -8,7 +8,7 @@ use crate::note::Note;
 use crate::parse::Span;
 use serde_json::{Value as Json, json};
 
-/// What copying the selection gives: Stickler's own format (a note holding the selection), Markdown for other apps,
+/// What copying the selection gives: Goby's own format (a note holding the selection), Markdown for other apps,
 /// and the plain text (Plain Copy).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Copied {
@@ -118,7 +118,7 @@ impl Editor {
         })
     }
 
-    /// Pastes Stickler's own format (copied from a note or a table): everything kept.
+    /// Pastes Goby's own format (copied from a note or a table): everything kept.
     pub(super) fn paste_note(&mut self, note: Note, sel: Span) -> Option<(Span, Run)> {
         let mut incoming = Content::from_note(note);
         if self.is_cell { incoming = super::Cell::of(&incoming).content(); }

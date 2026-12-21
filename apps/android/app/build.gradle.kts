@@ -4,7 +4,7 @@ plugins {
 }
 
 // versionName comes from the newest android/v* branch HEAD contains, as on the Mac (see specs/project.md, "Versions").
-val sticklerVersion: String = runCatching {
+val gobyVersion: String = runCatching {
     ProcessBuilder("git", "branch", "-a", "--merged", "HEAD", "--format=%(refname:short)", "--list", "android/v*", "*/android/v*")
         .directory(rootDir).start().inputStream.bufferedReader().readText().lines()
         .mapNotNull { Regex("""android/v([\d.]+)$""").find(it.trim())?.groupValues?.get(1) }
@@ -12,15 +12,15 @@ val sticklerVersion: String = runCatching {
 }.getOrNull() ?: "0.0"
 
 android {
-    namespace = "app.stickler.android"
+    namespace = "app.gobynotes.android"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "app.stickler.android"
+        applicationId = "app.gobynotes.android"
         minSdk = 26
         targetSdk = 37
         versionCode = 1
-        versionName = sticklerVersion
+        versionName = gobyVersion
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // The Rust core is built for 64-bit only (specs/initiatives/rust-core.md, decided 2026-12-13).
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }

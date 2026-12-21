@@ -416,7 +416,7 @@ fn smart_quotes_curl_and_pair_outside_code() {
     assert_eq!(show(&ed.content, s), "“”|");
 }
 
-// MARK: The Mac's checks (apps/macos/Sources/SticklerChecks: EditorTests, IndentationTests), as they read there
+// MARK: The Mac's checks (apps/macos/Sources/GobyChecks: EditorTests, IndentationTests), as they read there
 
 fn smart() -> Settings {
     Settings { smart_quotes: Some(SmartQuotes { double: (0x201C, 0x201D), single: (0x2018, 0x2019) }), ..Default::default() }
@@ -1011,7 +1011,7 @@ fn mac_pasting_markdown() {
     // Headings, numbered items, rules and widget names, tables, highlights, links, stamps.
     check("|", paste("# Title\n1. first\n---\n:sum\n;count ↑"), "{h1}Title\n{n}first\n\u{FFFC}\n\u{FFFC}\n\u{FFFC}|");
     let mut ed = editor(note("|").0);
-    ed.input(paste("see ==this== and [Stickler](https://stickler.app) on [2026-11-19 14:30]\n| a | b |\n| --- | --- |\n| 1 | 2 |"), &[Span::new(0, 0)]);
+    ed.input(paste("see ==this== and [Goby](https://gobynotes.app) on [2026-11-19 14:30]\n| a | b |\n| --- | --- |\n| 1 | 2 |"), &[Span::new(0, 0)]);
     assert_eq!(text(&ed.content), "see this and \u{FFFC} on \u{FFFC}\n\u{FFFC}");
     assert_eq!(spans(&ed.content, "highlight-yellow"), vec![(4, 4)]);
     assert_eq!(objs(&ed.content), vec![(13, "links".into(), "".into()), (18, "stamps".into(), "now".into()), (20, "tables".into(), "".into())]);
@@ -1073,7 +1073,7 @@ fn mac_copying() {
     ed.input(Input::ToggleFormat("bold".into()), &[Span::new(0, 3)]);
     let c = copy(&ed, Span::new(0, 7));
     assert_eq!((c.plain.as_str(), c.markdown.as_str()), ("one\ntwo", "- **one**\ntwo"));
-    // Stickler's own format keeps everything, and pastes back as it was.
+    // Goby's own format keeps everything, and pastes back as it was.
     let ed = editor(Content::from_note(json!({"text": "bold \u{FFFC}", "bold": [[0, 4]], "tags": [{"location": 5, "name": "x"}]}).as_object().unwrap().clone()));
     let c = copy(&ed, Span::new(0, 6));
     assert_eq!(c.markdown, "**bold** #x");
@@ -1583,7 +1583,7 @@ fn mac_copy_and_paste_at_every_cursor() {
     e.undoes(1, "a\nb\nc", &carets(&[1, 3, 5]));
     Many::new("a\nb", &carets(&[1, 3])).input(paste("1\n2\n3\n4\n")).is("a1\nb2\n3\n4", &carets(&[2, 9]));
     Many::new("a\nb", &carets(&[1, 3])).input(paste("xy")).is("axy\nbxy", &carets(&[3, 7]));
-    // Stickler's own format, each line with its style.
+    // Goby's own format, each line with its style.
     Many::new("\nx\n", &carets(&[0, 3])).input(Input::PasteNote { note: copied.note }).is("alpha\nx\n{b}gamma", &carets(&[5, 13]));
     // A table or an image goes in at the main cursor only.
     let mut e = Many::new("a\nb", &carets(&[1, 3]));

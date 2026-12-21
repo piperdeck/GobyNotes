@@ -1,4 +1,4 @@
-# Installs everything Stickler's Windows build needs, and clones the Mac's checkout.
+# Installs everything Goby's Windows build needs, and clones the Mac's checkout.
 # Run as an administrator (an SSH session as piperdeck is one). Safe to run again.
 #   powershell -NoProfile -ExecutionPolicy Bypass -File setup-windows.ps1
 $ErrorActionPreference = 'Stop'
@@ -6,7 +6,7 @@ $ErrorActionPreference = 'Stop'
 $QtVersion = '6.12.1'
 $QtRoot = 'C:\Qt'
 $Clone = 'C:\src\stickler'
-$Origin = 'piperdeck@10.211.55.2:/Users/piperdeck/Documents/stickler'
+$Origin = 'piperdeck@10.211.55.2:/Users/piperdeck/Documents/GobyNotes'
 
 # winget's "already installed" and "no newer version" codes aren't failures.
 $Fine = @(0, -1978335189, -1978335135)

@@ -21,18 +21,20 @@ export const VERSION: string = JSON.parse(readFileSync(new URL("../package.json"
 export const PROTOCOLS = [2]
 
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
+  // shortcut: STICKLER_* settings from before the rename still count (GOBY_* wins); drop once no deployment uses them.
+  env = { ...Object.fromEntries(Object.entries(env).filter(([k]) => k.startsWith("STICKLER_")).map(([k, v]) => ["GOBY_" + k.slice(9), v])), ...env }
   const flag = (v: string | undefined, fallback: boolean) => (v === undefined || v === "" ? fallback : /^(1|true|yes)$/i.test(v))
-  const quota = Number(env.STICKLER_USER_QUOTA_GB)
+  const quota = Number(env.GOBY_USER_QUOTA_GB)
   return {
-    dataDir: env.STICKLER_DATA ?? "/data",
+    dataDir: env.GOBY_DATA ?? "/data",
     port: Number(env.PORT ?? 8080),
-    name: env.STICKLER_SERVER_NAME || "Stickler Server",
-    publicUrl: env.STICKLER_PUBLIC_URL?.replace(/\/+$/, "") || null,
-    trustedProxies: proxies(env.STICKLER_TRUSTED_PROXIES ?? ""),
-    allowHttp: flag(env.STICKLER_ALLOW_HTTP, false),
-    maxImageBytes: Number(env.STICKLER_MAX_IMAGE_MB || 25) * 1024 * 1024,
+    name: env.GOBY_SERVER_NAME || "Goby Server",
+    publicUrl: env.GOBY_PUBLIC_URL?.replace(/\/+$/, "") || null,
+    trustedProxies: proxies(env.GOBY_TRUSTED_PROXIES ?? ""),
+    allowHttp: flag(env.GOBY_ALLOW_HTTP, false),
+    maxImageBytes: Number(env.GOBY_MAX_IMAGE_MB || 25) * 1024 * 1024,
     userQuotaBytes: quota > 0 ? quota * 1024 ** 3 : null,
-    advertise: flag(env.STICKLER_ADVERTISE, true),
+    advertise: flag(env.GOBY_ADVERTISE, true),
   }
 }
 
@@ -42,7 +44,7 @@ export function proxies(list: string): BlockList {
   for (const entry of list.split(",").map((s) => s.trim()).filter(Boolean)) {
     const [address, prefix] = entry.split("/")
     const type = isIP(address) === 6 ? "ipv6" : "ipv4"
-    if (!isIP(address)) throw new Error(`STICKLER_TRUSTED_PROXIES: "${entry}" isn't an address`)
+    if (!isIP(address)) throw new Error(`GOBY_TRUSTED_PROXIES: "${entry}" isn't an address`)
     if (prefix) out.addSubnet(address, Number(prefix), type)
     else out.addAddress(address, type)
   }

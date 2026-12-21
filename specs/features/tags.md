@@ -17,7 +17,7 @@
 - A tag is a single object, like a [link chip](links.md): it can't be edited or formatted, only deleted whole and typed again. Undo straight after choosing one turns it back into the text typed.
 - It's drawn as a chip: bold, in a deep shade of the note's color, on a rounded fill in the accent color or the tag's own color, with its `#` fainter.
 - **Tag colors:** red, orange, yellow, green, teal, blue, purple, pink or gray, chosen from the tag in a note or in [All Notes](all-notes.md). They're a synced [setting](settings.md).
-- Copied to other apps and exported, a tag is the text `#garden`. Copied and pasted within Stickler, it stays a tag. Pasted from elsewhere, `#garden` is text.
+- Copied to other apps and exported, a tag is the text `#garden`. Copied and pasted within Goby, it stays a tag. Pasted from elsewhere, `#garden` is text.
 
 ## Across notes
 
@@ -34,3 +34,4 @@ A U+FFFC in `text` with an entry in `tags`, `{location, name}` (`format/NoteForm
 - 2026-12-03 — Dashes anywhere in a tag, and typing one no longer finishes it.
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
 - 2026-12-12 — Tags are objects in the note, not text, and only choosing from the list makes one: it opens only when a `#` is typed with whitespace or the end of the line after the caret, its first row makes a new tag, and a `#word` left unchosen, or pasted from elsewhere, stays text ([long/2026-12-12-tags-as-objects.md](../long/2026-12-12-tags-as-objects.md)).
+- 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).

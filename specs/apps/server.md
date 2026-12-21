@@ -1,6 +1,6 @@
-# Stickler Server
+# Goby Server
 
-A self-hosted server that syncs Stickler between devices, lets people with accounts on it share notes, and lets several of them edit a note at once. It runs as one Docker container.
+A self-hosted server that syncs Goby between devices, lets people with accounts on it share notes, and lets several of them edit a note at once. It runs as one Docker container.
 
 Unlike the client app specs, this one doesn't go feature by feature: the server stores and relays notes and never edits them, so most features don't touch it. It covers what the server is designed to do, and how. The features that depend on it are [sync](../features/sync.md), [sharing](../features/sharing.md) and [live editing](../features/live-editing.md). The protocol devices speak is in `format/SyncFormat.md` ("Protocol"), and the synced settings in `format/Settings.md`.
 
@@ -21,8 +21,9 @@ It **reads notes, but never writes them**: it checks only who may send and recei
 ## Running it
 
 - One container, one volume: everything is in `/data`, an SQLite database (accounts, devices, shares, settings, note documents) and `images/`.
-- One port (8080) for the API, both WebSockets and the admin panel. HTTPS comes from a reverse proxy (the README shows Caddy). `X-Forwarded-Proto` and `-For` are trusted only from `STICKLER_TRUSTED_PROXIES`.
-- Settings are environment variables: `STICKLER_SERVER_NAME`, `STICKLER_PUBLIC_URL`, `STICKLER_TRUSTED_PROXIES`, `STICKLER_ALLOW_HTTP` (default `false`; without it, requests that didn't arrive over HTTPS are refused), `STICKLER_MAX_IMAGE_MB` (25), `STICKLER_USER_QUOTA_GB` (none), `STICKLER_ADVERTISE` (`true`: Bonjour `_stickler._tcp`, which needs host networking), `PORT`.
+- One port (8080) for the API, both WebSockets and the admin panel. HTTPS comes from a reverse proxy (the README shows Caddy). `X-Forwarded-Proto` and `-For` are trusted only from `GOBY_TRUSTED_PROXIES`.
+- Settings are environment variables: `GOBY_SERVER_NAME`, `GOBY_PUBLIC_URL`, `GOBY_TRUSTED_PROXIES`, `GOBY_ALLOW_HTTP` (default `false`; without it, requests that didn't arrive over HTTPS are refused), `GOBY_MAX_IMAGE_MB` (25), `GOBY_USER_QUOTA_GB` (none), `GOBY_ADVERTISE` (`true`: Bonjour `_goby._tcp`, which needs host networking), `PORT`.
+- Settings from before the rename to Goby (`STICKLER_*`) still count, with `GOBY_*` winning (`configFromEnv`), and `stickler.db` (with its WAL files) is renamed `goby.db` on start (`db.ts` `open`), so a deployment from before keeps working unchanged. The deployment on `ubuntu@stickler` still uses the old container name and env until the cutover (initiatives/rename-to-goby.md, step 4).
 - Images for `linux/amd64` and `linux/arm64`, tagged with the full version, the release and `latest`.
 - Updating is pulling a new image and restarting; the database is migrated on start, after a copy goes to `/data/backups/`.
 - Size: a family or small team, about 50 accounts and 10,000 notes each, on a Raspberry Pi 4. A document stays in memory once a device has synced it, until the server restarts (dropping one with automerge-repo emptied it in storage).
@@ -37,7 +38,7 @@ It **reads notes, but never writes them**: it checks only who may send and recei
 
 ## The admin panel
 
-At `/admin`, for admins, signed in with their Stickler username and password: plain HTML forms with a session and CSRF tokens.
+At `/admin`, for admins, signed in with their Goby username and password: plain HTML forms with a session and CSRF tokens.
 
 - **Users:** display name, storage and quota (settable), last seen, status; their devices (with app and protocol versions, warnings for devices too old, Sign Out); **Lock** (until unlocked or a date: devices signed out, notes kept and still usable by others); **Delete** (typing the username to confirm); **Reset password**; **Make admin / Remove admin** (always at least one).
 - **Orphaned notes** (left by deleted users with nobody to pass them to): title, old owner, size; **Assign to…** or **Delete**.
@@ -58,13 +59,13 @@ HTTP for everything but note editing; the full protocol is in `format/SyncFormat
 - `GET/PUT/DELETE /api/notes/<id>/shares`, `GET /api/users?query=`, `GET/PATCH /api/me`, `GET/PATCH/DELETE /api/devices`, `GET/PUT /api/settings` (PUT merges keys; `null` removes one), `POST /api/password`.
 - **`GET /api/ws`**: `automerge-repo`'s protocol, for the shared and personal documents. The token is checked when it opens (as a header, or `?token=` for clients that can't set headers), and the share policy checks every document asked for or sent: a note's shared document for everyone it's shared with (read-only for viewers), a personal document only for its person.
 - **`GET /api/live`**: our own WebSocket for presence and notices, as small JSON messages. Presence for a note goes only to devices that can see it; positions are UTF-16 offsets, with the note's `version` they're measured in relayed as sent (hex hashes only).
-- The **protocol version** decides whether a device and server can sync. While Stickler is unreleased, a server needn't keep speaking older ones.
+- The **protocol version** decides whether a device and server can sync. While Goby is unreleased, a server needn't keep speaking older ones.
 
 ## Keeping notes safe
 
 - Not end-to-end encrypted; whoever runs the server can read notes, and devices say so. Connections are encrypted by the proxy; encryption at rest is the host's disk encryption.
 - Full history is kept (Automerge keeps it anyway), and every change says who made it, ready for Version History.
-- `stickler-server backup <file>` writes a consistent snapshot while running; `stickler-server export <user> <folder>` writes a person's notes as ordinary note files.
+- `goby-server backup <file>` writes a consistent snapshot while running; `goby-server export <user> <folder>` writes a person's notes as ordinary note files.
 
 ## Implementation
 
@@ -77,7 +78,7 @@ HTTP for everything but note editing; the full protocol is in `format/SyncFormat
 
 ## Known bugs
 
-- **`stickler-server export` can fail on a note with folds whose saved places point into replaced text** (an upgraded note's: they pointed into its mapping 1 text). Automerge 0.12 panics on such a cursor rather than returning an error. The apps catch the panic (the core unwinds), but the server's WebAssembly build can't, so reading that note fails. Normal serving is unaffected, since `noteTitle` reads without the personal document. Fix when Automerge returns an error, or check the cursor's object before asking for its position. Found 2026-12-13.
+- **`goby-server export` can fail on a note with folds whose saved places point into replaced text** (an upgraded note's: they pointed into its mapping 1 text). Automerge 0.12 panics on such a cursor rather than returning an error. The apps catch the panic (the core unwinds), but the server's WebAssembly build can't, so reading that note fails. Normal serving is unaffected, since `noteTitle` reads without the personal document. Fix when Automerge returns an error, or check the cursor's object before asking for its position. Found 2026-12-13.
 
 ## Later
 
@@ -96,3 +97,4 @@ A web app served by the server (keep the API free of native-client assumptions),
 - 2026-12-14 — The `created` notice: a note a device registers is announced to its owner's other devices once its shared document has arrived (`Server.announcing`), so they fetch it at once; before, they only found it at their next catch-up, which on the Mac meant relaunching.
 - 2026-12-15 — `/api/live` relays presence's `version` (the shared document's heads its ranges are measured in) ([long/2026-12-15-live-editing-typing-and-cursors.md](../long/2026-12-15-live-editing-typing-and-cursors.md)).
 - 2026-12-16 — The Settings notice about privacy now says notes are encrypted on their way to the server and that whoever runs it can read them, marked Beta (`cross-platform/sync/tweaks-2`).
+- 2026-12-21 — Stickler Server is now Goby Server; `STICKLER_*` settings and `stickler.db` still work. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).

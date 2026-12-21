@@ -1,5 +1,5 @@
 @echo off
-rem Builds Stickler for Windows and runs its checks, in the VM (specs/apps/windows.md, "Building and testing").
+rem Builds Goby for Windows and runs its checks, in the VM (specs/apps/windows.md, "Building and testing").
 rem   scripts\build.cmd [arm64|x64]   from apps\desktop, or anywhere: paths are from this script's folder.
 rem The build goes in build\<arch> beside the sources; Qt is C:\Qt\6.12.1.
 setlocal
@@ -22,3 +22,5 @@ set PATH=%QT%\bin;%USERPROFILE%\.cargo\bin;%PATH%;C:\Program Files\LLVM\bin
 cmake -S "%HERE%" -B "%HERE%\build\%ARCH%" -G Ninja -DCMAKE_CXX_COMPILER=cl -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_PREFIX_PATH="%QT%" -DRust_CARGO_TARGET=%TARGET% || exit /b 1
 cmake --build "%HERE%\build\%ARCH%" || exit /b 1
 if "%ARCH%"=="arm64" ctest --test-dir "%HERE%\build\%ARCH%" --output-on-failure || exit /b 1
+rem The core's own tests, in this environment (clang for `ring`), which a bare SSH session lacks.
+if "%ARCH%"=="arm64" cargo test -q --manifest-path "%HERE%\..\..\core\Cargo.toml" || exit /b 1

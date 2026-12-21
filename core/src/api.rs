@@ -1,4 +1,4 @@
-//! Stickler Server's HTTP API (format/SyncFormat.md, "Protocol"), one call per endpoint the apps use (ported from the
+//! Goby Server's HTTP API (format/SyncFormat.md, "Protocol"), one call per endpoint the apps use (ported from the
 //! Mac's `ServerAPI`).
 
 use base64::Engine as _;
@@ -26,7 +26,7 @@ impl ApiError {
 
 impl From<reqwest::Error> for ApiError {
     fn from(e: reqwest::Error) -> Self {
-        if e.is_decode() { return ApiError::new(200, "not_json", "The server answered with something Stickler doesn't understand."); }
+        if e.is_decode() { return ApiError::new(200, "not_json", "The server answered with something Goby doesn't understand."); }
         if format!("{e:?}").contains("Certificate") || format!("{e:?}").contains("certificate") {
             return ApiError::new(0, "untrusted", "The server's certificate isn't trusted.");
         }
@@ -141,7 +141,7 @@ pub struct SignedIn {
 #[derive(Deserialize)]
 struct SessionJson { token: String, device: Device, user: Me }
 
-/// The server's address as typed: `notes.example.com`, `host:8443`, `https://host/stickler` or an IP address. With no
+/// The server's address as typed: `notes.example.com`, `host:8443`, `https://host/goby` or an IP address. With no
 /// scheme it's `https://`. None when it isn't an address at all.
 pub fn address(typed: &str) -> Option<String> {
     let text = typed.trim().trim_end_matches('/');
@@ -171,7 +171,7 @@ pub struct Api {
 }
 
 impl Api {
-    /// `base` is the server's address, such as `https://stickler.example.com`.
+    /// `base` is the server's address, such as `https://goby.example.com`.
     pub fn new(base: &str, token: Option<String>) -> Self {
         let http = reqwest::Client::builder().use_preconfigured_tls((*tls()).clone())
             .timeout(std::time::Duration::from_secs(30)).build().expect("an HTTP client");
@@ -231,9 +231,9 @@ impl Api {
         if !info.protocols.contains(&PROTOCOL) {
             // Which side is behind: a server that only speaks older protocols needs updating, not the app.
             return Err(if info.protocols.iter().all(|&p| p < PROTOCOL) {
-                ApiError::new(426, "server_too_old", "This Stickler Server needs updating to work with this version of Stickler.")
+                ApiError::new(426, "server_too_old", "This Goby Server needs updating to work with this version of Goby.")
             } else {
-                ApiError::new(426, "app_too_old", "This is a Stickler Server, but it needs a newer version of Stickler.")
+                ApiError::new(426, "app_too_old", "This is a Goby Server, but it needs a newer version of Goby.")
             });
         }
         Ok(info)
@@ -362,7 +362,7 @@ mod tests {
     fn addresses() {
         assert_eq!(address(" notes.example.com/ ").as_deref(), Some("https://notes.example.com"));
         assert_eq!(address("host:8443").as_deref(), Some("https://host:8443"));
-        assert_eq!(address("http://10.0.0.2/stickler").as_deref(), Some("http://10.0.0.2/stickler"));
+        assert_eq!(address("http://10.0.0.2/goby").as_deref(), Some("http://10.0.0.2/goby"));
         assert_eq!(address("not an address"), None);
         assert_eq!(address("ftp://host"), None);
         assert!(is_private("http://192.168.1.4:8080") && is_private("http://mac.local") && is_private("http://100.64.0.1"));
@@ -371,9 +371,9 @@ mod tests {
 
     #[test]
     fn paths_are_escaped_under_the_servers() {
-        let api = Api::new("https://host/stickler/", None);
-        assert_eq!(api.url(&["api", "notes", "x", "shares", "a b/c"]).as_str(), "https://host/stickler/api/notes/x/shares/a%20b%2Fc");
-        assert_eq!(api.websocket_url("api/live"), "wss://host/stickler/api/live?token=");
+        let api = Api::new("https://host/goby/", None);
+        assert_eq!(api.url(&["api", "notes", "x", "shares", "a b/c"]).as_str(), "https://host/goby/api/notes/x/shares/a%20b%2Fc");
+        assert_eq!(api.websocket_url("api/live"), "wss://host/goby/api/live?token=");
     }
 
     #[test]

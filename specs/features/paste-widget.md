@@ -8,7 +8,7 @@
 - **Insert Lines** (the default) gives each copy a new line of its own.
 - **Overwrite Lines** puts each copy in place of the next line instead, keeping that line's indentation, list marker or heading marks, and hops over images, tables and other widgets. At an `:end` it turns into an insert widget and carries on inserting there; past the end of the note it adds lines.
 - Text keeps its formatting, web addresses become chips and images come in as images. Each write is its own undo step.
-- While it watches, a dot in the accent color pulses on its chip. Where the platform has one, a status icon (a menu bar icon on the Mac) says how many are watching, brings Stickler forward, or deletes them all (undoable in each note), and shows "Pasted from your clipboard" briefly at each write.
+- While it watches, a dot in the accent color pulses on its chip. Where the platform has one, a status icon (a menu bar icon on the Mac) says how many are watching, brings Goby forward, or deletes them all (undoable in each note), and shows "Pasted from your clipboard" briefly at each write.
 - Where the platform only lets apps read the clipboard in the foreground, it works only while its note is in front, and says so.
 
 ## In a table cell
@@ -33,3 +33,4 @@ A `paste` widget with `{overwrite, backAndForth?, crossed?}`. In a table, in the
 - 2026-11-28 — `:paste`, inserting or overwriting lines, with the menu bar icon.
 - 2026-12-03 — `:paste` in table cells, in four directions, inserting or overwriting; Back and Forth. Designed to write on one device at a time with sync ([old/stickler-server.md](../old/stickler-server.md)).
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
+- 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).

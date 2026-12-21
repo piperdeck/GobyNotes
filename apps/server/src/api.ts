@@ -59,7 +59,7 @@ export function apiRoutes(s: Server): Router<ApiCtx> {
     const protocol = b.protocol === undefined ? null : Number(b.protocol)
     if (protocol !== null && !PROTOCOLS.includes(protocol)) {
       throw new HttpError(426, protocol < PROTOCOLS[0] ? "app_too_old" : "server_too_old",
-        protocol < PROTOCOLS[0] ? "Update Stickler to keep syncing." : "The server needs updating.", { protocols: PROTOCOLS })
+        protocol < PROTOCOLS[0] ? "Update Goby to keep syncing." : "The server needs updating.", { protocols: PROTOCOLS })
     }
     return {
       name: str(b.deviceName, "deviceName", 100),

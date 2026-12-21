@@ -1,6 +1,6 @@
-# Stickler for Android
+# Goby for Android
 
-A native Android app. On a phone, notes live in a grid and open full screen, rather than in windows. Notes **behave** exactly as the features describe (they hold the same things, compute the same answers, and round-trip byte for byte), but they **look** like native Android notes, built from Material 3, as if Stickler had been designed for Android first. Wherever the Mac follows a macOS convention, Android follows Android's.
+A native Android app. On a phone, notes live in a grid and open full screen, rather than in windows. Notes **behave** exactly as the features describe (they hold the same things, compute the same answers, and round-trip byte for byte), but they **look** like native Android notes, built from Material 3, as if Goby had been designed for Android first. Wherever the Mac follows a macOS convention, Android follows Android's.
 
 Code in `apps/android/`. Build steps and folders in `apps/android/README.md`; user-visible changes in `apps/android/CHANGELOG.md`. What isn't built yet is in each feature's section below ("Not built", "Gaps"); what comes next for Android is in the roadmap (`specs/project.md`) and [initiatives/rust-core.md](../initiatives/rust-core.md).
 
@@ -18,7 +18,7 @@ Code in `apps/android/`. Build steps and folders in `apps/android/README.md`; us
 - kotlinx.serialization (`JsonObject` at the edges, so unknown keys survive); coroutines and Flow; DataStore for settings; no Room (notes are files).
 - **The core's editor decides what an edit does** (`NoteEditText`; [edit-api.md](../old/edit-api.md), "Android: where it's got to"). The view sends what the person did (`perform`) and makes the changes the core's `NoteEditor` gives back (`apply`, `make`). What the keyboard types goes into the text as Android puts it there, and is then sent as the input it amounts to (`typed`: the characters it actually changed, as `Type`, `Return`, `Backspace` or `Delete`); when the core does just that, the keyboard's text stays, so the word it's composing isn't disturbed, and otherwise its edit is taken back (`takeBack`) and the core's made. Edits the view makes itself (a `:paste` writing, an object changed in place) are recorded (`recordEdit`, `viewEdit`). The core keeps undo. In a debug build `verifyCore` compares the view with the core after every edit (in notes up to 20,000 characters), and the device tests fail on a mismatch. The view's text is the core's plus, at most, the `TRAILER` at its end.
 - **The Rust core** (`core/`): Gradle's `buildRustCore` runs `core/scripts/build.sh android` before every build (needs the Rust toolchain and `cargo-ndk`, `core/README.md`), putting arm64-v8a and x86_64 `.so` files and the UniFFI Kotlin bindings in `app/build/rust`. The bindings use JNA (`jna` aar; the jar in unit tests, which load the host library through `jna.library.path`). Not built for 32-bit ABIs yet. The app uses it for the library and its files, sync, editing and undo (`NoteEditor`), the open note's structure (`OpenNote`), widgets, the lists above the keyboard and the Markdown export.
-- `applicationId` and namespace `app.stickler.android`.
+- `applicationId` and namespace `app.gobynotes.android`.
 
 ## Structure
 
@@ -42,6 +42,7 @@ Code in `apps/android/`. Build steps and folders in `apps/android/README.md`; us
 - `./gradlew :app:testDebugUnitTest`: every fixture loads, saves back byte for byte and exports the Mac's Markdown; that widgets reach the core (whose own tests are the Mac's widget checks); paste; completions; synced settings; `retype`; and `SyncTest`, two libraries syncing through a real server (`core/tests/server.mjs`; skipped without Node and the server's `npm install`).
 - `CoreTest` calls the Rust core.
 - Device tests (`EditorTest`: editing rules, styles, the core agreeing with the Kotlin parsers after every test, scrolling, wrapping, smart checklists, changes from elsewhere; `TypingPerf`; `CoreOnDeviceTest`: the core loads, and Android checks a server's certificate): run on the emulator with `ANDROID_SERIAL=emulator-5554 ./gradlew :app:connectedDebugAndroidTest`, which uninstalls the app and its notes there when it finishes. *Gap: on 2026-12-14 this failed twice with the `rustls-platform-verifier` aar missing from `app/build/rust/maven` (likely `buildRustCore` deleting `app/build/rust` while Gradle reads that repository; not confirmed). Running `core/scripts/build.sh android` first, then the tests with `-x buildRustCore`, got it through.* Test notes can be put in the library with `adb run-as`, then removed.
+- **The rename** (2026-12-21): the `applicationId` is `app.gobynotes.android`, so Android treats Goby as a new app next to Stickler (`app.stickler.android`), and nothing carries over on the device. People move by letting Stickler finish syncing, signing in to sync in Goby, then uninstalling Stickler; notes that never synced stay behind. Decided with Piper: two users, both on sync.
 - Version: `versionName` from the newest `android/v*` branch HEAD contains, `versionCode` the commit count.
 
 ## Features
@@ -160,9 +161,9 @@ Bold, Italic and Highlight are disabled in a code block.
 
 ### Copy and paste ([features/copy-and-paste.md](../features/copy-and-paste.md))
 
-**Design.** Copying gives Markdown text and HTML. Pasting Markdown converts as specified. Share to Stickler: text, links and images from other apps make a new note. *Not built: Plain Copy and Plain Paste; Markdown in pasted table cells stays text.*
+**Design.** Copying gives Markdown text and HTML. Pasting Markdown converts as specified. Share to Goby: text, links and images from other apps make a new note. *Not built: Plain Copy and Plain Paste; Markdown in pasted table cells stays text.*
 
-**Implementation.** Pasting is the core's: Stickler's own copy as `PasteNote`, other apps' HTML as `PasteRich` (bold, italic and strikethrough read by `fromHtml`), plain text as `Paste`. Copying is still Android's (`NoteHtml.kt`, the fragment in the clip's extras), as the Mac's is, until Copy offers its choice of forms. `Paste.kt` is left for `:paste`'s writes.
+**Implementation.** Pasting is the core's: Goby's own copy as `PasteNote`, other apps' HTML as `PasteRich` (bold, italic and strikethrough read by `fromHtml`), plain text as `Paste`. Copying is still Android's (`NoteHtml.kt`, the fragment in the clip's extras), as the Mac's is, until Copy offers its choice of forms. `Paste.kt` is left for `:paste`'s writes.
 
 ### Break out to a new note ([features/break-out.md](../features/break-out.md))
 
@@ -180,11 +181,11 @@ Bold, Italic and Highlight are disabled in a code block.
 
 ### Links to notes and headings ([features/heading-links.md](../features/heading-links.md))
 
-**Design.** Copy link to this note in ⋮. Chips with `stickler://` addresses are kept and exported. *Not built: suggestions in the link editor, following a link to a heading, Copy Link to This Heading, dead-link display.*
+**Design.** Copy link to this note in ⋮. Copies `goby://note/<id>`. Chips with `goby://` (or, from before the rename, `stickler://`) addresses are kept and exported. *Not built: suggestions in the link editor, following a link to a heading, Copy Link to This Heading, dead-link display.*
 
 ### Images ([features/images.md](../features/images.md))
 
-**Design.** Toolbar Image (photo picker), paste, camera, share-to-Stickler. Long-press (`ImageSheet`): Fill width, Alignment, Background, Crop, Remove crop, Share, Save to device, Delete. Drag the corner to set the width. *Gaps: animated images don't play; saving needs Android 10 or later.*
+**Design.** Toolbar Image (photo picker), paste, camera, share-to-Goby. Long-press (`ImageSheet`): Fill width, Alignment, Background, Crop, Remove crop, Share, Save to device, Delete. Drag the corner to set the width. *Gaps: animated images don't play; saving needs Android 10 or later.*
 
 **Implementation.** `ImageDecoder`; SVG through a small pinned library; TIFF and PDF shown as labelled placeholders.
 
@@ -288,3 +289,4 @@ A home screen widget (Glance) showing one chosen note, read-only, tapping to ope
 - 2026-12-16 — Settings ▸ Sync asks for a new password after a sign-in with a temporary one (`Sync.replaceTemporaryPassword`, on the server's `password_change_required`); a sign-in that fails after getting its token signs that device out again.
 - 2026-12-20 — The editing rules, undo, paste, the lists above the keyboard, the Markdown export and tables' cells are the core's edit API (`cross-platform/rust-core/changes-6`, unmerged; [old/edit-api.md](../old/edit-api.md), "Android: where it's got to"). `;` starts widgets, `[x]` typed doesn't check an item, a Done section starts collapsed, undo outlives changes from elsewhere, and a cell keeps to one line. `SmartChecklists.kt` and the Kotlin completions are gone.
 - 2026-12-20 — The edit API merged into `main` and released in 0.7.4; what it left open is under "Editing".
+- 2026-12-21 — Stickler is now Goby (`app.gobynotes.android`), a new app on the phone: people move through sync. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).

@@ -1,10 +1,10 @@
 {
-  "name": "stickler-server",
+  "name": "goby-server",
   "version": "0.7.2",
   "private": true,
   "type": "module",
   "engines": { "node": ">=24.7" },
-  "bin": { "stickler-server": "src/main.ts" },
+  "bin": { "goby-server": "src/main.ts" },
   "scripts": {
     "prestart": "../../core/scripts/build.sh wasm",
     "start": "node src/main.ts serve",

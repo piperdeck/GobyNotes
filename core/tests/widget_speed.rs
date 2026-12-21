@@ -1,5 +1,5 @@
 //! How long working out every widget takes in a long note (run with --release --ignored --nocapture).
-use stickler_core::open_note::{OpenNote, WidgetInput};
+use goby_core::open_note::{OpenNote, WidgetInput};
 use std::time::Instant;
 
 #[test]
@@ -51,7 +51,7 @@ fn widgets_in_a_long_note_of_prose() {
 #[test]
 #[ignore]
 fn a_table_of_contents_in_a_long_note() {
-    use stickler_core::open_note::{ObjectText, ParagraphStyle};
+    use goby_core::open_note::{ObjectText, ParagraphStyle};
     let block = "Heading \u{FFFC}\nsome text with a sum of 12 and 30\nbullet item 4\nplain line of body text here\n";
     let text = format!("\u{FFFC}\n{}", block.repeat(500));
     let mut styles = Vec::new();

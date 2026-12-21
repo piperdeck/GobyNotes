@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- What Stickler hands to other apps: exported notes, written to the cache just before sharing. -->
+<!-- What Goby hands to other apps: exported notes, written to the cache just before sharing. -->
 <paths>
     <cache-path name="exports" path="exports/" />
 </paths>

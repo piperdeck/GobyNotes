@@ -1,17 +1,17 @@
 //! The sync mapping against the shared fixtures (format/SyncFormat.md, "Fixtures"): every note fixture round-trips
 //! through its documents, the committed documents in format/fixtures/sync/ read back as their notes, and each merge
-//! scenario merges as recorded. `STICKLER_WRITE_SYNC_FIXTURES=1 cargo test --test sync_fixtures` rewrites the documents.
+//! scenario merges as recorded. `GOBY_WRITE_SYNC_FIXTURES=1 cargo test --test sync_fixtures` rewrites the documents.
 
 use automerge::AutoCommit;
 use serde_json::Value as Json;
 use std::path::{Path, PathBuf};
-use stickler_core::sync::{self, Note};
+use goby_core::sync::{self, Note};
 
-const MESSAGE: &str = r#"{"device":"fixtures","user":"stickler"}"#;
+const MESSAGE: &str = r#"{"device":"fixtures","user":"goby"}"#;
 const TIME: i64 = 1_765_000_000;
 
 fn fixtures() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("../format/fixtures") }
-fn writing() -> bool { std::env::var_os("STICKLER_WRITE_SYNC_FIXTURES").is_some() }
+fn writing() -> bool { std::env::var_os("GOBY_WRITE_SYNC_FIXTURES").is_some() }
 
 fn load(path: &Path) -> Note {
     serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap_or_else(|e| panic!("{}: {e}", path.display()))

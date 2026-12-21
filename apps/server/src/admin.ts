@@ -12,7 +12,7 @@ import type { Server } from "./server.ts"
  * cookie (HttpOnly, SameSite=Strict) and a CSRF token on every form.
  */
 type AdminCtx = Ctx & { admin?: User; session?: string }
-const COOKIE = "stickler_admin"
+const COOKIE = "goby_admin"
 const SESSION_HOURS = 12
 
 export function adminRoutes(s: Server): Router<AdminCtx> {
@@ -21,7 +21,7 @@ export function adminRoutes(s: Server): Router<AdminCtx> {
   const csrf = (session: string) => createHmac("sha256", csrfKey).update(session).digest("base64url")
 
   function session(c: AdminCtx): { user: User; token: string } | null {
-    const token = /(?:^|;\s*)stickler_admin=([\w-]+)/.exec(c.req.headers.cookie ?? "")?.[1]
+    const token = /(?:^|;\s*)goby_admin=([\w-]+)/.exec(c.req.headers.cookie ?? "")?.[1]
     if (!token) return null
     const row = s.db.prepare("SELECT user_id FROM admin_sessions WHERE token_hash = ? AND expires_at > ?").get(tokenHash(token), now()) as { user_id: number } | undefined
     const user = row && s.store.user(row.user_id)
@@ -76,7 +76,7 @@ ${content}</main></body></html>`)
 <form method="post" action="/admin/login" class="stack">
 <label>Username <input name="username" autocomplete="username" required></label>
 <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
-<button>Sign In</button></form><p class="muted">For admins of this server, with their Stickler username and password.</p></section>`, status)
+<button>Sign In</button></form><p class="muted">For admins of this server, with their Goby username and password.</p></section>`, status)
   }
 
   r.on("POST", "/admin/login", async (c) => {
@@ -178,8 +178,8 @@ ${button(c, `/admin/notes/${n.id}/delete`, "Delete", "", "danger")}</td></tr>`).
 <section><h2>Server</h2><dl>
 <dt>Version</dt><dd>${esc(VERSION)}</dd><dt>Protocol versions</dt><dd>${PROTOCOLS.join(", ")}</dd>
 <dt>Storage used</dt><dd>${bytes(totalStorage())}</dd>
-<dt>Back up</dt><dd><code>docker exec stickler-server stickler-server backup /data/backups/stickler.tar</code>, or back up the <code>/data</code> volume.</dd>
-<dt>Export a user's notes</dt><dd><code>docker exec stickler-server stickler-server export &lt;username&gt; /data/export</code></dd>
+<dt>Back up</dt><dd><code>docker exec goby-server goby-server backup /data/backups/goby.tar</code>, or back up the <code>/data</code> volume.</dd>
+<dt>Export a user's notes</dt><dd><code>docker exec goby-server goby-server export &lt;username&gt; /data/export</code></dd>
 </dl></section>`)
   })
 

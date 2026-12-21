@@ -1,9 +1,9 @@
-# Stickler's core
+# Goby's core
 
 A note's logic, written once in Rust, for every app: see [specs/initiatives/rust-core.md](../specs/initiatives/rust-core.md). So far:
 
 - `src/sync.rs`: the note ↔ Automerge mapping (`format/SyncFormat.md`, mapping version 2), which the server reads through the WebAssembly build.
-- Syncing with Stickler Server (not in the WebAssembly build): `src/api.rs` (the HTTP API), `src/engine.rs` (each note's documents on `samod`), `src/live.rs` (`/api/live`) and `src/session.rs` (a signed-in device: status, presence, notices, pausing, synced settings, signing out). An app supplies `Host`: its notes, images and storage, and it's told what changed.
+- Syncing with Goby Server (not in the WebAssembly build): `src/api.rs` (the HTTP API), `src/engine.rs` (each note's documents on `samod`), `src/live.rs` (`/api/live`) and `src/session.rs` (a signed-in device: status, presence, notices, pausing, synced settings, signing out). An app supplies `Host`: its notes, images and storage, and it's told what changed.
 - `src/ffi.rs`: sync as the apps call it through UniFFI (`Server`, `startSync`, `SyncClient`, with `Host` as a foreign trait), on a Tokio runtime the core owns. `src/lib.rs` keeps step 1's small API too.
 - TLS everywhere trusts what the device trusts (`rustls-platform-verifier`). On Android, the app must hand it a JNI context first (rust-core step 2).
 
@@ -24,17 +24,17 @@ Android also needs an NDK (Android Studio ▸ SDK Manager ▸ SDK Tools ▸ NDK)
 
 `scripts/build.sh mac|android|wasm…` builds the core and its bindings. Everything it writes is ignored by Git:
 
-- **mac:** `build/apple/SticklerCoreFFI.xcframework` (a static library) and the Swift bindings in `apps/macos/Sources/SticklerRust/`. The Mac's `scripts/build.sh` and `scripts/check-all.sh` run it first, since SwiftPM won't load the package without the XCFramework.
+- **mac:** `build/apple/GobyCoreFFI.xcframework` (a static library) and the Swift bindings in `apps/macos/Sources/GobyRust/`. The Mac's `scripts/build.sh` and `scripts/check-all.sh` run it first, since SwiftPM won't load the package without the XCFramework.
 - **android:** `.so` files and Kotlin bindings in `apps/android/app/build/rust/`, plus this computer's library for the JVM unit tests. Gradle runs it before every build (`buildRustCore`).
 - **wasm:** `build/wasm/`, for Node (the server).
-- **Windows and Linux** build `cxx/` (the `stickler-core-cxx` crate, the `cxx` bridge for Qt) from `apps/desktop/`'s CMake, through corrosion; it isn't built by the commands above.
+- **Windows and Linux** build `cxx/` (the `goby-core-cxx` crate, the `cxx` bridge for Qt) from `apps/desktop/`'s CMake, through corrosion; it isn't built by the commands above.
 
 ## Tests
 
-- `cargo test -p stickler-core`: the core itself, including the mapping against `format/fixtures/sync` (`STICKLER_WRITE_SYNC_FIXTURES=1` rewrites them).
-- `cargo test --test server_sync -- --ignored`: three devices syncing through a real Stickler Server, two of one account and one of another (needs Node and `apps/server`'s `npm install`).
-- `cargo test --lib editor`: the edit API (`src/editor/`, specs/old/edit-api.md), its rules tested in a notation of their own (`src/editor/tests.rs`), with the Mac's checks ported; `cargo test --release --test edit_speed -- --ignored --nocapture` measures a keystroke. `cargo test -p stickler-core-cxx`: the bridge for Qt.
+- `cargo test -p goby-core`: the core itself, including the mapping against `format/fixtures/sync` (`GOBY_WRITE_SYNC_FIXTURES=1` rewrites them).
+- `cargo test --test server_sync -- --ignored`: three devices syncing through a real Goby Server, two of one account and one of another (needs Node and `apps/server`'s `npm install`).
+- `cargo test --lib editor`: the edit API (`src/editor/`, specs/old/edit-api.md), its rules tested in a notation of their own (`src/editor/tests.rs`), with the Mac's checks ported; `cargo test --release --test edit_speed -- --ignored --nocapture` measures a keystroke. `cargo test -p goby-core-cxx`: the bridge for Qt.
 - `node scripts/check-wasm.mjs`: the WebAssembly build from Node.
-- The Mac's `swift run SticklerChecks CoreTests` and Android's `CoreTest` call it through their bindings, beside each app's own Automerge library.
+- The Mac's `swift run GobyChecks CoreTests` and Android's `CoreTest` call it through their bindings, beside each app's own Automerge library.
 
 `bindgen/` is the `uniffi-bindgen` tool, pinned to the core's UniFFI version. `cxx/` is the `cxx` bridge for the Qt app (`apps/desktop`).

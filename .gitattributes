@@ -1,0 +1,2 @@
+# The fixtures are checked byte for byte, so Git never converts their line endings (core.autocrlf on Windows).
+format/fixtures/** -text

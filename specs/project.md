@@ -1,12 +1,12 @@
-# The Stickler project
+# The Goby project
 
-Stickler is sticky notes that do more: lists and checklists, headings that fold, tables, images, link chips, tags, date stamps, and small widgets that add up, count and work out sums. It's one product with several apps, a shared note format, and a self-hosted sync server. Designed by Piper Deck and built with Claude Code.
+Goby is sticky notes that do more: lists and checklists, headings that fold, tables, images, link chips, tags, date stamps, and small widgets that add up, count and work out sums. It's one product with several apps, a shared note format, and a self-hosted sync server. Designed by Piper Deck and built with Claude Code. It was called Stickler until 2026-12-21 ([initiatives/rename-to-goby.md](initiatives/rename-to-goby.md)); a few things outside the repository still carry the old name until the cutover: the server host `ubuntu@stickler` and its deployment, the `stickler` emulator and the "Stickler Dev" signing certificate.
 
 This file says how the project is organised, how the specs are organised, and the working rules that go with them. Read it first.
 
 ## The specs are the source of truth
 
-`specs/` describes what Stickler is and does. When an app and the specs disagree, the specs win: the app has a bug, or the spec is out of date and gets fixed in the same branch. No app (the Mac app included) is the reference for how a feature behaves. The Mac app has every feature so far, and was the reference until 2026-12-04, but from then on it's one implementation among several.
+`specs/` describes what Goby is and does. When an app and the specs disagree, the specs win: the app has a bug, or the spec is out of date and gets fixed in the same branch. No app (the Mac app included) is the reference for how a feature behaves. The Mac app has every feature so far, and was the reference until 2026-12-04, but from then on it's one implementation among several.
 
 The note file format and the sync protocol are the exception: they're data contracts, kept in `format/` next to the fixtures that test them (see "The repository"). Feature specs link to them rather than repeating them.
 
@@ -24,9 +24,9 @@ specs/
 
 ### `features/`
 
-One short file per feature, describing what it does for the person using Stickler, on any platform: what it holds, how it behaves, what it computes, what's stored and where. Not how it looks on a particular platform, and not keyboard shortcuts, menus or gestures, which belong to the app specs. Where an interaction matters to the feature ("typing `- ` at the start of a line starts a bullet"), it's described in a way every platform with a keyboard can follow; a platform without one finds its own way in its app spec.
+One short file per feature, describing what it does for the person using Goby, on any platform: what it holds, how it behaves, what it computes, what's stored and where. Not how it looks on a particular platform, and not keyboard shortcuts, menus or gestures, which belong to the app specs. Where an interaction matters to the feature ("typing `- ` at the start of a line starts a bullet"), it's described in a way every platform with a keyboard can follow; a platform without one finds its own way in its app spec.
 
-Feature files are atomic: one feature each, with links to the features they touch. Every feature Stickler has is in one. A new feature gets a new file.
+Feature files are atomic: one feature each, with links to the features they touch. Every feature Goby has is in one. A new feature gets a new file.
 
 The feature files, grouped:
 
@@ -39,7 +39,7 @@ The feature files, grouped:
 
 ### `apps/`
 
-One file per app: [macos](apps/macos.md), [android](apps/android.md), [ios](apps/ios.md), [windows](apps/windows.md), [linux](apps/linux.md), [web](apps/web.md), [server](apps/server.md) and [monitor](apps/monitor.md) (Stickler Monitor, a background app that keeps a Markdown folder in step). Each client app spec has two parts:
+One file per app: [macos](apps/macos.md), [android](apps/android.md), [ios](apps/ios.md), [windows](apps/windows.md), [linux](apps/linux.md), [web](apps/web.md), [server](apps/server.md) and [monitor](apps/monitor.md) (Goby Monitor, a background app that keeps a Markdown folder in step). Each client app spec has two parts:
 
 1. **How the app is built**, first: its technology, folders and main types, how it stores notes, how to build, install and test it, its versions, and anything else that's about the app as a whole. Structured however suits the app.
 2. **Features**: a section for every file in `features/`, in the same order as the list above, saying how this app *designs* the feature (its look, shortcuts, menus, gestures, and anything it does differently) and how it *implements* it (the files and types, and the decisions a future session needs to know). A feature the app doesn't have yet says so, and lists what's missing.
@@ -64,14 +64,14 @@ Every spec file ends with a `## Changes` section: a list, newest last, of what c
 
 ## Roadmap
 
-Decided 2026-12-12. The goal is **four people using Stickler every day**, who between them need sync (on a self-hosted server), Android, Windows and iOS. Their use will show which way to go next, so nothing beyond this is planned.
+Decided 2026-12-12. The goal is **four people using Goby every day**, who between them need sync (on a self-hosted server), Android, Windows and iOS. Their use will show which way to go next, so nothing beyond this is planned.
 
 1. ~~**Finish [Markdown characters](old/markdown-characters.md) on the Mac**, and merge it.~~ Done 2026-12-13. Android's editor and sync mapping 2 wait for the Rust core (decided 2026-12-12: Android isn't usable yet, and the core's mapping replaces the Swift and Kotlin ones).
 2. ~~**Android with sync**~~ Done 2026-12-13, on the Rust core (with the Mac moved onto it too). For Piper and their best friend: the [Rust core](initiatives/rust-core.md)'s spike, mapping version 2 and storage (steps 1–3), then Android's sync on them ([server-sync](old/server-sync.md), step 5).
 3. **Windows**: the core's model (steps 4–6, done 2026-12-14), tried on Android first, then the editing rules and undo in the core and a Qt front end on them (step 7). The edit API is done and merged (2026-12-20): every editing rule and undo are in the core, the Mac and Android edit through it, and Windows has a first editor window on it ([old/edit-api.md](old/edit-api.md)). Next, Windows' All Notes, settings, sync and note window.
 4. **iOS**: on the core (step 8), using the editing rules and undo Windows moved into it.
 
-Each step leaves every app building and shippable. Not on the roadmap: the web app, hosted Stickler Sync and end-to-end encryption (needed before hosting), Linux. **Aspirational, if there's ever a team:** [P2P sync](features/p2p-sync.md) and [Markdown folders](features/markdown-folders.md) through [Stickler Monitor](apps/monitor.md).
+Each step leaves every app building and shippable. Not on the roadmap: the web app, hosted Goby Sync and end-to-end encryption (needed before hosting), Linux. **Aspirational, if there's ever a team:** [P2P sync](features/p2p-sync.md) and [Markdown folders](features/markdown-folders.md) through [Goby Monitor](apps/monitor.md).
 
 ### Getting it to testers
 
@@ -81,7 +81,7 @@ Started early, since they take calendar time rather than coding time:
 
 - [ ] **Server:** hosted with a real certificate (Caddy gets one by itself), so devices never need to trust a self-signed one.
 - [ ] **Android:** an APK to sideload, or Google Play's internal testing track for automatic updates.
-- [ ] **Windows:** code signing (Azure Trusted Signing, or a certificate), or SmartScreen warns people away from the installer, Smart App Control blocks it outright, and antivirus is quicker to flag a self-updating app. Verification can take days to weeks. *Put off (Piper, 2026-12-14) until paying customers are near: testers can click through SmartScreen once, and an updater of Stickler's own doesn't trigger it.*
+- [ ] **Windows:** code signing (Azure Trusted Signing, or a certificate), or SmartScreen warns people away from the installer, Smart App Control blocks it outright, and antivirus is quicker to flag a self-updating app. Verification can take days to weeks. *Put off (Piper, 2026-12-14) until paying customers are near: testers can click through SmartScreen once, and an updater of Goby's own doesn't trigger it.*
 - [ ] **iOS:** the Apple Developer Program ($99 a year) and TestFlight. Inviting testers by email needs Apple's review of the first build.
 
 ## Working rules
@@ -97,7 +97,7 @@ These are also in the root `CLAUDE.md`, which every session reads.
   - Commit regularly on it.
 - **Update the specs when a branch is merged.** When a branch is merged into `main`, update the specs for everything future sessions need to know: the feature spec when what a feature does changed, the app spec when how an app does it changed, and a changes-list entry in each file touched. Anything longer than a couple of sentences goes in a writeup in `long/`, linked from the entry.
 - **Ask which platforms.** When asked to change how a feature behaves, ask, where it isn't clear, whether the change is for every platform (the feature spec changes) or for one (only that app's spec changes).
-- **Work in Piper's checkout** (`~/Documents/stickler`), on a new branch. Use a separate worktree only when Piper asks for one, in the checkout's untracked `.worktrees/` folder (`.worktrees/<name>`, ignored by Git): then don't install from it, since Piper judges other branches with the installed app; build and run checks only, do the merge there too, and remove the worktree afterwards.
+- **Work in Piper's checkout** (`~/Documents/GobyNotes`), on a new branch. Use a separate worktree only when Piper asks for one, in the checkout's untracked `.worktrees/` folder (`.worktrees/<name>`, ignored by Git): then don't install from it, since Piper judges other branches with the installed app; build and run checks only, do the merge there too, and remove the worktree afterwards.
 - **Never reword commits that have been pushed.**
 - **Push only when asked.** The GitHub remote is named `GitHub`, not `origin`. Beta testers only get what's on GitHub's `main`.
 - **Say what's ready.** At the end of a session, tell Piper what's ready to review, what wasn't checked, and any choices made without asking. Record those choices in the app spec (or the initiative), so they can be confirmed later.
@@ -108,7 +108,7 @@ These are also in the root `CLAUDE.md`, which every session reads.
 ## The repository
 
 ```
-README.md             what Stickler is, and a table of the apps
+README.md             what Goby is, and a table of the apps
 CLAUDE.md             rules for every session
 specs/                this library
 format/               the data contracts every app and the server follow, with their fixtures
@@ -120,14 +120,14 @@ format/               the data contracts every app and the server follow, with t
 apps/
   macos/              the Mac app (Swift, AppKit)
   android/            the Android app (Kotlin, Compose, a custom EditText)
-  server/             Stickler Server (TypeScript on Node, in Docker)
+  server/             Goby Server (TypeScript on Node, in Docker)
   ios/, windows/, linux/, web/, monitor/   later
 core/                 the Rust core every app is moving onto (initiatives/rust-core.md)
 spikes/automerge/     the Automerge spike and the multi-client sync simulation
 scripts/
   check-all.sh        every app's tests and the format checks
   check-versions.sh   every platform on the same release
-Update Stickler.command   the Mac beta testers' updater
+Update Goby.command   the Mac beta testers' updater
 ```
 
 Each app folder has its own `README.md` (for people), `CHANGELOG.md` (user-visible changes, under `## Unreleased` until a release), and `CLAUDE.md` where it has build steps a session needs (Mac and server so far; Android's are in its README).
@@ -142,7 +142,7 @@ The plan ([initiatives/rust-core.md](initiatives/rust-core.md)) is one Rust core
 
 ## Versions
 
-- **One version line for every platform, the server included.** A release (any version that changes the first or second digit) is cut for every platform at once, even one it didn't change, on the same commit: branches `macos/vX.Y`, `android/vX.Y`, `server/vX.Y`. So Stickler 0.5 and Stickler Server 0.5 are the same release.
+- **One version line for every platform, the server included.** A release (any version that changes the first or second digit) is cut for every platform at once, even one it didn't change, on the same commit: branches `macos/vX.Y`, `android/vX.Y`, `server/vX.Y`. So Goby 0.5 and Goby Server 0.5 are the same release.
 - A bug fix for one platform only bumps the third digit on that platform alone (`macos/v0.5.1` while Android stays on 0.5).
 - Cutting a release: on `main`, move each changelog's `## Unreleased` entries under `## X.Y - <date>`, leaving an empty `## Unreleased`, bump the server's `package.json` to `X.Y.0`, commit "Changelog: X.Y", and make the version branches there. `scripts/check-versions.sh` (run by `check-all.sh`) fails when the platforms disagree.
 - Each app reads its version from the newest of its version branches that HEAD contains (`v*` branches from before the monorepo count as the Mac's).
@@ -175,3 +175,5 @@ Merge only when Piper asks. Always `git merge --no-ff` (even when asked to fast-
 - 2026-12-14 — The editing rules and undo move into the core with Windows (step 7) rather than with iOS; the Windows VM pulls from the Mac's checkout over SSH.
 - 2026-12-16 — Roadmap step 3 under way: the edit API, on its own branch until Android and the Mac move onto it.
 - 2026-12-20 — Roadmap step 3: the edit API merged; the Mac and Android edit through the core, and Windows goes on with what's around the note.
+- 2026-12-21 — Stickler is now Goby, in the repository; the GitHub repo, the checkout folder, the server deployment, the emulator and the signing certificate keep the old name until the cutover. See [long/2026-12-21-rename-to-goby.md](long/2026-12-21-rename-to-goby.md).
+- 2026-12-21 — The GitHub repository is `piperdeck/GobyNotes`, and the checkout is `~/Documents/GobyNotes`.

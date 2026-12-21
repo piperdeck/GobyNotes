@@ -1,4 +1,4 @@
-//! A device's account on a Stickler Server, and its connection (specs/features/sync.md, "On a device"; ported from the
+//! A device's account on a Goby Server, and its connection (specs/features/sync.md, "On a device"; ported from the
 //! Mac's `SyncSession`): the engine on `/api/ws`, `/api/live`'s presence and notices, the synced settings, pausing a
 //! note, and signing out. The app keeps the token (the Keychain, Android's encrypted preferences) and hands it in.
 
@@ -102,7 +102,7 @@ pub async fn look_up(typed: &str) -> Result<(String, Info), ApiError> {
     let insecure = address.starts_with("http://");
     let refused = |status, message: &str| ApiError { status, code: "https_required".into(), message: message.into() };
     if insecure && !api::is_private(&address) {
-        return Err(refused(0, "Stickler only connects without encryption to a server on your own network."));
+        return Err(refused(0, "Goby only connects without encryption to a server on your own network."));
     }
     let info = Api::new(&address, None).info().await?;
     if insecure && !info.allows_http { return Err(refused(403, "This server doesn't accept unencrypted connections.")); }
@@ -255,7 +255,7 @@ impl Session {
                 Some("signedOut") => self.failed("Signed out. Sign in again to keep syncing.").await,
                 Some("locked") => self.failed("Your account is locked.").await,
                 Some("deleted" | "removed") => if let Some(note) = note { self.0.engine.removed(&note).await },
-                Some("settings") => if let Err(e) = self.sync_settings().await { eprintln!("Stickler: settings not read: {e}") },
+                Some("settings") => if let Err(e) = self.sync_settings().await { eprintln!("Goby: settings not read: {e}") },
                 _ => self.sync_now().await,
             },
             _ => {}

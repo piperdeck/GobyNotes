@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://stickler.app/format/settings.schema.json",
-  "title": "Stickler synced settings",
+  "$id": "https://gobynotes.app/format/settings.schema.json",
+  "title": "Goby synced settings",
   "description": "Settings version 1. See format/Settings.md. Unknown keys are allowed: apps keep them.",
   "type": "object",
   "properties": {

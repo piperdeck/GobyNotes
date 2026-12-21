@@ -1,6 +1,6 @@
 //! The text parsers a note's file needs: lines, list markers, headings, code and tags (format/NoteFormat.md, "Text").
-//! Ports of the Mac's `LineParser`, `CodeParser`, `HeadingParser` and `TagParser` (apps/macos/Sources/SticklerCore),
-//! with the same names, so they can be read side by side. Text is UTF-16, as offsets are everywhere in Stickler.
+//! Ports of the Mac's `LineParser`, `CodeParser`, `HeadingParser` and `TagParser` (apps/macos/Sources/GobyCore),
+//! with the same names, so they can be read side by side. Text is UTF-16, as offsets are everywhere in Goby.
 //! Step 5 of the core (specs/initiatives/rust-core.md) moves the rest of the parsers here.
 
 /// A UTF-16 range: `location` and `length`.

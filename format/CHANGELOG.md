@@ -27,3 +27,5 @@ The `created` notice, 2026-12-14: a device that registers a note has its owner's
 Presence's version, 2026-12-15: presence on `/api/live` gains `version`, the shared document's heads its ranges are measured in (`SyncFormat.md`, "`/api/live`"). Receivers place the ranges from it; presence without it is taken as before, so older apps keep working.
 
 Cell styles, 2026-12-16: a table gains `styles`, a grid of each cell's text style (a heading, a checklist item or a quote), in `cell-styles.json`. No version change: an older app keeps the key and shows the cells as body text. Sync carries it as it does `formatting`. Markdown exports write a checklist cell as `[ ] text` and a heading cell in bold once an app is on the core's editor; the fixture has no `.expected.md` until they all are.
+
+Goby links, 2026-12-21: Stickler is now Goby, and a link to a note is written `goby://note/<UUID>[#anchor]`. Apps read `stickler://note/…` links the same way, forever, and leave them as they are (the fixtures keep one). No version change: an older app keeps a `goby://` link as an ordinary link, so nothing is lost; it just can't open it.

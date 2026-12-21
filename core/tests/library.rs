@@ -3,7 +3,7 @@
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
-use stickler_core::library::{NoteLibrary, NoteFiles};
+use goby_core::library::{NoteLibrary, NoteFiles};
 
 #[derive(Default)]
 struct Files {
@@ -65,7 +65,7 @@ fn objects_show_as_they_read() {
     // Links with no title show what they point at; stamps read as the app has them; images and widgets leave nothing.
     lib.save(note(B, json!({"text": "See \u{FFFC} and \u{FFFC} \u{FFFC} on \u{FFFC}\u{FFFC} \u{FFFC}",
         "links": [{"location": 4, "url": format!("stickler://note/{}", A.to_lowercase()), "title": ""},
-                  {"location": 10, "url": format!("stickler://note/{A}#h1"), "title": " "},
+                  {"location": 10, "url": format!("goby://note/{A}#h1"), "title": " "},
                   {"location": 12, "url": "https://www.example.com/x", "title": ""}],
         "stamps": [{"location": 17, "kind": "today", "date": "2026-11-19T14:30:00Z"}],
         "images": [{"location": 18, "file": "x.png", "alignment": "left"}],

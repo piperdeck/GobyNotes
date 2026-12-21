@@ -1,4 +1,4 @@
-//! Stickler's core: a note's logic, written once for every app (specs/initiatives/rust-core.md).
+//! Goby's core: a note's logic, written once for every app (specs/initiatives/rust-core.md).
 //! The apps call it through UniFFI (sync: `ffi`); the server through WebAssembly (`wasm`).
 
 use automerge::transaction::{CommitOptions, Transactable};
@@ -48,7 +48,7 @@ pub fn read_note_file(file: String) -> Option<String> {
     note::load(&file).ok().map(|n| serde_json::Value::Object(n).to_string())
 }
 
-/// A note (formatVersion 2's JSON) as its file, as every Stickler app writes it (`note::save`).
+/// A note (formatVersion 2's JSON) as its file, as every Goby app writes it (`note::save`).
 #[uniffi::export]
 pub fn write_note_file(note: String) -> Result<String, CoreError> {
     Ok(note::save(&note_json(&note)?))
@@ -67,7 +67,7 @@ fn note_json(note: &str) -> Result<note::Note, CoreError> {
     }
 }
 
-/// What a note document holds, as the front ends see it. Lengths are UTF-16 code units, as everywhere in Stickler.
+/// What a note document holds, as the front ends see it. Lengths are UTF-16 code units, as everywhere in Goby.
 #[derive(Debug, PartialEq, uniffi::Record)]
 pub struct NoteDocumentSummary {
     pub text: String,

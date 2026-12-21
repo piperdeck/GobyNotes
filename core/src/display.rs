@@ -1,5 +1,5 @@
 //! What a note shows as its title, preview and search text: a port of the Mac's `Note+Display.swift`
-//! (apps/macos/Sources/SticklerKit). Step 5 of the core (specs/initiatives/rust-core.md).
+//! (apps/macos/Sources/GobyKit). Step 5 of the core (specs/initiatives/rust-core.md).
 //!
 //! Two things come from outside the note: how a date stamp reads (the app's format and locale) and what another note,
 //! or a heading in it, is called, for links with no title of their own. `Context` brings them.
@@ -17,7 +17,8 @@ pub struct Context<'a> {
     pub link_target: Box<dyn Fn(&LinkTarget) -> Option<String> + 'a>,
 }
 
-/// `stickler://note/<UUID>`, or a heading in it: `stickler://note/<UUID>#<anchor id>`.
+/// `goby://note/<UUID>`, or a heading in it: `goby://note/<UUID>#<anchor id>`. Links from before the rename,
+/// `stickler://note/…`, are read the same way, forever.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkTarget {
     pub note: String,
@@ -26,7 +27,7 @@ pub struct LinkTarget {
 
 impl LinkTarget {
     pub fn parse(url: &str) -> Option<LinkTarget> {
-        let rest = url.strip_prefix("stickler://note/")?;
+        let rest = url.strip_prefix("goby://note/").or_else(|| url.strip_prefix("stickler://note/"))?;
         let (note, anchor) = match rest.split_once('#') { Some((n, a)) => (n, Some(a.to_string())), None => (rest, None) };
         if note.is_empty() { return None; }
         Some(LinkTarget { note: note.to_uppercase(), anchor: anchor.filter(|a| !a.is_empty()) })

@@ -5,7 +5,7 @@
 //! Paragraphs are as `NSString` has them: any line or paragraph separator (`\n`, `\r`, U+2028, U+2029) ends one, so a
 //! line broken with U+2028 is two paragraphs with its style. The editor's text is the truth until the editing rules move
 //! into the core (step 8); this is its mirror.
-//! shortcut: `\r\n` counts as two paragraph breaks where `NSString` counts one; Stickler doesn't write `\r`.
+//! shortcut: `\r\n` counts as two paragraph breaks where `NSString` counts one; Goby doesn't write `\r`.
 
 use crate::parse::{Span, is_newline};
 use crate::widgets;

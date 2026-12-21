@@ -1,6 +1,6 @@
 # Notes
 
-A note is a sticky note: a page of rich text in a color of its own. Everything else in Stickler lives in notes.
+A note is a sticky note: a page of rich text in a color of its own. Everything else in Goby lives in notes.
 
 ## What a note has
 
@@ -27,3 +27,4 @@ A note is a sticky note: a page of rich text in a color of its own. Everything e
 - 2026-11-19 — The save command says notes save themselves, and saves pending edits at once.
 - 2026-11-28 — A line of nothing but tags is no longer a note's title.
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
+- 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).

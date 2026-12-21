@@ -8,7 +8,7 @@ use crate::session::{self, Plan, TextRange, Session, SyncStatus};
 use std::sync::{Arc, LazyLock, Mutex};
 
 static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
-    tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("stickler-sync").enable_all().build()
+    tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("goby-sync").enable_all().build()
         .expect("the core's runtime")
 });
 
@@ -55,7 +55,7 @@ pub async fn look_up(typed: String) -> Result<FoundServer> {
     run(async move { session::look_up(&typed).await.map(|(address, info)| FoundServer { address, info }).map_err(Into::into) }).await
 }
 
-/// Stickler Server's HTTP API at an address, signed in or not.
+/// Goby Server's HTTP API at an address, signed in or not.
 #[derive(uniffi::Object)]
 pub struct Server(Mutex<Api>);
 

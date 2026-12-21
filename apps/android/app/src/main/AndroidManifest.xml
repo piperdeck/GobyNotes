@@ -4,11 +4,11 @@
     <uses-permission android:name="android.permission.INTERNET" />
 
     <application
-        android:label="Stickler"
+        android:label="Goby"
         android:icon="@mipmap/ic_launcher"
         android:enableOnBackInvokedCallback="true"
         android:supportsRtl="true"
-        android:theme="@style/Theme.Stickler">
+        android:theme="@style/Theme.Goby">
         <activity
             android:name=".MainActivity"
             android:exported="true"

@@ -9,7 +9,7 @@ extern "C" {
     pub(crate) fn now() -> f64;
 }
 
-/// A note (formatVersion 2's JSON) as its file, as every Stickler app writes it (`note::save`).
+/// A note (formatVersion 2's JSON) as its file, as every Goby app writes it (`note::save`).
 #[wasm_bindgen(js_name = writeNoteFile)]
 pub fn write_note_file(note: String) -> Result<String, JsError> {
     super::write_note_file(note).map_err(|e| JsError::new(&e.to_string()))

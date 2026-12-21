@@ -1,6 +1,6 @@
 # Sharing
 
-People with accounts on the same [Stickler Server](../apps/server.md) can share notes with each other. Sharing is with individual people only.
+People with accounts on the same [Goby Server](../apps/server.md) can share notes with each other. Sharing is with individual people only.
 
 ## Sharing a note
 
@@ -36,3 +36,4 @@ Shares live on the server. Personal values are in each person's personal documen
 
 - 2026-12-03 — Sharing to edit or view, read-only notes for viewers, "Shared by" in All Notes, on the Mac. See [old/stickler-server.md](../old/stickler-server.md).
 - 2026-12-04 — Spec written in the specs reorganisation.
+- 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).

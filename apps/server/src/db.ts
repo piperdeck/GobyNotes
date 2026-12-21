@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite"
-import { existsSync, mkdirSync } from "node:fs"
+import { existsSync, mkdirSync, renameSync } from "node:fs"
 import { join } from "node:path"
 
 /**
@@ -92,16 +92,19 @@ const migrations: string[] = [
 /** Opens (and migrates) the database in `dataDir`, copying it to `dataDir/backups/` before migrating. */
 export function open(dataDir: string): DB {
   mkdirSync(join(dataDir, "images"), { recursive: true })
-  const path = join(dataDir, "stickler.db")
+  const path = join(dataDir, "goby.db")
+  // The database from before the rename to Goby, with its WAL files.
+  const legacy = join(dataDir, "stickler.db")
+  if (!existsSync(path) && existsSync(legacy)) for (const end of ["", "-wal", "-shm"]) if (existsSync(legacy + end)) renameSync(legacy + end, path + end)
   const existed = existsSync(path)
   const db = new DatabaseSync(path)
   db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;")
   const version = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version
-  if (version > migrations.length) throw new Error(`The database is from a newer Stickler Server (version ${version}).`)
+  if (version > migrations.length) throw new Error(`The database is from a newer Goby Server (version ${version}).`)
   if (version < migrations.length) {
     if (existed && version > 0) {
       mkdirSync(join(dataDir, "backups"), { recursive: true })
-      const backup = join(dataDir, "backups", `stickler-v${version}-${new Date().toISOString().replace(/[:.]/g, "-")}.db`)
+      const backup = join(dataDir, "backups", `goby-v${version}-${new Date().toISOString().replace(/[:.]/g, "-")}.db`)
       db.prepare("VACUUM INTO ?").run(backup)
       console.log(`Backed up the database to ${backup} before migrating it.`)
     }

@@ -2,7 +2,7 @@
 
 use automerge::transaction::Transactable;
 use automerge::{AutoCommit, ObjType, ROOT, ReadDoc};
-use stickler_core::sync;
+use goby_core::sync;
 
 #[test]
 fn cursors_move_between_versions() {
