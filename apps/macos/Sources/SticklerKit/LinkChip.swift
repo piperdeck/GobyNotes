@@ -93,7 +93,7 @@ final class LinkChip: NSObject {
         return "https://" + trimmed
     }
 
-    /// `[title](https://…)` in plain text, or `[title](stickler://note/…)`.
+    /// `[title](https://…)` in plain text, or `[title](goby://note/…)`.
     static let markdownPattern = try! NSRegularExpression(pattern: #"\[([^\[\]\n]*)\]\(((?:https?|stickler)://[^\s()]+)\)"#)
 
     // MARK: Icons

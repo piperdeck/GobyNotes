@@ -25,8 +25,8 @@ struct NoteHeading: Equatable {
     var slug: String
 }
 
-/// Where a link to a note goes: `stickler://note/<id>`, or a heading in it,
-/// `stickler://note/<id>#<anchor>`. The part after the `#` can also be a heading's slug or
+/// Where a link to a note goes: `goby://note/<id>`, or a heading in it,
+/// `goby://note/<id>#<anchor>`. Links from before the rename (`stickler://note/…`) are read too. The part after the `#` can also be a heading's slug or
 /// its text, for links written by hand.
 struct NoteLinkTarget: Equatable {
     var note: UUID
@@ -38,8 +38,9 @@ struct NoteLinkTarget: Equatable {
     }
 
     init?(_ string: String) {
-        let prefix = "stickler://note/"
-        guard string.count > prefix.count, string.lowercased().hasPrefix(prefix) else { return nil }
+        let lower = string.lowercased()
+        guard let prefix = ["goby://note/", "stickler://note/"].first(where: { lower.hasPrefix($0) }),
+              string.count > prefix.count else { return nil }
         var rest = String(string.dropFirst(prefix.count))
         var fragment: String?
         if let hash = rest.firstIndex(of: "#") {
@@ -52,7 +53,7 @@ struct NoteLinkTarget: Equatable {
     }
 
     var url: String {
-        let base = "stickler://note/" + note.uuidString
+        let base = "goby://note/" + note.uuidString
         guard let fragment else { return base }
         var allowed = CharacterSet.urlFragmentAllowed
         allowed.remove(charactersIn: "#")

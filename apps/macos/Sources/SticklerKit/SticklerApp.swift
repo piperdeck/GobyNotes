@@ -53,7 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    /// stickler://note/<id> opens a note, and stickler://note/<id>#<heading> shows a heading in it.
+    /// goby://note/<id> opens a note, and goby://note/<id>#<heading> shows a heading in it.
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls {
             if let target = NoteLinkTarget(url.absoluteString) { notes.open(target.note, heading: target.fragment) }

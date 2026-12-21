@@ -48,7 +48,7 @@ A note file is UTF-8 JSON in exactly the form Apple's `JSONEncoder` writes with 
 | `tags` | `[Tag]` | always, even when empty | Tags. A file without it was written before tags were objects (see "Reading files without `tags`") |
 | `styles` | `[LineStyle]` | when not empty | Each styled line's text style (see "Lines") |
 | `collapsed` | `[line, …]` | when not empty | Folded lines |
-| `anchors` | `[{line, id}]` | when not empty | Lines (headings) that links point to: `id` is used in `stickler://note/<UUID>#<id>` |
+| `anchors` | `[{line, id}]` | when not empty | Lines (headings) that links point to: `id` is used in `goby://note/<UUID>#<id>` |
 | `checklist` | `[ChecklistMark]` | when not empty | Smart checklists (see below) |
 | `fontSize` | number | always | Points. The default is 14 |
 | `frame` | `[[x, y], [width, height]]` | when set | The Mac's window frame, in screen coordinates. Apps without windows keep it as it is |
@@ -72,7 +72,7 @@ A note is in one of four states: in a window (no `archivedAt`, `trashedAt` or `c
 
 Links, images, widgets, tables, stamps and tags, and smart checklists' Done headers and copies, each sit on a single U+FFFC character in `text`, at their `location`: its UTF-16 offset. Offsets are UTF-16 code units throughout the format (an emoji outside the Basic Multilingual Plane counts as 2). An object whose `location` doesn't land on a U+FFFC is ignored when the note is displayed.
 
-**Link**: `{location, url, title, icon?}`. `icon` is base64 PNG data. A link to a note is `stickler://note/<UUID>`, and to a heading in it `stickler://note/<UUID>#<anchor id>`.
+**Link**: `{location, url, title, icon?}`. `icon` is base64 PNG data. A link to a note is `goby://note/<UUID>`, and to a heading in it `goby://note/<UUID>#<anchor id>`. Links written before the rename to Goby use `stickler://` instead: apps read them the same way, forever, and leave them as they are.
 
 **Image**: `{location, file, maxWidth?, alignment, background?, crop?}`. `file` is a name in `Images/`. `maxWidth` is points (missing: the width of the note). `alignment` is `left center right` (missing: `left`). `background` is `white light gray dark black`. `crop` is `{x, y, width, height}` as fractions of the image, with the origin at the **top left**; it's clipped to the unit square, and an empty one is dropped. An image sits on a line of its own.
 

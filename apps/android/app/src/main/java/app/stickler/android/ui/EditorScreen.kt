@@ -402,7 +402,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
                             HorizontalDivider(Modifier.padding(top = 8.dp))
                             item("Copy link to this note") {
                                 val clipboard = context.getSystemService(ClipboardManager::class.java)
-                                clipboard.setPrimaryClip(ClipData.newPlainText("Note link", "stickler://note/${current.id}"))
+                                clipboard.setPrimaryClip(ClipData.newPlainText("Note link", "goby://note/${current.id}"))
                                 // Android 13 and later confirm a copy themselves.
                                 if (Build.VERSION.SDK_INT < 33) Toast.makeText(context, "Link copied", Toast.LENGTH_SHORT).show()
                             }

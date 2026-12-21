@@ -326,7 +326,7 @@ public final class NotesController {
 
     /// Brings a note to the front, opening it (in the archive, if it's there) if need be, and shows the
     /// heading `heading` names (its anchor, or its Markdown name or text), if it's given.
-    /// Used by stickler://note/<id> and stickler://note/<id>#<heading> links. Notes in the
+    /// Used by goby://note/<id> and goby://note/<id>#<heading> links. Notes in the
     /// trash aren't opened.
     @discardableResult
     public func open(_ id: UUID, heading: String? = nil) -> Bool {

@@ -165,12 +165,12 @@ class Styled(text: String) {
     }
 }
 
-/** Where a link to a note goes: `stickler://note/<id>`, or a heading in it, `…#<anchor>`. */
+/** Where a link to a note goes: `goby://note/<id>` (or `stickler://note/<id>`, from before the rename), or a heading in it, `…#<anchor>`. */
 data class NoteLinkTarget(val note: String, val fragment: String?) {
     companion object {
         fun parse(url: String): NoteLinkTarget? {
-            val prefix = "stickler://note/"
-            if (url.length <= prefix.length || !url.lowercase().startsWith(prefix)) return null
+            val prefix = listOf("goby://note/", "stickler://note/").firstOrNull { url.lowercase().startsWith(it) } ?: return null
+            if (url.length <= prefix.length) return null
             var rest = url.substring(prefix.length)
             var fragment: String? = null
             rest.indexOf('#').takeIf { it >= 0 }?.let {

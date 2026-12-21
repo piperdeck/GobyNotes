@@ -27,6 +27,7 @@
 			<string>app.stickler.Stickler.note</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
+				<string>goby</string>
 				<string>stickler</string>
 			</array>
 		</dict>

@@ -37,14 +37,17 @@ struct HeadingLinkTests {
 
     func targetsParseAndPrint() {
         let id = UUID()
-        let target = try! require(NoteLinkTarget("stickler://note/\(id.uuidString)#habc1234"))
+        let target = try! require(NoteLinkTarget("goby://note/\(id.uuidString)#habc1234"))
         expect(target.note == id && target.fragment == "habc1234" && target.isHeading)
-        expect(target.url == "stickler://note/\(id.uuidString)#habc1234")
-        expect(NoteLinkTarget("stickler://note/\(id.uuidString)") == NoteLinkTarget(note: id))
-        expect(NoteLinkTarget("stickler://note/\(id.uuidString)#shopping%20list")?.fragment == "shopping list")
+        expect(target.url == "goby://note/\(id.uuidString)#habc1234")
+        expect(NoteLinkTarget("goby://note/\(id.uuidString)") == NoteLinkTarget(note: id))
+        expect(NoteLinkTarget("goby://note/\(id.uuidString)#shopping%20list")?.fragment == "shopping list")
+        // Links from before the rename still read, and are written the new way.
+        expect(NoteLinkTarget("stickler://note/\(id.uuidString)#habc1234") == target)
+        expect(NoteLinkTarget("Stickler://note/\(id.uuidString)")?.url == "goby://note/\(id.uuidString)")
         expect(NoteLinkTarget(note: id, fragment: "a b").url.hasSuffix("#a%20b"))
         expect(NoteLinkTarget("https://example.com") == nil)
-        expect(NoteLinkTarget("stickler://note/not-an-id") == nil)
+        expect(NoteLinkTarget("goby://note/not-an-id") == nil)
     }
 
     func headingsAreFoundWithSlugs() {
@@ -249,9 +252,9 @@ struct HeadingLinkTests {
                                 NoteLink(location: first + 6, url: NoteLinkTarget(note: other, fragment: "hdef").url, title: "Elsewhere")],
                         anchors: [NoteAnchor(location: 0, id: "habc")]))
         let md = NoteDocument.markdown(for: note)
-        expect(md == "# Shopping List\nsee [Shopping List](#shopping-list) and [Elsewhere](stickler://note/\(other.uuidString)#hdef)\n")
+        expect(md == "# Shopping List\nsee [Shopping List](#shopping-list) and [Elsewhere](goby://note/\(other.uuidString)#hdef)\n")
         // Pasting a link like that makes a chip again.
-        let s = NSMutableAttributedString(string: "[Elsewhere](stickler://note/\(other.uuidString)#hdef)")
+        let s = NSMutableAttributedString(string: "[Elsewhere](goby://note/\(other.uuidString)#hdef)")
         NoteDocument.makeChips(in: s)
         expect(NoteDocument.links(in: s).map(\.url) == [NoteLinkTarget(note: other, fragment: "hdef").url])
     }
