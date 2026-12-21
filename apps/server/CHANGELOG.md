@@ -4,6 +4,8 @@ Goby Server (called Stickler Server until 2026-12-21) shares its version line wi
 
 ## Unreleased
 
+## 0.8 - 2026-12-21
+
 ### Bugs
 
 - The Docker image builds again: it was missing part of the core's workspace.

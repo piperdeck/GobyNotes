@@ -4,6 +4,8 @@ Goby for Android (called Stickler until 2026-12-21) shares its version line with
 
 ## Unreleased
 
+## 0.8 - 2026-12-21
+
 ### Tweaks
 
 - Stickler is now Goby. Android sees it as a new app (`app.gobynotes.android`), installed next to Stickler: let Stickler finish syncing first, then sign in to sync in Goby to bring your notes over, and uninstall Stickler. Notes that never synced stay in Stickler.
