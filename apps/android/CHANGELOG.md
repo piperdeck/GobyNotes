@@ -4,6 +4,8 @@ Stickler for Android shares its version line with the other Stickler apps (see "
 
 ## Unreleased
 
+## 0.7.4 - 2026-12-20
+
 ### Bugs
 
 - Undo keeps working when a note changes on another device, and takes back only what you did here.

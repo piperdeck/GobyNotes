@@ -9,6 +9,8 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 ## Unreleased
 
+## 0.7.3 - 2026-12-20
+
 ### Bugs
 
 - Undo keeps working when a note changes on another device, and takes back only what you did here.
