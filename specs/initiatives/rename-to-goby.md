@@ -6,6 +6,7 @@ Piper is renaming the app from Stickler to Goby (name decided 2026-12-17). This 
 
 - 2026-12-14: what the rename touches researched and written up (this file). Nothing renamed yet.
 - 2026-12-17: the name is Goby. Conflicts searched the same day: usable with a qualifier, pending a trademark check (below).
+- 2026-12-21: the five US GOBY marks checked at TSDR (all live; two cover software); Canada not settled (below).
 - 2026-12-21: **steps 2 and 3 done** on `cross-platform/various/changes-4` ([long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md)). Piper decided: the app is shown as "Goby"; IDs are `app.gobynotes.*`; links are written `goby://` and `stickler://` is read forever; **nothing keeps the old name**, with a migration wherever there's data; the branch changes only the repo. **Next: step 4**, the cutover outside the repo. Still to check: the Windows build (the VM was stopped), and the trademark (step 1).
 
 "Stickler" appears on about 1,544 lines in the repo (`git grep -i stickler`, 2026-12-14), across every app, `core/`, `format/`, the specs and the scripts. Most of these are a find-and-replace. About a dozen are identifiers saved on devices, in note files or on the server (section A below), and each one needs either a migration or a deliberate choice to keep the old value.
@@ -16,17 +17,21 @@ Searched on 2026-12-17: the web, the App Store (iOS and Mac), Google Play, GitHu
 
 **Verdict:** no notes or sticky-notes app called Goby turned up, but the bare name is crowded. goby.app and most other short domains are taken, several apps use the name, and there's a US trademark on GOBY for (ride-sharing) software. The name is usable with a qualifier, such as "Goby Notes" with gobynotes.app, once the trademark has been checked properly.
 
-### Trademarks (US, from third-party listings)
+### Trademarks
 
-| Mark | Owner | Covers | Listed status |
+**US, checked at the USPTO's TSDR on 2026-12-21.** All five are live and registered. These are only the five serials found earlier: the USPTO's full search, for any other mark containing GOBY, wasn't run.
+
+| Mark | Owner | Covers | Status (TSDR, 2026-12-21) |
 |---|---|---|---|
-| **GOBY**, serial 87265185, reg. 5607641 | RideShark Corporation (Canada) | **Software**: "computer software to assist individuals in the field of ride sharing and travel management" | Live (undated listing). **The closest one found**: same word, also software, different purpose. |
-| **GOBY**, serial 79396733 | GOBY AS | **Not found** | Pending (filed 2024-02-28) |
-| GOBY, serial 77634706, reg. 3832622 | Goby, LLC / Goby Inc. | Sustainability and energy-efficiency consulting. The company also had an ESG software platform. | Live (undated listing) |
-| GOBY, serial 87207764, reg. 5209284 | Timur Sagir | Not found | Live (undated listing) |
-| GOBY, serial 86938084, reg. 5111305 | BGLG, Inc. | Toothpaste and oral care | Live as of 2023 |
+| **GOBY**, serial 87265185, reg. 5607641 | RideShark Corporation (Ottawa, Canada) | **Class 9 software**: "computer software to assist individuals in the field of ride sharing and travel management" | Live, registered 2018-11-13; §8 and §15 declarations accepted 2024-08-30, so it's incontestable. **The closest one: same word, also class 9 software.** |
+| **GOBY**, serial 79396733, reg. 8090410 | GOBY AS (Norway) | Wave-power plants (class 7), their construction (37), and in **class 42 "design and development of software for management, regulation and monitoring of energy systems" and SaaS** | Live, registered 2026-01-06. **The second closest: software, though for energy systems.** |
+| GOBY, serial 77634706, reg. 3832622 | Conservice, LLC (Utah) (was Goby Inc.) | Sustainability and energy-efficiency consulting (35, 37, 45) | Live, renewed 2020 |
+| GOBY, serial 87207764, reg. 5209284 | Timur Sagir (New York) | Shoes (class 25) | Live |
+| GOBY, serial 86938084, reg. 5111305 | BGLG, Inc. | Toothpaste and toothbrushes (classes 3 and 21) | Live |
 
-Others are listed for unrelated owners (luggage, aluminium, trading companies). Look up the first four at tsdr.uspto.gov by serial number, and ask a trademark lawyer before spending money on branding.
+**Canada, CIPO, 2026-12-21: not settled.** The Canadian Trademarks Database's search needs JavaScript, so it couldn't be queried from a session. Web searches of its indexed records found no GOBY record, only similar marks: GOBI (Qualcomm, TMA818935, chips and software), GEOBY (TMA493048, strollers), GOOBY (TMA1254137, dog apparel). That doesn't rule one out, especially for RideShark, a Canadian company. Search https://ised-isde.canada.ca/cipo/trademark-search/srch in a browser for "GOBY" and for owner "RideShark".
+
+**Before spending money on the name**, ask a trademark lawyer about RideShark's class 9 registration and GOBY AS's class 42 one. A qualifier ("Goby Notes") may be what makes the name registrable.
 
 ### Apps and software
 
@@ -132,3 +137,4 @@ Answered on 2026-12-21: the name shown is "Goby"; IDs are `app.gobynotes.*`; eve
 - 2026-12-16 — Added the Mac release disk image to what the rename touches.
 - 2026-12-17 — The new name is Goby. Name conflicts searched: no notes app uses it, but goby.app is taken and RideShark has a US trademark on GOBY for ride-sharing software.
 - 2026-12-21 — Steps 2 and 3 done: the decisions made, and the repo renamed, with migrations (see [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md)). Step 4, the cutover, is next.
+- 2026-12-21 — US trademarks checked at TSDR: RideShark (class 9 software) and GOBY AS (class 42 software and SaaS) are live; the Canadian database couldn't be searched from a session.
