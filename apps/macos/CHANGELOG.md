@@ -13,6 +13,10 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 - The update window, the share window and About no longer open hidden behind notes. While you're using Goby, pinned notes are ordinary windows. They float above other apps only once you've left Goby.
 
+### Tweaks
+
+- Goby is installed from a release's disk image and updates itself; the script that built it from source for testers is gone.
+
 ## 0.8 - 2026-12-21
 
 ### Tweaks
