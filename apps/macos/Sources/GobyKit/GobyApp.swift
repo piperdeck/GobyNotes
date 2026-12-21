@@ -1,5 +1,6 @@
 import AppKit
 import GobyCore
+import Sparkle
 
 public enum GobyApp {
     private static var delegate: AppDelegate?
@@ -18,6 +19,9 @@ public enum GobyApp {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let notes = NotesController(store: .shared)
+    /// Checks GitHub Releases once a day and asks before installing. Not started outside an app bundle (GobyChecks).
+    private let updater = SPUStandardUpdaterController(startingUpdater: Bundle.main.bundleIdentifier != nil,
+                                                       updaterDelegate: nil, userDriverDelegate: nil)
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         NSWindow.allowsAutomaticWindowTabbing = false
@@ -84,6 +88,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate()
     }
 
+    @objc func checkForUpdates(_ sender: Any?) {
+        updater.checkForUpdates(sender)
+    }
+
     @objc func showAbout(_ sender: Any?) {
         NSApp.orderFrontStandardAboutPanel(sender)
         // The panel is an NSPanel, which WindowLevels leaves alone, so it'd open behind the floating window in use.
@@ -127,6 +135,7 @@ enum MainMenu {
         let name = "Goby"
         let menu = NSMenu(title: name)
         menu.addItem(item("About \(name)", #selector(AppDelegate.showAbout(_:))))
+        menu.addItem(item("Check for Updates…", #selector(AppDelegate.checkForUpdates(_:))))
         menu.addItem(.separator())
         menu.addItem(item("Settings…", #selector(AppDelegate.showSettings(_:)), ","))
         menu.addItem(.separator())

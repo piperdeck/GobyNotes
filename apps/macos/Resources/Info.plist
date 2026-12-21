@@ -54,5 +54,12 @@
 	<false/>
 	<key>NSSupportsSuddenTermination</key>
 	<false/>
+	<!-- Sparkle: updates from the rolling macos-updates release (specs/apps/macos.md, "Releasing an update"). -->
+	<key>SUFeedURL</key>
+	<string>https://github.com/piperdeck/GobyNotes/releases/download/macos-updates/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>rz62n7TUma2J6YvbrK+KcDRsPihXFr0sRCBX6QV2WEU=</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
 </dict>
 </plist>
