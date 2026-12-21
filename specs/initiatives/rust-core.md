@@ -14,6 +14,7 @@ Extract, don't rewrite. Each step moves one piece into `core/`, replacing Androi
 | 6 | Widgets: evaluation, dependencies, the display model, actions | Done 2026-12-14 ("Step 6: where it's got to") |
 | 7 | **Windows**: the editing rules and undo move into the core as an edit API (decided 2026-12-14, so the Windows editor doesn't port them to C++), then the Qt front end on it ([windows.md](../apps/windows.md)) | Spec written 2026-12-14. The edit API ([edit-api.md](../old/edit-api.md)) done 2026-12-20, with Windows, the Mac and Android on it, on `cross-platform/rust-core/changes-6`, ready to merge. Next for Windows: All Notes, settings, sync and the note window's bar |
 | 7.5 | Complete step 3: Automerge documents owned by the core become the source of truth. | Planned 2026-12-21, under way on `cross-platform/rust-core/changes-7` in `.worktrees/rust-core-7.5`: see "Step 7.5: the plan" and "Step 7.5: where it's got to" |
+| 7.6 | Our own sync protocol on both ends: the `automerge` crate's sync messages, one exchange per document, over a WebSocket Goby defines, in the core for every app and for the server, replacing `samod` and the server's JavaScript automerge-repo. **Protocol 3**, which cuts older apps off. Only `engine.rs`'s samod side (`LibraryStorage`, the handles) and the server's `/api/ws` change: the library, the editor and the apps' APIs don't. Proposed 2026-12-21 | To decide after 7.5 |
 | 8 | **iOS** ([ios.md](../apps/ios.md)), the edit API's second user | Not started |
 | Later | The web client ([web.md](../apps/web.md)); Linux on the Windows front end | Not started |
 | Aspirational | [P2P sync](../features/p2p-sync.md) and [Goby Monitor](../apps/monitor.md), if there's ever a team | — |
@@ -456,3 +457,4 @@ The questions it set out with:
 - 2026-12-20 — Step 7: the edit API merged into `main` (the Mac's 0.7.3, Android's 0.7.4), its initiative moved to `old/`; Windows' front end goes on.
 - 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).
 - 2026-12-21 — Step 7.5 planned: the documents as the only copy of each note (no JSON copy, revising 2026-12-14), the library on the `automerge` crate with `samod` only for the network, each edit as its own change, changes from elsewhere as patches, and the links table.
+- 2026-12-21 — Step 7.6 proposed: Goby's own sync protocol on both ends in place of `samod` and automerge-repo (protocol 3), to decide after 7.5.
