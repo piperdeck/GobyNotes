@@ -2,9 +2,15 @@
 //! person's personal one (format/SyncFormat.md), owned by the core and kept through the app's storage. Nothing else on
 //! disk holds a note. The core asks it by id for what lists show (`display`).
 //!
-//! Storage, by key: `docs/<UUID>/shared/` and `docs/<UUID>/personal/`, each a `snapshot` and the `incremental/<n>`
-//! chunks written after it, folded into a new snapshot every `COMPACT_AT` chunks; and `docs/<UUID>/device`, the keys each
-//! device keeps for itself (in neither document), as JSON. A chunk that won't load is moved under `docs-unreadable/`.
+//! Storage, by key, for each note:
+//! - `docs/<UUID>/shared/` and `docs/<UUID>/personal/`: each a `snapshot/<n>` and the `incremental/<n>` chunks written
+//!   after it, folded into a new snapshot every `COMPACT_AT` chunks. `n` only ever rises, so a chunk's name is never
+//!   used twice. A chunk that won't load is moved under `docs-unreadable/`.
+//! - `docs/<UUID>/device`: the keys each device keeps for itself (in neither document), as JSON.
+//! - `docs/<UUID>/read`: a cache of the note as last read from its documents, with the names of the chunks it was read
+//!   from. Loading every document's history is slow (milliseconds a note), so at launch a note whose chunks are those
+//!   is taken from here, and its documents are loaded when they're needed (`docs`). Never the truth: a cache that
+//!   doesn't match its chunks is read again, and one that's missing is made again.
 //!
 //! Libraries from before step 7.5 are migrated once, at `load`: each note's JSON file becomes its documents (or is
 //! written into the documents sync already had for it), is read back to check it's the same note, and is then moved
@@ -56,18 +62,25 @@ const COMPACT_AT: u32 = 64;
 /// Each device's own keys (`sync::DEVICE`), kept beside the documents.
 const DEVICE: [&str; 3] = ["frame", "pinned", "collapsedToBar"];
 
-/// One of a note's documents, as kept: the heads its storage has, and the next chunk's number.
+/// One of a note's documents, as kept: the heads its storage has, the next chunk's number, and how many chunks there
+/// are since the snapshot.
 struct Doc {
     doc: Automerge,
     saved: Vec<ChangeHash>,
     next: u32,
+    since: u32,
+}
+
+struct Docs {
+    shared: Doc,
+    personal: Doc,
 }
 
 struct Held {
     /// The note the documents hold.
     note: Note,
-    shared: Doc,
-    personal: Doc,
+    /// None until they're needed: the note came from its cache.
+    docs: Option<Docs>,
     device: Note,
 }
 
@@ -92,7 +105,7 @@ impl NoteLibrary {
         let mut notes = BTreeMap::new();
         let mut unreadable = Vec::new();
         for id in self.stored_ids() {
-            match self.read_stored(&id) {
+            match self.cached(&id).or_else(|| self.read_stored(&id)) {
                 Some(held) => { notes.insert(id, held); }
                 None => unreadable.push(id),
             }
@@ -133,7 +146,7 @@ impl NoteLibrary {
     pub fn delete(&self, id: String) {
         let id = key(&id);
         self.notes.write().unwrap().remove(&id);
-        for s in self.host.load_prefix(format!("docs/{id}/")) { self.host.remove(s.key); }
+        for k in self.host.keys(format!("docs/{id}/")) { self.host.remove(k); }
     }
 
     /// Who makes this device's changes, for their commit messages: the account's username and the device's ID.
@@ -194,63 +207,106 @@ impl NoteLibrary {
         ids
     }
 
-    /// A document from its chunks in storage, the snapshot first. A chunk that won't load is moved aside.
+    /// A document from its chunks in storage: the latest snapshot, then the chunks after it. A chunk that won't load
+    /// is moved aside.
     fn load_doc(&self, prefix: &str) -> Option<Doc> {
-        let mut chunks: Vec<(u32, Stored)> = self.host.load_prefix(format!("{prefix}/"))
-            .into_iter().filter_map(|s| {
-                let rest = s.key.strip_prefix(prefix)?.trim_start_matches('/');
-                let n = if rest == "snapshot" { 0 } else { rest.strip_prefix("incremental/")?.parse::<u32>().ok()? + 1 };
-                Some((n, s))
-            }).collect();
+        let chunks: Vec<(u32, bool, Stored)> = self.host.load_prefix(format!("{prefix}/")).into_iter().filter_map(|s| {
+            let (kind, n) = s.key.strip_prefix(prefix)?.trim_start_matches('/').split_once('/')?;
+            Some((n.parse::<u32>().ok()?, kind == "snapshot", s))
+        }).collect();
         if chunks.is_empty() { return None; }
+        let next = chunks.iter().map(|c| c.0 + 1).max().unwrap_or(0);
+        let from = chunks.iter().filter(|c| c.1).map(|c| c.0).max();
+        let mut chunks: Vec<_> = chunks.into_iter().filter(|c| from.is_none_or(|f| c.0 > f || (c.0 == f && c.1))).collect();
         chunks.sort_by_key(|c| c.0);
         let mut doc = Automerge::new();
-        let mut next = 0;
-        for (n, s) in chunks {
-            if n > 0 { next = n; }
+        let mut since = 0;
+        for (_, snapshot, s) in chunks {
             // The snapshot is loaded once, whole or not at all; a chunk is checked on its own first, as it's small.
-            let loaded = if n == 0 { strict(&s.data).map(|d| doc = d).is_ok() } else { loads(&s.data) && doc.load_incremental(&s.data).is_ok() };
+            let loaded = if snapshot { strict(&s.data).map(|d| doc = d).is_ok() } else { loads(&s.data) && doc.load_incremental(&s.data).is_ok() };
+            if !snapshot { since += 1; }
             if !loaded {
                 eprintln!("Goby: {} won't load; moved to docs-unreadable/", s.key);
                 self.host.put(format!("docs-unreadable/{}", s.key.trim_start_matches("docs/")), s.data);
                 self.host.remove(s.key);
             }
         }
-        Some(Doc { saved: doc.get_heads(), doc, next })
+        Some(Doc { saved: doc.get_heads(), doc, next, since })
     }
 
-    fn read_stored(&self, id: &str) -> Option<Held> {
+    fn load_docs(&self, id: &str) -> Option<Docs> {
         let shared = self.load_doc(&format!("docs/{id}/shared"))?;
         let personal = self.load_doc(&format!("docs/{id}/personal"))
             .unwrap_or_else(|| new_doc(sync::new_personal_document().document().clone()));
-        let device = self.host.load(format!("docs/{id}/device")).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        let note = read(&shared.doc, &personal.doc, &device, id).map_err(|e| eprintln!("Goby: note {id} not read: {e}")).ok()?;
-        Some(Held { note, shared, personal, device })
+        Some(Docs { shared, personal })
     }
 
-    /// Writes what's changed in a document since storage last had it, as a chunk, or as a new snapshot every
-    /// `COMPACT_AT` chunks and when it's first stored (written before the chunks it replaces are removed, so nothing's ever missing).
+    fn device(&self, id: &str) -> Note {
+        self.host.load(format!("docs/{id}/device")).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+
+    /// The names of a note's documents' chunks, which say what its cache was read from.
+    fn chunk_names(&self, id: &str) -> Vec<String> {
+        let mut names: Vec<String> = self.host.keys(format!("docs/{id}/")).into_iter()
+            .filter(|k| k.contains("/shared/") || k.contains("/personal/")).collect();
+        names.sort();
+        names
+    }
+
+    /// The note from its cache, if the cache was read from the chunks there are now.
+    fn cached(&self, id: &str) -> Option<Held> {
+        let cache: Json = serde_json::from_slice(&self.host.load(format!("docs/{id}/read"))?).ok()?;
+        let chunks: Vec<String> = serde_json::from_value(cache.get("chunks")?.clone()).ok()?;
+        if chunks != self.chunk_names(id) { return None; }
+        let Json::Object(mut note) = cache.get("note")?.clone() else { return None };
+        let device = self.device(id);
+        for k in DEVICE { note.remove(k); }
+        note.extend(device.clone());
+        Some(Held { note, docs: None, device })
+    }
+
+    fn write_cache(&self, id: &str, note: &Note) {
+        let cache = serde_json::json!({ "chunks": self.chunk_names(id), "note": note });
+        self.host.put(format!("docs/{id}/read"), cache.to_string().into_bytes());
+    }
+
+    fn read_stored(&self, id: &str) -> Option<Held> {
+        let docs = self.load_docs(id)?;
+        let device = self.device(id);
+        let note = read(&docs.shared.doc, &docs.personal.doc, &device, id).map_err(|e| eprintln!("Goby: note {id} not read: {e}")).ok()?;
+        self.write_cache(id, &note);
+        Some(Held { note, docs: Some(docs), device })
+    }
+
+    /// Writes what's changed in a document since storage last had it, as a chunk, or as a new snapshot when it's first
+    /// stored and every `COMPACT_AT` chunks (written before what it replaces is removed, so nothing's ever missing).
     fn store(&self, prefix: &str, d: &mut Doc) {
         let heads = d.doc.get_heads();
         if heads == d.saved { return; }
-        if d.saved.is_empty() || d.next >= COMPACT_AT {
-            self.host.put(format!("{prefix}/snapshot"), d.doc.save());
-            for s in self.host.load_prefix(format!("{prefix}/incremental/")) { self.host.remove(s.key); }
-            d.next = 0;
+        if d.saved.is_empty() || d.since >= COMPACT_AT {
+            let snapshot = format!("{prefix}/snapshot/{}", d.next);
+            self.host.put(snapshot.clone(), d.doc.save());
+            for k in self.host.keys(format!("{prefix}/")) { if k != snapshot { self.host.remove(k); } }
+            d.since = 0;
         } else {
             self.host.put(format!("{prefix}/incremental/{}", d.next), d.doc.save_after(&d.saved));
-            d.next += 1;
+            d.since += 1;
         }
+        d.next += 1;
         d.saved = heads;
     }
 
+    /// Stores what's changed in the note's documents and its device's keys, and its cache.
     fn store_all(&self, id: &str, held: &mut Held, device: &Note) {
-        self.store(&format!("docs/{id}/shared"), &mut held.shared);
-        self.store(&format!("docs/{id}/personal"), &mut held.personal);
+        if let Some(docs) = held.docs.as_mut() {
+            self.store(&format!("docs/{id}/shared"), &mut docs.shared);
+            self.store(&format!("docs/{id}/personal"), &mut docs.personal);
+        }
         if &held.device != device || self.host.load(format!("docs/{id}/device")).is_none() {
             self.host.put(format!("docs/{id}/device"), Json::Object(device.clone()).to_string().into_bytes());
             held.device = device.clone();
         }
+        self.write_cache(id, &held.note);
     }
 
     // Saving
@@ -258,19 +314,29 @@ impl NoteLibrary {
     fn create(&self, id: &str, n: &Note, message: Option<&str>) -> Result<Held> {
         let (mut s, mut p) = (sync::new_shared_document(), sync::new_personal_document());
         sync::save(n, &mut s, &mut p, true, message.unwrap_or_default(), crate::engine::now())?;
-        let fresh = |doc: Automerge| Doc { doc, saved: vec![], next: 0 };
-        let mut held = Held { note: Note::new(), shared: fresh(s.document().clone()), personal: fresh(p.document().clone()), device: Note::new() };
+        let fresh = |doc: Automerge| Doc { doc, saved: vec![], next: 0, since: 0 };
+        let docs = Docs { shared: fresh(s.document().clone()), personal: fresh(p.document().clone()) };
         let device = device_keys(n);
-        held.note = read(&held.shared.doc, &held.personal.doc, &device, id)?;
+        let note = read(&docs.shared.doc, &docs.personal.doc, &device, id)?;
+        let mut held = Held { note, docs: Some(docs), device: Note::new() };
         self.store_all(id, &mut held, &device);
         Ok(held)
     }
 
+    /// The note's documents, loaded now if it came from its cache.
+    fn docs<'a>(&self, id: &str, held: &'a mut Held) -> Result<&'a mut Docs> {
+        if held.docs.is_none() {
+            held.docs = Some(self.load_docs(id).ok_or_else(|| LibraryError::Other("its documents are gone".into()))?);
+        }
+        Ok(held.docs.as_mut().unwrap())
+    }
+
     fn write_into(&self, id: &str, held: &mut Held, n: &Note, message: Option<&str>) -> Result<()> {
-        let base = (held.shared.doc.get_heads(), held.personal.doc.get_heads());
-        sync::save_at(n, &mut held.shared.doc, &mut held.personal.doc, Some(&base), true, message.unwrap_or_default(), crate::engine::now())?;
+        let docs = self.docs(id, held)?;
+        let base = (docs.shared.doc.get_heads(), docs.personal.doc.get_heads());
+        sync::save_at(n, &mut docs.shared.doc, &mut docs.personal.doc, Some(&base), true, message.unwrap_or_default(), crate::engine::now())?;
         let device = device_keys(n);
-        held.note = read(&held.shared.doc, &held.personal.doc, &device, id)?;
+        held.note = read(&docs.shared.doc, &docs.personal.doc, &device, id)?;
         self.store_all(id, held, &device);
         Ok(())
     }
@@ -294,7 +360,8 @@ impl NoteLibrary {
                 Some((shared, personal)) => {
                     let personal = personal.unwrap_or_else(|| new_doc(sync::new_personal_document().document().clone()));
                     // Not yet in this library's storage: every chunk is written afresh.
-                    let mut held = Held { note: Note::new(), shared: unsaved(shared), personal: unsaved(personal), device: Note::new() };
+                    let docs = Docs { shared: unsaved(shared), personal: unsaved(personal) };
+                    let mut held = Held { note: Note::new(), docs: Some(docs), device: Note::new() };
                     self.write_into(&id, &mut held, &n, None).map(|()| held)
                 }
                 None => self.create(&id, &n, None),
@@ -309,7 +376,7 @@ impl NoteLibrary {
                         Err(e) => eprintln!("Goby: note {id} not migrated: {e}"),
                         Ok(_) => eprintln!("Goby: note {id} not migrated: it doesn't read back as it was"),
                     }
-                    for s in self.host.load_prefix(format!("docs/{id}/")) { self.host.remove(s.key); }
+                    for k in self.host.keys(format!("docs/{id}/")) { self.host.remove(k); }
                     kept.push(file_id);
                 }
             }
@@ -351,8 +418,8 @@ fn load_samod(host: &dyn LibraryHost, prefix: &str) -> Option<Doc> {
     Some(new_doc(doc))
 }
 
-fn new_doc(doc: Automerge) -> Doc { Doc { saved: doc.get_heads(), doc, next: 0 } }
-fn unsaved(d: Doc) -> Doc { Doc { saved: vec![], next: 0, doc: d.doc } }
+fn new_doc(doc: Automerge) -> Doc { Doc { saved: doc.get_heads(), doc, next: 0, since: 0 } }
+fn unsaved(d: Doc) -> Doc { Doc { saved: vec![], next: 0, since: 0, doc: d.doc } }
 
 /// The documents' note, with this device's own keys and its id.
 fn read(shared: &Automerge, personal: &Automerge, device: &Note, id: &str) -> Result<Note> {

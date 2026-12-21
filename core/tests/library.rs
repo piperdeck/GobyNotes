@@ -125,8 +125,8 @@ fn saving_writes_only_what_changed() {
     assert!(lib.save(note(A, json!({"text": "x", "frame": {"x": 1}}))));
     assert_eq!(*host.puts.lock().unwrap(), puts);
     assert!(lib.save(note(A, json!({"text": "y", "frame": {"x": 1}}))));
-    // One chunk for the shared document; the personal one and the device's keys didn't change.
-    assert_eq!(*host.puts.lock().unwrap(), puts + 1);
+    // One chunk for the shared document, and the cache; the personal one and the device's keys didn't change.
+    assert_eq!(*host.puts.lock().unwrap(), puts + 2);
     assert!(!lib.save("[]".into()));
     // The documents are the note: a library reading the same storage has it, the device's own keys included.
     let reloaded = NoteLibrary::new(host.clone());
@@ -143,7 +143,7 @@ fn chunks_are_folded_into_a_snapshot() {
     let (host, lib) = library();
     for i in 0..70 { lib.save(note(A, json!({"text": format!("line {i}")}))); }
     let chunks = host.keys(&format!("docs/{A}/shared/incremental/")).len();
-    assert!(host.load(format!("docs/{A}/shared/snapshot")).is_some());
+    assert_eq!(host.keys(&format!("docs/{A}/shared/snapshot/")).len(), 1);
     assert!(chunks < 64, "{chunks} chunks");
     let reloaded = NoteLibrary::new(host.clone());
     reloaded.load();
@@ -155,6 +155,7 @@ fn a_chunk_that_wont_load_is_moved_aside() {
     let (host, lib) = library();
     lib.save(note(A, json!({"text": "kept"})));
     host.put(format!("docs/{A}/shared/incremental/5"), vec![1, 2, 3]);
+    host.remove(format!("docs/{A}/read"));
     let reloaded = NoteLibrary::new(host.clone());
     assert_eq!(reloaded.load(), vec!["junk".to_string()]);
     assert!(reloaded.note(A.into()).unwrap().contains("kept"));
@@ -202,4 +203,31 @@ fn a_synced_note_keeps_its_documents_history() {
     let all: Vec<_> = shared.get_changes(&[]).iter().map(|c| c.hash()).collect();
     assert!(synced_heads.iter().all(|h| all.contains(h)));
     assert!(host.backup.lock().unwrap().contains_key(A));
+}
+
+#[test]
+fn launch_reads_the_cache_and_checks_it() {
+    let (host, lib) = library();
+    lib.save(note(A, json!({"text": "cached", "frame": {"x": 2}})));
+    // A cache that matches its chunks is what launch reads: the documents aren't touched.
+    let mut cache: serde_json::Value = serde_json::from_slice(&host.load(format!("docs/{A}/read")).unwrap()).unwrap();
+    cache["note"]["text"] = "from the cache".into();
+    host.put(format!("docs/{A}/read"), cache.to_string().into_bytes());
+    let reloaded = NoteLibrary::new(host.clone());
+    reloaded.load();
+    assert!(reloaded.note(A.into()).unwrap().contains("from the cache"));
+    // Once the chunks are others (saved elsewhere, or sync), the cache is read again from them.
+    cache["chunks"] = json!(["docs/elsewhere"]);
+    host.put(format!("docs/{A}/read"), cache.to_string().into_bytes());
+    let reloaded = NoteLibrary::new(host.clone());
+    reloaded.load();
+    let n = reloaded.note(A.into()).unwrap();
+    assert!(n.contains("\"cached\"") && n.contains("\"frame\""));
+    // A note from its cache loads its documents to save.
+    let reloaded = NoteLibrary::new(host.clone());
+    reloaded.load();
+    assert!(reloaded.save(note(A, json!({"text": "saved after"}))));
+    let again = NoteLibrary::new(host.clone());
+    again.load();
+    assert!(again.note(A.into()).unwrap().contains("saved after"));
 }
