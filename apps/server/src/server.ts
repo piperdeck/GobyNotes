@@ -67,12 +67,12 @@ export class Server {
     if (this.config.advertise) {
       try {
         this.bonjour = new Bonjour()
-        this.bonjour.publish({ name: this.config.name, type: "stickler", port, txt: { version: VERSION } })
+        this.bonjour.publish({ name: this.config.name, type: "goby", port, txt: { version: VERSION } })
       } catch (e) {
         console.log(`Couldn't advertise on the local network: ${(e as Error).message}`)
       }
     }
-    console.log(`Stickler Server ${VERSION} (“${this.config.name}”) listening on port ${port}`)
+    console.log(`Goby Server ${VERSION} (“${this.config.name}”) listening on port ${port}`)
     return port
   }
 

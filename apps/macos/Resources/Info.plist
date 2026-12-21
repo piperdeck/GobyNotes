@@ -5,17 +5,17 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>Stickler</string>
+	<string>Goby</string>
 	<key>CFBundleExecutable</key>
-	<string>Stickler</string>
+	<string>Goby</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
-	<string>app.stickler.Stickler</string>
+	<string>app.gobynotes.Goby</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>Stickler</string>
+	<string>Goby</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -24,11 +24,11 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>app.stickler.Stickler.note</string>
+			<string>app.gobynotes.Goby.note</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>goby</string>
-				<string>stickler</string>
+				<string>goby</string>
 			</array>
 		</dict>
 	</array>
@@ -40,7 +40,7 @@
 	<string>14.0</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
-		<!-- Stickler Server over plain HTTP: SyncSession allows it only to private addresses, when the server does. -->
+		<!-- Goby Server over plain HTTP: SyncSession allows it only to private addresses, when the server does. -->
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>

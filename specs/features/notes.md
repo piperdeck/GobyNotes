@@ -1,6 +1,6 @@
 # Notes
 
-A note is a sticky note: a page of rich text in a color of its own. Everything else in Stickler lives in notes.
+A note is a sticky note: a page of rich text in a color of its own. Everything else in Goby lives in notes.
 
 ## What a note has
 

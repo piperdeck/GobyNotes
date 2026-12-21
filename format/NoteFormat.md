@@ -1,6 +1,6 @@
-# Stickler note format
+# Goby note format
 
-**formatVersion 2.** This is the platform-neutral description of a Stickler note file, which every Stickler app reads and writes. The macOS app's model (`apps/macos/Sources/SticklerKit`: `Note.swift`, `NoteImage.swift`, `LinkChip.swift`, `NoteWidget.swift`, `NumberedList.swift`, `DateStamp.swift`, `NoteTable.swift`, `TableLinks.swift`, `HeadingLinks.swift`, `SmartChecklists.swift`) is the reference implementation, and the fixtures in [`fixtures/notes/`](fixtures/notes) are the tests. Every app reads and writes note files through the Rust core (`core/src/note.rs`), which does what the Mac's model does to a file. When this document and the fixtures disagree, the fixtures win, and this document gets fixed.
+**formatVersion 2.** This is the platform-neutral description of a Goby note file, which every Goby app reads and writes. The macOS app's model (`apps/macos/Sources/GobyKit`: `Note.swift`, `NoteImage.swift`, `LinkChip.swift`, `NoteWidget.swift`, `NumberedList.swift`, `DateStamp.swift`, `NoteTable.swift`, `TableLinks.swift`, `HeadingLinks.swift`, `SmartChecklists.swift`) is the reference implementation, and the fixtures in [`fixtures/notes/`](fixtures/notes) are the tests. Every app reads and writes note files through the Rust core (`core/src/note.rs`), which does what the Mac's model does to a file. When this document and the fixtures disagree, the fixtures win, and this document gets fixed.
 
 Changing the format means changing this document, the fixtures, [`schema/note.schema.json`](schema/note.schema.json) and [`CHANGELOG.md`](CHANGELOG.md) **in the same commit** as the code.
 
@@ -15,7 +15,7 @@ The format version is recorded here and in `CHANGELOG.md`, and from version 2 in
 <library>/Notes/Images/<name>    image files, shared between notes
 ```
 
-On the Mac, `<library>` is `~/Library/Application Support/Stickler`. An image's file name is the first 32 hex digits (lower case) of the SHA-256 of its bytes, then `.` and its format's usual extension (`png`, `jpeg`, `gif`, `heic`, `webp`, `tiff`, `pdf`, `svg`), so the same image pasted on two devices is one file. Images are kept exactly as they were pasted. Write every file atomically: write a temporary file in the same folder, then rename it.
+On the Mac, `<library>` is `~/Library/Application Support/Goby`. An image's file name is the first 32 hex digits (lower case) of the SHA-256 of its bytes, then `.` and its format's usual extension (`png`, `jpeg`, `gif`, `heic`, `webp`, `tiff`, `pdf`, `svg`), so the same image pasted on two devices is one file. Images are kept exactly as they were pasted. Write every file atomically: write a temporary file in the same folder, then rename it.
 
 ## JSON
 

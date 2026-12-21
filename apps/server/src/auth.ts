@@ -26,7 +26,7 @@ export async function verifyPassword(password: string, stored: string): Promise<
 export const newToken = () => randomBytes(32).toString("base64url")
 export const tokenHash = (token: string) => createHash("sha256").update(token).digest("hex")
 
-/** A password Stickler accepts: at least 10 characters. */
+/** A password Goby accepts: at least 10 characters. */
 export const passwordProblem = (p: unknown) =>
   typeof p !== "string" || [...p].length < 10 ? "The password needs at least 10 characters." : null
 export const usernameProblem = (u: unknown) =>

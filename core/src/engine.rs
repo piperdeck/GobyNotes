@@ -1,4 +1,4 @@
-//! Keeps an app's notes in sync with Stickler Server (specs/features/sync.md, "When changes go up and come down";
+//! Keeps an app's notes in sync with Goby Server (specs/features/sync.md, "When changes go up and come down";
 //! ported from the Mac's `SyncEngine`), on `samod`, the Rust automerge-repo.
 //!
 //! Each note on the server has its shared document and this person's personal document, kept in the app's storage
@@ -296,13 +296,13 @@ impl Engine {
                 let personal = self.fetch_or_make(&entry.personal_document, || made(true)).await;
                 let (shared, personal) = match (shared, personal) {
                     (Ok(s), Ok(p)) => (s, p),
-                    (Err(e), _) | (_, Err(e)) => { eprintln!("Stickler: note {id} not fetched yet: {e}"); continue; }
+                    (Err(e), _) | (_, Err(e)) => { eprintln!("Goby: note {id} not fetched yet: {e}"); continue; }
                 };
                 self.hold(&mut live, id, shared, personal);
                 if self.note(id).is_some() { self.write(&mut live, id)?; } else { live.seen.remove(id); }
             }
             // One note that can't be read (still in mapping 1, with no device yet to rewrite it) holds up no others.
-            if let Err(e) = self.render(&mut live, id) { eprintln!("Stickler: note {id} not read: {e}"); }
+            if let Err(e) = self.render(&mut live, id) { eprintln!("Goby: note {id} not read: {e}"); }
         }
         let ids: Vec<String> = self.0.host.note_ids().iter().map(|i| key(i)).collect();
         for id in ids {
@@ -319,7 +319,7 @@ impl Engine {
         let entry = match self.0.api.register(id).await {
             Ok(e) => e,
             Err(e) if e.code == "note_taken" => {
-                eprintln!("Stickler: note {id} belongs to another account on the server; not syncing it");
+                eprintln!("Goby: note {id} belongs to another account on the server; not syncing it");
                 return Ok(());
             }
             Err(e) => return Err(e.into()),
@@ -356,7 +356,7 @@ impl Engine {
         let found = self.fetch(id).await;
         if let Err(EngineError::Other(e)) = &found && e.starts_with("the server doesn't have")
             && self.0.host.load_prefix(format!("{DOCS}/{}/", doc_id(id)?).into()).is_empty() && let Some(bytes) = made() {
-            eprintln!("Stickler: the server has nothing for document {id}; made again from the note, held from the next start");
+            eprintln!("Goby: the server has nothing for document {id}; made again from the note, held from the next start");
             self.0.host.put(format!("{DOCS}/{}/snapshot/new", doc_id(id)?).into(), bytes);
         }
         found
@@ -513,7 +513,7 @@ impl Engine {
             if let Some(data) = self.0.host.read_image(name.clone()) {
                 match self.0.api.upload_image(&name, data).await {
                     Ok(()) => { live.state.uploaded.insert(name); }
-                    Err(e) => eprintln!("Stickler: image {name} not uploaded: {e}"),
+                    Err(e) => eprintln!("Goby: image {name} not uploaded: {e}"),
                 }
             } else if let Ok(data) = self.0.api.image(&name).await {
                 self.0.host.write_image(name.clone(), data);
@@ -542,7 +542,7 @@ async fn watch(weak: Weak<Inner>, id: String, mut changes: impl futures::Stream 
         let Some(inner) = weak.upgrade() else { return };
         let engine = Engine(inner);
         let mut live = engine.0.live.lock().await;
-        if let Err(e) = engine.render(&mut live, &id) { eprintln!("Stickler: couldn't read note {id} from its documents: {e}"); }
+        if let Err(e) = engine.render(&mut live, &id) { eprintln!("Goby: couldn't read note {id} from its documents: {e}"); }
         // The images a change from elsewhere brought in.
         if live.connected { engine.sync_images(&mut live).await; }
     }

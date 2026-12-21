@@ -554,7 +554,7 @@ pub fn import_content(mut c: Content, o: &ImportOptions) -> Content {
         place(&mut c, all, "links", json!({"url": url, "title": ""}));
         return c;
     }
-    let link = fancy_regex::Regex::new(r"\[([^\[\]\n]*)\]\(((?:https?|stickler)://[^\s()]+)\)").unwrap();
+    let link = fancy_regex::Regex::new(r"\[([^\[\]\n]*)\]\(((?:https?|goby)://[^\s()]+)\)").unwrap();
     let string = String::from_utf16_lossy(&c.text);
     let found: Vec<(Span, String, String)> = link.captures_iter(&string).filter_map(|m| m.ok()).map(|m| {
         let all = m.get(0).unwrap();
@@ -727,7 +727,7 @@ pub fn plain(c: &Content, o: &MarkdownOptions) -> String {
 fn note_links_read_both_schemes() {
     let id = "00000000-0000-4000-8000-000000000003";
     assert_eq!(note_link(&format!("goby://note/{id}#h1")), Some((id.into(), Some("h1".into()))));
-    assert_eq!(note_link(&format!("Stickler://note/{id}")), Some((id.into(), None)));
+    assert_eq!(note_link(&format!("Goby://note/{id}")), Some((id.into(), None)));
     assert_eq!(note_link("goby://note/"), None);
     assert_eq!(note_link("https://example.com"), None);
 }

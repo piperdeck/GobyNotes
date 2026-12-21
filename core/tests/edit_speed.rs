@@ -1,8 +1,8 @@
 //! What a keystroke costs the edit API in a long note (run with --release --ignored --nocapture). Budget: 1 ms
 //! (specs/old/edit-api.md, "Performance").
-use stickler_core::editor::content::Content;
-use stickler_core::editor::{Editor, Input, Settings};
-use stickler_core::parse::Span;
+use goby_core::editor::content::Content;
+use goby_core::editor::{Editor, Input, Settings};
+use goby_core::parse::Span;
 use std::time::Instant;
 
 #[test]

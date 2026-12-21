@@ -1,6 +1,6 @@
-# Stickler for Android
+# Goby for Android
 
-A native Android app. On a phone, notes live in a grid and open full screen, rather than in windows. Notes **behave** exactly as the features describe (they hold the same things, compute the same answers, and round-trip byte for byte), but they **look** like native Android notes, built from Material 3, as if Stickler had been designed for Android first. Wherever the Mac follows a macOS convention, Android follows Android's.
+A native Android app. On a phone, notes live in a grid and open full screen, rather than in windows. Notes **behave** exactly as the features describe (they hold the same things, compute the same answers, and round-trip byte for byte), but they **look** like native Android notes, built from Material 3, as if Goby had been designed for Android first. Wherever the Mac follows a macOS convention, Android follows Android's.
 
 Code in `apps/android/`. Build steps and folders in `apps/android/README.md`; user-visible changes in `apps/android/CHANGELOG.md`. What isn't built yet is in each feature's section below ("Not built", "Gaps"); what comes next for Android is in the roadmap (`specs/project.md`) and [initiatives/rust-core.md](../initiatives/rust-core.md).
 
@@ -18,7 +18,7 @@ Code in `apps/android/`. Build steps and folders in `apps/android/README.md`; us
 - kotlinx.serialization (`JsonObject` at the edges, so unknown keys survive); coroutines and Flow; DataStore for settings; no Room (notes are files).
 - **The core's editor decides what an edit does** (`NoteEditText`; [edit-api.md](../old/edit-api.md), "Android: where it's got to"). The view sends what the person did (`perform`) and makes the changes the core's `NoteEditor` gives back (`apply`, `make`). What the keyboard types goes into the text as Android puts it there, and is then sent as the input it amounts to (`typed`: the characters it actually changed, as `Type`, `Return`, `Backspace` or `Delete`); when the core does just that, the keyboard's text stays, so the word it's composing isn't disturbed, and otherwise its edit is taken back (`takeBack`) and the core's made. Edits the view makes itself (a `:paste` writing, an object changed in place) are recorded (`recordEdit`, `viewEdit`). The core keeps undo. In a debug build `verifyCore` compares the view with the core after every edit (in notes up to 20,000 characters), and the device tests fail on a mismatch. The view's text is the core's plus, at most, the `TRAILER` at its end.
 - **The Rust core** (`core/`): Gradle's `buildRustCore` runs `core/scripts/build.sh android` before every build (needs the Rust toolchain and `cargo-ndk`, `core/README.md`), putting arm64-v8a and x86_64 `.so` files and the UniFFI Kotlin bindings in `app/build/rust`. The bindings use JNA (`jna` aar; the jar in unit tests, which load the host library through `jna.library.path`). Not built for 32-bit ABIs yet. The app uses it for the library and its files, sync, editing and undo (`NoteEditor`), the open note's structure (`OpenNote`), widgets, the lists above the keyboard and the Markdown export.
-- `applicationId` and namespace `app.stickler.android`.
+- `applicationId` and namespace `app.gobynotes.android`.
 
 ## Structure
 
@@ -160,9 +160,9 @@ Bold, Italic and Highlight are disabled in a code block.
 
 ### Copy and paste ([features/copy-and-paste.md](../features/copy-and-paste.md))
 
-**Design.** Copying gives Markdown text and HTML. Pasting Markdown converts as specified. Share to Stickler: text, links and images from other apps make a new note. *Not built: Plain Copy and Plain Paste; Markdown in pasted table cells stays text.*
+**Design.** Copying gives Markdown text and HTML. Pasting Markdown converts as specified. Share to Goby: text, links and images from other apps make a new note. *Not built: Plain Copy and Plain Paste; Markdown in pasted table cells stays text.*
 
-**Implementation.** Pasting is the core's: Stickler's own copy as `PasteNote`, other apps' HTML as `PasteRich` (bold, italic and strikethrough read by `fromHtml`), plain text as `Paste`. Copying is still Android's (`NoteHtml.kt`, the fragment in the clip's extras), as the Mac's is, until Copy offers its choice of forms. `Paste.kt` is left for `:paste`'s writes.
+**Implementation.** Pasting is the core's: Goby's own copy as `PasteNote`, other apps' HTML as `PasteRich` (bold, italic and strikethrough read by `fromHtml`), plain text as `Paste`. Copying is still Android's (`NoteHtml.kt`, the fragment in the clip's extras), as the Mac's is, until Copy offers its choice of forms. `Paste.kt` is left for `:paste`'s writes.
 
 ### Break out to a new note ([features/break-out.md](../features/break-out.md))
 
@@ -184,7 +184,7 @@ Bold, Italic and Highlight are disabled in a code block.
 
 ### Images ([features/images.md](../features/images.md))
 
-**Design.** Toolbar Image (photo picker), paste, camera, share-to-Stickler. Long-press (`ImageSheet`): Fill width, Alignment, Background, Crop, Remove crop, Share, Save to device, Delete. Drag the corner to set the width. *Gaps: animated images don't play; saving needs Android 10 or later.*
+**Design.** Toolbar Image (photo picker), paste, camera, share-to-Goby. Long-press (`ImageSheet`): Fill width, Alignment, Background, Crop, Remove crop, Share, Save to device, Delete. Drag the corner to set the width. *Gaps: animated images don't play; saving needs Android 10 or later.*
 
 **Implementation.** `ImageDecoder`; SVG through a small pinned library; TIFF and PDF shown as labelled placeholders.
 

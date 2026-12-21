@@ -1,6 +1,6 @@
 # Sharing
 
-People with accounts on the same [Stickler Server](../apps/server.md) can share notes with each other. Sharing is with individual people only.
+People with accounts on the same [Goby Server](../apps/server.md) can share notes with each other. Sharing is with individual people only.
 
 ## Sharing a note
 

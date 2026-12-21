@@ -1,6 +1,6 @@
-# Stickler sync format
+# Goby sync format
 
-**Mapping version 2.** How a note ([NoteFormat.md](NoteFormat.md), formatVersion 2) is kept in Automerge documents for Stickler Server (`specs/features/sync.md`; the server is `specs/apps/server.md`). The server reads notes back with this mapping too (for the admin panel and export) but never writes them. There's one implementation, in the Rust core (`core/`, `specs/initiatives/rust-core.md`), which every app and the server use. The fixtures in [`fixtures/sync/`](fixtures/sync) are its tests. When this document and the fixtures disagree, the fixtures win.
+**Mapping version 2.** How a note ([NoteFormat.md](NoteFormat.md), formatVersion 2) is kept in Automerge documents for Goby Server (`specs/features/sync.md`; the server is `specs/apps/server.md`). The server reads notes back with this mapping too (for the admin panel and export) but never writes them. There's one implementation, in the Rust core (`core/`, `specs/initiatives/rust-core.md`), which every app and the server use. The fixtures in [`fixtures/sync/`](fixtures/sync) are its tests. When this document and the fixtures disagree, the fixtures win.
 
 **Lines are blocks.** Each line of the note starts with an Automerge **block** in the shared `text` that holds its style, the way Automerge's rich text keeps paragraphs. So a line's style is one value: two people changing it at once leave one of their choices, never stray characters, and a line's data goes with the line when text is typed or lines are joined (`specs/long/2026-12-05-automerge-storage-spike.md`).
 
@@ -134,9 +134,9 @@ Reading the documents back gives a note in the format's canonical form, which is
 
 ## Protocol
 
-**Protocol version 2.** How a device talks to Stickler Server. Version 2 is version 1 with documents in mapping version 2. Servers speak only 2, so apps on protocol 1 stop syncing until they're updated. The protocol version is separate from the app and server versions: a server lists the versions it speaks in `GET /api/info`, a device sends the one it speaks when it signs in, and a device that speaks none of them can't sync until it's updated. There's no promise to keep speaking older versions while Stickler is unreleased.
+**Protocol version 2.** How a device talks to Goby Server. Version 2 is version 1 with documents in mapping version 2. Servers speak only 2, so apps on protocol 1 stop syncing until they're updated. The protocol version is separate from the app and server versions: a server lists the versions it speaks in `GET /api/info`, a device sends the one it speaks when it signs in, and a device that speaks none of them can't sync until it's updated. There's no promise to keep speaking older versions while Goby is unreleased.
 
-Every request but `GET /api/info`, signing in and accepting an invite carries the device's token as `Authorization: Bearer <token>`. WebSocket clients that can't set headers put it in the URL instead: `/api/ws?token=<token>`. Everything else is HTTPS only, unless the server sets `STICKLER_ALLOW_HTTP`.
+Every request but `GET /api/info`, signing in and accepting an invite carries the device's token as `Authorization: Bearer <token>`. WebSocket clients that can't set headers put it in the URL instead: `/api/ws?token=<token>`. Everything else is HTTPS only, unless the server sets `GOBY_ALLOW_HTTP`.
 
 Bodies are JSON. An error is a status and `{"error": "<code>", "message": "<plain words to show>"}`, sometimes with more fields. Codes a device acts on:
 
@@ -180,7 +180,7 @@ A **profile** is `{username, displayName, color, photo}`: `color` is `#RRGGBB`, 
 
 ### Images
 
-- `PUT /api/images/<name>` with the image's bytes: `<name>` is as in the note format (the first 32 hex digits of the bytes' SHA-256, `.`, the extension), checked against the bytes. 201 when stored, 204 when the server already has it; 400 `hash_mismatch` or `bad_name`, 413 `too_large` (over `STICKLER_MAX_IMAGE_MB`), 507 `storage_full`.
+- `PUT /api/images/<name>` with the image's bytes: `<name>` is as in the note format (the first 32 hex digits of the bytes' SHA-256, `.`, the extension), checked against the bytes. 201 when stored, 204 when the server already has it; 400 `hash_mismatch` or `bad_name`, 413 `too_large` (over `GOBY_MAX_IMAGE_MB`), 507 `storage_full`.
 - `GET /api/images/<name>` (or `HEAD`): for whoever uploaded it, or anyone who can see a note that uses it. Otherwise 404.
 
 ### `/api/ws`: documents
@@ -233,7 +233,7 @@ A device catches up on a notice of a kind it doesn't know. A device that was off
 
 The core also checks that each note fixture goes into new documents and reads back as itself, byte for byte, both in memory and after saving and loading the documents, as one change each, and that applying it again changes nothing.
 
-`cargo test` in `core/` runs these checks, and `STICKLER_WRITE_SYNC_FIXTURES=1 cargo test` rewrites the documents and each `merged.json`. The server reads the documents with `npm test` in `apps/server`. The documents change on every run (new actor IDs and times), so only commit them when the mapping changed.
+`cargo test` in `core/` runs these checks, and `GOBY_WRITE_SYNC_FIXTURES=1 cargo test` rewrites the documents and each `merged.json`. The server reads the documents with `npm test` in `apps/server`. The documents change on every run (new actor IDs and times), so only commit them when the mapping changed.
 
 ## Versions
 

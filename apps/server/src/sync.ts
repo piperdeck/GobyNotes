@@ -112,7 +112,7 @@ export function createRepo(wss: WebSocketServer, storage: any, hooks: SyncHooks)
   const repo = new Repo({
     network: [adapter],
     storage,
-    peerId: `stickler-server-${randomUUID()}` as PeerId,
+    peerId: `goby-server-${randomUUID()}` as PeerId,
     shareConfig: {
       announce: async () => false,
       access: async (peer, docId) => {

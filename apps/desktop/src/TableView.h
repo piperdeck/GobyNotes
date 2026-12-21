@@ -54,9 +54,9 @@ public:
     };
     QVector<Cursor> cursors() const;
     void setCursors(const QVector<Cursor>& cursors);
-    void putCursors(const rust::Vec<stickler::CellCursor>& cursors);
+    void putCursors(const rust::Vec<goby::CellCursor>& cursors);
     // Every cursor, as the core has them.
-    std::vector<stickler::CellCursor> cellCursors() const { return spans(cursors()); }
+    std::vector<goby::CellCursor> cellCursors() const { return spans(cursors()); }
     // Where a cell, or a column's or row's handle, is drawn.
     QRectF cellRect(int row, int column) const;
     QRectF handleRect(bool column, int index) const;
@@ -96,8 +96,8 @@ private:
     int lineAt(bool column, const QPointF& point) const;
 
     // Sends a change to the table; `first`…`last` are rows or columns.
-    void change(stickler::TableKind kind, int first = 0, int last = 0, double size = -1);
-    void format(stickler::InputKind kind, const QString& text, Range range);
+    void change(goby::TableKind kind, int first = 0, int last = 0, double size = -1);
+    void format(goby::InputKind kind, const QString& text, Range range);
     void clearCells(Range range);
     bool pasteCells(const QMimeData* data, Cell cell);
     void copyCells();
@@ -110,10 +110,10 @@ private:
     void moveLine(Direction to);
     void extend(Direction to);
     Range selection() const;
-    static stickler::CellCursor span(const Cursor& c);
-    std::vector<stickler::CellCursor> spans(const QVector<Cursor>& cursors) const;
+    static goby::CellCursor span(const Cursor& c);
+    std::vector<goby::CellCursor> spans(const QVector<Cursor>& cursors) const;
     // Does an input at every cursor.
-    void inputAtAll(const stickler::Input& input);
+    void inputAtAll(const goby::Input& input);
     bool keyAtAll(QKeyEvent* event);
     void moveAll(QKeyEvent* event);
     // Alt+click and Alt+drag, in table coordinates.
@@ -126,7 +126,7 @@ private:
 
     NoteEdit* m_note;
     int m_at;
-    stickler::TableInfo m_info;
+    goby::TableInfo m_info;
     QString m_key;
     std::vector<Drawn> m_cells;
     ObjectRenderer* m_objects;
@@ -142,7 +142,7 @@ private:
     bool m_fromEditor = false;
 
     QVector<Cursor> m_more;
-    std::optional<rust::Box<stickler::CellCursors>> m_many;
+    std::optional<rust::Box<goby::CellCursors>> m_many;
     QVector<Cell> m_manyCells;
     // While a cursor's being added with the mouse.
     std::optional<Cursor> m_adding;

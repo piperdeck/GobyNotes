@@ -17,7 +17,7 @@
 - A tag is a single object, like a [link chip](links.md): it can't be edited or formatted, only deleted whole and typed again. Undo straight after choosing one turns it back into the text typed.
 - It's drawn as a chip: bold, in a deep shade of the note's color, on a rounded fill in the accent color or the tag's own color, with its `#` fainter.
 - **Tag colors:** red, orange, yellow, green, teal, blue, purple, pink or gray, chosen from the tag in a note or in [All Notes](all-notes.md). They're a synced [setting](settings.md).
-- Copied to other apps and exported, a tag is the text `#garden`. Copied and pasted within Stickler, it stays a tag. Pasted from elsewhere, `#garden` is text.
+- Copied to other apps and exported, a tag is the text `#garden`. Copied and pasted within Goby, it stays a tag. Pasted from elsewhere, `#garden` is text.
 
 ## Across notes
 

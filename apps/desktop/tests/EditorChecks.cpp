@@ -268,7 +268,7 @@ private slots:
         e.selectAll();
         QTest::keyClick(&e, Qt::Key_C, Qt::ControlModifier);
         QCOMPARE(QApplication::clipboard()->text(), QString("# Trip\n- [x] book cabin\n- call sam"));
-        QVERIFY(QApplication::clipboard()->mimeData()->hasFormat("application/x-stickler-note"));
+        QVERIFY(QApplication::clipboard()->mimeData()->hasFormat("application/x-goby-note"));
         QTest::keyClick(&e, Qt::Key_C, Qt::ControlModifier | Qt::ShiftModifier);
         QCOMPARE(QApplication::clipboard()->text(), QString("Trip\nbook cabin\ncall sam"));
         // Plain Paste: exactly the text.
@@ -322,7 +322,7 @@ private slots:
         e.uncheckDone(4);
         QCOMPARE(e.documentText(), QString("b\nc\na\nafter"));
         e.undo();
-        e.setSmartChoice(stickler::SmartChoice::Off);
+        e.setSmartChoice(goby::SmartChoice::Off);
         QCOMPARE(e.documentText(), QString("b\nc\na\nafter"));
         QVERIFY(e.lineStyle(4).contains("true"));
         QVERIFY(e.file().contains("smartChecklists"));

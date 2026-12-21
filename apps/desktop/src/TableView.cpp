@@ -356,7 +356,7 @@ void TableView::activate(Cell cell, Caret caret, bool keepStart) {
         m_editor->onKey = [this](QKeyEvent* e) { return editorKey(e); };
         m_editor->onPaste = [this](const QMimeData* data) { return m_active && m_more.isEmpty() && pasteCells(data, *m_active); };
         m_editor->onMenu = [this](QMenu& menu) { if (m_active) { menu.addSeparator(); fillMenu(menu, {Hit::InCell, *m_active}); } };
-        m_editor->onText = [this](const QString& text) { if (m_more.isEmpty()) return false; inputAtAll(NoteEdit::input(stickler::InputKind::Type, text)); return true; };
+        m_editor->onText = [this](const QString& text) { if (m_more.isEmpty()) return false; inputAtAll(NoteEdit::input(goby::InputKind::Type, text)); return true; };
         m_editor->onAltMouse = [this](QMouseEvent* e) { return addCursor(e, mapFromGlobal(e->globalPosition())); };
         connect(m_editor, &NoteEdit::edited, this, &TableView::editorChanged);
         m_editor->show();
@@ -394,12 +394,12 @@ void TableView::editorChanged() {
     layOutEditor();
 }
 
-void TableView::change(stickler::TableKind kind, int first, int last, double size) {
+void TableView::change(goby::TableKind kind, int first, int last, double size) {
     m_note->applyTable(m_note->core().change_table(uint32_t(m_at), {kind, uint32_t(first), uint32_t(last), size}, m_note->spans()));
 }
 
-void TableView::format(stickler::InputKind kind, const QString& text, Range r) {
-    const stickler::Input input{kind, rstr(text), rust::Vec<rust::String>(), false, rust::String(), -1};
+void TableView::format(goby::InputKind kind, const QString& text, Range r) {
+    const goby::Input input{kind, rstr(text), rust::Vec<rust::String>(), false, rust::String(), -1};
     m_note->applyTable(m_note->core().format_cells(uint32_t(m_at), {uint32_t(r.top), uint32_t(r.left), uint32_t(r.bottom), uint32_t(r.right)}, input, m_note->spans()));
 }
 
@@ -409,7 +409,7 @@ void TableView::clearCells(Range r) {
 
 void TableView::insertLine(bool column, int index) {
     const Cell from = m_active.value_or(Cell{});
-    change(column ? stickler::TableKind::InsertColumn : stickler::TableKind::InsertRow, index);
+    change(column ? goby::TableKind::InsertColumn : goby::TableKind::InsertRow, index);
     activate(column ? Cell{from.row, index} : Cell{index, from.column});
 }
 
@@ -483,7 +483,7 @@ void TableView::navigate(Direction to, bool byReturn, bool byTab) {
     case Right:
         if (cell.column + 1 == columns()) {
             if (!byTab) return QApplication::beep();
-            change(stickler::TableKind::InsertColumn, columns());
+            change(goby::TableKind::InsertColumn, columns());
         }
         ++cell.column;
         break;
@@ -495,7 +495,7 @@ void TableView::navigate(Direction to, bool byReturn, bool byTab) {
         if (byReturn) cell.column = m_startColumn;
         if (cell.row + 1 == rows()) {
             if (!byReturn) return m_note->leaveTable(this, true, true);
-            change(stickler::TableKind::InsertRow, rows());
+            change(goby::TableKind::InsertRow, rows());
         }
         ++cell.row;
         break;
@@ -527,18 +527,18 @@ void TableView::moveLine(Direction to) {
     const int from = k;
     k += to == Left || to == Up ? -1 : 1;
     if (k < 0 || k >= (column ? columns() : rows())) return QApplication::beep();
-    change(column ? stickler::TableKind::MoveColumn : stickler::TableKind::MoveRow, from, k);
+    change(column ? goby::TableKind::MoveColumn : goby::TableKind::MoveRow, from, k);
     activate(cell, Caret::Keep);
 }
 
 // MARK: Several cursors
 
-stickler::CellCursor TableView::span(const Cursor& c) {
+goby::CellCursor TableView::span(const Cursor& c) {
     return {uint32_t(c.cell.row), uint32_t(c.cell.column), uint32_t(std::min(c.anchor, c.head)), uint32_t(std::abs(c.head - c.anchor))};
 }
 
-std::vector<stickler::CellCursor> TableView::spans(const QVector<Cursor>& cursors) const {
-    std::vector<stickler::CellCursor> out;
+std::vector<goby::CellCursor> TableView::spans(const QVector<Cursor>& cursors) const {
+    std::vector<goby::CellCursor> out;
     for (const Cursor& c : cursors) out.push_back(span(c));
     return out;
 }
@@ -556,9 +556,9 @@ void TableView::setCursors(const QVector<Cursor>& wanted) {
     for (const Cursor& c : wanted) if (!cells.contains(c.cell)) cells << c.cell;
     QVector<Cursor> next;
     for (const Cell& cell : cells) {
-        std::vector<stickler::Span> in;
+        std::vector<goby::Span> in;
         for (const Cursor& c : wanted) if (c.cell == cell) in.push_back({span(c).location, span(c).length});
-        for (const auto& m : stickler::merge_cursors({in.data(), in.size()})) {
+        for (const auto& m : goby::merge_cursors({in.data(), in.size()})) {
             const int start = int(m.location), end = start + int(m.length);
             const bool backwards = std::any_of(wanted.begin(), wanted.end(), [&](const Cursor& c) { return c.cell == cell && c.head == start && c.anchor > c.head; });
             next << Cursor{cell, backwards ? end : start, backwards ? start : end};
@@ -584,14 +584,14 @@ void TableView::setCursors(const QVector<Cursor>& wanted) {
     update();
 }
 
-void TableView::putCursors(const rust::Vec<stickler::CellCursor>& cursors) {
+void TableView::putCursors(const rust::Vec<goby::CellCursor>& cursors) {
     QVector<Cursor> next;
     for (const auto& c : cursors) next << Cursor{{int(c.row), int(c.column)}, int(c.location), int(c.location + c.length)};
     m_many.reset();
     setCursors(next);
 }
 
-void TableView::inputAtAll(const stickler::Input& input) {
+void TableView::inputAtAll(const goby::Input& input) {
     const QVector<Cursor> all = cursors();
     QVector<Cell> cells;
     for (const Cursor& c : all) if (!cells.contains(c.cell)) cells << c.cell;
@@ -643,7 +643,7 @@ void TableView::moveAll(QKeyEvent* e) {
 
 // The keys while there are several cursors: all of them, so none reaches just the main one's text.
 bool TableView::keyAtAll(QKeyEvent* e) {
-    using K = stickler::InputKind;
+    using K = goby::InputKind;
     const auto mods = e->modifiers() & ~Qt::KeypadModifier;
     const bool ctrl = mods & Qt::ControlModifier, alt = mods & Qt::AltModifier, shift = mods & Qt::ShiftModifier;
     const auto input = [this](K kind, const QString& text = {}) { inputAtAll(NoteEdit::input(kind, text)); return true; };
@@ -665,7 +665,7 @@ bool TableView::keyAtAll(QKeyEvent* e) {
         const QMimeData* data = QApplication::clipboard()->mimeData();
         if (!data) return true;
         if (!data->hasFormat(NoteEdit::FragmentType)) return input(K::Paste, data->text());
-        stickler::Input note = NoteEdit::input(K::PasteNote);
+        goby::Input note = NoteEdit::input(K::PasteNote);
         note.json = rstr(QString::fromUtf8(data->data(NoteEdit::FragmentType)));
         inputAtAll(note);
         return true;
@@ -804,8 +804,8 @@ void TableView::removeLines() {
     const Range s = selection();
     const bool wholeRows = s.left == 0 && s.right == columns() - 1, wholeColumns = s.top == 0 && s.bottom == rows() - 1;
     if (wholeRows && wholeColumns) return m_note->deleteTable(this);
-    if (wholeRows) { change(stickler::TableKind::RemoveRows, s.top, s.bottom); activate({s.top, 0}, Caret::End); }
-    else if (wholeColumns) { change(stickler::TableKind::RemoveColumns, s.left, s.right); activate({0, s.left}, Caret::End); }
+    if (wholeRows) { change(goby::TableKind::RemoveRows, s.top, s.bottom); activate({s.top, 0}, Caret::End); }
+    else if (wholeColumns) { change(goby::TableKind::RemoveColumns, s.left, s.right); activate({0, s.left}, Caret::End); }
     else clearCells(s);
 }
 
@@ -863,7 +863,7 @@ void TableView::keyPressEvent(QKeyEvent* e) {
     case Qt::Key_Tab:
     case Qt::Key_Return:
     case Qt::Key_Enter:
-        if (mods == Qt::ControlModifier) return format(stickler::InputKind::ToggleChecked, {}, s);
+        if (mods == Qt::ControlModifier) return format(goby::InputKind::ToggleChecked, {}, s);
         return activate({s.top, s.left});
     default: break;
     }
@@ -894,7 +894,7 @@ void TableView::mousePressEvent(QMouseEvent* e) {
     // A checkbox ticks, wherever the cursor is.
     if (notetext::styleName(drawn.style) == "checklist" && QRectF(inner.left(), inner.top(), notetext::MarkerWidth - 2, drawn.doc->begin().layout()->lineAt(0).height()).contains(e->position())) {
         m_pressed = {};
-        format(stickler::InputKind::ToggleChecked, {}, {cell.row, cell.column, cell.row, cell.column});
+        format(goby::InputKind::ToggleChecked, {}, {cell.row, cell.column, cell.row, cell.column});
         return;
     }
     if (e->modifiers() & Qt::ShiftModifier) {
@@ -942,7 +942,7 @@ void TableView::mouseReleaseEvent(QMouseEvent* e) {
     m_dragged = false;
     m_dropAt = -1;
     m_newSize = -1;
-    using K = stickler::TableKind;
+    using K = goby::TableKind;
     const int c = was.cell.column, r = was.cell.row;
     switch (was.kind) {
     case Hit::InCell: if (!dragged) { m_more.clear(); activate(was.cell); } break;
@@ -964,8 +964,8 @@ void TableView::mouseReleaseEvent(QMouseEvent* e) {
 void TableView::mouseDoubleClickEvent(QMouseEvent* e) {
     if ((e->modifiers() & Qt::AltModifier) && addCursor(e, e->position())) return;
     const Hit h = hit(e->position());
-    if (h.kind == Hit::ColumnEdge) change(stickler::TableKind::SetWidths, h.cell.column, h.cell.column);
-    else if (h.kind == Hit::RowEdge) change(stickler::TableKind::SetHeights, h.cell.row, h.cell.row);
+    if (h.kind == Hit::ColumnEdge) change(goby::TableKind::SetWidths, h.cell.column, h.cell.column);
+    else if (h.kind == Hit::RowEdge) change(goby::TableKind::SetHeights, h.cell.row, h.cell.row);
     else mousePressEvent(e);
 }
 
@@ -988,7 +988,7 @@ void TableView::contextMenuEvent(QContextMenuEvent* e) {
 }
 
 void TableView::fillMenu(QMenu& menu, const Hit& h) {
-    using K = stickler::TableKind;
+    using K = goby::TableKind;
     const int c = h.cell.column, r = h.cell.row;
     const bool ofColumn = h.kind == Hit::Column || h.kind == Hit::ColumnEdge, ofRow = h.kind == Hit::Row || h.kind == Hit::RowEdge;
     // Every row or column selected whole, when this is one of them.

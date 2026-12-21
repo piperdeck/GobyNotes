@@ -3,7 +3,7 @@
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
-use stickler_core::library::{NoteLibrary, NoteFiles};
+use goby_core::library::{NoteLibrary, NoteFiles};
 
 #[derive(Default)]
 struct Files {

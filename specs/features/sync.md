@@ -2,30 +2,30 @@
 
 ## Ways to sync
 
-Stickler's apps are free and fully usable without paying for anything, however a person syncs:
+Goby's apps are free and fully usable without paying for anything, however a person syncs:
 
 | Way | For | Gives | Needs |
 | --- | --- | --- | --- |
 | None | One device | Notes on this device | Nothing |
 | [P2P](p2p-sync.md) (aspirational) | Free sync, no server | A person's own devices, directly | A LAN or a VPN of their own (such as Tailscale); a phone's changes arrive only while another peer is reachable |
-| Stickler Server, self-hosted (below) | Sharing, and phones' changes always arriving | Sync, [sharing](sharing.md), [live editing](live-editing.md) | Running a server |
-| Hosted Stickler Sync | Sync with nothing to set up | The same as a server | An account (planned, possibly paid) |
+| Goby Server, self-hosted (below) | Sharing, and phones' changes always arriving | Sync, [sharing](sharing.md), [live editing](live-editing.md) | Running a server |
+| Hosted Goby Sync | Sync with nothing to set up | The same as a server | An account (planned, possibly paid) |
 
-[Markdown folders](markdown-folders.md) (aspirational), through Stickler Monitor, keep a folder of Markdown files in step with Stickler, and work with any of these. The rest of this spec is about Stickler Server, and the hosted version is the same thing run for the person.
+[Markdown folders](markdown-folders.md) (aspirational), through Goby Monitor, keep a folder of Markdown files in step with Goby, and work with any of these. The rest of this spec is about Goby Server, and the hosted version is the same thing run for the person.
 
-## Stickler Server
+## Goby Server
 
-Notes sync between a person's devices through **Stickler Server**, a server they (or someone they trust) run themselves. How the server works is in [apps/server.md](../apps/server.md); what the data looks like is in `format/SyncFormat.md`. Sharing with other people is in [sharing](sharing.md), and editing together in [live-editing](live-editing.md).
+Notes sync between a person's devices through **Goby Server**, a server they (or someone they trust) run themselves. How the server works is in [apps/server.md](../apps/server.md); what the data looks like is in `format/SyncFormat.md`. Sharing with other people is in [sharing](sharing.md), and editing together in [live-editing](live-editing.md).
 
 ## Connecting
 
-1. In the sync settings, choose Stickler Server, and pick a server found on the local network or type its address (`notes.example.com`, `notes.example.com:8443`, `https://…/stickler`, an IP address; `https://` is assumed).
-2. Stickler looks for it and shows its name, or says plainly why it can't: no server there, a server that needs a newer Stickler, an untrusted certificate, one that refuses unencrypted connections, or an address that can't be reached.
+1. In the sync settings, choose Goby Server, and pick a server found on the local network or type its address (`notes.example.com`, `notes.example.com:8443`, `https://…/goby`, an IP address; `https://` is assumed).
+2. Goby looks for it and shows its name, or says plainly why it can't: no server there, a server that needs a newer Goby, an untrusted certificate, one that refuses unencrypted connections, or an address that can't be reached.
 3. Sign in with a username and password, or join with an invite code. The password is never stored: signing in gives the device a token, kept in the platform's secure storage. The device sends its name and platform. If the password is a temporary one from the admin (a new account, or a reset), the sign-in form asks for a new one, typed twice, and then signs in with it.
-4. Before the first sync, Stickler says what will happen ("Upload 31 notes from this Mac and download 12 from the server?"), offers to replace this device's notes with the server's instead, and backs up the local library first.
+4. Before the first sync, Goby says what will happen ("Upload 31 notes from this Mac and download 12 from the server?"), offers to replace this device's notes with the server's instead, and backs up the local library first.
 5. Every note and image either side doesn't have goes across. Notes are matched by id; one on both sides is merged, never duplicated.
 
-A device has one account on one server. **Encrypted connections only**, unless the server allows plain HTTP: then a device warns once, and connects only to private addresses. A self-signed certificate can be trusted once, with a warning if it ever changes. *Not built yet: finding servers on the local network (the server already advertises itself as `_stickler._tcp` with Bonjour), and trusting self-signed certificates. Since the apps sync on the Rust core, a certificate the device already trusts works (the Keychain on the Mac, user certificates on Android). Trusting one in the app should pin the root of its chain (or its public key), not the server's own certificate: Caddy's local authority replaces that about every 12 hours, and its intermediate weekly.*
+A device has one account on one server. **Encrypted connections only**, unless the server allows plain HTTP: then a device warns once, and connects only to private addresses. A self-signed certificate can be trusted once, with a warning if it ever changes. *Not built yet: finding servers on the local network (the server already advertises itself as `_goby._tcp` with Bonjour), and trusting self-signed certificates. Since the apps sync on the Rust core, a certificate the device already trusts works (the Keychain on the Mac, user certificates on Android). Trusting one in the app should pin the root of its chain (or its public key), not the server's own certificate: Caddy's local authority replaces that about every 12 hours, and its intermediate weekly.*
 
 ## While connected
 
@@ -49,7 +49,7 @@ Content and look sync; window position, pins and collapsed-to-strip stay on each
 
 ## Signing out
 
-Keeps every note the person owns on the device. Notes others shared with them are removed, and Stickler says so first. The device's token is revoked.
+Keeps every note the person owns on the device. Notes others shared with them are removed, and Goby says so first. The device's token is revoked.
 
 ## Later
 

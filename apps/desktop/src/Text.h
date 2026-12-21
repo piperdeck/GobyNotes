@@ -38,7 +38,7 @@ QString styleName(const QJsonObject& style);
 bool hasMarker(const QString& name);
 
 // Makes one of the core's changes to `doc`.
-void apply(QTextDocument* doc, const stickler::Change& change, const Look& look);
+void apply(QTextDocument* doc, const goby::Change& change, const Look& look);
 
 // Draws a bullet, checklist circle or quote bar in `box` (just before the line's text); a quote's bar runs to `bottom`.
 void drawMarker(QPainter& p, const QJsonObject& style, const QRectF& box, qreal bottom, const QColor& ink, const QColor& faint);

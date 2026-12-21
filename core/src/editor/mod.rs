@@ -154,7 +154,7 @@ pub enum Input {
     InsertObject { list: String, json: Note },
     /// Pastes text: Markdown made structure, or with `plain`, exactly as it is (Plain Paste).
     Paste { text: String, plain: bool },
-    /// Pastes Stickler's own format, a note holding what was copied (`Editor::copy`): everything kept.
+    /// Pastes Goby's own format, a note holding what was copied (`Editor::copy`): everything kept.
     PasteNote { note: Note },
     /// Text from another app with the formatting it came with (a note of nothing but text, marks and, where the app has
     /// read them already, links and stamps): its Markdown is made structure, as `Paste`'s is.

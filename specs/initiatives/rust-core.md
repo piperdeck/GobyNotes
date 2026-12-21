@@ -2,12 +2,12 @@
 
 ## Steps
 
-Extract, don't rewrite. Each step moves one piece into `core/`, replacing Android's Kotlin port first (it's smaller), then the Mac's `SticklerCore` and `SticklerSync`. Each step's done when `scripts/check-all.sh` passes with the fixtures unchanged.
+Extract, don't rewrite. Each step moves one piece into `core/`, replacing Android's Kotlin port first (it's smaller), then the Mac's `GobyCore` and `GobySync`. Each step's done when `scripts/check-all.sh` passes with the fixtures unchanged.
 
 | # | Step | State |
 | --- | --- | --- |
 | 1 | Spike: `core/` crate, UniFFI into both apps, a WebAssembly build, and how it fits each build (an XCFramework for SwiftPM, `cargo-ndk` for Gradle) | Done 2026-12-13 ([writeup](../long/2026-12-13-rust-core-spike.md)) |
-| 2 | The note ↔ Automerge mapping as **mapping version 2 (blocks)**, on the `automerge` crate directly: **used for Android's sync** ([server-sync](../old/server-sync.md), step 5), by the Mac in place of `SticklerSync`'s mapping, and by the server through the WebAssembly build. Protocol 2 cuts older apps off (approved 2026-12-13). Sync moves into the core on `samod` | Done 2026-12-13 ([writeup](../long/2026-12-13-sync-on-the-core.md)) |
+| 2 | The note ↔ Automerge mapping as **mapping version 2 (blocks)**, on the `automerge` crate directly: **used for Android's sync** ([server-sync](../old/server-sync.md), step 5), by the Mac in place of `GobySync`'s mapping, and by the server through the WebAssembly build. Protocol 2 cuts older apps off (approved 2026-12-13). Sync moves into the core on `samod` | Done 2026-12-13 ([writeup](../long/2026-12-13-sync-on-the-core.md)) |
 | 3 | Note storage: the core owns the library, as Automerge documents on disk, behind a storage interface each platform supplies (files on desktops and phones, the server on the web). Done with step 2 if Android's sync needs it | Decided 2026-12-14 (see "Decided (2026-12-14)"): the Automerge documents become the library, with a JSON file written beside each for reading and recovery. Built as step 7.5, after Windows and before iOS. **Includes the links table** for [Linked from](../features/linked-from.md) |
 | 4 | Loading, normalising and writing notes: formatVersion conversion, and JSON byte-identical to today's (`AppleJson`) | Done 2026-12-14 ("Step 4: where it's got to") |
 | 5 | Parsers (line, code, quote, heading, fold, tag), titles, previews and search | Done 2026-12-14 ("Step 5: where it's got to") |
@@ -16,7 +16,7 @@ Extract, don't rewrite. Each step moves one piece into `core/`, replacing Androi
 | 7.5 | Complete step 3: Automerge documents owned by the core become the source of truth. | Not done |
 | 8 | **iOS** ([ios.md](../apps/ios.md)), the edit API's second user | Not started |
 | Later | The web client ([web.md](../apps/web.md)); Linux on the Windows front end | Not started |
-| Aspirational | [P2P sync](../features/p2p-sync.md) and [Stickler Monitor](../apps/monitor.md), if there's ever a team | — |
+| Aspirational | [P2P sync](../features/p2p-sync.md) and [Goby Monitor](../apps/monitor.md), if there's ever a team | — |
 
 ## Goal and state
 
@@ -59,7 +59,7 @@ Branch `cross-platform/rust-core/changes-3`, started 2026-12-13 from `android/ru
 
 **Done: evaluation.** `core/src/widgets.rs` is a port of the Mac's `WidgetEngine.swift` (sums, counts, math: numbers, expressions, `:=` lines, math areas, sightlines), reading lines through a `Lines` trait: the open note's text and styles (`OpenNote.widgets`), or text in formatVersion 1's form (`Marked`; `widgets_in_marked_text`, which the Mac's checks use). Its tests are the Mac's widget checks, as Android's `WidgetEngineTest` had them, with the same inputs and answers. Words and sentences are counted with `unicode-segmentation`; numbers and `:count`'s regular expressions use `fancy-regex` (look-around and back-references, as ICU has).
 - **Android:** `WidgetEngine` is a thin adapter over `OpenNote.widgets`; the Kotlin engine is gone. Completions use the core's `mathNeedsParentheses` and `formatNumber`.
-- **The Mac:** `WidgetEngine.evaluate` (SticklerKit, `WidgetEngine+Core.swift`) asks the editor's `OpenNote`, or one made for other text; Swift's evaluation is gone. `SticklerCore` keeps the result types, `Numbers.format`, `MathLine` and math's term and name helpers (`termRanges`, `variableName`, `needsParentheses`), which editing math used (boxes, Tab, renaming, `@` operations) until the editing rules moved into the core (gone since 2026-12-17, step 7). 646 checks pass (the 7 that tested the Swift engine's internals are the core's tests now); `typing-perf` 4.9–5.7 ms a keystroke.
+- **The Mac:** `WidgetEngine.evaluate` (GobyKit, `WidgetEngine+Core.swift`) asks the editor's `OpenNote`, or one made for other text; Swift's evaluation is gone. `GobyCore` keeps the result types, `Numbers.format`, `MathLine` and math's term and name helpers (`termRanges`, `variableName`, `needsParentheses`), which editing math used (boxes, Tab, renaming, `@` operations) until the editing rules moved into the core (gone since 2026-12-17, step 7). 646 checks pass (the 7 that tested the Swift engine's internals are the core's tests now); `typing-perf` 4.9–5.7 ms a keystroke.
 
 **Done: speed.** Evaluating every widget cost 16.8 ms an edit in 44,000 characters with a sum, a count and math (`core/tests/widget_speed.rs`, ignored; `--release --ignored --nocapture`), more than the Mac's whole keystroke budget; now 4.3 ms, and 1.8 ms in a note of prose. A sum's numbers are found by hand, as the Mac's pattern finds them (checked against the regex over 20,000 strings: its look-behind made `fancy-regex` slow); the numbers in a line, and a line's words, sentences or characters, are remembered by a hash of the line's text, so a keystroke works out again only the lines it changed. This is the "dependencies" part of the step, done per line rather than per widget: front ends already redraw only the widgets whose values changed. Math is now the biggest part (about 2 ms there): its lines depend on the variables above them, so it isn't remembered.
 
@@ -119,7 +119,7 @@ Started 2026-12-13. The detail, what was learned, and the plan for Android: [lon
 3. ~~Export, paste and completions~~ (done, above) read styles, with an `OpenNote` where they need structure.
 4. The widget engine waits for step 6.
 
-**Done 2026-12-14** on `cross-platform/rust-core/changes-4`: every answer about a whole text is the core's. `CodeParser.fencedBlocks`, the last, asks an `OpenNote` made for the text's lines (`coreNote(lines:)` in SticklerCore, `coreNote(s)` in Android's `Parsers.kt`), now that the widget engines it was kept for are the core's; the debug checks of it against the native scan went with it (they still check the mirror's text).
+**Done 2026-12-14** on `cross-platform/rust-core/changes-4`: every answer about a whole text is the core's. `CodeParser.fencedBlocks`, the last, asks an `OpenNote` made for the text's lines (`coreNote(lines:)` in GobyCore, `coreNote(s)` in Android's `Parsers.kt`), now that the widget engines it was kept for are the core's; the debug checks of it against the native scan went with it (they still check the mirror's text).
 
 **Native on purpose:** what's answered about one line, which costs less than a call into the core: `LineParser.parse` (a line's prefix), `CodeParser.isFence` and `inlineSpans`, `TagParser`'s name rules and spans for typing and search, `HeadingParser`'s marks in text that has them (pasted Markdown). And the Mac's titles and previews (`Note+Display.swift`): it reads them from notes in memory, the open one included; Android's are the core's (`NoteLibrary`).
 
@@ -135,16 +135,16 @@ Branch `cross-platform/rust-core/changes`, started 2026-12-13.
 - **The Mac:** `NoteStore` reads and writes files through the core.
 
 **Done 2026-12-14** on `cross-platform/rust-core/changes-4`:
-- **The Mac converts formatVersion 1 through the core.** `Note(version1:)` (the welcome note, and the checks that build notes from text with markers) writes the note as a formatVersion 1 file for `readNoteFile` and takes the converted text, spans, objects and lines' data from it; `Note`'s decoder does the same for formatVersion 1 JSON (paste fragments). Swift's conversion is gone; the way back to formatVersion 1 (`Note.version1`) is the checks' own (`SticklerChecks/Version1.swift`), since nothing in the app writes formatVersion 1 now.
+- **The Mac converts formatVersion 1 through the core.** `Note(version1:)` (the welcome note, and the checks that build notes from text with markers) writes the note as a formatVersion 1 file for `readNoteFile` and takes the converted text, spans, objects and lines' data from it; `Note`'s decoder does the same for formatVersion 1 JSON (paste fragments). Swift's conversion is gone; the way back to formatVersion 1 (`Note.version1`) is the checks' own (`GobyChecks/Version1.swift`), since nothing in the app writes formatVersion 1 now.
 - **Android** keeps notes in memory in formatVersion 2's form (step 5, stage 1).
-- **Every object is normalised as the Mac's decoder reads it** (`note.rs`): a table's cells rectangular, its formatting cut to its cells' text, its images, links, `:paste` widgets and stamps only in cells that exist and on a U+FFFC of their cell, one to a character, its sizes and frozen rows fitted to it; links, stamps (dates in UTC), tags and checklist marks checked. One the Mac's decoder can't read is dropped on its own, where the Mac's drops its whole list: the core is the better reader, and the Mac reads through it. `FormatConformanceTests.messyObjectsAreReadAsTheMacReadsThem` writes a messy note through Swift's decoder and through the core and gets the same bytes. Against the Mac's 111 real notes the core writes exactly what it did before (`core/tests/real_notes.rs`, opt-in, `STICKLER_NOTES=<folder>`).
+- **Every object is normalised as the Mac's decoder reads it** (`note.rs`): a table's cells rectangular, its formatting cut to its cells' text, its images, links, `:paste` widgets and stamps only in cells that exist and on a U+FFFC of their cell, one to a character, its sizes and frozen rows fitted to it; links, stamps (dates in UTC), tags and checklist marks checked. One the Mac's decoder can't read is dropped on its own, where the Mac's drops its whole list: the core is the better reader, and the Mac reads through it. `FormatConformanceTests.messyObjectsAreReadAsTheMacReadsThem` writes a messy note through Swift's decoder and through the core and gets the same bytes. Against the Mac's 111 real notes the core writes exactly what it did before (`core/tests/real_notes.rs`, opt-in, `GOBY_NOTES=<folder>`).
 
 ### Step 2: where it's got to
 
 Branch `cross-platform/sync/changes-2`, started 2026-12-13.
 
 **Done:**
-- **`samod` checked against Stickler Server** (`spikes/samod/run.sh`): it syncs both ways with JavaScript's automerge-repo through the server's sign-in and permissions, and keeps each change's commit message. `samod` has no `import`, so a document goes in under its note's ID by being put into the repo's storage first (any key under the document's ID), then found.
+- **`samod` checked against Goby Server** (`spikes/samod/run.sh`): it syncs both ways with JavaScript's automerge-repo through the server's sign-in and permissions, and keeps each change's commit message. `samod` has no `import`, so a document goes in under its note's ID by being put into the repo's storage first (any key under the document's ID), then found.
 - **Mapping 2 written down** in `format/SyncFormat.md`, with protocol 2.
 - **The mapping in the core** (`core/src/sync.rs`, `apply` and `read` on a note's JSON), with its tests in `core/tests/sync_fixtures.rs`. The core now writes the sync fixtures (`format/fixtures/sync/<name>.shared.automerge`), in place of each app's.
 - **The server reads notes through the core**, built to WebAssembly (`apps/server/src/mapping.ts`), speaks only protocol 2, and its two skipped tests are back on. Its Docker image builds the core in a first stage, from the repository's root.
@@ -154,7 +154,7 @@ Branch `cross-platform/sync/changes-2`, started 2026-12-13.
 - **The apps' own mapping 1 checks** keep only their in-memory round trips, since the shared fixtures are mapping 2's. The Mac and Android can't sync with a protocol 2 server until they're on the core.
 
 - **Android syncs on it**: `LibraryHost` (the core's `SyncHost` over the library), `Sync` (the account, the token in the Keystore, background catch-up), Settings ▸ Sync, Share…, presence and pausing in the editor; automerge-java is gone and the app is 64-bit only. Its unit tests sync two libraries through a real server. Tried on a Pixel 8 Pro (2026-12-13) against a local test server, with a second device and another account on the core: the device tests pass (the core loads, and Android checks certificates), and signing in, the first upload, notes and edits both ways, presence and cursors, pausing and resuming, Share… both ways, a viewer's read-only note with "Shared by", and signing out all work.
-- **The Mac is on it**: `SticklerSync` is `CoreHost` (the core's `SyncHost` over the `NoteStore`), `SyncSession` on the core's `SyncClient`, and `ServerAPI` over its `Server`; `SticklerKit`'s `SyncedSettings` syncs the settings. `NoteSync`, `SyncEngine`, `RepoTransport`, `LiveSocket`, automerge-swift and automerge-repo-swift are gone. `swift run SticklerChecks server-sync` syncs three Macs through a real server.
+- **The Mac is on it**: `GobySync` is `CoreHost` (the core's `SyncHost` over the `NoteStore`), `SyncSession` on the core's `SyncClient`, and `ServerAPI` over its `Server`; `GobyKit`'s `SyncedSettings` syncs the settings. `NoteSync`, `SyncEngine`, `RepoTransport`, `LiveSocket`, automerge-swift and automerge-repo-swift are gone. `swift run GobyChecks server-sync` syncs three Macs through a real server.
 
 **Done 2026-12-13**, merged into `main` and released in 0.6. Next is step 4; step 3 waits until after step 6.
 
@@ -170,7 +170,7 @@ Branch `cross-platform/sync/changes-2`, started 2026-12-13.
 - The Mac sends synced settings when user defaults change, comparing with the last ones sent or taken, so a setting it doesn't understand from another device is never written back.
 - On Android, text typed in an open note while a change from elsewhere is on its way is typed again into it (`retype` in `format/Changes.kt`), rather than waiting for step 8. Keys arriving in bursts of a few milliseconds can still lose one; typing at a person's pace didn't.
 - The apps' hosts remove a storage key's folders once they're empty, so signing out leaves no empty folders behind.
-- The server's image is built from the repository's root: `docker build -f apps/server/Dockerfile -t stickler-server:dev .` (`apps/server/CLAUDE.md`).
+- The server's image is built from the repository's root: `docker build -f apps/server/Dockerfile -t goby-server:dev .` (`apps/server/CLAUDE.md`).
 
 ### Taken over from Markdown characters
 
@@ -182,7 +182,7 @@ Decided 2026-12-12: [markdown-characters](../old/markdown-characters.md) ends wi
 
 ### Storage
 
-- The core owns storage, so every app reads and writes notes through it. Markdown folders are [Stickler Monitor](../apps/monitor.md)'s business (Mac, Windows, Linux). **Later, the apps watch their own notes' JSON files** (decided 2026-12-14, "Decided (2026-12-14)"): an edit made to one outside Stickler goes into the note through the engine, so it reaches everyone in the note. Not built yet.
+- The core owns storage, so every app reads and writes notes through it. Markdown folders are [Goby Monitor](../apps/monitor.md)'s business (Mac, Windows, Linux). **Later, the apps watch their own notes' JSON files** (decided 2026-12-14, "Decided (2026-12-14)"): an edit made to one outside Goby goes into the note through the engine, so it reaches everyone in the note. Not built yet.
 - Storage is an interface, not file access inside Rust: Android reaches folders outside the app through Kotlin, and the web has no files.
 
 ### Why the mapping comes first
@@ -198,13 +198,13 @@ The questions it set out with:
 
 - What binary size the core adds on each platform, and how long builds take.
 - Whether to keep `automerge-repo` (and its Swift and Java versions) for networking, with the core handing over documents as bytes, or to move sync into the core using a Rust `automerge-repo` implementation. Check what exists and how mature it is.
-- How the Mac's checks (`SticklerChecks`) and Android's device tests run against the core.
+- How the Mac's checks (`GobyChecks`) and Android's device tests run against the core.
 - How Rust connects to Qt: `cxx-qt` or a C interface.
 
 ## Decided (2026-12-11)
 
-1. **Every app uses the core, the Mac and iOS included.** The point is one backend, not two. The Mac's `SticklerCore` and `SticklerSync` are replaced step by step (each step tried on Android first). iOS doesn't start on `SticklerCore`: it starts once the core covers the model and widgets (step 6), after Windows.
-2. **Windows and Linux share one Qt front end.** Compose for Desktop's advantage was reusing Android's Kotlin model, which the core makes moot. Qt's text documents take inline objects (`QTextObjectInterface`) on U+FFFC, as Stickler does. Still to settle in the Windows and Linux specs: Qt Widgets or QML (Widgets' text editing is more mature), and linking Qt dynamically to stay within the LGPL. Qt can't keep a window above others on Wayland: that's the compositor's call.
+1. **Every app uses the core, the Mac and iOS included.** The point is one backend, not two. The Mac's `GobyCore` and `GobySync` are replaced step by step (each step tried on Android first). iOS doesn't start on `GobyCore`: it starts once the core covers the model and widgets (step 6), after Windows.
+2. **Windows and Linux share one Qt front end.** Compose for Desktop's advantage was reusing Android's Kotlin model, which the core makes moot. Qt's text documents take inline objects (`QTextObjectInterface`) on U+FFFC, as Goby does. Still to settle in the Windows and Linux specs: Qt Widgets or QML (Widgets' text editing is more mature), and linking Qt dynamically to stay within the LGPL. Qt can't keep a window above others on Wayland: that's the compositor's call.
 3. **The editing rules move into the core** (with Windows at step 7, decided 2026-12-14; first planned for step 8, with iOS), so Enter, Tab, auto-pairing, break-out and the rest behave the same everywhere. With them:
    - **Undo is the core's**, since it makes the edits. A text view's own undo (Android's snapshot stack included) goes.
    - **Text being composed stays native:** while someone composes a character (an input method, or a long-press accent), the text view handles it alone and only the finished text goes to the core. Each front end's adapter does this, and phones are where it's tested hardest.
@@ -221,7 +221,7 @@ The questions it set out with:
 ## Decided (2026-12-14)
 
 1. **Step 3: Automerge documents are the library, with a JSON copy beside each** (option C of three: the JSON files as the library with Automerge only sync's record; Automerge only; or Automerge with a JSON copy). Each note's Automerge documents are the note, for every user, synced or not, and keep its history. After each save the core also writes the note's JSON file as today's, byte for byte, so notes stay readable and recoverable with ordinary tools; it's never read back except to recover a note or (below) to take in an edit made to it. One copy is the truth, so the two can't disagree as the JSON file and the sync documents can today. The benefit comes with step 8's edit API, when each edit becomes an Automerge change rather than a diff of the whole note, so it's **built before step 8**, not before Windows: Windows uses the core's library through its storage interface either way. Existing libraries are migrated once (synced ones already have their documents).
-2. **The apps watch their notes' JSON files** (later, with or after step 3): when one changes on disk from outside Stickler, the core reads it, diffs it against the note and applies the difference through the engine as an edit, so it shows up in live editing on every device. People can edit notes by editing the JSON files. With the platform's file watcher (inotify on Linux, FSEvents on the Mac, the Windows equivalent: Rust's `notify` crate, as Monitor's). The core must tell its own writes from others' so it doesn't take in what it just wrote. *To decide when built: whether the phones watch too (an Android app's files are private to it, so only on rooted or debug devices).*
+2. **The apps watch their notes' JSON files** (later, with or after step 3): when one changes on disk from outside Goby, the core reads it, diffs it against the note and applies the difference through the engine as an edit, so it shows up in live editing on every device. People can edit notes by editing the JSON files. With the platform's file watcher (inotify on Linux, FSEvents on the Mac, the Windows equivalent: Rust's `notify` crate, as Monitor's). The core must tell its own writes from others' so it doesn't take in what it just wrote. *To decide when built: whether the phones watch too (an Android app's files are private to it, so only on rooted or debug devices).*
 3. **Step 3 includes the links table** for [Linked from](../features/linked-from.md): the core keeps which notes link to which notes and headings, updated in the background whenever a note is saved or synced, and tells the apps which chips to redraw when a note is renamed, trashed or deleted. The feature spec's "How the core keeps it" is the brief. The apps' lists come after, each in its own app spec.
 
 ## Changes

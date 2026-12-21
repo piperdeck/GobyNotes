@@ -52,7 +52,7 @@ pub enum EditInput {
     /// `json` is the object's JSON without `location`.
     InsertObject { list: String, json: String },
     Paste { text: String, plain: bool },
-    /// `note` is Stickler's own format, as `NoteEditor::copy` gives it.
+    /// `note` is Goby's own format, as `NoteEditor::copy` gives it.
     PasteNote { note: String },
     /// Text from another app with the formatting it came with, as a note: its Markdown is made structure.
     PasteRich { note: String },
@@ -451,12 +451,12 @@ impl NoteEditor {
     pub fn cells_json(&self, at: u32, range: CellArea) -> Option<String> {
         Some(Json::Object(self.editor.lock().unwrap().table(at as usize)?.part(range.into()).to_json()).to_string())
     }
-    /// What's pasted (Stickler's own format, or with `rich` text from another app, as `PasteRich` takes it) as cells for
+    /// What's pasted (Goby's own format, or with `rich` text from another app, as `PasteRich` takes it) as cells for
     /// `TableEdit::Paste`; none when it goes into one cell.
     pub fn pasted_cells(&self, note: String, rich: bool) -> Option<String> {
         self.editor.lock().unwrap().pasted_cells(object(&note)?, rich).map(|t| Json::Object(t).to_string())
     }
-    /// What's on the clipboard (Stickler's own format and its text) as cells for `TableEdit::Paste`; none when it goes
+    /// What's on the clipboard (Goby's own format and its text) as cells for `TableEdit::Paste`; none when it goes
     /// into one cell, through its own editor.
     pub fn clipboard_cells(&self, note: Option<String>, text: String) -> Option<String> {
         self.editor.lock().unwrap().clipboard_cells(note.and_then(|n| object(&n)), &text).map(|t| Json::Object(t).to_string())

@@ -503,7 +503,7 @@ impl Editor {
         Cell::of(&super::cursors::joined(cells.iter().flatten().map(Cell::content).collect())).content()
     }
 
-    /// What's pasted (Stickler's own format, or with `rich` text from another app) as cells for `TableOp::Paste`: a
+    /// What's pasted (Goby's own format, or with `rich` text from another app) as cells for `TableOp::Paste`: a
     /// table's, or a row a line, with a column for each tab in other apps' text. None when it goes into one cell.
     pub fn pasted_cells(&self, note: Note, rich: bool) -> Option<Note> {
         let c = Content::from_note(note.clone());
@@ -540,14 +540,14 @@ impl Editor {
         })
     }
 
-    /// What's on the clipboard (Stickler's own format, when it has it, and its text) as a table to paste at a cell with
+    /// What's on the clipboard (Goby's own format, when it has it, and its text) as a table to paste at a cell with
     /// `TableOp::Paste`. None when it goes into one cell, through its own editor.
     pub fn clipboard_cells(&self, note: Option<Note>, text: &str) -> Option<Note> {
         let content = note.map(Content::from_note);
         self.importing(|o| cells_of(content.as_ref(), text, o)).map(|t| t.to_json())
     }
 
-    /// What copying cells gives: Stickler's own format (a note holding a table of them), and tab-separated text.
+    /// What copying cells gives: Goby's own format (a note holding a table of them), and tab-separated text.
     pub fn copy_cells(&self, at: usize, range: CellRange, options: &markdown::MarkdownOptions) -> Option<super::Copied> {
         let part = self.table(at)?.part(range);
         let mut note = Content::plain("");

@@ -1,4 +1,4 @@
-//! Devices syncing through a real Stickler Server (tests/server.mjs starts it), each with its own session: two of one
+//! Devices syncing through a real Goby Server (tests/server.mjs starts it), each with its own session: two of one
 //! account, and one of another it shares with. Needs Node and the server's `npm install`:
 //! `cargo test --test server_sync -- --ignored` (scripts/check-all.sh runs it).
 
@@ -8,9 +8,9 @@ use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use stickler_core::api::Api;
-use stickler_core::engine::{SyncHost, Stored};
-use stickler_core::session::{SyncEvent, TextRange, Session, SyncStatus};
+use goby_core::api::Api;
+use goby_core::engine::{SyncHost, Stored};
+use goby_core::session::{SyncEvent, TextRange, Session, SyncStatus};
 
 /// An app in memory: its notes, images, storage, synced settings, and what the session told it.
 #[derive(Default)]
@@ -147,7 +147,7 @@ async fn devices_sync_through_the_server() {
     until("both on the Mac", async || merged(mac.text(&id))).await;
 
     // An image put in the note on the Mac goes up, and comes down on the phone with the change that uses it.
-    let (image, bytes) = ("61f864d010f4c90c18036fde4a168d6b.png".to_string(), b"Stickler test image bytes".to_vec());
+    let (image, bytes) = ("61f864d010f4c90c18036fde4a168d6b.png".to_string(), b"Goby test image bytes".to_vec());
     mac.images.lock().unwrap().insert(image.clone(), bytes.clone());
     let mut with_image = parse(mac.note(id.clone()).unwrap());
     let location = with_image["text"].as_str().unwrap().encode_utf16().count() + 1;

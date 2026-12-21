@@ -1,10 +1,10 @@
-# Stickler for the web
+# Goby for the web
 
 **Not started.** This is a placeholder, so the plan has a home; give it a real spec (structure, design, and a section per feature) before starting.
 
 ## Plan
 
-- Served by Stickler Server itself ([server.md](server.md), "Later"), so it needs an account on a server, and works only with one.
+- Served by Goby Server itself ([server.md](server.md), "Later"), so it needs an account on a server, and works only with one.
 - Automerge runs in the browser, so the web app can be a peer like any device, on the same `/api/ws` and `/api/live`. Keep the server's API free of native-client assumptions until then.
 - **Online only.** Notes live on the server; the browser stores none (no IndexedDB, no service worker). Working offline is what the native apps are for. Documents are held in memory while the tab is open, so signing out or closing the tab leaves nothing behind.
 - A note's documents are loaded when it's opened. The note grid and search come from the server, as summaries (titles and previews) read through its documents → note mapping, so the server still reads notes but never writes them. End-to-end encryption would take these summaries away ([sync](../features/sync.md), "Later"): devices would have to upload encrypted ones, and search would happen in the browser.

@@ -16,12 +16,12 @@ Copied text goes out as plain text in Markdown and as rich text (and HTML where 
 ## Pasting into a note
 
 - Markdown becomes structure: headings, lists, checklists, numbered items, quotes, `**bold**`, `*italic*`, `~~strikethrough~~`, `==highlights==`, `[title](url)` links, rules, Markdown tables, and widget names on lines of their own (or a widget's [alias](widgets.md)).
-- A web address becomes a [link chip](links.md), unless it's pasted into code or in the middle of other text. `#tag` text stays text (only typing makes a [tag](tags.md); tags copied within Stickler stay tags), and stamp text in any of the formats [settings](settings.md) offer becomes a [date stamp](date-stamps.md).
+- A web address becomes a [link chip](links.md), unless it's pasted into code or in the middle of other text. `#tag` text stays text (only typing makes a [tag](tags.md); tags copied within Goby stay tags), and stamp text in any of the formats [settings](settings.md) offer becomes a [date stamp](date-stamps.md).
 - Images (screenshots, images copied from a browser, image files) become images.
 - Nothing is converted inside a code block.
 - Pasted lines take the indentation of the line they're pasted on ([indentation](indentation.md)).
 - **Plain paste** pastes the clipboard's plain text exactly as it is.
-- Copying within Stickler (between notes, or note and table) keeps everything: formatting, objects, image crops and settings.
+- Copying within Goby (between notes, or note and table) keeps everything: formatting, objects, image crops and settings.
 
 ## Planned
 

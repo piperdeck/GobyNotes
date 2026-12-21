@@ -1,6 +1,6 @@
 # Settings
 
-Settings change how Stickler behaves everywhere. Changes apply to open notes straight away.
+Settings change how Goby behaves everywhere. Changes apply to open notes straight away.
 
 ## The settings
 
@@ -21,7 +21,7 @@ Settings change how Stickler behaves everywhere. Changes apply to open notes str
 | **[Widget](widgets.md) aliases** | None | Yes |
 | **[Numbered list](numbered-lists.md) looks** for the first three levels | Numbers, letters, roman numerals | Yes |
 | **[Date stamp](date-stamps.md) format** | ISO 8601 | Yes |
-| **[Export](export.md) stylesheet** location | `~/.stickler/stickler-pdf.css` | No |
+| **[Export](export.md) stylesheet** location | `~/.goby/goby-pdf.css` | No |
 | **[Sync](sync.md)**: the server, the account and this device's name | Not synced | No |
 | **[Tag](tags.md) colors** and the **[highlighter](highlights.md)'s color** (set where they're used) | None, yellow | Yes |
 

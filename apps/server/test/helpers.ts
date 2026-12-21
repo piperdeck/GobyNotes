@@ -10,7 +10,7 @@ import { Server } from "../src/server.ts"
 
 /** A real server on a free port with its own data folder; `stop` removes both. */
 export async function startServer(config: Partial<Config> = {}) {
-  const dataDir = mkdtempSync(join(tmpdir(), "stickler-test-"))
+  const dataDir = mkdtempSync(join(tmpdir(), "goby-test-"))
   const server = new Server({
     dataDir, port: 0, name: "Test server", publicUrl: null, trustedProxies: proxies(""), allowHttp: true,
     maxImageBytes: 1024 * 1024, userQuotaBytes: null, advertise: false, ...config,

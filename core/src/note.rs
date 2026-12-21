@@ -1,8 +1,8 @@
 //! A note's file (format/NoteFormat.md): reading one, in any format version, as the note formatVersion 2 describes,
-//! and writing one byte for byte as every Stickler app writes it. Step 4 of the core (specs/initiatives/rust-core.md).
+//! and writing one byte for byte as every Goby app writes it. Step 4 of the core (specs/initiatives/rust-core.md).
 //!
 //! A note is its file's JSON object, kept whole, so keys this version doesn't know are written back as they were
-//! ("Unknown data"). What the Mac's `Note` decoder and encoder do to a file (apps/macos/Sources/SticklerCore: `Note`,
+//! ("Unknown data"). What the Mac's `Note` decoder and encoder do to a file (apps/macos/Sources/GobyCore: `Note`,
 //! `FormatV2`, `NumberedList`, `NoteImage`, `NoteWidget`, `Tags`) is done here to its JSON.
 //!
 //! An object the Mac's decoder can't read (a link with no `url`, a stamp whose date isn't ISO 8601) is dropped on its

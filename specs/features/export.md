@@ -9,7 +9,7 @@ Saving a note as a file other apps can read: Markdown, plain text, PDF or HTML.
 
 ## Stylesheets
 
-PDF and HTML are styled by Stickler's stylesheet, then the person's own (`~/.stickler/stickler-pdf.css` unless [settings](settings.md) say otherwise). Stickler makes it the first time it's needed, filled with a style for every part of a note and notes on how an exported note is put together, in nested CSS. The export offers to show it. Changes apply at the next export; deleting the file brings back the defaults. `@page { margin }` sets margins, and `--paper-size` on `:root` sets the paper: `auto` (Letter or A4 by region), `letter`, `legal`, `tabloid`, `a3`–`a6`, `b5`, or a size like `6in 9in`, any followed by `landscape`.
+PDF and HTML are styled by Goby's stylesheet, then the person's own (`~/.goby/goby-pdf.css` unless [settings](settings.md) say otherwise). Goby makes it the first time it's needed, filled with a style for every part of a note and notes on how an exported note is put together, in nested CSS. The export offers to show it. Changes apply at the next export; deleting the file brings back the defaults. `@page { margin }` sets margins, and `--paper-size` on `:root` sets the paper: `auto` (Letter or A4 by region), `letter`, `legal`, `tabloid`, `a3`–`a6`, `b5`, or a size like `6in 9in`, any followed by `landscape`.
 
 ## Several notes
 

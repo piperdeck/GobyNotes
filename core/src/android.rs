@@ -6,9 +6,9 @@ use jni::JNIEnv;
 use jni::objects::{JClass, JObject};
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_app_stickler_android_sync_Tls_init(mut env: JNIEnv, _class: JClass, context: JObject) {
+pub extern "system" fn Java_app_gobynotes_android_sync_Tls_init(mut env: JNIEnv, _class: JClass, context: JObject) {
     if let Err(e) = rustls_platform_verifier::android::init_with_env(&mut env, context) {
-        eprintln!("Stickler: the certificate verifier couldn't start: {e}");
+        eprintln!("Goby: the certificate verifier couldn't start: {e}");
     }
 }
 

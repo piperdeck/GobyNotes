@@ -28,13 +28,13 @@ public:
     explicit NoteEdit(const QString& file, QWidget* parent = nullptr);
 
     // The editor for a table's cell, in the note `note`: the core's for that cell, with no margins or scroll bars.
-    NoteEdit(rust::Box<stickler::NoteEditor> cell, NoteEdit* note, QWidget* parent);
+    NoteEdit(rust::Box<goby::NoteEditor> cell, NoteEdit* note, QWidget* parent);
     ~NoteEdit() override;
 
-    // Stickler's own format on the clipboard: a note holding what was copied.
+    // Goby's own format on the clipboard: a note holding what was copied.
     static const QString FragmentType;
     // The formatting or text style a key gives (none for any other key).
-    static std::optional<std::pair<stickler::InputKind, QString>> formatFor(const QKeyEvent* event);
+    static std::optional<std::pair<goby::InputKind, QString>> formatFor(const QKeyEvent* event);
 
     // In a cell, the table's say first: keys, what's pasted, and more for the right-click menu.
     std::function<bool(QKeyEvent*)> onKey;
@@ -44,16 +44,16 @@ public:
     std::function<bool(const QString&)> onText;
     std::function<bool(QMouseEvent*)> onAltMouse;
     // An input for the core with nothing but its kind and text.
-    static stickler::Input input(stickler::InputKind kind, const QString& text = {});
+    static goby::Input input(goby::InputKind kind, const QString& text = {});
     // Shows another cell.
-    void setCore(rust::Box<stickler::NoteEditor> core);
+    void setCore(rust::Box<goby::NoteEditor> core);
 
     // For the note's tables (TableView).
     QFont noteFont() const { return m_font; }
     QVector<TableView*> tables() const { return m_tables; }
-    rust::Slice<const stickler::Span> spans();
+    rust::Slice<const goby::Span> spans();
     // Applies a change to a table, the note's own cursor and scrolling left alone.
-    void applyTable(const stickler::EditResult& result);
+    void applyTable(const goby::EditResult& result);
     void tableActivated(TableView* table);
     // Leaves a table for the line after or before it, made if there's none; by an arrow, into a table that's there.
     void leaveTable(TableView* table, bool below, bool byArrow);
@@ -65,7 +65,7 @@ public:
     // Scrolls so that `rect` (in the viewport) shows.
     void reveal(const QRectF& rect);
 
-    stickler::NoteEditor& core() { return *m_core; }
+    goby::NoteEditor& core() { return *m_core; }
     // The note as its file, to save.
     QString file() const;
     // The document's text as the core counts it: lines separated by \n, line breaks as U+2028.
@@ -96,9 +96,9 @@ public:
     // The ✕ beside the checked item (in a Done section) on the line holding `position`.
     QRectF deleteRect(int position) const { return deleteRect(document()->findBlock(position)); }
     // Unchecks, or deletes, everything in the Done section whose header line holds `position`.
-    void uncheckDone(int position) { sendAt(stickler::InputKind::UncheckDone, position); }
-    void deleteDone(int position) { sendAt(stickler::InputKind::DeleteDone, position); }
-    void setSmartChoice(stickler::SmartChoice choice);
+    void uncheckDone(int position) { sendAt(goby::InputKind::UncheckDone, position); }
+    void deleteDone(int position) { sendAt(goby::InputKind::DeleteDone, position); }
+    void setSmartChoice(goby::SmartChoice choice);
     // The answer drawn after the character at `position` (empty for none), and where.
     QString answer(int position) const { return m_answers.value(position).text; }
     QRectF answerRect(int position) const;
@@ -115,7 +115,7 @@ protected:
     void keyPressEvent(QKeyEvent* event) override;
     void inputMethodEvent(QInputMethodEvent* event) override;
     void insertFromMimeData(const QMimeData* source) override;
-    // What copying (and dragging out) gives: Stickler's own format, and Markdown as plain text.
+    // What copying (and dragging out) gives: Goby's own format, and Markdown as plain text.
     QMimeData* createMimeDataFromSelection() const override;
     void contextMenuEvent(QContextMenuEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
@@ -131,9 +131,9 @@ protected:
     void focusOutEvent(QFocusEvent* event) override;
 
 private:
-    bool send(stickler::InputKind kind, const QString& text = {}, const stickler::Span* selection = nullptr);
+    bool send(goby::InputKind kind, const QString& text = {}, const goby::Span* selection = nullptr);
     // Sends an input about the line holding `at`, the selection staying where it is.
-    void sendAt(stickler::InputKind kind, int at);
+    void sendAt(goby::InputKind kind, int at);
     QRectF deleteRect(const QTextBlock& block) const;
     // The Done section `position` is in (its index in m_done), or -1; and whether it's on one of its items.
     int doneSection(int position) const;
@@ -150,7 +150,7 @@ private:
     // The folded section hiding `position` (its index in m_folded), or -1.
     int sectionHiding(int position) const;
     // Where the caret past a folded section's ⋯ is: the end of its last hidden line.
-    int pastEllipsis(const stickler::Span& hidden) const;
+    int pastEllipsis(const goby::Span& hidden) const;
     // The ⋯ after a folded line, in the viewport.
     QRectF ellipsisRect(const QTextBlock& block) const;
     // Keeps the caret out of hidden lines after the view moved it from `from` (it may stop past a ⋯).
@@ -162,7 +162,7 @@ private:
     void refreshMath();
     void drawMath(QPainter& p, const QColor& faint);
     // A term's outline in the viewport; empty for one that's hidden or wraps onto a second line.
-    QRectF termRect(const stickler::Span& term) const;
+    QRectF termRect(const goby::Span& term) const;
     // The list of operations opened with Ctrl+., which what's typed narrows down. True when it took the key.
     bool pickOperation(QKeyEvent* event);
     void closeList();
@@ -176,12 +176,12 @@ private:
     // Ctrl+K: a link chip in place of the selection.
     void insertLink();
     // What a widget shows: its kind, what it counts, its value.
-    QString widgetText(const stickler::WidgetChip& chip) const;
+    QString widgetText(const goby::WidgetChip& chip) const;
     // The caret is the editor's own (Qt's only restarts its blink for keys it handles itself): shown steadily while
     // typing or moving, blinking after a pause.
     void wakeCaret();
-    void apply(const stickler::EditResult& result);
-    void applyChange(const stickler::Change& change);
+    void apply(const goby::EditResult& result);
+    void applyChange(const goby::Change& change);
     void setUp();
     // A view over each of the note's tables, and where they go.
     void refreshTables();
@@ -190,10 +190,10 @@ private:
     // After the caret moved onto a table's line from `from`: into the table, at the side it came from.
     bool enterTable(int from, int key);
     void reload();
-    stickler::Span selection() const;
+    goby::Span selection() const;
     // Several cursors: the view's own is the main one, and m_extra the others. All of them, the main one first.
     QVector<QTextCursor> cursors() const { return QVector<QTextCursor>{textCursor()} + m_extra; }
-    std::vector<stickler::Span> selections() const;
+    std::vector<goby::Span> selections() const;
     bool hasSelections() const;
     // Makes these the cursors (the main one first), those that meet made one.
     void setCursors(const QVector<QTextCursor>& cursors);
@@ -204,21 +204,21 @@ private:
     bool addCursorPress(QMouseEvent* event);
     void copySelections();
     void cutSelections();
-    void select(const stickler::Span& span);
+    void select(const goby::Span& span);
 
-    rust::Box<stickler::NoteEditor> m_core;
+    rust::Box<goby::NoteEditor> m_core;
     // The note a cell's editor is in (none: this is the note's).
     NoteEdit* m_note = nullptr;
     QVector<TableView*> m_tables;
-    std::vector<stickler::Span> m_spans;
+    std::vector<goby::Span> m_spans;
     bool m_applying = false;
     // Numbered items' labels from the core, by where their lines start.
     QHash<int, QString> m_labels;
     // The lines that can fold, by where they start; and the folded ones, with what they hide.
     QSet<int> m_foldable;
-    QVector<QPair<int, stickler::Span>> m_folded;
+    QVector<QPair<int, goby::Span>> m_folded;
     // Smart checklists' Done sections, from the core after each change.
-    QVector<stickler::DoneSection> m_done;
+    QVector<goby::DoneSection> m_done;
     // Where the checked item under the pointer starts (its ✕ shows), or -1; and the caret before a click.
     int m_hovered = -1;
     int m_caretBeforeClick = 0;
@@ -227,12 +227,12 @@ private:
     QHash<int, QString> m_widgets;
     struct Answer { QString text; bool error = false; bool operator==(const Answer&) const = default; };
     QHash<int, Answer> m_answers;
-    QVector<stickler::Span> m_terms;
+    QVector<goby::Span> m_terms;
     // The answer selected by a click (the character it's drawn after), or -1. Any key but Copy lets go of it.
     int m_selectedAnswer = -1;
     // The term a click landed on, which it selects unless that was selected already; -1 for none.
     int m_clickedTerm = -1;
-    stickler::Span m_beforeClick{0, 0};
+    goby::Span m_beforeClick{0, 0};
     bool m_picking = false;
     QString m_filter;
     // The list under the caret: its rows' names (what choosing one sends), and the completion it was shown for, so

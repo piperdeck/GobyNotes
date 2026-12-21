@@ -1,11 +1,11 @@
 [package]
-name = "stickler-core"
+name = "goby-core"
 version = "0.0.1"
 edition = "2024"
 publish = false
 
 [lib]
-name = "stickler_core"
+name = "goby_core"
 # staticlib for Apple (an XCFramework), cdylib for Android (.so) and WebAssembly.
 crate-type = ["lib", "staticlib", "cdylib"]
 
@@ -26,7 +26,7 @@ fancy-regex = "0.14"
 # A link's icon is base64 PNG data in a note (src/note.rs), and images go up as base64 in sync.
 base64 = "0.22"
 
-# Sync with Stickler Server (src/engine.rs, src/api.rs): not in the WebAssembly build, which only reads notes.
+# Sync with Goby Server (src/engine.rs, src/api.rs): not in the WebAssembly build, which only reads notes.
 # TLS is rustls with the standard root certificates everywhere (no OpenSSL on Android).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 samod = { version = "0.16", features = ["tokio"] }

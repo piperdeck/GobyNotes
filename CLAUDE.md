@@ -1,6 +1,6 @@
 ## Specs
 
-`specs/` is the source of truth for what Stickler does; every app (the Mac app included) is one implementation of it. `specs/project.md` explains how the project and the specs are organised.
+`specs/` is the source of truth for what Goby does; every app (the Mac app included) is one implementation of it. `specs/project.md` explains how the project and the specs are organised.
 
 - Whenever you're working on something, first read `specs/project.md`, then the specs relevant to what you're working on (its feature specs in `specs/features/`, the app's spec in `specs/apps/`, and any initiative in `specs/initiatives/`), and only those.
 - Whenever you finish work on a branch and it's merged back into `main`, update the specs to reflect the changes future sessions will need to know about: the feature spec when what a feature does changed, the app spec when how an app does it changed, and an entry in the changes list at the end of each spec touched.
@@ -12,7 +12,7 @@
 
 - Each session's changes go on a branch off `main`, with regular commits.
 - The branch is named `<platform>/<feature>/<kind>`:
-  - `<platform>` is the Stickler platform you're working on (`macos`, `android`, `ios`, `windows`, `linux`, `web`), `server` for the server, or `cross-platform` when implementing something on every platform.
+  - `<platform>` is the Goby platform you're working on (`macos`, `android`, `ios`, `windows`, `linux`, `web`), `server` for the server, or `cross-platform` when implementing something on every platform.
   - `<feature>` is the feature you're working on (its file name in `specs/features/` where there is one), or `various` for several.
   - `<kind>` is `changes`, `tweaks`, `bugs`, `improvements`, etc., depending on the type of work.
   - If the name is taken, append a number: `macos/text-folding/improvements-2`.

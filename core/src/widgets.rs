@@ -1,7 +1,7 @@
 //! What each widget shows: a `:sum`'s total, a `:count`'s number, and `:math`'s answers, variables and terms, worked out
 //! from the text it can see (specs/features/widgets.md, sum.md, count.md, math.md). A port of the Mac's
 //! `WidgetEngine.swift` (`WidgetEngine`, `Numbers`, `MathLine`, `MathArea`, `MathExpression`), keeping its names so the
-//! two can be read side by side. Ranges are UTF-16, as everywhere in Stickler.
+//! two can be read side by side. Ranges are UTF-16, as everywhere in Goby.
 
 use crate::parse::{Span, code_parser, heading_parser, is_newline, line_parser, paragraph_range};
 use fancy_regex::Regex;

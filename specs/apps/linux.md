@@ -1,4 +1,4 @@
-# Stickler for Linux
+# Goby for Linux
 
 **Not started.** This is a placeholder, so the plan has a home; give it a real spec (structure, design, and a section per feature) before starting.
 
@@ -7,7 +7,7 @@
 - A Qt front end on the Rust core ([initiatives/rust-core.md](../initiatives/rust-core.md)), shared with [Windows](windows.md).
 - Notes are windows, as on the Mac, so [pinning](../features/pinning.md) and [collapsed notes](../features/collapsed-notes.md) apply where the desktop allows. Floating above other windows depends on the window manager (X11 and Wayland compositors differ), which the spec needs to settle; Qt can't override it on Wayland.
 - Follows the desktop's conventions for look and interaction, as far as Qt allows.
-- Syncs through Stickler Server like the other apps.
+- Syncs through Goby Server like the other apps.
 
 ## Features
 

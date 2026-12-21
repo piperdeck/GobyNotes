@@ -2,7 +2,7 @@
 
 A pinned note stays within reach while the person works in other apps.
 
-- On a desktop, a pinned note floats above other apps' windows. While the person works in Stickler itself, the window they're using comes in front of pinned notes.
+- On a desktop, a pinned note floats above other apps' windows. While the person works in Goby itself, the window they're using comes in front of pinned notes.
 - On a phone, a pinned note has its own floating bubble that opens straight into it.
 - Pinning or unpinning doesn't change the note's text or its last-changed date.
 - **Pins belong to each platform.** A note pinned on the Mac isn't pinned on Android, and the other way round. Whether two Macs share pins is still open.

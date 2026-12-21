@@ -1,5 +1,5 @@
 //! What a note shows as its title, preview and search text: a port of the Mac's `Note+Display.swift`
-//! (apps/macos/Sources/SticklerKit). Step 5 of the core (specs/initiatives/rust-core.md).
+//! (apps/macos/Sources/GobyKit). Step 5 of the core (specs/initiatives/rust-core.md).
 //!
 //! Two things come from outside the note: how a date stamp reads (the app's format and locale) and what another note,
 //! or a heading in it, is called, for links with no title of their own. `Context` brings them.

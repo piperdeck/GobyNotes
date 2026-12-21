@@ -8,7 +8,7 @@
 - **Insert Lines** (the default) gives each copy a new line of its own.
 - **Overwrite Lines** puts each copy in place of the next line instead, keeping that line's indentation, list marker or heading marks, and hops over images, tables and other widgets. At an `:end` it turns into an insert widget and carries on inserting there; past the end of the note it adds lines.
 - Text keeps its formatting, web addresses become chips and images come in as images. Each write is its own undo step.
-- While it watches, a dot in the accent color pulses on its chip. Where the platform has one, a status icon (a menu bar icon on the Mac) says how many are watching, brings Stickler forward, or deletes them all (undoable in each note), and shows "Pasted from your clipboard" briefly at each write.
+- While it watches, a dot in the accent color pulses on its chip. Where the platform has one, a status icon (a menu bar icon on the Mac) says how many are watching, brings Goby forward, or deletes them all (undoable in each note), and shows "Pasted from your clipboard" briefly at each write.
 - Where the platform only lets apps read the clipboard in the foreground, it works only while its note is in front, and says so.
 
 ## In a table cell

@@ -1,0 +1,3 @@
+import GobyKit
+
+GobyApp.run()

@@ -1,5 +1,5 @@
 @echo off
-rem Builds Stickler for Windows and runs its checks, in the VM (specs/apps/windows.md, "Building and testing").
+rem Builds Goby for Windows and runs its checks, in the VM (specs/apps/windows.md, "Building and testing").
 rem   scripts\build.cmd [arm64|x64]   from apps\desktop, or anywhere: paths are from this script's folder.
 rem The build goes in build\<arch> beside the sources; Qt is C:\Qt\6.12.1.
 setlocal

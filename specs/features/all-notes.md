@@ -1,6 +1,6 @@
 # All Notes
 
-All Notes is Stickler's home: every note in one place, to find, open and sort out.
+All Notes is Goby's home: every note in one place, to find, open and sort out.
 
 ## What it shows
 

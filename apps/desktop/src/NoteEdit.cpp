@@ -26,21 +26,21 @@ using namespace notetext;
 
 namespace {
 
-stickler::EditSettings settings() {
+goby::EditSettings settings() {
     // shortcut: the defaults until Settings exists (decision 19's smart quotes, the pairs turned off one by one).
-    return stickler::EditSettings{rust::String("([{<\"'`"), rust::String(), false, rust::String(),
+    return goby::EditSettings{rust::String("([{<\"'`"), rust::String(), false, rust::String(),
                                   QDateTime::currentDateTime().offsetFromUtc() / 60, false};
 }
 
 // What the list was put away for: the word for math's lists, which stay away while it's typed on, and for the rest
 // exactly what's typed.
-QString completionKey(const stickler::CompletionInfo& info) {
+QString completionKey(const goby::CompletionInfo& info) {
     const QString kind = qstr(info.kind);
     const bool word = kind == "operations" || kind == "variables";
     return QString("%1:%2").arg(info.range.location).arg(word ? kind : qstr(info.query));
 }
 
-rust::Slice<const stickler::Span> slice(const std::vector<stickler::Span>& s) { return {s.data(), s.size()}; }
+rust::Slice<const goby::Span> slice(const std::vector<goby::Span>& s) { return {s.data(), s.size()}; }
 
 // The keys that move the caret or extend its selection.
 bool isMove(const QKeyEvent* e) {
@@ -52,13 +52,13 @@ bool isMove(const QKeyEvent* e) {
 } // namespace
 
 NoteEdit::NoteEdit(const QString& file, QWidget* parent)
-    : QTextEdit(parent), m_core(stickler::open_editor(rstr(file), settings())) {
+    : QTextEdit(parent), m_core(goby::open_editor(rstr(file), settings())) {
     m_font = QFont("Segoe UI Variable Text", 11);
     document()->setDocumentMargin(16);
     setUp();
 }
 
-NoteEdit::NoteEdit(rust::Box<stickler::NoteEditor> cell, NoteEdit* note, QWidget* parent)
+NoteEdit::NoteEdit(rust::Box<goby::NoteEditor> cell, NoteEdit* note, QWidget* parent)
     : QTextEdit(parent), m_core(std::move(cell)), m_note(note) {
     m_font = note->m_font;
     setFrameShape(QFrame::NoFrame);
@@ -127,13 +127,13 @@ bool NoteEdit::hasKind(int position, const QString& kind) const {
 
 // MARK: Sending input
 
-stickler::Span NoteEdit::selection() const {
+goby::Span NoteEdit::selection() const {
     const QTextCursor c = textCursor();
-    return stickler::Span{uint32_t(c.selectionStart()), uint32_t(c.selectionEnd() - c.selectionStart())};
+    return goby::Span{uint32_t(c.selectionStart()), uint32_t(c.selectionEnd() - c.selectionStart())};
 }
 
-std::vector<stickler::Span> NoteEdit::selections() const {
-    std::vector<stickler::Span> out;
+std::vector<goby::Span> NoteEdit::selections() const {
+    std::vector<goby::Span> out;
     for (const QTextCursor& c : cursors())
         out.push_back({uint32_t(c.selectionStart()), uint32_t(c.selectionEnd() - c.selectionStart())});
     return out;
@@ -152,10 +152,10 @@ QVector<QPair<int, int>> NoteEdit::cursorRanges() const {
 }
 
 void NoteEdit::setCursors(const QVector<QTextCursor>& cursors) {
-    std::vector<stickler::Span> spans;
+    std::vector<goby::Span> spans;
     for (const QTextCursor& c : cursors) spans.push_back({uint32_t(c.selectionStart()), uint32_t(c.selectionEnd() - c.selectionStart())});
     QVector<QTextCursor> next;
-    for (const auto& span : stickler::merge_cursors(slice(spans))) {
+    for (const auto& span : goby::merge_cursors(slice(spans))) {
         const int start = int(span.location), end = start + int(span.length);
         // The cursor this was, as it is (which way it goes, the column it keeps to), stretched over any that met it.
         QTextCursor c = *std::find_if(cursors.begin(), cursors.end(), [&](const QTextCursor& c) { return c.selectionStart() >= start && c.selectionEnd() <= end; });
@@ -200,9 +200,9 @@ void NoteEdit::moveCursors(QKeyEvent* e) {
     ensureCursorVisible();
 }
 
-void NoteEdit::setSmartChoice(stickler::SmartChoice choice) { apply(m_core->set_smart_choice(choice, slice(selections()))); }
+void NoteEdit::setSmartChoice(goby::SmartChoice choice) { apply(m_core->set_smart_choice(choice, slice(selections()))); }
 
-void NoteEdit::select(const stickler::Span& span) {
+void NoteEdit::select(const goby::Span& span) {
     QTextCursor c(document());
     const int end = std::min(int(span.location + span.length), document()->characterCount() - 1);
     c.setPosition(std::min(int(span.location), end));
@@ -210,25 +210,25 @@ void NoteEdit::select(const stickler::Span& span) {
     setTextCursor(c);
 }
 
-stickler::Input NoteEdit::input(stickler::InputKind kind, const QString& text) {
+goby::Input NoteEdit::input(goby::InputKind kind, const QString& text) {
     return {kind, rstr(text), rust::Vec<rust::String>(), false, rust::String(), -1};
 }
 
-bool NoteEdit::send(stickler::InputKind kind, const QString& text, const stickler::Span* at) {
-    const auto sel = at ? std::vector<stickler::Span>{*at} : selections();
+bool NoteEdit::send(goby::InputKind kind, const QString& text, const goby::Span* at) {
+    const auto sel = at ? std::vector<goby::Span>{*at} : selections();
     const auto result = m_core->input(input(kind, text), slice(sel));
     if (result.changes.empty() && result.selection.empty() && !result.beep) return false;
     apply(result);
     // A table just made is gone into.
-    if (kind == stickler::InputKind::Type || kind == stickler::InputKind::Complete)
+    if (kind == goby::InputKind::Type || kind == goby::InputKind::Complete)
         for (const auto& change : result.changes) for (const auto& object : change.objects)
             if (qstr(object.list) == "tables") if (TableView* table = tableAt(int(change.location + object.location))) table->activate({0, 0});
     return true;
 }
 
-void NoteEdit::sendAt(stickler::InputKind kind, int at) {
+void NoteEdit::sendAt(goby::InputKind kind, int at) {
     const auto sel = selections();
-    const stickler::Input input{kind, rust::String(), rust::Vec<rust::String>(), false, rust::String(), at};
+    const goby::Input input{kind, rust::String(), rust::Vec<rust::String>(), false, rust::String(), at};
     apply(m_core->input(input, slice(sel)));
 }
 
@@ -236,7 +236,7 @@ void NoteEdit::undo() { if (m_note) m_note->undo(); else apply(m_core->undo()); 
 void NoteEdit::redo() { if (m_note) m_note->redo(); else apply(m_core->redo()); }
 
 void NoteEdit::keyPressEvent(QKeyEvent* e) {
-    using K = stickler::InputKind;
+    using K = goby::InputKind;
     if (onKey && !m_list->isVisible() && onKey(e)) return;
     const bool modifier = e->key() == Qt::Key_Control || e->key() == Qt::Key_Shift || e->key() == Qt::Key_Alt || e->key() == Qt::Key_Meta;
     if (m_selectedAnswer >= 0 && !modifier) {
@@ -349,8 +349,8 @@ void NoteEdit::keyPressEvent(QKeyEvent* e) {
 }
 
 // Formatting and text styles (specs/apps/windows.md: Formatting, Highlights, Headings, Lists, Quotes, Code).
-std::optional<std::pair<stickler::InputKind, QString>> NoteEdit::formatFor(const QKeyEvent* e) {
-    using K = stickler::InputKind;
+std::optional<std::pair<goby::InputKind, QString>> NoteEdit::formatFor(const QKeyEvent* e) {
+    using K = goby::InputKind;
     const auto mods = e->modifiers() & ~Qt::KeypadModifier;
     const int key = e->key();
     if (mods == Qt::ControlModifier) {
@@ -377,26 +377,26 @@ void NoteEdit::inputMethodEvent(QInputMethodEvent* e) {
         return QTextEdit::inputMethodEvent(&rest);
     }
     // The finished text goes to the core as typing, replacing what the input method says it replaces.
-    stickler::Span sel = selection();
+    goby::Span sel = selection();
     if (e->replacementLength() > 0) sel = {uint32_t(textCursor().position() + e->replacementStart()), uint32_t(e->replacementLength())};
-    send(stickler::InputKind::Type, e->commitString(), &sel);
+    send(goby::InputKind::Type, e->commitString(), &sel);
     // What's still being composed stays the view's.
     QInputMethodEvent rest(e->preeditString(), e->attributes());
     QTextEdit::inputMethodEvent(&rest);
 }
 
-const QString NoteEdit::FragmentType = "application/x-stickler-note";
+const QString NoteEdit::FragmentType = "application/x-goby-note";
 
 void NoteEdit::insertFromMimeData(const QMimeData* source) {
     // shortcut: images aren't pasted yet (they need the note's Images folder, which comes with All Notes).
     if (onPaste && onPaste(source)) return;
     const auto sel = selections();
     if (source->hasFormat(FragmentType)) {
-        const stickler::Input input{stickler::InputKind::PasteNote, rust::String(), rust::Vec<rust::String>(), false,
+        const goby::Input input{goby::InputKind::PasteNote, rust::String(), rust::Vec<rust::String>(), false,
                                     rstr(QString::fromUtf8(source->data(FragmentType))), -1};
         apply(m_core->input(input, slice(sel)));
     } else if (source->hasText()) {
-        send(stickler::InputKind::Paste, source->text());
+        send(goby::InputKind::Paste, source->text());
     }
 }
 
@@ -415,7 +415,7 @@ void NoteEdit::copySelections() {
 void NoteEdit::cutSelections() {
     if (!hasSelections()) return;
     copySelections();
-    send(stickler::InputKind::DeleteSelection);
+    send(goby::InputKind::DeleteSelection);
 }
 
 void NoteEdit::plainCopy() {
@@ -425,7 +425,7 @@ void NoteEdit::plainCopy() {
 
 void NoteEdit::plainPaste() {
     const QString text = QApplication::clipboard()->text();
-    if (!text.isEmpty()) send(stickler::InputKind::PastePlain, text);
+    if (!text.isEmpty()) send(goby::InputKind::PastePlain, text);
 }
 
 void NoteEdit::contextMenuEvent(QContextMenuEvent* e) {
@@ -446,8 +446,8 @@ void NoteEdit::contextMenuEvent(QContextMenuEvent* e) {
     }
     // This note's own choice (shortcut: here until the note window's ⋯ menu exists).
     QMenu* smart = menu.addMenu(tr("Smart Checklists"));
-    for (const auto& [title, choice] : {std::pair{tr("Use Setting"), stickler::SmartChoice::UseSetting},
-                                        std::pair{tr("On"), stickler::SmartChoice::On}, std::pair{tr("Off"), stickler::SmartChoice::Off}}) {
+    for (const auto& [title, choice] : {std::pair{tr("Use Setting"), goby::SmartChoice::UseSetting},
+                                        std::pair{tr("On"), goby::SmartChoice::On}, std::pair{tr("Off"), goby::SmartChoice::Off}}) {
         QAction* action = smart->addAction(title, this, [this, choice = choice] { setSmartChoice(choice); });
         action->setCheckable(true);
         action->setChecked(m_core->smart_choice() == choice);
@@ -459,7 +459,7 @@ void NoteEdit::contextMenuEvent(QContextMenuEvent* e) {
 
 // MARK: Applying changes
 
-void NoteEdit::apply(const stickler::EditResult& result) {
+void NoteEdit::apply(const goby::EditResult& result) {
     m_applying = true;
     for (const auto& change : result.changes) applyChange(change);
     m_applying = false;
@@ -489,7 +489,7 @@ bool NoteEdit::receive(const QString& file) {
     if (isComposing()) return false;
     const auto found = std::find_if(m_tables.begin(), m_tables.end(), [](TableView* t) { return t->active().has_value(); });
     TableView* table = found == m_tables.end() ? nullptr : *found;
-    const auto cells = table ? table->cellCursors() : std::vector<stickler::CellCursor>();
+    const auto cells = table ? table->cellCursors() : std::vector<goby::CellCursor>();
     const QString key = table ? table->key() : QString();
     const QVector<QTextCursor> was = cursors();
     const auto result = m_core->receive(rstr(file), slice(selections()), table ? uint32_t(table->at()) : 0, {cells.data(), cells.size()});
@@ -525,12 +525,12 @@ bool NoteEdit::receive(const QString& file) {
     return true;
 }
 
-void NoteEdit::applyChange(const stickler::Change& change) {
+void NoteEdit::applyChange(const goby::Change& change) {
     notetext::apply(document(), change, {m_font, palette().color(QPalette::PlaceholderText), m_note != nullptr});
 }
 
 void NoteEdit::reload() {
-    const stickler::Span sel = selection();
+    const goby::Span sel = selection();
     m_applying = true;
     document()->clear();
     applyChange(m_core->whole());
@@ -650,13 +650,13 @@ QRectF NoteEdit::markerBox(const QTextBlock& block) const {
 }
 
 void NoteEdit::toggleFold(const QTextBlock& block, bool recursive) {
-    const stickler::Span caret = selection();
+    const goby::Span caret = selection();
     const QVector<QTextCursor> extra = m_extra;
-    const stickler::Span line{uint32_t(block.position()), 0};
-    send(recursive ? stickler::InputKind::ToggleFoldRecursive : stickler::InputKind::ToggleFold, {}, &line);
+    const goby::Span line{uint32_t(block.position()), 0};
+    send(recursive ? goby::InputKind::ToggleFoldRecursive : goby::InputKind::ToggleFold, {}, &line);
     // The caret stays where it was, unless that's hidden now: then it's at the end of the folded line.
     if (sectionHiding(int(caret.location)) >= 0 || sectionHiding(int(caret.location + caret.length)) >= 0) {
-        select(stickler::Span{uint32_t(block.position() + block.length() - 1), 0});
+        select(goby::Span{uint32_t(block.position() + block.length() - 1), 0});
     } else {
         select(caret);
     }
@@ -708,7 +708,7 @@ QRectF NoteEdit::answerRect(int position) const {
     return QRectF(caret.left() + AnswerGap, caret.top(), std::min(width, viewport()->width() / 2.0 - AnswerGap), caret.height());
 }
 
-QRectF NoteEdit::termRect(const stickler::Span& term) const {
+QRectF NoteEdit::termRect(const goby::Span& term) const {
     if (!document()->findBlock(int(term.location)).isVisible()) return {};
     QTextCursor c(document());
     c.setPosition(int(term.location));
@@ -751,7 +751,7 @@ bool NoteEdit::pickOperation(QKeyEvent* e) {
         && (text.at(0).isLetter() || (!m_filter.isEmpty() && (text.at(0).isDigit() || text.at(0) == ' ')));
     if (backspace || types) {
         const QString next = backspace ? m_filter.chopped(1) : m_filter + text;
-        if (stickler::operations(rstr(next)).empty()) { QApplication::beep(); return true; }
+        if (goby::operations(rstr(next)).empty()) { QApplication::beep(); return true; }
         m_filter = next;
         updateList();
         return true;
@@ -828,16 +828,16 @@ void NoteEdit::reveal(const QRectF& rect) {
     else if (rect.top() - 4 < 0) bar->setValue(bar->value() + qFloor(rect.top() - 4));
 }
 
-rust::Slice<const stickler::Span> NoteEdit::spans() { m_spans = selections(); return slice(m_spans); }
+rust::Slice<const goby::Span> NoteEdit::spans() { m_spans = selections(); return slice(m_spans); }
 
-void NoteEdit::setCore(rust::Box<stickler::NoteEditor> core) {
+void NoteEdit::setCore(rust::Box<goby::NoteEditor> core) {
     m_core = std::move(core);
     closeList();
     m_dismissed.clear();
     reload();
 }
 
-void NoteEdit::applyTable(const stickler::EditResult& result) {
+void NoteEdit::applyTable(const goby::EditResult& result) {
     if (result.beep) QApplication::beep();
     if (result.changes.empty()) return;
     m_applying = true;
@@ -876,7 +876,7 @@ bool NoteEdit::hasTableSelected(int at) const {
 }
 
 void NoteEdit::leaveTable(TableView* table, bool below, bool byArrow) {
-    using K = stickler::InputKind;
+    using K = goby::InputKind;
     const int column = table->active() ? table->active()->column : 0;
     table->deactivate();
     setFocus();
@@ -890,7 +890,7 @@ void NoteEdit::leaveTable(TableView* table, bool below, bool byArrow) {
         next->activate({below ? 0 : next->rows() - 1, column}, below ? TableView::Caret::Start : TableView::Caret::End);
         return;
     }
-    const stickler::Span after{uint32_t(at + 1), 0}, before{uint32_t(at), 0};
+    const goby::Span after{uint32_t(at + 1), 0}, before{uint32_t(at), 0};
     if (below) {
         if (!beside.isValid() || holds(beside)) send(K::Return, {}, &after); else select({uint32_t(beside.position()), 0});
     } else {
@@ -911,8 +911,8 @@ void NoteEdit::deleteTable(TableView* table) {
     table->deactivate();
     setFocus();
     // Its line goes with it.
-    const stickler::Span whole{uint32_t(at), uint32_t(document()->findBlock(at).next().isValid() ? 2 : 1)};
-    send(stickler::InputKind::DeleteSelection, {}, &whole);
+    const goby::Span whole{uint32_t(at), uint32_t(document()->findBlock(at).next().isValid() ? 2 : 1)};
+    send(goby::InputKind::DeleteSelection, {}, &whole);
 }
 
 bool NoteEdit::enterTable(int from, int key) {
@@ -962,7 +962,7 @@ int NoteEdit::sectionHiding(int position) const {
     return -1;
 }
 
-int NoteEdit::pastEllipsis(const stickler::Span& hidden) const {
+int NoteEdit::pastEllipsis(const goby::Span& hidden) const {
     const QTextBlock last = document()->findBlock(int(hidden.location + hidden.length) - 1);
     return last.position() + last.length() - 1;
 }
@@ -980,7 +980,7 @@ void NoteEdit::skipHidden(int from) {
     const int at = c.position();
     const int k = sectionHiding(at);
     if (k < 0) return;
-    const stickler::Span hidden = m_folded[k].second;
+    const goby::Span hidden = m_folded[k].second;
     const int past = pastEllipsis(hidden);
     if (at == past) return;
     const QTextBlock owner = document()->findBlock(m_folded[k].first);
@@ -1112,10 +1112,10 @@ void NoteEdit::mouseReleaseEvent(QMouseEvent* e) {
     }
     QTextEdit::mouseReleaseEvent(e);
     if (e->button() == Qt::LeftButton && !isReadOnly()) {
-        const stickler::Span now = selection();
+        const goby::Span now = selection();
         if (m_clickedTerm >= 0 && now.length == 0) {
             // A second click puts the caret in it.
-            const stickler::Span term = m_terms.value(m_clickedTerm, {0, 0});
+            const goby::Span term = m_terms.value(m_clickedTerm, {0, 0});
             if (!(m_beforeClick.location == term.location && m_beforeClick.length == term.length)) select(term);
         } else if (now.length > 0 && m_extra.isEmpty()) {
             // A variable's name selected where it's set: a cursor everywhere it is, to rename it.
@@ -1151,7 +1151,7 @@ void NoteEdit::mousePressEvent(QMouseEvent* e) {
             return;
         }
         if (m_hovered == block.position() && deleteRect(block).contains(e->position())) {
-            sendAt(stickler::InputKind::DeleteDoneItem, block.position());
+            sendAt(goby::InputKind::DeleteDoneItem, block.position());
             return;
         }
         // A chevron folds or unfolds its line (Shift: everything inside it too); a ⋯ unfolds it.
@@ -1163,7 +1163,7 @@ void NoteEdit::mousePressEvent(QMouseEvent* e) {
         }
         const QJsonObject style = styleObject(block.blockFormat().property(StyleProperty).toString());
         if (styleName(style) == "checklist" && markerBox(block).adjusted(-4, -2, 4, 2).contains(e->position())) {
-            sendAt(e->modifiers() & Qt::ShiftModifier ? stickler::InputKind::ToggleCheckedNested : stickler::InputKind::ToggleChecked, block.position());
+            sendAt(e->modifiers() & Qt::ShiftModifier ? goby::InputKind::ToggleCheckedNested : goby::InputKind::ToggleChecked, block.position());
             return;
         }
         setCursors({textCursor()});
@@ -1184,7 +1184,7 @@ void NoteEdit::mousePressEvent(QMouseEvent* e) {
 
 // MARK: Objects and the list
 
-QString NoteEdit::widgetText(const stickler::WidgetChip& chip) const {
+QString NoteEdit::widgetText(const goby::WidgetChip& chip) const {
     const QString kind = qstr(chip.kind);
     if (!chip.known) return tr("Unknown Widget: %1").arg(kind);
     static const QHash<QString, QString> names{{"sum", tr("Sum")}, {"count", tr("Count")}, {"math", tr("Math")},
@@ -1239,7 +1239,7 @@ void NoteEdit::closeList() {
 
 void NoteEdit::updateList() {
     const QTextCursor cursor = textCursor();
-    const auto listed = [this](const rust::Vec<stickler::ListRow>& found, bool byTitle, const QString& between) {
+    const auto listed = [this](const rust::Vec<goby::ListRow>& found, bool byTitle, const QString& between) {
         QStringList rows;
         m_listNames.clear();
         for (const auto& row : found) {
@@ -1248,14 +1248,14 @@ void NoteEdit::updateList() {
         }
         showList(rows);
     };
-    if (m_picking) return listed(stickler::operations(rstr(m_filter)), false, "   ");
+    if (m_picking) return listed(goby::operations(rstr(m_filter)), false, "   ");
     const auto info = m_core->completion(uint32_t(cursor.position()));
     const QString kind = qstr(info.kind);
     const QString key = completionKey(info);
     if (!m_extra.isEmpty() || cursor.hasSelection() || kind.isEmpty() || key == m_dismissed) { m_list->hide(); return; }
     m_dismissed.clear();
     const QString query = qstr(info.query);
-    if (kind == "operations") return listed(stickler::operations(rstr(query)), false, "   ");
+    if (kind == "operations") return listed(goby::operations(rstr(query)), false, "   ");
     if (kind == "variables") return listed(m_core->variables(uint32_t(cursor.position())), true, "   = ");
     QStringList rows;
     m_listNames.clear();
@@ -1300,7 +1300,7 @@ void NoteEdit::chooseFromList() {
     const QString name = m_listNames[row];
     const bool picked = m_picking;
     closeList();
-    send(picked ? stickler::InputKind::InsertOperation : stickler::InputKind::Complete, name);
+    send(picked ? goby::InputKind::InsertOperation : goby::InputKind::Complete, name);
 }
 
 void NoteEdit::insertLink() {
@@ -1311,7 +1311,7 @@ void NoteEdit::insertLink() {
     const QString url = QInputDialog::getText(this, tr("Insert Link"), tr("Address:"), QLineEdit::Normal, {}, &ok).trimmed();
     if (!ok || url.isEmpty()) return;
     QJsonObject json{{"url", url}, {"title", url}};
-    const stickler::Input input{stickler::InputKind::InsertObject, rstr("links"), rust::Vec<rust::String>(), false,
+    const goby::Input input{goby::InputKind::InsertObject, rstr("links"), rust::Vec<rust::String>(), false,
                                 rstr(QString::fromUtf8(QJsonDocument(json).toJson(QJsonDocument::Compact))), -1};
     apply(m_core->input(input, slice(sel)));
 }

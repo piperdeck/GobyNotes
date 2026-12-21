@@ -3,7 +3,7 @@
 Web links, shown as chips with the page's icon and title.
 
 - **Making one:** paste a web address, or a Markdown link `[title](https://…)`, or use the Insert Link command, which starts from the address on the clipboard and uses any selected text as the title. Works in [table cells](table-cells.md) too.
-- Stickler looks up the page's title (`og:title`, else `<title>`) and icon (`apple-touch-icon`, else the page's `icon` links, else `/favicon.ico`), and keeps the icon as a small PNG. A chip with no title shows the site's name.
+- Goby looks up the page's title (`og:title`, else `<title>`) and icon (`apple-touch-icon`, else the page's `icon` links, else `/favicon.ico`), and keeps the icon as a small PNG. A chip with no title shows the site's name.
 - Addresses pasted into code, or in the middle of other text, stay as text.
 - **Opening:** clicking (tapping) the chip opens the address.
 - **Editing:** the chip's title, address and icon can be changed; keeping or discarding the changes is explicit.

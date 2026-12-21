@@ -17,5 +17,5 @@ dependencyResolutionManagement {
         }
     }
 }
-rootProject.name = "Stickler"
+rootProject.name = "Goby"
 include(":app")

@@ -6,7 +6,7 @@ import { createRequire } from "node:module"
  * (`core/scripts/build.sh wasm`, which `npm test` and `npm start` run first). The server only reads notes (for the
  * admin panel and export); it never writes them.
  */
-const core = createRequire(import.meta.url)("../../../core/build/wasm/stickler_core.js") as {
+const core = createRequire(import.meta.url)("../../../core/build/wasm/goby_core.js") as {
   readNote(shared: Uint8Array, personal?: Uint8Array, device?: string): string
   writeNoteFile(note: string): string
 }

@@ -4,7 +4,7 @@ Bold, italic and strikethrough on ranges of text, and clearing them. [Highlights
 
 ## Formatting and text styles
 
-Stickler marks up text in two ways, and every platform keeps them apart.
+Goby marks up text in two ways, and every platform keeps them apart.
 
 **Formatting** applies to a span of text within a line:
 
@@ -40,7 +40,7 @@ Markdown is a quick way to set text styles and formatting, not a way of storing 
 
 So a note's text holds only what's shown. A line's style and a span's formatting are stored beside the text, never as characters in it, and no app shows, hides or steps the caret over marks. Code is the exception again: its backticks and fences are typed, kept and shown as text.
 
-Markdown characters come back when text leaves Stickler: copying to other apps writes each line's style and each span's formatting as Markdown ([copy-and-paste](copy-and-paste.md)), as does [export](export.md). **Plain Copy** doesn't: it copies the text as it shows, without them.
+Markdown characters come back when text leaves Goby: copying to other apps writes each line's style and each span's formatting as Markdown ([copy-and-paste](copy-and-paste.md)), as does [export](export.md). **Plain Copy** doesn't: it copies the text as it shows, without them.
 
 The note format keeps styles beside the text (`format/NoteFormat.md`, "Lines"). The editors don't yet: in both apps the text being edited still holds the characters, so typing them doesn't throw them away yet ([old/markdown-characters.md](../old/markdown-characters.md)).
 
