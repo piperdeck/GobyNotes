@@ -1,6 +1,6 @@
 import Foundation
 
-/// Carries a Mac's data over from Stickler, as Goby was called before 2026-12-21 (specs/initiatives/rename-to-goby.md).
+/// Carries a Mac's data over from Stickler, as Goby was called before 2026-12-21 (specs/old/rename-to-goby.md).
 /// Runs before anything opens the notes. Each step happens only while the new place is empty, so it runs once in effect,
 /// and never overwrites anything Goby already has. The sync token moves when it's first read (`SyncSession.token(for:)`).
 public enum LegacyMigration {

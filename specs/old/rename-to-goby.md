@@ -1,5 +1,7 @@
 # Initiative: renaming Stickler to Goby
 
+*Finished on 2026-12-21: the app, the repo, the GitHub repository (`piperdeck/GobyNotes`), the checkout and the server's deployment and host are Goby ([long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md)). What it left open is now in [project.md](../project.md) ("Getting it to testers": the trademark check, the domains and the GitHub org) and [apps/server.md](../apps/server.md) ("Running it": the `STICKLER_*` fallback, the public address, the old deployment kept). Kept on purpose: `stickler://` links are read forever. Left with the old name, since nothing depends on it: the `stickler` emulator, the "Stickler Dev" signing certificate and the VM's `C:\src\stickler` clone. Read the rest for history only.*
+
 Piper is renaming the app from Stickler to Goby (name decided 2026-12-17). This file is the plan: what the rename touches, what's stored on devices and the server and needs care, and what else uses the name.
 
 ## Where things stand
@@ -103,7 +105,7 @@ Changing these without a migration loses data or breaks links for existing users
 2. ~~**Checkout folder**~~ Done 2026-12-21: `~/Documents/stickler` is now **`~/Documents/GobyNotes`**. Claude's project folder was copied to `~/.claude/projects/-Users-piperdeck-Documents-GobyNotes` (the old one is kept until Piper deletes it), and the VM's clone pulls from the new path (it stays at `C:\src\stickler` in the VM).
 3. ~~**The server's deployment**~~ Done 2026-12-21: it runs Goby Server as `goby-server`, from the `goby-server` image, with `GOBY_*` env, on a new `goby-data` volume copied from the old one, built from a checkout that pulls from `piperdeck/GobyNotes`. The old container, images and volume are kept, stopped, as a fallback until Piper says they can go. Its host was renamed Goby too (its Tailscale and Linux names). Its public address is unchanged, so every device's sign-in keeps working; changing that means changing the proxy in front of it, and every device signing in again.
 4. **Domains**: register gobynotes.app (goby.app is taken), then add DNS, Caddy, and the certificate.
-5. **Future accounts** (see "Name conflicts"): Google Play package name (decide A's applicationId first), Apple bundle ID and App Store name, Sparkle feed URL ([initiatives/ota-updates.md](ota-updates.md)), and Windows signing name.
+5. **Future accounts** (see "Name conflicts"): Google Play package name (decide A's applicationId first), Apple bundle ID and App Store name, Sparkle feed URL ([initiatives/ota-updates.md](../initiatives/ota-updates.md)), and Windows signing name.
 6. The Mac's local signing certificate "Stickler Dev": keep it, or make a new one. Since the Keychain trusts it by name, changing it re-prompts.
 7. Tell the testers, since the app's name and icon will change under them.
 
