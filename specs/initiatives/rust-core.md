@@ -202,7 +202,14 @@ This plan file isn't seen by later sessions, so the plan is kept in the reposito
 
 ### Step 7.5: where it's got to
 
-Nothing yet: filled in at each handover.
+Filled in at each handover. Changes to the plan, as they're made:
+
+- **2026-12-21, the read cache** (Piper): loading every note's documents took about 6 ms a note (Piper's 125 notes in about 0.75 s, in release, one with 5,254 changes about 120 ms by itself), against tens of milliseconds for the JSON. So each note has `docs/<UUID>/read`, the note as last read from its documents with the names of the chunks it was read from. At launch it's used when the names match, and the documents are loaded when the note is saved. It's never the truth, and it's rebuilt when it doesn't match. The 125 notes now load in 4 ms.
+- **Chunk names:** `snapshot/<n>` and `incremental/<n>`, with `n` only ever rising, so a name is never used twice (which the cache relies on). A document's first write is a snapshot (compressed: 502 KB for the 125 notes, against 3.7 MB as one chunk).
+- **The device's own keys** (`frame`, `pinned`, `collapsedToBar`, in neither document) are kept in `docs/<UUID>/device`, as JSON.
+- **No `library/state.json`:** a synced note's personal document ID is already in sync's state (`sync/state.json`), so the library keeps none of its own.
+- **`LibraryHost` has `keys(prefix)`**, so listing chunks doesn't read them.
+- **`sync::read` takes each line's block from `spans()`** rather than fetching it again by index, which cost as much as reading the text (291 ms to 115 ms over the 125 notes).
 
 ### Step 6: where it's got to
 
