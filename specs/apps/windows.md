@@ -309,3 +309,4 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 - 2026-12-16 — The editor takes changes from another device in place (`NoteEdit::receive`), keeping the cursors, scrolling and undo; nothing calls it until there's sync.
 - 2026-12-20 — The editor merged into `main` (`cross-platform/rust-core/changes-6`); not yet released.
 - 2026-12-21 — Stickler is now Goby (`goby.exe`, `%LOCALAPPDATA%\Goby`), before any tester installed it. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).
+- 2026-12-21 — The core's fixture tests pass on Windows: `.gitattributes` keeps `format/fixtures/` byte for byte, where `core.autocrlf` had given them CRLF line endings. Running `cargo test` over SSH needs `vcvarsall.bat arm64` and LLVM on the `PATH` first, as `build.cmd` sets them.
