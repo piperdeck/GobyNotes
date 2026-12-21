@@ -210,6 +210,17 @@ Filled in at each handover. Changes to the plan, as they're made:
 - **No `library/state.json`:** a synced note's personal document ID is already in sync's state (`sync/state.json`), so the library keeps none of its own.
 - **`LibraryHost` has `keys(prefix)`**, so listing chunks doesn't read them.
 - **`sync::read` takes each line's block from `spans()`** rather than fetching it again by index, which cost as much as reading the text (291 ms to 115 ms over the 125 notes).
+- **Step 2's design, as settled 2026-12-21 (in progress):**
+  - The library's documents and `samod`'s handles are two replicas in memory, with one copy on disk (the library's). They're merged both ways by changes: `seen` is the heads both have, and each way sends `get_changes(seen)`, which avoids copying whole documents.
+    - A local save (the app calls `note_changed`, as now) sends library → handle, and samod sends it up.
+    - The handle changing (`watch` → `render`) sends handle → library, which stores the change, reads the note again and tells the app.
+  - **`LibraryStorage`**, samod's `Storage`: for a document the engine maps to a note (shared: the note's; personal: from `state.entries`), `load_range` gives the library's `save()` as one snapshot, and `put`/`delete` do nothing, because the library stores what's merged into it. Other document IDs (ones being fetched before they're a note's) fall back to the host's storage under `sync/docs/`, as before.
+  - **Pausing** is not merging, either way. The forks go: the library keeps the paused edits. `sync/paused/<id>/*` forks from before are merged into the library's documents at migration.
+  - **`upload`:** the shared document goes up as the library's, with its history intact. The personal values are written into the server's personal document (on a throwaway fork of the shared one), and the library then takes that document as its own (`replace_personal`).
+  - **Roles:** the engine tells the library each note's role (`set_role`). A viewer's save writes only its personal document. An editor's goes through `sync::apply` with `owner = false`.
+  - **Mapping 1:** if a merged shared document doesn't read (still mapping 1), the library writes its own note into it again, which is the "a device that has it rewrites it" rule.
+  - **`SyncHost`** loses `note_ids`, `note`, `save_note` and `delete_note`. It keeps its storage methods for `sync/` (state, settings, fallback documents), which is a smaller change than moving them, a deviation from the plan. The app hears about notes changing from elsewhere through `LibraryHost::changed(id, note or none)`.
+  - `forget` (signing out) removes `sync/` only, so the library's documents stay.
 
 ### Step 6: where it's got to
 
