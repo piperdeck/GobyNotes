@@ -26,3 +26,77 @@ fn real_notes_come_back_unchanged() {
     println!("{same} unchanged, {} changed: {changed:?} ({older} older files skipped)", changed.len());
     assert!(changed.is_empty());
 }
+
+/// The folder migrated into a library (step 7.5) in memory, sync's documents included, then read back from the
+/// documents alone: every note comes back as its file has it. Prints how long migrating and loading take.
+/// `GOBY_NOTES=<folder> cargo test --release --test real_notes -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn real_notes_migrate_unchanged() {
+    use goby_core::engine::Stored;
+    use goby_core::library::{LibraryHost, NoteLibrary};
+    use std::collections::BTreeMap;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    struct Host { store: Mutex<BTreeMap<String, Vec<u8>>>, legacy: Mutex<BTreeMap<String, String>> }
+    impl LibraryHost for Host {
+        fn load(&self, key: String) -> Option<Vec<u8>> { self.store.lock().unwrap().get(&key).cloned() }
+        fn load_prefix(&self, prefix: String) -> Vec<Stored> {
+            self.store.lock().unwrap().iter().filter(|(k, _)| k.starts_with(&prefix)).map(|(k, v)| Stored { key: k.clone(), data: v.clone() }).collect()
+        }
+        fn keys(&self, prefix: String) -> Vec<String> { self.store.lock().unwrap().keys().filter(|k| k.starts_with(&prefix)).cloned().collect() }
+    fn put(&self, key: String, data: Vec<u8>) { self.store.lock().unwrap().insert(key, data); }
+        fn remove(&self, key: String) { self.store.lock().unwrap().remove(&key); }
+        fn stamp_text(&self, date: String, _: String) -> String { date }
+        fn legacy_ids(&self) -> Vec<String> { self.legacy.lock().unwrap().keys().cloned().collect() }
+        fn read_legacy(&self, id: String) -> Option<String> { self.legacy.lock().unwrap().get(&id).cloned() }
+        fn backup_legacy(&self, id: String) { self.legacy.lock().unwrap().remove(&id); }
+    }
+
+    let dir = std::path::PathBuf::from(std::env::var("GOBY_NOTES").expect("GOBY_NOTES"));
+    let host = Arc::new(Host::default());
+    let mut files = BTreeMap::new();
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") { continue; }
+        let id = path.file_stem().unwrap().to_string_lossy().to_string();
+        let file = std::fs::read_to_string(&path).unwrap();
+        files.insert(id.clone(), file.clone());
+        host.legacy.lock().unwrap().insert(id, file);
+    }
+    // Sync's documents and state, as the app keeps them under the notes folder.
+    fn walk(root: &std::path::Path, at: &std::path::Path, out: &mut Vec<(String, Vec<u8>)>) {
+        for e in std::fs::read_dir(at).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() { walk(root, &p, out) } else {
+                out.push((p.strip_prefix(root).unwrap().to_string_lossy().to_string(), std::fs::read(&p).unwrap()));
+            }
+        }
+    }
+    let mut synced = vec![];
+    walk(&dir, &dir.join("sync"), &mut synced);
+    let had_sync = !synced.is_empty();
+    host.store.lock().unwrap().extend(synced);
+
+    let started = std::time::Instant::now();
+    let lib = NoteLibrary::new(host.clone());
+    let kept = lib.load();
+    let migrating = started.elapsed();
+    let not_notes: Vec<&String> = files.iter().filter(|(_, f)| note::load(f).is_err()).map(|(id, _)| id).collect();
+    assert_eq!(kept.iter().collect::<Vec<_>>(), not_notes, "notes not migrated");
+    for (id, file) in &files {
+        let Ok(n) = note::load(file) else { continue };
+        let got = lib.note(id.clone()).unwrap_or_else(|| panic!("{id} missing"));
+        assert_eq!(note::save(&serde_json::from_str(&got).unwrap()), note::save(&n), "{id}");
+    }
+
+    let started = std::time::Instant::now();
+    let reloaded = NoteLibrary::new(host.clone());
+    reloaded.load();
+    let loading = started.elapsed();
+    for id in lib.ids() { assert_eq!(reloaded.note(id.clone()), lib.note(id)); }
+    let size: usize = host.store.lock().unwrap().iter().filter(|(k, _)| k.starts_with("docs/")).map(|(_, v)| v.len()).sum();
+    println!("{} notes (sync's documents: {had_sync}): migrated in {migrating:?}, loaded in {loading:?}, {} KB of documents",
+        lib.ids().len(), size / 1024);
+}

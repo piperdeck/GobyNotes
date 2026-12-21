@@ -3,20 +3,44 @@
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
-use goby_core::library::{NoteLibrary, NoteFiles};
+use automerge::Automerge;
+use goby_core::engine::Stored;
+use goby_core::library::{NoteLibrary, LibraryHost};
 
+/// The app's storage, in memory, with note files from before step 7.5 and the backup they're moved to.
 #[derive(Default)]
-struct Files {
-    files: Mutex<BTreeMap<String, String>>,
-    writes: Mutex<u32>,
+struct Host {
+    store: Mutex<BTreeMap<String, Vec<u8>>>,
+    legacy: Mutex<BTreeMap<String, String>>,
+    backup: Mutex<BTreeMap<String, String>>,
+    puts: Mutex<u32>,
 }
 
-impl NoteFiles for Files {
-    fn ids(&self) -> Vec<String> { self.files.lock().unwrap().keys().cloned().collect() }
-    fn read(&self, id: String) -> Option<String> { self.files.lock().unwrap().get(&id).cloned() }
-    fn write(&self, id: String, file: String) { *self.writes.lock().unwrap() += 1; self.files.lock().unwrap().insert(id, file); }
-    fn remove(&self, id: String) { self.files.lock().unwrap().remove(&id); }
+impl LibraryHost for Host {
+    fn load(&self, key: String) -> Option<Vec<u8>> { self.store.lock().unwrap().get(&key).cloned() }
+    fn load_prefix(&self, prefix: String) -> Vec<Stored> {
+        self.store.lock().unwrap().iter().filter(|(k, _)| k.starts_with(&prefix)).map(|(k, v)| Stored { key: k.clone(), data: v.clone() }).collect()
+    }
+    fn keys(&self, prefix: String) -> Vec<String> { self.store.lock().unwrap().keys().filter(|k| k.starts_with(&prefix)).cloned().collect() }
+    fn put(&self, key: String, data: Vec<u8>) { *self.puts.lock().unwrap() += 1; self.store.lock().unwrap().insert(key, data); }
+    fn remove(&self, key: String) { self.store.lock().unwrap().remove(&key); }
     fn stamp_text(&self, date: String, kind: String) -> String { format!("{kind} {}", &date[..10]) }
+    fn legacy_ids(&self) -> Vec<String> { self.legacy.lock().unwrap().keys().cloned().collect() }
+    fn read_legacy(&self, id: String) -> Option<String> { self.legacy.lock().unwrap().get(&id).cloned() }
+    fn backup_legacy(&self, id: String) {
+        let f = self.legacy.lock().unwrap().remove(&id).unwrap();
+        self.backup.lock().unwrap().insert(id, f);
+    }
+}
+
+impl Host {
+    fn keys(&self, prefix: &str) -> Vec<String> { self.store.lock().unwrap().keys().filter(|k| k.starts_with(prefix)).cloned().collect() }
+    /// A document as storage has it, all its chunks loaded.
+    fn doc(&self, prefix: &str) -> Automerge {
+        let mut d = Automerge::new();
+        for s in self.load_prefix(prefix.into()) { d.load_incremental(&s.data).unwrap(); }
+        d
+    }
 }
 
 const A: &str = "0D0B8E1A-6A54-4B5E-9A39-2A1F6D7C9E01";
@@ -28,12 +52,12 @@ fn note(id: &str, extra: serde_json::Value) -> String {
     n.to_string()
 }
 
-fn library() -> (Arc<Files>, Arc<NoteLibrary>) {
-    let files = Arc::new(Files::default());
-    files.files.lock().unwrap().insert("junk".into(), "not a note".into());
-    let library = NoteLibrary::new(files.clone());
+fn library() -> (Arc<Host>, Arc<NoteLibrary>) {
+    let host = Arc::new(Host::default());
+    host.legacy.lock().unwrap().insert("junk".into(), "not a note".into());
+    let library = NoteLibrary::new(host.clone());
     assert_eq!(library.load(), vec!["junk".to_string()]);
-    (files, library)
+    (host, library)
 }
 
 #[test]
@@ -95,16 +119,87 @@ fn search() {
 
 #[test]
 fn saving_writes_only_what_changed() {
-    let (files, lib) = library();
-    assert!(lib.save(note(A, json!({"text": "x"}))));
-    assert!(lib.save(note(A, json!({"text": "x"}))));
-    assert_eq!(*files.writes.lock().unwrap(), 1);
-    assert!(lib.save(note(A, json!({"text": "y"}))));
-    assert_eq!(*files.writes.lock().unwrap(), 2);
+    let (host, lib) = library();
+    assert!(lib.save(note(A, json!({"text": "x", "frame": {"x": 1}}))));
+    let puts = *host.puts.lock().unwrap();
+    assert!(lib.save(note(A, json!({"text": "x", "frame": {"x": 1}}))));
+    assert_eq!(*host.puts.lock().unwrap(), puts);
+    assert!(lib.save(note(A, json!({"text": "y", "frame": {"x": 1}}))));
+    // One chunk for the shared document; the personal one and the device's keys didn't change.
+    assert_eq!(*host.puts.lock().unwrap(), puts + 1);
     assert!(!lib.save("[]".into()));
-    // The file is what every app writes, and the library reads it back.
-    let reloaded = NoteLibrary::new(files.clone());
+    // The documents are the note: a library reading the same storage has it, the device's own keys included.
+    let reloaded = NoteLibrary::new(host.clone());
     assert_eq!(reloaded.load(), vec!["junk".to_string()]);
     assert_eq!(reloaded.note(A.into()), lib.note(A.into()));
-    assert_eq!(files.files.lock().unwrap().get("junk").unwrap(), "not a note");
+    assert!(lib.note(A.into()).unwrap().contains("\"frame\""));
+    assert_eq!(host.legacy.lock().unwrap().get("junk").unwrap(), "not a note");
+    lib.delete(A.into());
+    assert!(host.keys("docs/").is_empty());
+}
+
+#[test]
+fn chunks_are_folded_into_a_snapshot() {
+    let (host, lib) = library();
+    for i in 0..70 { lib.save(note(A, json!({"text": format!("line {i}")}))); }
+    let chunks = host.keys(&format!("docs/{A}/shared/incremental/")).len();
+    assert!(host.load(format!("docs/{A}/shared/snapshot")).is_some());
+    assert!(chunks < 64, "{chunks} chunks");
+    let reloaded = NoteLibrary::new(host.clone());
+    reloaded.load();
+    assert_eq!(reloaded.note(A.into()), lib.note(A.into()));
+}
+
+#[test]
+fn a_chunk_that_wont_load_is_moved_aside() {
+    let (host, lib) = library();
+    lib.save(note(A, json!({"text": "kept"})));
+    host.put(format!("docs/{A}/shared/incremental/5"), vec![1, 2, 3]);
+    let reloaded = NoteLibrary::new(host.clone());
+    assert_eq!(reloaded.load(), vec!["junk".to_string()]);
+    assert!(reloaded.note(A.into()).unwrap().contains("kept"));
+    assert_eq!(host.keys("docs-unreadable/"), [format!("docs-unreadable/{A}/shared/incremental/5")]);
+}
+
+#[test]
+fn a_library_of_note_files_is_migrated() {
+    let host = Arc::new(Host::default());
+    let a = note(A, json!({"text": "Alpha\nmore", "styles": [{"line": 0, "style": "heading", "level": 1}], "pinned": true, "color": "blue"}));
+    let file_a = goby_core::write_note_file(a).unwrap();
+    host.legacy.lock().unwrap().insert(A.into(), file_a.clone());
+    host.legacy.lock().unwrap().insert("junk".into(), "not a note".into());
+    let lib = NoteLibrary::new(host.clone());
+    assert_eq!(lib.load(), vec!["junk".to_string()]);
+    // The file is moved to the backup unchanged, and the note reads back byte for byte.
+    assert_eq!(host.backup.lock().unwrap().get(A).unwrap(), &file_a);
+    assert_eq!(goby_core::write_note_file(lib.note(A.into()).unwrap()).unwrap(), file_a);
+    assert_eq!(host.legacy_ids(), ["junk"]);
+    let reloaded = NoteLibrary::new(host.clone());
+    reloaded.load();
+    assert_eq!(reloaded.note(A.into()), lib.note(A.into()));
+}
+
+#[test]
+fn a_synced_note_keeps_its_documents_history() {
+    use goby_core::sync;
+    let host = Arc::new(Host::default());
+    // Sync's documents from before step 7.5, made from an older version of the note.
+    let (mut s, mut p) = (sync::new_shared_document(), sync::new_personal_document());
+    let old: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&note(A, json!({"text": "first"}))).unwrap();
+    sync::save(&old, &mut s, &mut p, true, "{}", 0).unwrap();
+    let synced_heads = s.get_heads();
+    host.put("sync/docs/docA/snapshot/h1".into(), s.save());
+    host.put("sync/docs/perA/snapshot/h2".into(), p.save());
+    host.put("sync/state.json".into(), json!({"entries": {A: {"id": A, "document": "docA", "personalDocument": "perA", "role": "owner"}}}).to_string().into_bytes());
+    let file = goby_core::write_note_file(note(A, json!({"text": "first, then more"}))).unwrap();
+    host.legacy.lock().unwrap().insert(A.into(), file.clone());
+
+    let lib = NoteLibrary::new(host.clone());
+    assert!(lib.load().is_empty());
+    assert_eq!(goby_core::write_note_file(lib.note(A.into()).unwrap()).unwrap(), file);
+    // The file went into the documents sync had, as a change after theirs.
+    let shared = host.doc(&format!("docs/{A}/shared/"));
+    let all: Vec<_> = shared.get_changes(&[]).iter().map(|c| c.hash()).collect();
+    assert!(synced_heads.iter().all(|h| all.contains(h)));
+    assert!(host.backup.lock().unwrap().contains_key(A));
 }

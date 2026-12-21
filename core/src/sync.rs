@@ -140,16 +140,19 @@ struct Lines {
     text: String,
     /// Each line's block, in the document's count.
     blocks: Vec<usize>,
+    /// What each block holds, as `spans` gives it.
+    maps: Vec<automerge::hydrate::Map>,
 }
 
 fn lines<D: ReadDoc>(doc: &D, text: &ObjId) -> Result<Lines> {
-    let mut out = Lines { text: String::new(), blocks: vec![] };
+    let mut out = Lines { text: String::new(), blocks: vec![], maps: vec![] };
     let mut at = 0;
     for span in doc.spans(text)? {
         match span {
-            Span::Block(_) => {
+            Span::Block(map) => {
                 if !out.blocks.is_empty() { out.text.push('\n'); }
                 out.blocks.push(at);
+                out.maps.push(map);
                 at += 1;
             }
             Span::Text { text: t, .. } => {
@@ -571,17 +574,32 @@ fn scalar(v: &Json) -> ScalarValue {
 
 // Documents → note
 
+fn scalar_json(s: &ScalarValue) -> Result<Json> {
+    Ok(match s {
+        ScalarValue::Str(x) => Json::String(x.to_string()),
+        ScalarValue::Int(x) => Json::from(*x),
+        ScalarValue::Uint(x) => Json::from(*x),
+        ScalarValue::F64(x) => Number::from_f64(*x).map(Json::Number).unwrap_or(Json::Null),
+        ScalarValue::Boolean(x) => Json::Bool(*x),
+        ScalarValue::Null => Json::Null,
+        other => return Err(SyncError::UnexpectedValue(format!("{other:?}"))),
+    })
+}
+
+/// A value `spans` gave, as `read_value` reads it from the document.
+fn hydrated(v: &automerge::hydrate::Value) -> Result<Json> {
+    use automerge::hydrate::Value as H;
+    Ok(match v {
+        H::Scalar(s) => scalar_json(s)?,
+        H::Map(m) => Json::Object(m.iter().map(|(k, v)| Ok((k.clone(), hydrated(&v.value)?))).collect::<Result<_>>()?),
+        H::List(l) => Json::Array(l.iter().map(|v| hydrated(&v.value)).collect::<Result<_>>()?),
+        H::Text(t) => Json::String(t.to_string()),
+    })
+}
+
 fn read_value<D: ReadDoc>(doc: &D, value: Value, id: &ObjId) -> Result<Json> {
     Ok(match value {
-        Value::Scalar(s) => match s.as_ref() {
-            ScalarValue::Str(x) => Json::String(x.to_string()),
-            ScalarValue::Int(x) => Json::from(*x),
-            ScalarValue::Uint(x) => Json::from(*x),
-            ScalarValue::F64(x) => Number::from_f64(*x).map(Json::Number).unwrap_or(Json::Null),
-            ScalarValue::Boolean(x) => Json::Bool(*x),
-            ScalarValue::Null => Json::Null,
-            other => return Err(SyncError::UnexpectedValue(format!("{other:?}"))),
-        },
+        Value::Scalar(s) => scalar_json(s.as_ref())?,
         Value::Object(ObjType::Map | ObjType::Table) => {
             let mut m = Note::new();
             for k in doc.keys(id).collect::<Vec<_>>() {
@@ -639,9 +657,9 @@ pub fn read<S: ReadDoc, P: ReadDoc>(shared: &S, personal: Option<&P>, device: Op
 
     // Lines: styles and anchors from their blocks.
     let (mut styles, mut anchors) = (vec![], vec![]);
-    for (line, &at) in lines.blocks.iter().enumerate() {
-        let Some((Value::Object(ObjType::Map), block)) = shared.get(&text_id, at)? else { continue };
-        let Json::Object(b) = read_value(shared, Value::Object(ObjType::Map), &block)? else { continue };
+    // From the blocks `spans` gave: fetching each again by its index costs as much as reading the whole text.
+    for (line, map) in lines.maps.iter().enumerate() {
+        let Json::Object(b) = hydrated(&automerge::hydrate::Value::Map(map.clone()))? else { continue };
         let ty = b.get("type").and_then(Json::as_str).unwrap_or("paragraph");
         if ty != "paragraph" {
             let mut entry = b.get("attrs").and_then(Json::as_object).cloned().unwrap_or_default();
