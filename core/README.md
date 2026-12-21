@@ -33,7 +33,7 @@ Android also needs an NDK (Android Studio ▸ SDK Manager ▸ SDK Tools ▸ NDK)
 
 - `cargo test -p stickler-core`: the core itself, including the mapping against `format/fixtures/sync` (`STICKLER_WRITE_SYNC_FIXTURES=1` rewrites them).
 - `cargo test --test server_sync -- --ignored`: three devices syncing through a real Stickler Server, two of one account and one of another (needs Node and `apps/server`'s `npm install`).
-- `cargo test --lib editor`: the edit API (`src/editor/`, specs/initiatives/edit-api.md), its rules tested in a notation of their own (`src/editor/tests.rs`), with the Mac's checks ported; `cargo test --release --test edit_speed -- --ignored --nocapture` measures a keystroke. `cargo test -p stickler-core-cxx`: the bridge for Qt.
+- `cargo test --lib editor`: the edit API (`src/editor/`, specs/old/edit-api.md), its rules tested in a notation of their own (`src/editor/tests.rs`), with the Mac's checks ported; `cargo test --release --test edit_speed -- --ignored --nocapture` measures a keystroke. `cargo test -p stickler-core-cxx`: the bridge for Qt.
 - `node scripts/check-wasm.mjs`: the WebAssembly build from Node.
 - The Mac's `swift run SticklerChecks CoreTests` and Android's `CoreTest` call it through their bindings, beside each app's own Automerge library.
 

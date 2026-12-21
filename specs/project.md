@@ -68,7 +68,7 @@ Decided 2026-12-12. The goal is **four people using Stickler every day**, who be
 
 1. ~~**Finish [Markdown characters](old/markdown-characters.md) on the Mac**, and merge it.~~ Done 2026-12-13. Android's editor and sync mapping 2 wait for the Rust core (decided 2026-12-12: Android isn't usable yet, and the core's mapping replaces the Swift and Kotlin ones).
 2. ~~**Android with sync**~~ Done 2026-12-13, on the Rust core (with the Mac moved onto it too). For Piper and their best friend: the [Rust core](initiatives/rust-core.md)'s spike, mapping version 2 and storage (steps 1–3), then Android's sync on them ([server-sync](old/server-sync.md), step 5).
-3. **Windows**: the core's model (steps 4–6, done 2026-12-14), tried on Android first, then the editing rules and undo in the core and a Qt front end on them (step 7). Under way since 2026-12-16 on `cross-platform/rust-core/changes-6`: every editing rule is in the core and works in a first Windows editor window, and the Mac is on it too (2026-12-17); Android is next ([initiatives/edit-api.md](initiatives/edit-api.md)).
+3. **Windows**: the core's model (steps 4–6, done 2026-12-14), tried on Android first, then the editing rules and undo in the core and a Qt front end on them (step 7). The edit API is done and merged (2026-12-20): every editing rule and undo are in the core, the Mac and Android edit through it, and Windows has a first editor window on it ([old/edit-api.md](old/edit-api.md)). Next, Windows' All Notes, settings, sync and note window.
 4. **iOS**: on the core (step 8), using the editing rules and undo Windows moved into it.
 
 Each step leaves every app building and shippable. Not on the roadmap: the web app, hosted Stickler Sync and end-to-end encryption (needed before hosting), Linux. **Aspirational, if there's ever a team:** [P2P sync](features/p2p-sync.md) and [Markdown folders](features/markdown-folders.md) through [Stickler Monitor](apps/monitor.md).
@@ -174,3 +174,4 @@ Merge only when Piper asks. Always `git merge --no-ff` (even when asked to fast-
 - 2026-12-14 — Windows builds pull from the Mac's checkout through Parallels' shared folder rather than GitHub, and code is written on the Mac, never pushed from Windows unless there's no other way.
 - 2026-12-14 — The editing rules and undo move into the core with Windows (step 7) rather than with iOS; the Windows VM pulls from the Mac's checkout over SSH.
 - 2026-12-16 — Roadmap step 3 under way: the edit API, on its own branch until Android and the Mac move onto it.
+- 2026-12-20 — Roadmap step 3: the edit API merged; the Mac and Android edit through the core, and Windows goes on with what's around the note.

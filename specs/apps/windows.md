@@ -1,6 +1,6 @@
 # Stickler for Windows
 
-**Started 2026-12-16** on `cross-platform/rust-core/changes-6`, unmerged: one note's editor window on the core's edit API ([initiatives/edit-api.md](../initiatives/edit-api.md), which says what's built and what's next). Otherwise this spec is the design to build from: what's decided, what Piper still has to decide ("Decisions"), and a section per feature. It's [rust-core](../initiatives/rust-core.md)'s step 7, the roadmap's step 3 (`specs/project.md`). What this spec proposes, the shortcuts included, is Claude's suggestion until Piper confirms it.
+**Started 2026-12-16**, merged into `main` on 2026-12-20 (not released): one note's editor window on the core's edit API ([old/edit-api.md](../old/edit-api.md), its design and history). What's built is below; what's next is what's around the note: All Notes, settings, sync and the note window's own bar. Otherwise this spec is the design to build from: what's decided, what Piper still has to decide ("Decisions"), and a section per feature. It's [rust-core](../initiatives/rust-core.md)'s step 7, the roadmap's step 3 (`specs/project.md`). What this spec proposes, the shortcuts included, is Claude's suggestion until Piper confirms it.
 
 ## What's built (2026-12-16)
 
@@ -307,3 +307,4 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 - 2026-12-16 — Tables, with cells' text styles.
 - 2026-12-16 — Several cursors in a table.
 - 2026-12-16 — The editor takes changes from another device in place (`NoteEdit::receive`), keeping the cursors, scrolling and undo; nothing calls it until there's sync.
+- 2026-12-20 — The editor merged into `main` (`cross-platform/rust-core/changes-6`); not yet released.

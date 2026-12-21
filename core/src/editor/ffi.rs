@@ -1,5 +1,5 @@
 //! The edit API through UniFFI (Swift, Kotlin): `NoteEditor`, a note open for editing, with plain records for its
-//! inputs and edits (specs/initiatives/edit-api.md, "The wire"). The `cxx` bridge for Qt carries the same records.
+//! inputs and edits (specs/old/edit-api.md, "The wire"). The `cxx` bridge for Qt carries the same records.
 
 use super::content::{Change, Content, LineData, Placed};
 use super::{CellRange, Edit, Editor, Effect, Input, Recorded, Settings, SmartQuotes, Table, TableOp};

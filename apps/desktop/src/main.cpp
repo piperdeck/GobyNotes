@@ -1,4 +1,4 @@
-// Stickler for Windows, phase 2 of the edit API (specs/initiatives/edit-api.md): one note's editor window on the core.
+// Stickler for Windows, phase 2 of the edit API (specs/old/edit-api.md): one note's editor window on the core.
 // Opens the note file given, or a scratch note in Stickler's folder, and saves every edit to it.
 #include <QApplication>
 #include <QDir>

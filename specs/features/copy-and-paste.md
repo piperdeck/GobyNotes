@@ -34,5 +34,5 @@ Decided 2026-12-17, not built: Copy and Paste will each offer three choices, as 
 - 2026-12-04 — Plain Copy and Plain Paste. Spec written, from the Mac app, in the specs reorganisation.
 - 2026-12-05 — Markdown characters for line styles are added on copy rather than kept in the text; Plain Copy copies the text without them.
 - 2026-12-12 — Pasted `#tag` text stays text; tags copied within Stickler stay tags.
-- 2026-12-17 — Pasting on the Mac is the core's, text with formatting included (specs/initiatives/edit-api.md).
+- 2026-12-17 — Pasting on the Mac is the core's, text with formatting included (specs/old/edit-api.md).
 - 2026-12-17 — Planned: copying and pasting as plain text, Markdown or rich text.

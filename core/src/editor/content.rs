@@ -1,4 +1,4 @@
-//! A note's content as its editor holds it (specs/initiatives/edit-api.md, "The content"): the text, its formatting by
+//! A note's content as its editor holds it (specs/old/edit-api.md, "The content"): the text, its formatting by
 //! kind, the objects on its U+FFFCs, and each line's data, loaded from the note's JSON and written back to it. Every
 //! change to it is a `Change`, and applying one gives back the change that undoes it, exactly.
 

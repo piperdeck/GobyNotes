@@ -1,6 +1,6 @@
 // A table in a note (specs/features/tables.md), laid over the room the note's text keeps for it. The table is the
 // core's: this draws it, and sends what's done to it as changes to the note. The cell being edited has a `NoteEdit` of
-// its own over the core's editor for that cell (specs/initiatives/edit-api.md, decision 5), put back after each edit.
+// its own over the core's editor for that cell (specs/old/edit-api.md, decision 5), put back after each edit.
 #pragma once
 
 #include <QElapsedTimer>

@@ -64,7 +64,7 @@ import kotlinx.serialization.json.jsonObject
  * The note editor's text surface. Every object is a U+FFFC with an [ObjectSpan] holding its saved JSON; formatting is
  * [BoldMark] and friends; everything else is drawn by the [Styler] and never saved.
  *
- * What an edit does is the Rust core's (`NoteEditor`, core/src/editor/; specs/initiatives/edit-api.md): it holds the
+ * What an edit does is the Rust core's (`NoteEditor`, core/src/editor/; specs/old/edit-api.md): it holds the
  * note's text, formatting, objects and lines' data, decides what each input does, and keeps undo. The view sends it what
  * the person did ([perform]) and makes the changes it gives back ([apply]). What the keyboard types goes into the text
  * as Android puts it there, and is then sent to the core as the input it amounts to ([typed]): when the core does just
@@ -944,7 +944,7 @@ class NoteEditText(context: Context) : EditText(context) {
     /** The table at `at`, as the note holds it. */
     fun tableJson(at: Int): JsonObject? = (spanAt(at)?.obj as? Obj.Table)?.json
 
-    /** An editor of its own for a cell of the table at `at` (specs/initiatives/edit-api.md, decision 5). */
+    /** An editor of its own for a cell of the table at `at` (specs/old/edit-api.md, decision 5). */
     fun cellEditor(at: Int, row: Int, column: Int): NoteEditor? = editor?.cellEditor(at.toUInt(), row.toUInt(), column.toUInt())
 
     /** Puts a cell back into the note from its editor, after an edit to it: a run of these is one undo step. */

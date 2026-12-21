@@ -1,4 +1,4 @@
-//! The core for C++, through `cxx` (specs/initiatives/edit-api.md, "Bindings"): the edit API's `NoteEditor` with the
+//! The core for C++, through `cxx` (specs/old/edit-api.md, "Bindings"): the edit API's `NoteEditor` with the
 //! same records UniFFI gives Swift and Kotlin (`stickler_core::editor::ffi`), flattened where `cxx` needs it: no
 //! `Option` (an empty string is none) and no enums with data (an input is a kind and its fields). Text is UTF-8 here;
 //! positions are UTF-16, as everywhere in Stickler. Kept in step with the core by hand, as the front end needs more.

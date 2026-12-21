@@ -10,7 +10,7 @@ What a [table](tables.md)'s cell can hold: text with formatting, link chips, an 
 
 ## Text styles
 
-Decided 2026-12-16, and built on Windows and the Mac with the core's edit API ([initiatives/edit-api.md](../initiatives/edit-api.md)). Android keeps a cell's style and shows it as body text until it moves onto it.
+Decided 2026-12-16, and built on Windows and the Mac with the core's edit API ([old/edit-api.md](../old/edit-api.md)). Android keeps a cell's style and shows it as body text until it moves onto it.
 
 - A cell's text is always one line (its line breaks don't end it), and that line can have a text style: Body, Heading 1–6, Checklist or Quote. Other styles (bullets, numbered items, code blocks) aren't available in a cell.
 - **Headings in a cell** look like headings, but they're nothing more: they aren't in any [table of contents](table-of-contents.md), and no text counts as being under them (they don't fold, and nothing below is in their section). The table as a whole is in the section of the nearest heading above it, as it is now.

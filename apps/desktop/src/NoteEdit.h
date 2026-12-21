@@ -1,4 +1,4 @@
-// A note's text, edited through the core's edit API (specs/initiatives/edit-api.md). The core owns the note: this view
+// A note's text, edited through the core's edit API (specs/old/edit-api.md). The core owns the note: this view
 // sends it what the person typed or pressed, with the selection, and applies the changes it gives back. Nothing else
 // changes the document; if something does (a Qt default this view doesn't catch), the view is reloaded from the core.
 // Text being composed in an input method stays the view's until it's committed.

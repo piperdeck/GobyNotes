@@ -1,4 +1,4 @@
-//! The edit API (specs/initiatives/edit-api.md): a note's content, owned by the core while it's open, the editing rules
+//! The edit API (specs/old/edit-api.md): a note's content, owned by the core while it's open, the editing rules
 //! that decide what each input does to it, and undo. A front end sends an `Input` with its selection and applies the
 //! `Edit` that comes back; nothing else changes its text.
 //!

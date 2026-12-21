@@ -1,5 +1,7 @@
 # Initiative: the edit API (the editing rules and undo in the core)
 
+*Finished and merged into `main` on 2026-12-20 (Mac 0.7.3, Android 0.7.4). What it left open is now in the app specs: [android.md](../apps/android.md) ("Editing"), [windows.md](../apps/windows.md) (under each feature) and [macos.md](../apps/macos.md). Read this for the design and its history.*
+
 ## Phases
 
 Each phase leaves every app building; all of them are on `cross-platform/rust-core/changes-6`, merged once phase 5 is done (decision 4). The details are under "Phases in detail" below.
@@ -484,3 +486,4 @@ Done 2026-12-16 on this branch. Nothing in the apps uses it yet.
 - 2026-12-17 — Phase 5 done on the Mac: pasting into cells, the lists under the caret and the Markdown export are the core's, and `OpenNote` stays, with why. Lines left over from a paste at several cells go into the cells below.
 - 2026-12-20 — Windows built, checked and installed on the VM with the core of 2026-12-17.
 - 2026-12-20 — Phase 5 done on Android: typing (through the keyboard's composing), undo, commands, paste, the lists above the keyboard, the Markdown export, changes from elsewhere and tables' cells are the core's. The branch is ready to merge.
+- 2026-12-20 — Merged into `main` and moved to `old/`.

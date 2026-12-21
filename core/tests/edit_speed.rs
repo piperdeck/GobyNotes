@@ -1,5 +1,5 @@
 //! What a keystroke costs the edit API in a long note (run with --release --ignored --nocapture). Budget: 1 ms
-//! (specs/initiatives/edit-api.md, "Performance").
+//! (specs/old/edit-api.md, "Performance").
 use stickler_core::editor::content::Content;
 use stickler_core::editor::{Editor, Input, Settings};
 use stickler_core::parse::Span;

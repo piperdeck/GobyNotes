@@ -2,7 +2,7 @@ import AppKit
 import SticklerCore
 import SticklerRust
 
-// The note's editor is the Rust core's (`NoteEditor`, core/src/editor/; specs/initiatives/edit-api.md): it holds the note's
+// The note's editor is the Rust core's (`NoteEditor`, core/src/editor/; specs/old/edit-api.md): it holds the note's
 // text, formatting, objects and lines' data, decides what an edit does, and keeps undo. The text view sends it what the
 // person did (`perform`) and makes the changes it gives back (`apply`).
 //

@@ -1,4 +1,4 @@
-//! The editing rules' tests, ported from the Mac's behaviour (specs/initiatives/edit-api.md, "Testing").
+//! The editing rules' tests, ported from the Mac's behaviour (specs/old/edit-api.md, "Testing").
 //!
 //! Notes are written one line per line: a style tag first (`{b}` bullet, `{c}` and `{x}` checklist items, `{q}` quote,
 //! `{n}` numbered, `{h1}`…`{h6}` headings, or `⟨…⟩` around any other style's JSON), then `▸` if it's folded, then the
