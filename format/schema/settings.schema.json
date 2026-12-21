@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://goby.app/format/settings.schema.json",
+  "$id": "https://gobynotes.app/format/settings.schema.json",
   "title": "Goby synced settings",
   "description": "Settings version 1. See format/Settings.md. Unknown keys are allowed: apps keep them.",
   "type": "object",

@@ -1011,7 +1011,7 @@ fn mac_pasting_markdown() {
     // Headings, numbered items, rules and widget names, tables, highlights, links, stamps.
     check("|", paste("# Title\n1. first\n---\n:sum\n;count ↑"), "{h1}Title\n{n}first\n\u{FFFC}\n\u{FFFC}\n\u{FFFC}|");
     let mut ed = editor(note("|").0);
-    ed.input(paste("see ==this== and [Goby](https://goby.app) on [2026-11-19 14:30]\n| a | b |\n| --- | --- |\n| 1 | 2 |"), &[Span::new(0, 0)]);
+    ed.input(paste("see ==this== and [Goby](https://gobynotes.app) on [2026-11-19 14:30]\n| a | b |\n| --- | --- |\n| 1 | 2 |"), &[Span::new(0, 0)]);
     assert_eq!(text(&ed.content), "see this and \u{FFFC} on \u{FFFC}\n\u{FFFC}");
     assert_eq!(spans(&ed.content, "highlight-yellow"), vec![(4, 4)]);
     assert_eq!(objs(&ed.content), vec![(13, "links".into(), "".into()), (18, "stamps".into(), "now".into()), (20, "tables".into(), "".into())]);
