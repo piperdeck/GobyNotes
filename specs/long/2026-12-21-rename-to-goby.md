@@ -7,7 +7,7 @@ Branch `cross-platform/various/changes-4`. Step 3 of [initiatives/rename-to-goby
 - The app is called **Goby**, and so are Goby Server, Goby Sync and Goby Monitor.
 - IDs are **`app.gobynotes.*`**, after gobynotes.app.
 - **Nothing keeps the old name.** Every stored identifier was renamed, with a migration where there's data to carry over.
-- **Only the repository changed.** The GitHub repo and its remote, the checkout folder (and so Claude's memory path), the server's deployment and the host `ubuntu@stickler`, the `stickler` emulator and the "Stickler Dev" signing certificate keep the old name until the cutover.
+- **Only the repository changed.** The GitHub repo and its remote, the checkout folder (and so Claude's memory path), the server's deployment and its host, the `stickler` emulator and the "Stickler Dev" signing certificate keep the old name until the cutover.
 
 ## What changed
 

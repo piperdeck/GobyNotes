@@ -4,6 +4,10 @@ Goby Server (called Stickler Server until 2026-12-21) shares its version line wi
 
 ## Unreleased
 
+### Bugs
+
+- The Docker image builds again: it was missing part of the core's workspace.
+
 ### Tweaks
 
 - Stickler Server is now Goby Server: the `goby-server` image and command, `GOBY_*` settings (`STICKLER_*` ones still work), `goby.db` (renamed from `stickler.db` on start), the `goby` Bonjour service, and the admin's sign-in cookie (admins sign in again).

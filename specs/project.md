@@ -1,6 +1,6 @@
 # The Goby project
 
-Goby is sticky notes that do more: lists and checklists, headings that fold, tables, images, link chips, tags, date stamps, and small widgets that add up, count and work out sums. It's one product with several apps, a shared note format, and a self-hosted sync server. Designed by Piper Deck and built with Claude Code. It was called Stickler until 2026-12-21 ([initiatives/rename-to-goby.md](initiatives/rename-to-goby.md)); a few things outside the repository still carry the old name until the cutover: the server host `ubuntu@stickler` and its deployment, the `stickler` emulator and the "Stickler Dev" signing certificate.
+Goby is sticky notes that do more: lists and checklists, headings that fold, tables, images, link chips, tags, date stamps, and small widgets that add up, count and work out sums. It's one product with several apps, a shared note format, and a self-hosted sync server. Designed by Piper Deck and built with Claude Code. It was called Stickler until 2026-12-21 ([initiatives/rename-to-goby.md](initiatives/rename-to-goby.md)); a few things outside the repository still carry the old name until the cutover: the server's host name and public address, the `stickler` emulator and the "Stickler Dev" signing certificate.
 
 This file says how the project is organised, how the specs are organised, and the working rules that go with them. Read it first.
 
@@ -177,3 +177,4 @@ Merge only when Piper asks. Always `git merge --no-ff` (even when asked to fast-
 - 2026-12-20 — Roadmap step 3: the edit API merged; the Mac and Android edit through the core, and Windows goes on with what's around the note.
 - 2026-12-21 — Stickler is now Goby, in the repository; the GitHub repo, the checkout folder, the server deployment, the emulator and the signing certificate keep the old name until the cutover. See [long/2026-12-21-rename-to-goby.md](long/2026-12-21-rename-to-goby.md).
 - 2026-12-21 — The GitHub repository is `piperdeck/GobyNotes`, and the checkout is `~/Documents/GobyNotes`.
+- 2026-12-21 — The host of the server's deployment is no longer named in the specs.
