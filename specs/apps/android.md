@@ -42,6 +42,7 @@ Code in `apps/android/`. Build steps and folders in `apps/android/README.md`; us
 - `./gradlew :app:testDebugUnitTest`: every fixture loads, saves back byte for byte and exports the Mac's Markdown; that widgets reach the core (whose own tests are the Mac's widget checks); paste; completions; synced settings; `retype`; and `SyncTest`, two libraries syncing through a real server (`core/tests/server.mjs`; skipped without Node and the server's `npm install`).
 - `CoreTest` calls the Rust core.
 - Device tests (`EditorTest`: editing rules, styles, the core agreeing with the Kotlin parsers after every test, scrolling, wrapping, smart checklists, changes from elsewhere; `TypingPerf`; `CoreOnDeviceTest`: the core loads, and Android checks a server's certificate): run on the emulator with `ANDROID_SERIAL=emulator-5554 ./gradlew :app:connectedDebugAndroidTest`, which uninstalls the app and its notes there when it finishes. *Gap: on 2026-12-14 this failed twice with the `rustls-platform-verifier` aar missing from `app/build/rust/maven` (likely `buildRustCore` deleting `app/build/rust` while Gradle reads that repository; not confirmed). Running `core/scripts/build.sh android` first, then the tests with `-x buildRustCore`, got it through.* Test notes can be put in the library with `adb run-as`, then removed.
+- **The rename** (2026-12-21): the `applicationId` is `app.gobynotes.android`, so Android treats Goby as a new app next to Stickler (`app.stickler.android`), and nothing carries over on the device. People move by letting Stickler finish syncing, signing in to sync in Goby, then uninstalling Stickler; notes that never synced stay behind. Decided with Piper: two users, both on sync.
 - Version: `versionName` from the newest `android/v*` branch HEAD contains, `versionCode` the commit count.
 
 ## Features
@@ -180,7 +181,7 @@ Bold, Italic and Highlight are disabled in a code block.
 
 ### Links to notes and headings ([features/heading-links.md](../features/heading-links.md))
 
-**Design.** Copy link to this note in ⋮. Chips with `stickler://` addresses are kept and exported. *Not built: suggestions in the link editor, following a link to a heading, Copy Link to This Heading, dead-link display.*
+**Design.** Copy link to this note in ⋮. Copies `goby://note/<id>`. Chips with `goby://` (or, from before the rename, `stickler://`) addresses are kept and exported. *Not built: suggestions in the link editor, following a link to a heading, Copy Link to This Heading, dead-link display.*
 
 ### Images ([features/images.md](../features/images.md))
 
@@ -288,3 +289,4 @@ A home screen widget (Glance) showing one chosen note, read-only, tapping to ope
 - 2026-12-16 — Settings ▸ Sync asks for a new password after a sign-in with a temporary one (`Sync.replaceTemporaryPassword`, on the server's `password_change_required`); a sign-in that fails after getting its token signs that device out again.
 - 2026-12-20 — The editing rules, undo, paste, the lists above the keyboard, the Markdown export and tables' cells are the core's edit API (`cross-platform/rust-core/changes-6`, unmerged; [old/edit-api.md](../old/edit-api.md), "Android: where it's got to"). `;` starts widgets, `[x]` typed doesn't check an item, a Done section starts collapsed, undo outlives changes from elsewhere, and a cell keeps to one line. `SmartChecklists.kt` and the Kotlin completions are gone.
 - 2026-12-20 — The edit API merged into `main` and released in 0.7.4; what it left open is under "Editing".
+- 2026-12-21 — Stickler is now Goby (`app.gobynotes.android`), a new app on the phone: people move through sync. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).

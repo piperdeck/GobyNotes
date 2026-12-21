@@ -29,3 +29,4 @@ A person's devices sync with each other directly, without a server, for free. Th
 - 2026-12-12 — Planned: syncing directly between paired devices over a LAN or VPN.
 - 2026-12-12 — Pairing is two devices at a time, with no shared peer lists; changes pass from peer to peer instead.
 - 2026-12-12 — Set aside as aspirational, until there's a team.
+- 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).

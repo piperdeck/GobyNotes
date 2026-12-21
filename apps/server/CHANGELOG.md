@@ -1,8 +1,12 @@
 # Changelog
 
-Stickler Server shares its version line with the Stickler apps (`specs/project.md`, "Versions"): Stickler Server 0.5 and Stickler 0.5 are the same release.
+Goby Server (called Stickler Server until 2026-12-21) shares its version line with the Goby apps (`specs/project.md`, "Versions"): Goby Server 0.5 and Goby 0.5 are the same release.
 
 ## Unreleased
+
+### Tweaks
+
+- Stickler Server is now Goby Server: the `goby-server` image and command, `GOBY_*` settings (`STICKLER_*` ones still work), `goby.db` (renamed from `stickler.db` on start), the `goby` Bonjour service, and the admin's sign-in cookie (admins sign in again).
 
 ## 0.7.2 - 2026-12-15
 

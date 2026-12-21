@@ -33,3 +33,4 @@ A `paste` widget with `{overwrite, backAndForth?, crossed?}`. In a table, in the
 - 2026-11-28 — `:paste`, inserting or overwriting lines, with the menu bar icon.
 - 2026-12-03 — `:paste` in table cells, in four directions, inserting or overwriting; Back and Forth. Designed to write on one device at a time with sync ([old/stickler-server.md](../old/stickler-server.md)).
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
+- 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).

@@ -18,3 +18,4 @@ None built.
 
 - 2026-12-12 — Planned: an optional background app that keeps a Markdown folder in step with Stickler.
 - 2026-12-12 — Set aside as aspirational, until there's a team.
+- 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).

@@ -41,3 +41,4 @@ The synced settings, their keys and how devices read and write them are in `form
 - 2026-12-04 — Sticky headings can be turned off.
 - 2026-12-04 — Reader layout and its maximum line length (desktop, not synced).
 - 2026-12-04 — The light/dark/system setting is called Theme (it was Appearance, the same as its section).
+- 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).

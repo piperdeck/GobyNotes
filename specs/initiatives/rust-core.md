@@ -274,3 +274,4 @@ The questions it set out with:
 - 2026-12-17 — Step 7.5 added: step 3 (the core's Automerge documents as the source of truth) completed after Windows and before iOS.
 - 2026-12-20 — Step 7: the edit API is done, with Android on it too (its phase 5), and ready to merge; Windows goes on with what's around the note. Steps 4–6 noted as released (the Mac's 0.7.2, Android's 0.7.3).
 - 2026-12-20 — Step 7: the edit API merged into `main` (the Mac's 0.7.3, Android's 0.7.4), its initiative moved to `old/`; Windows' front end goes on.
+- 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).

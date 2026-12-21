@@ -18,3 +18,4 @@ None built.
 - 2026-12-02 — Planned in [old/monorepo.md](../old/monorepo.md).
 - 2026-12-04 — Added as a future platform, with this placeholder spec.
 - 2026-12-11 — Plan changed: Qt on the Rust core, shared with Windows ([initiatives/rust-core.md](../initiatives/rust-core.md)).
+- 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).

@@ -18,3 +18,4 @@ A pinned note stays within reach while the person works in other apps.
 - 2026-11-20 — "Discreet floating" removed: pinned notes no longer fade while Stickler is in the background. [Collapsing a note](collapsed-notes.md) does that job.
 - 2026-12-02 — Pins are per platform; on Android a pin is a bubble. See [old/android-app.md](../old/android-app.md).
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
+- 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).

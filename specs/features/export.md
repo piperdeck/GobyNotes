@@ -4,7 +4,7 @@ Saving a note as a file other apps can read: Markdown, plain text, PDF or HTML.
 
 ## Formats
 
-- **Markdown** (`.md`, `.txt`, or an extension of the person's own): headings keep their `#`; lists become `- `, `- [ ] `, `- [x] `; numbered items `1. `, `2. `… (always numbers); quotes `> ` (`> > ` nested); `**`, `*`, `~~`, `==`; links `[title](address)` (a link to a heading in the same note `[title](#heading-name)`; to another note, its `stickler://` address); tags `#tag`; widgets their names; rules `---`; date stamps in square brackets in the stamp format; tables as Markdown tables (`<br>` for a line break in a cell). Images are left out. Every app's export of a note is the same, byte for byte (the fixtures' `.expected.md`).
+- **Markdown** (`.md`, `.txt`, or an extension of the person's own): headings keep their `#`; lists become `- `, `- [ ] `, `- [x] `; numbered items `1. `, `2. `… (always numbers); quotes `> ` (`> > ` nested); `**`, `*`, `~~`, `==`; links `[title](address)` (a link to a heading in the same note `[title](#heading-name)`; to another note, its `goby://` (or older `stickler://`) address); tags `#tag`; widgets their names; rules `---`; date stamps in square brackets in the stamp format; tables as Markdown tables (`<br>` for a line break in a cell). Images are left out. Every app's export of a note is the same, byte for byte (the fixtures' `.expected.md`).
 - **PDF and HTML:** the note set out as a document rather than as it looks on screen: headings, paragraphs, lists with their nesting, quotes, code blocks, tables, images, rules, sums, counts and tables of contents (as links), with formatting, highlights, inline code, links, tags, date stamps and math answers in the lines. Folded sections are printed open. Links stay clickable, and a link to a heading in the same note goes to it. A heading is never left at the foot of a page without what follows. An HTML file holds everything, images and styles included.
 
 ## Stylesheets
@@ -24,3 +24,4 @@ On platforms with a share sheet, a note can be shared as Markdown text.
 - 2026-11-19 — Markdown export, from a note and from the archive.
 - 2026-11-28 — PDF and HTML export, with the person's stylesheet.
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
+- 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).

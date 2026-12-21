@@ -39,3 +39,4 @@ Beside the notes, a list of the tags used by the notes being shown, with how man
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation. Confirmed by Piper: a note without a title of its own shows its first-line heading as its title, or no title.
 - 2026-12-04 — The date filter was removed: it didn't work well, and a calendar view is to take its place (to be designed).
 - 2026-12-04 — Tags stay in place when chosen (they used to move to the top). Starred notes are set apart by a gap, not a heading. Opening an archived note keeps it archived. On `cross-platform/various/changes`.
+- 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).

@@ -24,3 +24,4 @@ None built.
 - 2026-12-04 — Placeholder spec written in the specs reorganisation.
 - 2026-12-11 — Decided: online only, with the note grid and search served as summaries by the server.
 - 2026-12-12 — Noted that end-to-end encryption would replace the server's summaries.
+- 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).

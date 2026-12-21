@@ -70,3 +70,4 @@ Where the rules on this page talk about "formatting", they mean bold, italic, st
 - 2026-12-05 — Formatting and text styles set out as two kinds of markup: formatting on spans within a line, mixing freely; one text style per line, replacing the old one when changed; code the exception on both sides, with its backticks showing.
 - 2026-12-05 — Markdown characters set styles and formatting but aren't kept in the text (except code's backticks); copying writes them back, Plain Copy doesn't. Format change in progress: [old/markdown-characters.md](../old/markdown-characters.md).
 - 2026-12-05 — The note format keeps line styles beside the text (formatVersion 2); the editors are still to follow.
+- 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).

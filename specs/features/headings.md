@@ -25,3 +25,4 @@ The line's `styles` entry: `{line, style: "heading", level}`, beside the text, w
 - 2026-12-05 — The `#` marks aren't kept: typing them sets the level and they're thrown away; copying writes them back.
 - 2026-12-05 — Stored as a line style (formatVersion 2).
 - 2026-12-12 — `#`s typed in front of a line's first word are never a tag, so they wait for the space that makes the heading.
+- 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).

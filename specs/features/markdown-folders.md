@@ -30,3 +30,4 @@ A folder of Markdown files, such as an Obsidian vault, kept in step with Goby no
 - 2026-12-12 — Deleting a file archives its note by default, with an option to trash it instead.
 - 2026-12-12 — Set aside as aspirational, until there's a team.
 - 2026-12-14 — Stickler apps will watch their own notes' JSON files (rust-core, decided 2026-12-14); Markdown folders stay Monitor's.
+- 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).

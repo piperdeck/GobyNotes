@@ -18,3 +18,4 @@ None built.
 - 2026-12-02 — Planned in [old/monorepo.md](../old/monorepo.md).
 - 2026-12-04 — Placeholder spec written in the specs reorganisation.
 - 2026-12-11 — Plan changed: built on the Rust core instead of the Mac's Swift packages ([initiatives/rust-core.md](../initiatives/rust-core.md)).
+- 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).

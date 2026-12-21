@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to Stickler are recorded here. Each release's changes are sorted into
+All notable changes to Goby (called Stickler until 2026-12-21) are recorded here. Each release's changes are sorted into
 bugs fixed, tweaks to how existing things work, and new features.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions
@@ -8,6 +8,11 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 `macos/v0.5`, `macos/v0.5.1`, …).
 
 ## Unreleased
+
+### Tweaks
+
+- Stickler is now Goby, installed as /Applications/Goby.app in Stickler's place. On its first launch it brings over Stickler's notes, settings and PDF stylesheet, and the sync sign-in when it first syncs (macOS may ask once to let Goby read it from the keychain). An updater from before the rename may say it can't find Stickler at the end: open Goby instead.
+- Links to notes are written as `goby://note/…`; `stickler://` links in your notes keep working.
 
 ## 0.7.3 - 2026-12-20
 

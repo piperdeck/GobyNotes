@@ -1,6 +1,6 @@
 # Goby
 
-Sticky notes that do more: lists and checklists, headings that fold, tables, images, link chips, and small widgets that add up, count and work out sums. Designed by Piper Deck and built with Claude Code.
+Sticky notes that do more: lists and checklists, headings that fold, tables, images, link chips, and small widgets that add up, count and work out sums. Designed by Piper Deck and built with Claude Code. Called Stickler until 2026-12-21.
 
 This repository holds every Goby app, the note format they share, and the specs that describe them.
 

@@ -36,3 +36,4 @@ Decided 2026-12-17, not built: Copy and Paste will each offer three choices, as 
 - 2026-12-12 — Pasted `#tag` text stays text; tags copied within Stickler stay tags.
 - 2026-12-17 — Pasting on the Mac is the core's, text with formatting included (specs/old/edit-api.md).
 - 2026-12-17 — Planned: copying and pasting as plain text, Markdown or rich text.
+- 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).

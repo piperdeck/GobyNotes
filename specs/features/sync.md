@@ -76,3 +76,4 @@ The encryption would live in the Rust core ([initiatives/rust-core.md](../initia
 - 2026-12-15 — Presence carries the note's version its ranges are measured in, and the core places others' cursors from it; rendering a change from elsewhere reads the note under the same locks as its heads, so it isn't written back ([long/2026-12-15-live-editing-typing-and-cursors.md](../long/2026-12-15-live-editing-typing-and-cursors.md)).
 - 2026-12-16 — The Settings notice about privacy now says notes are encrypted on their way to the server and that whoever runs it can read them, marked Beta (`cross-platform/sync/tweaks-2`).
 - 2026-12-16 — Signing in with an admin's temporary password asks for a new one in the sign-in form, on the Mac and Android; it used to fail with nowhere to type one (`cross-platform/sync/bugs-2`).
+- 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).

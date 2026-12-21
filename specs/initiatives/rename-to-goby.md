@@ -6,6 +6,7 @@ Piper is renaming the app from Stickler to Goby (name decided 2026-12-17). This 
 
 - 2026-12-14: what the rename touches researched and written up (this file). Nothing renamed yet.
 - 2026-12-17: the name is Goby. Conflicts searched the same day: usable with a qualifier, pending a trademark check (below).
+- 2026-12-21: **steps 2 and 3 done** on `cross-platform/various/changes-4` ([long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md)). Piper decided: the app is shown as "Goby"; IDs are `app.gobynotes.*`; links are written `goby://` and `stickler://` is read forever; **nothing keeps the old name**, with a migration wherever there's data; the branch changes only the repo. **Next: step 4**, the cutover outside the repo. Still to check: the Windows build (the VM was stopped), and the trademark (step 1).
 
 "Stickler" appears on about 1,544 lines in the repo (`git grep -i stickler`, 2026-12-14), across every app, `core/`, `format/`, the specs and the scripts. Most of these are a find-and-replace. About a dozen are identifiers saved on devices, in note files or on the server (section A below), and each one needs either a migration or a deliberate choice to keep the old value.
 
@@ -115,6 +116,9 @@ Changing these without a migration loses data or breaks links for existing users
 
 ## Open questions
 
+Answered on 2026-12-21: the name shown is "Goby"; IDs are `app.gobynotes.*`; every stored identifier is renamed (the Android `applicationId` too, so its two users move through sync); the icon artwork is unchanged for now; the checkout folder and the server hostname wait for step 4. Kept below for the record.
+
+
 - **The public name and domain**: goby.app is taken and the bare name may still be reserved on the App Store. "Goby Notes" with gobynotes.app is the recommendation; the app can still be called Goby once installed.
 - **The app IDs**: `app.goby.*` follows a domain someone else owns. If gobynotes.app is the domain, `app.gobynotes.*` matches it.
 - **Which stored identifiers to keep** (section A). The recommendation is to keep the ones nobody sees (the Mac bundle ID, the Keychain service, the Android Keystore alias) and to migrate the library folder only if the name shows. Either way, apps should keep reading `stickler://` links forever.
@@ -127,3 +131,4 @@ Changing these without a migration loses data or breaks links for existing users
 - 2026-12-14 — Initiative written: what the rename touches.
 - 2026-12-16 — Added the Mac release disk image to what the rename touches.
 - 2026-12-17 — The new name is Goby. Name conflicts searched: no notes app uses it, but goby.app is taken and RideShark has a US trademark on GOBY for ride-sharing software.
+- 2026-12-21 — Steps 2 and 3 done: the decisions made, and the repo renamed, with migrations (see [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md)). Step 4, the cutover, is next.

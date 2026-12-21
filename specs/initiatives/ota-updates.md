@@ -59,3 +59,4 @@ Steps 2–3 and 4 don't depend on each other. Once step 1's accounts exist, eith
 ## Changes
 
 - 2026-12-14 — Initiative written: Sparkle on the Mac, Play internal testing on Android, TestFlight and Velopack later, releases on GitHub, and the server speaking the previous protocol version once there are testers.
+- 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).

@@ -20,3 +20,4 @@ Web links, shown as chips with the page's icon and title.
 - Before 2026-11-19 — Link chips, from the start.
 - 2026-11-28 — Link chips in table cells; a link pasted into a cell becomes a chip.
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
+- 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).
