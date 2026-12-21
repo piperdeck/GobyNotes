@@ -7,7 +7,7 @@ Piper is renaming the app from Stickler to Goby (name decided 2026-12-17). This 
 - 2026-12-14: what the rename touches researched and written up (this file). Nothing renamed yet.
 - 2026-12-17: the name is Goby. Conflicts searched the same day: usable with a qualifier, pending a trademark check (below).
 - 2026-12-21: the five US GOBY marks checked at TSDR (all live; two cover software); Canada not settled (below).
-- 2026-12-21: **steps 2 and 3 done** on `cross-platform/various/changes-4` ([long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md)). Piper decided: the app is shown as "Goby"; IDs are `app.gobynotes.*`; links are written `goby://` and `stickler://` is read forever; **nothing keeps the old name**, with a migration wherever there's data; the branch changes only the repo. **Next: step 4**, the cutover outside the repo. Still to check: the Windows build (the VM was stopped), and the trademark (step 1).
+- 2026-12-21: **steps 2 and 3 done** on `cross-platform/various/changes-4` ([long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md)). Piper decided: the app is shown as "Goby"; IDs are `app.gobynotes.*`; links are written `goby://` and `stickler://` is read forever; **nothing keeps the old name**, with a migration wherever there's data; the branch changes only the repo. **Next: step 4**, the cutover outside the repo. Still to check: the Windows build (the VM was stopped).
 
 "Stickler" appears on about 1,544 lines in the repo (`git grep -i stickler`, 2026-12-14), across every app, `core/`, `format/`, the specs and the scripts. Most of these are a find-and-replace. About a dozen are identifiers saved on devices, in note files or on the server (section A below), and each one needs either a migration or a deliberate choice to keep the old value.
 
@@ -107,7 +107,7 @@ Changing these without a migration loses data or breaks links for existing users
 
 ## Steps
 
-1. **Check and claim the name**: look up the trademarks above at tsdr.uspto.gov. Then register gobynotes.app and gobynotes.com and the GitHub org `gobynotes`, if Piper agrees on that qualifier.
+1. ~~**Check the name**~~ Done 2026-12-21, as far as needed while nothing is spent on the name (Piper): the US marks checked at TSDR ("Trademarks", above). Put off until money is spent on the name: the trademark lawyer, the Canadian database search, and claiming gobynotes.app, gobynotes.com and the GitHub org `gobynotes`.
 2. **Decide the stored identifiers** (section A): keep each one or migrate it. The open questions are below.
 3. **One branch for the repo** (`cross-platform/various/changes` or similar): first the text people see and the docs (C, D), then the code and build names (B), then A's migrations. Each migration gets a check: `SticklerChecks` (renamed), core `cargo test`, Android unit tests, and `scripts/check-all.sh` since `format/` changes. Build and install the Mac app, and Android on the Pixel.
 4. **Cut over outside the repo** (E), in one window: rename the GitHub repo and the remote, then the server's container, image, env and hostname. Then tell the testers.
@@ -138,3 +138,4 @@ Answered on 2026-12-21: the name shown is "Goby"; IDs are `app.gobynotes.*`; eve
 - 2026-12-17 — The new name is Goby. Name conflicts searched: no notes app uses it, but goby.app is taken and RideShark has a US trademark on GOBY for ride-sharing software.
 - 2026-12-21 — Steps 2 and 3 done: the decisions made, and the repo renamed, with migrations (see [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md)). Step 4, the cutover, is next.
 - 2026-12-21 — US trademarks checked at TSDR: RideShark (class 9 software) and GOBY AS (class 42 software and SaaS) are live; the Canadian database couldn't be searched from a session.
+- 2026-12-21 — Step 1 done for now (Piper): no money is spent on the name yet, so the lawyer, the Canadian search and claiming the domains and GitHub org wait until then.
