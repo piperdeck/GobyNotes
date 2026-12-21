@@ -27,6 +27,7 @@ impl LibraryHost for Host {
     fn stamp_text(&self, date: String, kind: String) -> String { format!("{kind} {}", &date[..10]) }
     fn legacy_ids(&self) -> Vec<String> { self.legacy.lock().unwrap().keys().cloned().collect() }
     fn read_legacy(&self, id: String) -> Option<String> { self.legacy.lock().unwrap().get(&id).cloned() }
+    fn changed(&self, _: String, _: Option<String>) {}
     fn backup_legacy(&self, id: String) {
         let f = self.legacy.lock().unwrap().remove(&id).unwrap();
         self.backup.lock().unwrap().insert(id, f);
@@ -165,7 +166,7 @@ fn a_chunk_that_wont_load_is_moved_aside() {
 #[test]
 fn a_library_of_note_files_is_migrated() {
     let host = Arc::new(Host::default());
-    let a = note(A, json!({"text": "Alpha\nmore", "styles": [{"line": 0, "style": "heading", "level": 1}], "pinned": true, "color": "blue"}));
+    let a = note(A, json!({"text": "Alpha\nmore", "styles": [{"line": 0, "style": "heading", "level": 1}], "pinned": true, "color": "mint"}));
     let file_a = goby_core::write_note_file(a).unwrap();
     host.legacy.lock().unwrap().insert(A.into(), file_a.clone());
     host.legacy.lock().unwrap().insert("junk".into(), "not a note".into());
@@ -230,4 +231,40 @@ fn launch_reads_the_cache_and_checks_it() {
     let again = NoteLibrary::new(host.clone());
     again.load();
     assert!(again.note(A.into()).unwrap().contains("saved after"));
+}
+
+#[test]
+fn personal_values_survive_saves_and_reloads() {
+    let (host, lib) = library();
+    lib.save(note(A, json!({"text": "one", "color": "mint"})));
+    assert!(lib.note(A.into()).unwrap().contains("\"color\":\"mint\""), "{}", lib.note(A.into()).unwrap());
+    lib.save(note(A, json!({"text": "two", "color": "mint"})));
+    assert!(lib.note(A.into()).unwrap().contains("\"color\":\"mint\""), "{}", lib.note(A.into()).unwrap());
+    let reloaded = NoteLibrary::new(host.clone());
+    reloaded.load();
+    assert!(reloaded.note(A.into()).unwrap().contains("\"color\":\"mint\""));
+    host.remove(format!("docs/{A}/read"));
+    let reloaded = NoteLibrary::new(host.clone());
+    reloaded.load();
+    assert!(reloaded.note(A.into()).unwrap().contains("\"color\":\"mint\""), "from the documents");
+}
+
+#[test]
+fn a_mapping_1_document_is_rewritten_at_migration() {
+    use goby_core::sync;
+    use automerge::transaction::Transactable;
+    let host = Arc::new(Host::default());
+    let (mut s, mut p) = (sync::new_shared_document(), sync::new_personal_document());
+    let old: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&note(A, json!({"text": "old"}))).unwrap();
+    sync::save(&old, &mut s, &mut p, true, "{}", 0).unwrap();
+    s.put(automerge::ROOT, "version", 1).unwrap();
+    host.put("sync/docs/docA/snapshot/h1".into(), s.save());
+    host.put("sync/docs/perA/snapshot/h2".into(), p.save());
+    host.put("sync/state.json".into(), json!({"entries": {A: {"id": A, "document": "docA", "personalDocument": "perA", "role": "owner"}}}).to_string().into_bytes());
+    let file = goby_core::write_note_file(note(A, json!({"text": "the note"}))).unwrap();
+    host.legacy.lock().unwrap().insert(A.into(), file.clone());
+    let lib = NoteLibrary::new(host.clone());
+    assert!(lib.load().is_empty());
+    assert_eq!(goby_core::write_note_file(lib.note(A.into()).unwrap()).unwrap(), file);
+    assert_eq!(host.load(format!("docs/{A}/personal-id")), Some(b"perA".to_vec()));
 }

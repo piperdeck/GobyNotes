@@ -52,6 +52,7 @@ fn real_notes_migrate_unchanged() {
         fn legacy_ids(&self) -> Vec<String> { self.legacy.lock().unwrap().keys().cloned().collect() }
         fn read_legacy(&self, id: String) -> Option<String> { self.legacy.lock().unwrap().get(&id).cloned() }
         fn backup_legacy(&self, id: String) { self.legacy.lock().unwrap().remove(&id); }
+        fn changed(&self, _: String, _: Option<String>) {}
     }
 
     let dir = std::path::PathBuf::from(std::env::var("GOBY_NOTES").expect("GOBY_NOTES"));

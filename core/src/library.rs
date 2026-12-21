@@ -7,6 +7,8 @@
 //!   after it, folded into a new snapshot every `COMPACT_AT` chunks. `n` only ever rises, so a chunk's name is never
 //!   used twice. A chunk that won't load is moved under `docs-unreadable/`.
 //! - `docs/<UUID>/device`: the keys each device keeps for itself (in neither document), as JSON.
+//! - `docs/<UUID>/personal-id`: the server's ID of the personal document, once it's the server's one (`adopt`). Until
+//!   then it's this device's own, made with the note.
 //! - `docs/<UUID>/read`: a cache of the note as last read from its documents, with the names of the chunks it was read
 //!   from. Loading every document's history is slow (milliseconds a note), so at launch a note whose chunks are those
 //!   is taken from here, and its documents are loaded when they're needed (`docs`). Never the truth: a cache that
@@ -43,6 +45,9 @@ pub trait LibraryHost: Send + Sync {
     fn read_legacy(&self, id: String) -> Option<String>;
     /// The note file is in the documents now: move it to the backup folder (`json-backup/`), unchanged.
     fn backup_legacy(&self, id: String);
+    /// A note changed other than by the app's own save (a change from elsewhere, through sync): the note as it now is,
+    /// or none when it's gone from this device.
+    fn changed(&self, id: String, note: Option<String>);
 }
 
 /// What lists show of a note (`display::Summary`).
@@ -90,13 +95,15 @@ pub struct NoteLibrary {
     notes: RwLock<BTreeMap<String, Held>>,
     /// Each change's commit message (format/SyncFormat.md, "Who made a change"); none until the app is signed in.
     message: RwLock<Option<String>>,
+    /// Each synced note's role for this person (`owner`, `editor` or `viewer`), as sync last heard; none is the owner.
+    roles: RwLock<BTreeMap<String, String>>,
 }
 
 #[uniffi::export]
 impl NoteLibrary {
     #[uniffi::constructor]
     pub fn new(host: Arc<dyn LibraryHost>) -> Arc<Self> {
-        Arc::new(NoteLibrary { host, notes: RwLock::default(), message: RwLock::default() })
+        Arc::new(NoteLibrary { host, notes: RwLock::default(), message: RwLock::default(), roles: RwLock::default() })
     }
 
     /// Reads every note, migrating the library first if it's from before step 7.5. Returns the ids of the notes that
@@ -175,7 +182,7 @@ impl NoteLibrary {
 }
 
 #[derive(Debug, thiserror::Error)]
-enum LibraryError {
+pub enum LibraryError {
     #[error(transparent)]
     Sync(#[from] sync::SyncError),
     #[error(transparent)]
@@ -332,13 +339,133 @@ impl NoteLibrary {
     }
 
     fn write_into(&self, id: &str, held: &mut Held, n: &Note, message: Option<&str>) -> Result<()> {
+        let role = self.roles.read().unwrap().get(id).cloned();
         let docs = self.docs(id, held)?;
         let base = (docs.shared.doc.get_heads(), docs.personal.doc.get_heads());
-        sync::save_at(n, &mut docs.shared.doc, &mut docs.personal.doc, Some(&base), true, message.unwrap_or_default(), crate::engine::now())?;
+        let (message, time) = (message.unwrap_or_default(), crate::engine::now());
+        if role.as_deref() == Some("viewer") {
+            // A viewer's own values only: what it would change in the shared document goes into a fork, thrown away.
+            let mut fork = docs.shared.doc.fork();
+            let base = (fork.get_heads(), base.1);
+            sync::save_at(n, &mut fork, &mut docs.personal.doc, Some(&base), true, message, time)?;
+        } else {
+            sync::save_at(n, &mut docs.shared.doc, &mut docs.personal.doc, Some(&base), role.as_deref() != Some("editor"), message, time)?;
+        }
         let device = device_keys(n);
         held.note = read(&docs.shared.doc, &docs.personal.doc, &device, id)?;
         self.store_all(id, held, &device);
         Ok(())
+    }
+
+    // For sync (`engine`)
+
+    pub(crate) fn set_role(&self, id: &str, role: Option<&str>) {
+        let mut roles = self.roles.write().unwrap();
+        match role { Some(r) => { roles.insert(key(id), r.into()); } None => { roles.remove(&key(id)); } }
+    }
+
+    pub(crate) fn note_value(&self, id: &str) -> Option<Note> {
+        self.notes.read().unwrap().get(&key(id)).map(|h| h.note.clone())
+    }
+
+    /// The server's ID of the note's personal document, once it's the server's one.
+    pub(crate) fn personal_id(&self, id: &str) -> Option<String> {
+        self.host.load(format!("docs/{}/personal-id", key(id))).and_then(|b| String::from_utf8(b).ok())
+    }
+
+    /// Something to do with a note's documents, loaded if they aren't. None when the note has none.
+    pub(crate) fn with_docs<R>(&self, id: &str, f: impl FnOnce(&mut Automerge, &mut Automerge) -> R) -> Option<R> {
+        let id = key(id);
+        let mut notes = self.notes.write().unwrap();
+        let held = notes.get_mut(&id)?;
+        let docs = self.docs(&id, held).ok()?;
+        Some(f(&mut docs.shared.doc, &mut docs.personal.doc))
+    }
+
+    /// The documents' heads: shared, then personal.
+    pub(crate) fn heads(&self, id: &str) -> Option<sync::Heads> { self.with_docs(id, |s, p| (s.get_heads(), p.get_heads())) }
+
+    /// The changes in the note's documents since `seen` (heads both sides have).
+    pub(crate) fn changes_since(&self, id: &str, seen: &sync::Heads) -> Option<(Vec<automerge::Change>, Vec<automerge::Change>)> {
+        self.with_docs(id, |s, p| (s.get_changes(&seen.0), p.get_changes(&seen.1)))
+    }
+
+    /// Takes in changes made elsewhere: into the note's documents, made from them if it has none yet (a note arriving,
+    /// whose personal document is the server's `personal_id`). The note is read again, stored and told to the app.
+    /// `arrives` gives a note shared with this person, arriving with no personal values yet, this person's own.
+    /// Returns the note as it now is.
+    pub(crate) fn take_in(&self, id: &str, shared: Vec<automerge::Change>, personal: Vec<automerge::Change>, personal_id: &str,
+                          arrives: impl FnOnce(Note) -> Note) -> Result<Note> {
+        let id = key(id);
+        let mut notes = self.notes.write().unwrap();
+        let before = notes.get(&id).map(|h| h.note.clone());
+        if before.is_none() {
+            let (mut s, mut p) = (Automerge::new(), Automerge::new());
+            s.apply_changes(shared)?;
+            p.apply_changes(personal)?;
+            let personal_empty = {
+                use automerge::ReadDoc;
+                p.get(automerge::ROOT, "props").ok().flatten().is_none_or(|(_, props)| p.length(&props) == 0)
+            };
+            let fresh = |doc: Automerge| Doc { doc, saved: vec![], next: 0, since: 0 };
+            let mut note = read(&s, &p, &Note::new(), &id)?;
+            let mut held = Held { note: note.clone(), docs: Some(Docs { shared: fresh(s), personal: fresh(p) }), device: Note::new() };
+            self.host.put(format!("docs/{id}/personal-id"), personal_id.as_bytes().to_vec());
+            let role = self.roles.read().unwrap().get(&id).cloned();
+            if role.as_deref() != Some("owner") && personal_empty {
+                note = arrives(note);
+                let message = self.message.read().unwrap().clone();
+                self.write_into(&id, &mut held, &note, message.as_deref())?;
+            } else {
+                self.store_all(&id, &mut held, &Note::new());
+            }
+            let note = held.note.clone();
+            notes.insert(id.clone(), held);
+            drop(notes);
+            self.host.changed(id, Some(Json::Object(note.clone()).to_string()));
+            return Ok(note);
+        }
+        let held = notes.get_mut(&id).unwrap();
+        let device = held.device.clone();
+        let docs = self.docs(&id, held)?;
+        docs.shared.doc.apply_changes(shared)?;
+        docs.personal.doc.apply_changes(personal)?;
+        match read(&docs.shared.doc, &docs.personal.doc, &device, &id) {
+            Ok(n) => {
+                held.note = n;
+                self.store_all(&id, held, &device);
+            }
+            // Still in mapping 1 (format/SyncFormat.md, "Documents"): this device has the note, so it writes it in again.
+            Err(_) => {
+                let (note, message) = (held.note.clone(), self.message.read().unwrap().clone());
+                self.write_into(&id, held, &note, message.as_deref())?;
+            }
+        }
+        let note = held.note.clone();
+        drop(notes);
+        if before.as_ref() != Some(&note) { self.host.changed(id, Some(Json::Object(note.clone()).to_string())); }
+        Ok(note)
+    }
+
+    /// The server's personal document becomes the note's, with this device's personal values written into it, in
+    /// place of the one made with the note (format/SyncFormat.md: the server makes each person's).
+    pub(crate) fn adopt(&self, id: &str, personal: Automerge, personal_id: &str) {
+        let id = key(id);
+        let mut notes = self.notes.write().unwrap();
+        let Some(held) = notes.get_mut(&id) else { return };
+        let Ok(docs) = self.docs(&id, held) else { return };
+        for k in self.host.keys(format!("docs/{id}/personal/")) { self.host.remove(k); }
+        docs.personal = Doc { doc: personal, saved: vec![], next: 0, since: 0 };
+        self.host.put(format!("docs/{id}/personal-id"), personal_id.as_bytes().to_vec());
+        let device = held.device.clone();
+        self.store_all(&id, held, &device);
+    }
+
+    /// The note was deleted for everyone, or this person was taken off it.
+    pub(crate) fn remove(&self, id: &str) {
+        let had = self.notes.read().unwrap().contains_key(&key(id));
+        self.delete(id.into());
+        if had { self.host.changed(key(id), None); }
     }
 
     // Migrating a library from before step 7.5
@@ -356,9 +483,19 @@ impl NoteLibrary {
                 self.host.backup_legacy(file_id);
                 continue;
             }
-            let made = match synced.get(&id).and_then(|(s, p)| Some((load_samod(&*self.host, s)?, load_samod(&*self.host, p)))) {
-                Some((shared, personal)) => {
-                    let personal = personal.unwrap_or_else(|| new_doc(sync::new_personal_document().document().clone()));
+            let synced_docs = synced.get(&id).and_then(|(s, p)| {
+                Some((load_samod(&*self.host, &format!("sync/docs/{s}"))?, load_samod(&*self.host, &format!("sync/docs/{p}")), p.clone()))
+            });
+            let made = match synced_docs {
+                Some((mut shared, personal, personal_id)) => {
+                    let mut personal = personal.unwrap_or_else(|| new_doc(sync::new_personal_document().document().clone()));
+                    // A paused note's edits were in forks of its documents: they're merged in, and the note file has them too.
+                    for (part, d) in [("shared", &mut shared), ("personal", &mut personal)] {
+                        if let Some(mut fork) = self.host.load(format!("sync/paused/{id}/{part}")).and_then(|b| Automerge::load(&b).ok()) {
+                            let _ = d.doc.merge(&mut fork);
+                        }
+                    }
+                    self.host.put(format!("docs/{id}/personal-id"), personal_id.into_bytes());
                     // Not yet in this library's storage: every chunk is written afresh.
                     let docs = Docs { shared: unsaved(shared), personal: unsaved(personal) };
                     let mut held = Held { note: Note::new(), docs: Some(docs), device: Note::new() };
@@ -384,13 +521,14 @@ impl NoteLibrary {
         kept
     }
 
-    /// Where sync kept each note's documents before step 7.5 (`sync/docs/<document ID>`), from its state.
+    /// Each synced note's documents' IDs, shared and personal, from sync's state: before step 7.5 they were kept under
+    /// `sync/docs/<document ID>`.
     fn synced_documents(&self) -> BTreeMap<String, (String, String)> {
         let Some(state) = self.host.load("sync/state.json".into()).and_then(|b| serde_json::from_slice::<Json>(&b).ok()) else {
             return BTreeMap::new();
         };
         state.get("entries").and_then(Json::as_object).into_iter().flatten().filter_map(|(id, e)| {
-            let doc = |k: &str| Some(format!("sync/docs/{}", e.get(k)?.as_str()?));
+            let doc = |k: &str| Some(e.get(k)?.as_str()?.to_string());
             Some((key(id), (doc("document")?, doc("personalDocument")?)))
         }).collect()
     }
