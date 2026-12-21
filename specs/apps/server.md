@@ -24,6 +24,7 @@ It **reads notes, but never writes them**: it checks only who may send and recei
 - One port (8080) for the API, both WebSockets and the admin panel. HTTPS comes from a reverse proxy (the README shows Caddy). `X-Forwarded-Proto` and `-For` are trusted only from `GOBY_TRUSTED_PROXIES`.
 - Settings are environment variables: `GOBY_SERVER_NAME`, `GOBY_PUBLIC_URL`, `GOBY_TRUSTED_PROXIES`, `GOBY_ALLOW_HTTP` (default `false`; without it, requests that didn't arrive over HTTPS are refused), `GOBY_MAX_IMAGE_MB` (25), `GOBY_USER_QUOTA_GB` (none), `GOBY_ADVERTISE` (`true`: Bonjour `_goby._tcp`, which needs host networking), `PORT`.
 - Settings from before the rename to Goby (`STICKLER_*`) still count, with `GOBY_*` winning (`configFromEnv`), and `stickler.db` (with its WAL files) is renamed `goby.db` on start (`db.ts` `open`), so a deployment from before keeps working unchanged.
+- Left from the rename: the deployment keeps its public address from before, since every device has it saved and changing it means signing in again. Its old container, images and volume are kept, stopped, until Piper says they can go. The `STICKLER_*` fallback can go once no deployment uses those settings (none of Piper's does).
 - Images for `linux/amd64` and `linux/arm64`, tagged with the full version, the release and `latest`.
 - Updating is pulling a new image and restarting; the database is migrated on start, after a copy goes to `/data/backups/`.
 - Size: a family or small team, about 50 accounts and 10,000 notes each, on a Raspberry Pi 4. A document stays in memory once a device has synced it, until the server restarts (dropping one with automerge-repo emptied it in storage).
@@ -99,3 +100,4 @@ A web app served by the server (keep the API free of native-client assumptions),
 - 2026-12-16 — The Settings notice about privacy now says notes are encrypted on their way to the server and that whoever runs it can read them, marked Beta (`cross-platform/sync/tweaks-2`).
 - 2026-12-21 — Stickler Server is now Goby Server; `STICKLER_*` settings and `stickler.db` still work. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).
 - 2026-12-21 — The image copies `core/cxx`, a member of the core's workspace, which cargo needs to build the core (it had stopped building since the edit API).
+- 2026-12-21 — What the rename left on the server side (the public address, the old deployment kept, the `STICKLER_*` fallback) noted under "Running it".

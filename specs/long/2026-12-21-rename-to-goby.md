@@ -1,6 +1,6 @@
 # 2026-12-21 — Stickler renamed Goby
 
-Branch `cross-platform/various/changes-4`. Step 3 of [initiatives/rename-to-goby.md](../initiatives/rename-to-goby.md): the repository. Step 4, the cutover outside it, comes later.
+Branch `cross-platform/various/changes-4`. Step 3 of [old/rename-to-goby.md](../old/rename-to-goby.md): the repository. Step 4, the cutover outside it, comes later.
 
 ## Decided (Piper, 2026-12-21)
 
