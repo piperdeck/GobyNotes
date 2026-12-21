@@ -202,7 +202,15 @@ This plan file isn't seen by later sessions, so the plan is kept in the reposito
 
 ### Step 7.5: where it's got to
 
-Filled in at each handover. Changes to the plan, as they're made:
+Filled in at each handover. Changes to the plan, as they're made, follow the progress.
+
+**Progress (2026-12-21, worktree `.worktrees/rust-core-7.5`, branch `cross-platform/rust-core/changes-7`):**
+- **Step 1 done** (`96f1d4a`, `7c5e50d`): `core/src/library.rs`, with tests in `core/tests/library.rs` (11) and `real_notes_migrate_unchanged` in `core/tests/real_notes.rs`. Piper's 125 notes, copied, migrate byte for byte in 1.4 s, and load in 5 ms after that.
+- **Step 2 done in the core** (`866de7d`): `core/src/engine.rs` on the library, and `core/tests/server_sync.rs`'s three tests pass, with a new one for a note made signed out.
+- **The apps don't build against the core yet:** the Mac (`GobySync`, `NoteStore`) and Android (`Library.kt`, `LibraryHost.kt`) still use `NoteFiles`, the old `SyncHost` and `start_sync`'s old signature. That's step 5. `scripts/check-all.sh` fails until then; the core's own tests pass.
+- **Tests:** `cd core && cargo test -p goby-core`, then `scripts/build.sh wasm` once in a fresh worktree, then `cargo test --test server_sync -- --ignored`. Real notes: `GOBY_NOTES=<copy of Notes> cargo test --release --test real_notes -- --ignored --nocapture`.
+- **Next: step 3**, `sync::apply_change` and the editor bound to the library (`NoteLibrary::open`).
+
 
 - **2026-12-21, the read cache** (Piper): loading every note's documents took about 6 ms a note (Piper's 125 notes in about 0.75 s, in release, one with 5,254 changes about 120 ms by itself), against tens of milliseconds for the JSON. So each note has `docs/<UUID>/read`, the note as last read from its documents with the names of the chunks it was read from. At launch it's used when the names match, and the documents are loaded when the note is saved. It's never the truth, and it's rebuilt when it doesn't match. The 125 notes now load in 4 ms.
 - **Chunk names:** `snapshot/<n>` and `incremental/<n>`, with `n` only ever rising, so a name is never used twice (which the cache relies on). A document's first write is a snapshot (compressed: 502 KB for the 125 notes, against 3.7 MB as one chunk).
@@ -210,7 +218,7 @@ Filled in at each handover. Changes to the plan, as they're made:
 - **No `library/state.json`:** a synced note's personal document ID is already in sync's state (`sync/state.json`), so the library keeps none of its own.
 - **`LibraryHost` has `keys(prefix)`**, so listing chunks doesn't read them.
 - **`sync::read` takes each line's block from `spans()`** rather than fetching it again by index, which cost as much as reading the text (291 ms to 115 ms over the 125 notes).
-- **Step 2's design, as settled 2026-12-21 (in progress):**
+- **Step 2's design, as built 2026-12-21:**
   - The library's documents and `samod`'s handles are two replicas in memory, with one copy on disk (the library's). They're merged both ways by changes: `seen` is the heads both have, and each way sends `get_changes(seen)`, which avoids copying whole documents.
     - A local save (the app calls `note_changed`, as now) sends library → handle, and samod sends it up.
     - The handle changing (`watch` → `render`) sends handle → library, which stores the change, reads the note again and tells the app.
@@ -218,7 +226,8 @@ Filled in at each handover. Changes to the plan, as they're made:
   - **Pausing** is not merging, either way. The forks go: the library keeps the paused edits. `sync/paused/<id>/*` forks from before are merged into the library's documents at migration.
   - **`upload`:** the shared document goes up as the library's, with its history intact. The personal values are written into the server's personal document (on a throwaway fork of the shared one), and the library then takes that document as its own (`replace_personal`).
   - **Roles:** the engine tells the library each note's role (`set_role`). A viewer's save writes only its personal document. An editor's goes through `sync::apply` with `owner = false`.
-  - **Mapping 1:** if a merged shared document doesn't read (still mapping 1), the library writes its own note into it again, which is the "a device that has it rewrites it" rule.
+  - **Mapping 1:** if a merged shared document doesn't read (still mapping 1), the library writes its own note into it again, which is the "a device that has it rewrites it" rule. Migration does the same (`a_mapping_1_document_is_rewritten_at_migration`). The server test for it went, since a device can no longer keep a mapping 1 document of its own.
+  - **A personal document is samod's alone until the library adopts it** (`docs/<UUID>/personal-id` records which it is), so a local personal document and the server's, with separate histories, are never merged as one.
   - **`SyncHost`** loses `note_ids`, `note`, `save_note` and `delete_note`. It keeps its storage methods for `sync/` (state, settings, fallback documents), which is a smaller change than moving them, a deviation from the plan. The app hears about notes changing from elsewhere through `LibraryHost::changed(id, note or none)`.
   - `forget` (signing out) removes `sync/` only, so the library's documents stay.
 
