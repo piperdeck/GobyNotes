@@ -17,6 +17,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -68,11 +69,30 @@ class SyncTest {
 
     @Test fun removingStorageLeavesNoEmptyFolders() {
         val dir = Files.createTempDirectory("goby-host").toFile()
-        val host = LibraryHost(Library(File(dir, "library")), File(dir, "library"), {}, { "{}" }, {})
+        val host = LibraryHost(Library(File(dir, "library")), {}, { "{}" }, {})
         host.put("sync/docs/abc/1", byteArrayOf(1))
         host.put("sync/state.json", byteArrayOf(2))
         host.remove("sync/docs/abc/1")
-        assertEquals(listOf("state.json"), File(dir, "library/sync").list()!!.toList())
+        assertEquals(listOf("state.json"), File(dir, "library/Notes/sync").list()!!.toList())
+        dir.deleteRecursively()
+    }
+
+    @Test fun aLibraryFromBeforeIsMigrated() {
+        val dir = Files.createTempDirectory("goby-migrate").toFile()
+        val note = Note.new(color = "dusk").with("text" to json("From before"))
+        File(dir, "library/Notes").mkdirs()
+        File(dir, "library/Notes/${note.id}.json").writeText(note.encode())
+        File(dir, "library/sync").mkdirs()
+        File(dir, "library/sync/state.json").writeText("{}")
+        val library = Library(File(dir, "library")).also { it.load() }
+        assertEquals(note.encode(), library.note(note.id)!!.encode())
+        assertEquals(note.encode(), File(dir, "library/Notes/json-backup/${note.id}.json").readText())
+        assertTrue(File(dir, "library/Notes/docs/${note.id.uppercase()}").isDirectory)
+        // Sync's state moved in beside the notes' documents, as the Mac keeps it.
+        assertEquals("{}", File(dir, "library/Notes/sync/state.json").readText())
+        assertFalse(File(dir, "library/sync").exists())
+        // And it's all read again from the documents.
+        assertEquals(note.encode(), Library(File(dir, "library")).also { it.load() }.note(note.id)!!.encode())
         dir.deleteRecursively()
     }
 
@@ -92,7 +112,7 @@ class SyncTest {
         val library = Library(File(dir, "library")).also { it.load() }
         val events = mutableListOf<SyncEvent>()
         var applied: JsonObject? = null
-        val host = LibraryHost(library, File(dir, "library"), { synchronized(events) { events += it } },
+        val host = LibraryHost(library, { synchronized(events) { events += it } },
             settings = { SyncedSettings.json(AppSettings(defaultColor = "mint")).toString() },
             applySettings = { applied = Json.parseToJsonElement(it).jsonObject })
         lateinit var client: SyncClient
@@ -119,7 +139,7 @@ class SyncTest {
                 Device(File(tmp, name)).apply {
                     val api = Server(s("base"), null)
                     val signed = api.signIn(s("username"), s("password"), name, "Android", "test")
-                    client = startSync(host, api, signed.user.profile.username, signed.device.id)
+                    client = startSync(host, library.core, api, signed.user.profile.username, signed.device.id)
                     library.changed = { id -> runBlocking { client.noteChanged(id) } }
                 }
             }

@@ -119,6 +119,10 @@ class NoteEditText(context: Context) : EditText(context) {
         private set
     /** The note's editor, which decides what every edit does (made by [load]). */
     var editor: NoteEditor? = null
+    /** The library whose note this shows ([load]): its editor is the library's, so each edit goes into the note's
+     * documents as it's made, and changes from elsewhere come in from them ([loadFromElsewhere]). */
+    var library: uniffi.goby_core.NoteLibrary? = null
+    private var isBound = false
         private set
     private var sentSettings: EditSettings? = null
     /** In a debug build, where the core's answers and the Kotlin parsers' differed, or the core's note and the view's
@@ -186,7 +190,9 @@ class NoteEditText(context: Context) : EditText(context) {
         applying = false
         editor?.destroy()
         val settings = coreSettings().also { sentSettings = it }
-        editor = NoteEditor(note.encode(), settings).also {
+        val bound = library?.let { runCatching { it.open(note.id, settings) }.getOrNull() }
+        isBound = bound != null
+        editor = (bound ?: NoteEditor(note.encode(), settings)).also {
             // What the view shows, which is what the core edits from now on.
             val n = coreLength(e)
             it.load(fragment(e, 0, n), lineInfos(e, Span(0, n)))
@@ -205,6 +211,16 @@ class NoteEditText(context: Context) : EditText(context) {
      */
     fun loadFromElsewhere(note: Note, typed: Retype? = null) {
         val ed = editor ?: return load(note)
+        if (isBound) {
+            // What reached the note's documents, from their patches, so each change goes where it was made; what's
+            // typed here is in the documents already.
+            trace("from elsewhere: catching up, composing ${composing(text!!)}")
+            val scroll = shownTop
+            val result = try { ed.catchUp(selection(), null, emptyList()) } catch (e: Exception) { return load(note) }
+            apply(result, selection())
+            scrollNoteTo(scroll)
+            return
+        }
         var incoming = note
         if (typed != null) {
             val fresh = NoteContent.editable(note, highlightColor)
@@ -960,6 +976,13 @@ class NoteEditText(context: Context) : EditText(context) {
         apply(ed.editTable(at.toUInt(), edit, selection()), select = false)
     }
 
+    /** Lets the note's editor go: a library's writes what's left of its edits. */
+    fun close() {
+        editor?.destroy()
+        editor = null
+        isBound = false
+    }
+
     /** Shows what `cell`, a table cell's editor, holds, and edits it from now on. */
     fun loadCell(cell: NoteEditor) {
         applying = true
@@ -969,6 +992,7 @@ class NoteEditText(context: Context) : EditText(context) {
         applying = false
         editor?.destroy()
         editor = cell
+        isBound = false
         sentSettings = coreSettings()
         reloadCore()
         restyle()
