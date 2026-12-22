@@ -368,51 +368,55 @@ impl NoteLibrary {
 
     // For editors (`NoteEditor`)
 
-    /// Writes what an editor did into its note's documents: its text changes as themselves (`sync::save_edit`), and
+    /// Writes what an editor did into its note's documents: its text changes as themselves (`sync::save_edit_at`), and
     /// the rest of what it owns of the note (`editor::content::owned_keys`), with the note's other keys as they are
-    /// here. `before` is the editor's text the changes were made from.
-    pub(crate) fn write_edit(&self, id: &str, before: &[u16], journal: &crate::editor::Journal, edited: Note) {
+    /// here. `before` is the editor's text the changes were made from, and `base` where that text is in the documents.
+    /// Returns where the editor's text is now.
+    pub(crate) fn write_edit(&self, id: &str, before: &[u16], base: &sync::Heads, journal: &crate::editor::Journal, edited: Note)
+        -> Option<sync::Heads> {
         let mut notes = self.notes.write().unwrap();
-        let Some(held) = notes.get_mut(id) else { return };
+        let held = notes.get_mut(id)?;
         let mut after = held.note.clone();
         for k in crate::editor::content::owned_keys() {
             match edited.get(k) { Some(v) => { after.insert(k.into(), v.clone()); } None => { after.remove(k); } }
         }
-        let Ok(after) = note::load(&note::save(&after)) else { return };
+        let after = note::load(&note::save(&after)).ok()?;
         let role = self.roles.read().unwrap().get(id).cloned();
+        let owner = role.as_deref() != Some("editor");
         let message = self.message.read().unwrap().clone().unwrap_or_default();
-        let written = (|| -> Result<()> {
-            if journal.whole || role.as_deref() == Some("viewer") { return Err(LibraryError::Other("whole".into())); }
-            let docs = self.docs(id, held)?;
-            // The documents' text is the editor's, or the changes would land in the wrong places.
-            {
-                use automerge::ReadDoc;
-                let (_, text) = docs.shared.doc.get(automerge::ROOT, "text")?.ok_or_else(|| LibraryError::Other("no text".into()))?;
-                if docs.shared.doc.length(&text) != before.len() + 1 { return Err(LibraryError::Other("the documents' text isn't the editor's".into())); }
-            }
-            let splices: Vec<sync::Splice> = journal.changes.iter().map(|c| sync::Splice { at: c.at, removed: c.removed, text: &c.text }).collect();
-            sync::save_edit(&after, before, &splices, &mut docs.shared.doc, &mut docs.personal.doc, role.as_deref() != Some("editor"), &message, crate::engine::now())?;
-            Ok(())
-        })();
-        let result = match written {
-            Ok(()) => Ok(()),
-            Err(LibraryError::Other(why)) if why == "whole" => self.write_into(id, held, &after, Some(&message)),
-            Err(e) => {
-                // Never lose an edit to a mismatch: the whole note goes in as a difference instead.
-                eprintln!("Goby: note {id}'s edit written whole: {e}");
-                self.write_into(id, held, &after, Some(&message))
-            }
+        let device = held.device.clone();
+        let docs = self.docs(id, held).map_err(|e| eprintln!("Goby: note {id}'s edit not written: {e}")).ok()?;
+        let moved = (docs.shared.doc.get_heads(), docs.personal.doc.get_heads()) != *base;
+        let time = crate::engine::now();
+        let splices: Vec<sync::Splice> = journal.changes.iter().map(|c| sync::Splice { at: c.at, removed: c.removed, text: &c.text }).collect();
+        let spliced = if journal.whole || role.as_deref() == Some("viewer") { None } else {
+            sync::save_edit_at(&after, before, &splices, &mut docs.shared.doc, &mut docs.personal.doc, base, owner, &message, time)
+                .map_err(|e| eprintln!("Goby: note {id}'s edit written as a difference: {e}")).ok()
         };
-        if let Err(e) = result { eprintln!("Goby: note {id}'s edit not written: {e}"); return; }
-        // The note is what the edit made it (the documents read as it: `save_edit` and the editor tests check that).
-        held.note = after;
+        // Otherwise the note as the editor has it, as a difference from where its text was: never lost, and nothing
+        // from elsewhere undone.
+        let heads = match spliced {
+            Some(h) => h,
+            None if role.as_deref() == Some("viewer") => {
+                let mut fork = docs.shared.doc.fork();
+                let b = (fork.get_heads(), base.1.clone());
+                sync::save_at(&after, &mut fork, &mut docs.personal.doc, Some(&b), true, &message, time).ok()?
+            }
+            None => sync::save_at(&after, &mut docs.shared.doc, &mut docs.personal.doc, Some(base), owner, &message, time)
+                .map_err(|e| eprintln!("Goby: note {id}'s edit not written: {e}")).ok()?,
+        };
+        // The note is what the edit made it (the documents read as it: `save_edit` and the editor tests check that), or,
+        // merged with a change from elsewhere, what the documents now read as.
+        let note = if moved { read(&docs.shared.doc, &docs.personal.doc, &device, id).unwrap_or(after) } else { after };
         // Its chunks, but not its cache, which is written when the editor closes: not on every keystroke.
-        if let Some(docs) = held.docs.as_mut() {
-            self.store(&format!("docs/{id}/shared"), &mut docs.shared);
-            self.store(&format!("docs/{id}/personal"), &mut docs.personal);
-        }
+        self.store(&format!("docs/{id}/shared"), &mut docs.shared);
+        self.store(&format!("docs/{id}/personal"), &mut docs.personal);
+        held.note = note;
+        let changed = moved.then(|| Json::Object(held.note.clone()).to_string());
         drop(notes);
+        if let Some(json) = changed { self.host.changed(id.into(), Some(json)); }
         if let Some(f) = self.local_change.read().unwrap().as_ref() { f(id); }
+        Some(heads)
     }
 
     /// An editor closed: its note's cache is brought up to date.
@@ -649,3 +653,61 @@ fn link_target(notes: &BTreeMap<String, Held>, target: &LinkTarget) -> Option<St
 }
 
 fn key(id: &str) -> String { id.to_uppercase() }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct Host(Mutex<BTreeMap<String, Vec<u8>>>);
+    impl LibraryHost for Host {
+        fn load(&self, key: String) -> Option<Vec<u8>> { self.0.lock().unwrap().get(&key).cloned() }
+        fn load_prefix(&self, prefix: String) -> Vec<Stored> {
+            self.0.lock().unwrap().iter().filter(|(k, _)| k.starts_with(&prefix)).map(|(k, v)| Stored { key: k.clone(), data: v.clone() }).collect()
+        }
+        fn keys(&self, prefix: String) -> Vec<String> { self.0.lock().unwrap().keys().filter(|k| k.starts_with(&prefix)).cloned().collect() }
+        fn put(&self, key: String, data: Vec<u8>) { self.0.lock().unwrap().insert(key, data); }
+        fn remove(&self, key: String) { self.0.lock().unwrap().remove(&key); }
+        fn stamp_text(&self, date: String, _: String) -> String { date }
+        fn legacy_ids(&self) -> Vec<String> { vec![] }
+        fn read_legacy(&self, _: String) -> Option<String> { None }
+        fn backup_legacy(&self, _: String) {}
+        fn changed(&self, _: String, _: Option<String>) {}
+    }
+
+    /// Typing in an open note that a change from elsewhere reached first, before its editor took that in: both stay.
+    #[test]
+    fn typing_after_a_change_from_elsewhere_undoes_neither() {
+        use crate::editor::ffi::{EditInput, EditSettings};
+        use crate::open_note::TextSpan;
+        use automerge::transaction::Transactable;
+        const A: &str = "0D0B8E1A-6A54-4B5E-9A39-2A1F6D7C9E01";
+        let lib = NoteLibrary::new(Arc::new(Host::default()));
+        lib.load();
+        assert!(lib.save(serde_json::json!({"id": A, "formatVersion": 2, "tags": [], "text": "hello"}).to_string()));
+        let settings = EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
+            widget_char: String::new(), widget_aliases: vec![], smart_checklists: false };
+        let ed = lib.clone().open(A.into(), settings).unwrap();
+        // Someone else's "X" at the end, arriving through sync.
+        let theirs = lib.with_docs(A, |s, _| {
+            let mut f = s.fork();
+            f.set_actor(automerge::ActorId::random());
+            let mut tx = f.transaction();
+            let (_, text) = automerge::ReadDoc::get(&tx, automerge::ROOT, "text").unwrap().unwrap();
+            tx.splice_text(&text, 6, 0, "X").unwrap();
+            tx.commit();
+            f.get_changes(&s.get_heads())
+        }).unwrap();
+        lib.take_in(A, theirs, vec![], "", |n| n).unwrap();
+        assert!(lib.note(A.into()).unwrap().contains("helloX"));
+        // Typed at the start, in the editor's text, which doesn't have the X yet.
+        ed.input(EditInput::Type { text: "!".into(), kinds: None }, vec![TextSpan { location: 0, length: 0 }]);
+        let n = lib.note(A.into()).unwrap();
+        assert!(n.contains("\"text\":\"!helloX\""), "{n}");
+        // Once the editor takes the note in, its next edits are made from there.
+        ed.receive(lib.note(A.into()).unwrap(), vec![], None, vec![]).unwrap();
+        ed.input(EditInput::Type { text: "?".into(), kinds: None }, vec![TextSpan { location: 7, length: 0 }]);
+        assert!(lib.note(A.into()).unwrap().contains("\"text\":\"!helloX?\""), "{}", lib.note(A.into()).unwrap());
+    }
+}

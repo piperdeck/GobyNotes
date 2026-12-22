@@ -290,8 +290,8 @@ pub struct NoteEditor {
 struct Bound {
     library: std::sync::Weak<crate::library::NoteLibrary>,
     id: String,
-    /// The editor's text as the documents have it, which the next changes are made from.
-    text: Mutex<Vec<u16>>,
+    /// The editor's text, which the next changes are made from, and where it is in the note's documents.
+    text: Mutex<(Vec<u16>, crate::sync::Heads)>,
 }
 
 impl Bound {
@@ -299,8 +299,16 @@ impl Bound {
         let journal = ed.take_journal();
         if !journal.changed { return; }
         let mut text = self.text.lock().unwrap();
-        if let Some(library) = self.library.upgrade() { library.write_edit(&self.id, &text, &journal, ed.content.to_note()); }
-        *text = ed.content.text.clone();
+        let Some(library) = self.library.upgrade() else { return };
+        if let Some(heads) = library.write_edit(&self.id, &text.0, &text.1, &journal, ed.content.to_note()) {
+            *text = (ed.content.text.clone(), heads);
+        }
+    }
+
+    /// The editor took in the note as the library has it now.
+    fn caught_up(&self, ed: &Editor) {
+        let Some(heads) = self.library.upgrade().and_then(|l| l.heads(&self.id)) else { return };
+        *self.text.lock().unwrap() = (ed.content.text.clone(), heads);
     }
 }
 
@@ -328,7 +336,8 @@ impl NoteEditor {
         -> Result<Arc<Self>, CoreError> {
         let note = crate::note::load(note).map_err(|e| CoreError::NotANote(e.0))?;
         let editor = Editor::new(Content::from_note(note), settings.into());
-        let text = Mutex::new(editor.content.text.clone());
+        let heads = library.upgrade().and_then(|l| l.heads(&id)).unwrap_or_default();
+        let text = Mutex::new((editor.content.text.clone(), heads));
         let ed = Arc::new(NoteEditor { editor: Mutex::new(editor), bound: Some(Bound { library, id, text }) });
         // What conforming the note changes goes into its documents too.
         ed.ed().conform(&[]);
@@ -362,7 +371,12 @@ impl NoteEditor {
     pub fn receive(&self, file: String, selection: Vec<TextSpan>, table: Option<u32>, cells: Vec<CellCaret>) -> Result<EditResult, CoreError> {
         let note = crate::note::load(&file).map_err(|e| CoreError::NotANote(e.0))?;
         let cells = core_carets(&cells);
-        Ok(self.ed().receive(note, &spans(&selection), table.map(|at| (at as usize, &cells[..]))).into())
+        let mut ed = self.ed();
+        let edit = ed.receive(note, &spans(&selection), table.map(|at| (at as usize, &cells[..])));
+        // (`file` is the note as the library has it: shortcut: a change arriving between the app reading it and this
+        // is taken as in it, until changes from elsewhere come in as patches, step 3b.)
+        if let Some(b) = &self.bound { b.caught_up(&ed); }
+        Ok(edit.into())
     }
     /// Takes in an edit the text view made itself: the `length` characters at `location` are now what the note `with`
     /// holds (its text, formatting and objects), and the lines from the one holding `location` on have the data `lines`.
