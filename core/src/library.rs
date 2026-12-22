@@ -655,8 +655,14 @@ impl NoteLibrary {
             };
             match made {
                 Ok(held) if note::save(&held.note) == note::save(&n) => {
-                    notes.insert(id, held);
+                    notes.insert(id.clone(), held);
                     self.host.backup_legacy(file_id);
+                    // Sync's own copies are the library's now.
+                    if let Some((s, p)) = synced.get(&id) {
+                        for prefix in [format!("sync/docs/{s}/"), format!("sync/docs/{p}/"), format!("sync/paused/{id}/")] {
+                            for k in self.host.keys(prefix) { self.host.remove(k); }
+                        }
+                    }
                 }
                 other => {
                     match other {

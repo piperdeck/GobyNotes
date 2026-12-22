@@ -207,6 +207,7 @@ fn a_synced_note_keeps_its_documents_history() {
     let all: Vec<_> = shared.get_changes(&[]).iter().map(|c| c.hash()).collect();
     assert!(synced_heads.iter().all(|h| all.contains(h)));
     assert!(host.backup.lock().unwrap().contains_key(A));
+    assert!(host.keys("sync/docs/").is_empty(), "sync's copies went once they were the library's");
 }
 
 #[test]

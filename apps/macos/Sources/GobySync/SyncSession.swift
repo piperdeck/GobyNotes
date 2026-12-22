@@ -75,6 +75,8 @@ import GobyRust
         for name in (try? FileManager.default.contentsOfDirectory(atPath: old.path)) ?? [] where name.hasSuffix(".automerge") {
             try? FileManager.default.removeItem(at: old.appendingPathComponent(name))
         }
+        // A scratch library (GOBY_NOTES_DIR, for development) never syncs as the account this Mac's real one does.
+        if ProcessInfo.processInfo.environment["GOBY_NOTES_DIR"]?.isEmpty == false { return }
         guard let data = UserDefaults.standard.data(forKey: Self.accountKey),
               let saved = try? JSONDecoder().decode(Account.self, from: data) else { return }
         guard let token = Self.token(for: saved.server) else {
@@ -178,7 +180,8 @@ import GobyRust
         status = .connecting
         client = Task {
             do {
-                let client = try await startSync(host: host, server: server, username: account.username, device: account.deviceID)
+                let client = try await startSync(host: host, library: store.library, server: server, username: account.username,
+                                                 device: account.deviceID)
                 let paused = await client.paused()
                 pausedNotes = Set(paused.compactMap(UUID.init(uuidString:)))
                 Task { await refreshAccount() }
@@ -188,11 +191,13 @@ import GobyRust
                 return nil
             }
         }
-        // Saves made here go up; the core's own saves into the store don't.
-        observer = NotificationCenter.default.addObserver(forName: .noteStoreDidChange, object: store, queue: nil) { [weak self, weak host] n in
-            guard let id = n.userInfo?["id"] as? UUID, host?.applying == false else { return }
+        // Saves made here go up; changes from elsewhere coming into the store don't. (Typing goes up from the core's
+        // library by itself.)
+        observer = NotificationCenter.default.addObserver(forName: .noteStoreDidChange, object: store, queue: nil) { [weak self] n in
+            guard let id = n.userInfo?["id"] as? UUID, n.userInfo?["fromCore"] as? Bool != true else { return }
             MainActor.assumeIsolated { self?.withClient { try? await $0.noteChanged(id: id.uuidString) } }
         }
+        store.arrived = { [weak self] note in MainActor.assumeIsolated { self?.delegate?.noteDidArrive(note) } }
     }
 
     /// Runs `work` with the core's sync once it has started (straight away, usually).

@@ -17,16 +17,14 @@ import GobyRust
     func applySyncedSettings(_ json: String)
 }
 
-/// The Mac's side of the core's sync (`core/src/engine.rs`, `SyncHost`): the store's notes as their files' JSON,
-/// the images, and the core's storage as files under the notes folder (`Notes/sync/…`). The core calls it from its
-/// own threads; everything touching the store happens on the main thread.
+/// The Mac's side of the core's sync (`core/src/engine.rs`, `SyncHost`): the images, and the core's state as files
+/// under the notes folder (`Notes/sync/…`), through the library's storage. The notes themselves are the library's
+/// (`NoteStore`). The core calls it from its own threads; everything touching the store happens on the main thread.
 final class CoreHost: SyncHost, @unchecked Sendable {
     let store: NoteStore
     let images: URL
     weak var delegate: SyncSessionDelegate?
     let events: (SyncEvent) -> Void
-    /// While the core itself saves a note into the store (main thread only), so it isn't sent back up.
-    var applying = false
 
     init(store: NoteStore, images: URL, delegate: SyncSessionDelegate?, events: @escaping (SyncEvent) -> Void) {
         self.store = store
@@ -43,29 +41,6 @@ final class CoreHost: SyncHost, @unchecked Sendable {
     private static func encode(_ note: Note) -> String? { (try? NoteStore.encoder.encode(note)).map { String(decoding: $0, as: UTF8.self) } }
 
     // MARK: Notes
-
-    func noteIds() -> [String] { main { store.notes.keys.map(\.uuidString) } }
-    func note(id: String) -> String? { UUID(uuidString: id).flatMap { id in main { store.note(id) } }.flatMap(Self.encode) }
-
-    func saveNote(json: String) {
-        guard let note = Self.decode(json) else { return }
-        main {
-            guard note != store.note(note.id) else { return }
-            applying = true
-            store.save(note)
-            applying = false
-            delegate?.noteDidArrive(note)
-        }
-    }
-
-    func deleteNote(id: String) {
-        guard let id = UUID(uuidString: id) else { return }
-        main {
-            applying = true
-            store.delete(id)
-            applying = false
-        }
-    }
 
     func flushEdits(id: String) {
         guard let id = UUID(uuidString: id) else { return }
@@ -94,51 +69,12 @@ final class CoreHost: SyncHost, @unchecked Sendable {
         try? data.write(to: file, options: .atomic)
     }
 
-    // MARK: Storage
+    // MARK: Storage, the library's
 
-    private func file(_ key: String) -> URL { store.directory.appendingPathComponent(key) }
-
-    func load(key: String) -> Data? { try? Data(contentsOf: file(key)) }
-
-    func loadPrefix(prefix: String) -> [Stored] {
-        let folder = file((prefix as NSString).deletingLastPathComponent)
-        guard let found = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey],
-                                                         options: .skipsHiddenFiles) else { return [] }
-        let root = store.directory.resolvingSymlinksInPath().path + "/"
-        return found.compactMap { item -> Stored? in
-            guard let url = item as? URL, (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
-                  let data = try? Data(contentsOf: url) else { return nil }
-            let key = String(url.resolvingSymlinksInPath().path.dropFirst(root.count))
-            return key.hasPrefix(prefix) ? Stored(key: key, data: data) : nil
-        }
-    }
-
-    /// The core stores and removes from several threads at once: a folder emptied by one mustn't go while another puts
-    /// a file in it (compacting a document writes its new snapshot as it removes the old pieces).
-    private let storage = NSLock()
-
-    func put(key: String, data: Data) {
-        let url = file(key)
-        storage.withLock {
-            do {
-                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try data.write(to: url, options: .atomic)
-            } catch { NSLog("Goby: couldn't save \(key): \(error)") }
-        }
-    }
-
-    func remove(key: String) {
-        storage.withLock {
-            guard (try? FileManager.default.removeItem(at: file(key))) != nil else { return }
-            // The folders a key's file was in go once they're empty, so signing out leaves none behind. (rmdir only
-            // removes an empty folder.)
-            let root = store.directory.standardizedFileURL.path
-            var folder = file(key).deletingLastPathComponent().standardizedFileURL
-            while folder.path.count > root.count, folder.path.hasPrefix(root), rmdir(folder.path) == 0 {
-                folder = folder.deletingLastPathComponent()
-            }
-        }
-    }
+    func load(key: String) -> Data? { store.files.load(key: key) }
+    func loadPrefix(prefix: String) -> [Stored] { store.files.loadPrefix(prefix: prefix) }
+    func put(key: String, data: Data) { store.files.put(key: key, data: data) }
+    func remove(key: String) { store.files.remove(key: key) }
 
     // MARK: The session
 
