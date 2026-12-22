@@ -506,7 +506,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
                 redraw = NSUnionRange(redraw, NSUnionRange(first.paragraphRange, last.paragraphRange))
             }
         }
-        layoutManager?.ensureLayout(forCharacterRange: redraw)
+        // Restyling a structural edit can move the lines after it (a new empty item's height), which are only
+        // redrawn where they are if laid out first. A text edit leaves its line's shape alone.
+        if textEdit == nil { layoutManager?.ensureLayout(forCharacterRange: redraw) }
         layoutManager?.invalidateDisplay(forCharacterRange: redraw)
         hoveredFold = nil
         if !pendingFoldReveal {
