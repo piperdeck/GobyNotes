@@ -1,5 +1,4 @@
 import * as A from "@automerge/automerge"
-import type { DocumentId, Repo } from "@automerge/automerge-repo"
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http"
 import type { Duplex } from "node:stream"
 import { createHash } from "node:crypto"
@@ -11,21 +10,20 @@ import { RateLimit, newToken } from "./auth.ts"
 import { HttpError, json, type Ctx } from "./http.ts"
 import { Live } from "./live.ts"
 import { newPersonalDocument, note as readNote, plain } from "./mapping.ts"
-import { SqliteStorage, loadDocument, removeDocument } from "./storage.ts"
-import { type Device, type Role, type User, Store, newDocId } from "./store.ts"
-import { createRepo, type Permission, type SyncAdapter, type SyncSocket } from "./sync.ts"
+import { removeDocument } from "./storage.ts"
+import { type Device, type Role, type User, Store } from "./store.ts"
+import { newDocId } from "./docid.ts"
+import { Sync, type Permission, type SyncSocket } from "./sync.ts"
 import { apiRoutes } from "./api.ts"
 import { adminRoutes, isRedirect } from "./admin.ts"
 
 export type Signed = { device: Device; user: User }
 
-/** The whole server: its database, the sync repo, `/api/live`, and the HTTP API and admin panel. */
+/** The whole server: its database, sync (`/api/ws`), `/api/live`, and the HTTP API and admin panel. */
 export class Server {
   readonly db: DB
   readonly store: Store
-  readonly storage: SqliteStorage
-  readonly repo!: Repo
-  readonly adapter!: SyncAdapter
+  readonly sync: Sync
   readonly live: Live
   readonly http: HttpServer
   /** Failed sign-ins: 5 per username and 30 per address in 15 minutes. */
@@ -44,12 +42,10 @@ export class Server {
     this.config = config
     this.db = open(config.dataDir)
     this.store = new Store(this.db)
-    this.storage = new SqliteStorage(this.db)
-    const { repo, adapter } = createRepo(this.wssSync, this.storage, {
+    this.sync = new Sync(this.wssSync, this.db, {
       permission: (device, docId) => this.permission(device.user_id, docId),
+      changed: (docId) => this.noteChanged(docId),
     })
-    this.storage.onSave = (docId) => setImmediate(() => this.noteChanged(docId))
-    Object.assign(this, { repo, adapter })
     this.live = new Live((userId, noteId) => !!this.store.member(noteId, userId), (d) => this.who(d))
     this.http = createServer((req, res) => void this.handle(req, res))
     this.http.on("upgrade", (req, socket, head) => this.upgrade(req, socket, head))
@@ -82,8 +78,6 @@ export class Server {
     for (const ws of [...this.wssSync.clients, ...this.wssLive.clients]) ws.terminate()
     this.wssSync.close()
     this.wssLive.close()
-    await this.repo.flush().catch(() => {})
-    this.repo.shutdown()
     await new Promise((resolve) => this.http.close(resolve))
     this.http.closeAllConnections()
     this.db.close()
@@ -186,29 +180,23 @@ export class Server {
 
   // Documents
 
-  /**
-   * Makes an empty personal document with an ID of the server's choosing. It's written to storage as a
-   * snapshot chunk, as the repo stores documents, so the repo loads it like any other when asked.
-   */
+  /** Makes an empty personal document with an ID of the server's choosing, and stores it. */
   async newPersonalDocument(): Promise<string> {
     const docId = newDocId()
-    const bytes = newPersonalDocument()
-    await this.storage.save([docId, "snapshot", createHash("sha256").update(bytes).digest("hex")], bytes)
+    this.sync.put(docId, newPersonalDocument())
     return docId
   }
 
+  /** The document goes: devices syncing it are told, and every chunk of it is removed, any that wouldn't load too. */
   deleteDocument(docId: string) {
-    try {
-      this.repo.delete(docId as DocumentId)
-    } catch {}
+    this.sync.remove(docId)
     removeDocument(this.db, docId)
   }
 
-  /** A shared document, from memory if a device is syncing it, otherwise from storage. */
+  /** A document, from memory if a device is syncing it, otherwise from storage. */
   document(docId: string): A.Doc<any> | null {
-    const handle = (this.repo.handles as Record<string, any>)[docId]
-    if (handle?.isReady?.()) return handle.doc()
-    return loadDocument(this.db, docId)
+    const bytes = this.sync.bytes(docId)
+    return bytes ? A.load<any>(bytes) : null
   }
 
   /** A note's title, as All Notes shows it: its custom title, or its first line. */
@@ -269,7 +257,7 @@ export class Server {
       const personal = await this.newPersonalDocument()
       this.store.addMember(noteId, user.id, role, personal)
     }
-    this.repo.shareConfigChanged()
+    this.sync.recheck([this.store.note(noteId)!.doc_id])
     return !existing
   }
 
@@ -280,7 +268,7 @@ export class Server {
     this.store.run("DELETE FROM members WHERE note_id = ? AND user_id = ?", noteId, userId)
     this.deleteDocument(m.personal_doc_id)
     this.live.forget(this.deviceIds([userId]), noteId)
-    this.repo.shareConfigChanged()
+    this.sync.recheck([this.store.note(noteId)!.doc_id])
   }
 
   /** Deletes a note for everyone: its documents, its members, its record. */
@@ -292,13 +280,12 @@ export class Server {
     for (const m of members) this.deleteDocument(m.personal_doc_id)
     this.deleteDocument(note.doc_id)
     this.live.forget(this.deviceIds(members.map((m) => m.user_id)), noteId)
-    this.repo.shareConfigChanged()
   }
 
   signOutDevice(deviceId: string) {
     this.live.notice([deviceId], { kind: "signedOut" })
     this.store.run("DELETE FROM devices WHERE id = ?", deviceId)
-    this.adapter.disconnectDevice(deviceId)
+    this.sync.disconnectDevice(deviceId)
     this.live.disconnect(deviceId)
   }
 
@@ -348,7 +335,7 @@ export class Server {
     })
     for (const m of notes) this.deleteDocument(m.personal_doc_id)
     for (const c of changes) this.notify(c.users, c.notice as any)
-    this.repo.shareConfigChanged()
+    // Their devices are signed out above; the notes they left have nobody of theirs syncing them.
   }
 }
 

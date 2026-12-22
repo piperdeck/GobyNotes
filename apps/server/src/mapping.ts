@@ -1,15 +1,10 @@
 import * as A from "@automerge/automerge"
-import { createRequire } from "node:module"
+import { core } from "./core.ts"
 
 /**
- * Reading notes from their documents (format/SyncFormat.md), through the Rust core's mapping built to WebAssembly
- * (`core/scripts/build.sh wasm`, which `npm test` and `npm start` run first). The server only reads notes (for the
- * admin panel and export); it never writes them.
+ * Reading notes from their documents (format/SyncFormat.md), through the Rust core's mapping (`core.ts`). The server
+ * only reads notes (for the admin panel and export); it never writes them.
  */
-const core = createRequire(import.meta.url)("../../../core/build/wasm/goby_core.js") as {
-  readNote(shared: Uint8Array, personal?: Uint8Array, device?: string): string
-  writeNoteFile(note: string): string
-}
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 

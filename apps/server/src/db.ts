@@ -1,6 +1,8 @@
 import { DatabaseSync } from "node:sqlite"
 import { existsSync, mkdirSync, renameSync } from "node:fs"
 import { join } from "node:path"
+import * as A from "@automerge/automerge"
+import { core } from "./core.ts"
 
 /**
  * The SQLite database: accounts, devices, sharing, settings, images and the Automerge documents' chunks.
@@ -8,7 +10,8 @@ import { join } from "node:path"
  */
 export type DB = DatabaseSync
 
-const migrations: string[] = [
+/** Each is SQL, or a function for what SQL can't do; each runs once, in a transaction, after a backup. */
+const migrations: (string | ((db: DB) => void))[] = [
   `
   CREATE TABLE users (
     id INTEGER PRIMARY KEY,
@@ -87,6 +90,9 @@ const migrations: string[] = [
     expires_at TEXT NOT NULL
   );
   `,
+  // Protocol 3 (step 7.6 of specs/initiatives/rust-core.md): the documents as the apps' library keeps them, in place
+  // of automerge-repo's chunks, which are kept as they were.
+  (db) => migrateChunks(db),
 ]
 
 /** Opens (and migrates) the database in `dataDir`, copying it to `dataDir/backups/` before migrating. */
@@ -110,7 +116,9 @@ export function open(dataDir: string): DB {
     }
     for (let v = version; v < migrations.length; v++) {
       transaction(db, () => {
-        db.exec(migrations[v])
+        const m = migrations[v]
+        if (typeof m === "string") db.exec(m)
+        else m(db)
         db.exec(`PRAGMA user_version = ${v + 1}`)
       })
     }
@@ -132,3 +140,40 @@ export function transaction<T>(db: DB, body: () => T): T {
 }
 
 export const now = () => new Date().toISOString().replace(/\.\d+Z$/, "Z")
+
+/**
+ * automerge-repo's `chunks` (its snapshots and incremental changes, by hash, and sync states) become `documents`,
+ * each document written whole by the core as its first snapshot. `chunks` stays, as `chunks_automerge_repo`, until a
+ * later release drops it; a document that won't load is left there, and said so.
+ */
+function migrateChunks(db: DB) {
+  db.exec(`
+    CREATE TABLE documents (
+      doc TEXT NOT NULL,
+      key TEXT NOT NULL,
+      data BLOB NOT NULL,
+      PRIMARY KEY (doc, key)
+    );
+    ALTER TABLE chunks RENAME TO chunks_automerge_repo;
+  `)
+  const docs = db.prepare("SELECT DISTINCT doc FROM chunks_automerge_repo").all() as { doc: string }[]
+  // A new server's: nothing to keep.
+  if (!docs.length) return void db.exec("DROP TABLE chunks_automerge_repo")
+  const server = new core.SyncServer()
+  const insert = db.prepare("INSERT INTO documents (doc, key, data) VALUES (?, ?, ?)")
+  for (const { doc } of docs) {
+    const rows = db.prepare("SELECT key, data FROM chunks_automerge_repo WHERE doc = ?").all(doc) as { key: string; data: Uint8Array }[]
+    // Snapshots first, then incremental changes; Automerge skips any change it already has.
+    const parts = rows.filter((r) => /^[^/]+\/(snapshot|incremental)\//.test(r.key))
+      .sort((a, b) => Number(b.key.includes("/snapshot/")) - Number(a.key.includes("/snapshot/")))
+    if (!parts.length) continue
+    try {
+      let d = A.init<any>()
+      for (const r of parts) d = A.loadIncremental(d, r.data)
+      for (const [, key, data] of server.put(doc, A.save(d)).writes) if (data) insert.run(doc, key, data)
+      server.remove(doc)
+    } catch (e) {
+      console.log(`Couldn't move document ${doc} to the new layout (${(e as Error).message}); it's left in chunks_automerge_repo.`)
+    }
+  }
+}

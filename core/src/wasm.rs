@@ -100,3 +100,21 @@ impl SyncOutcome {
     }
 }
 
+
+/// A protocol 3 message: a sync message for `doc` (with `data`), or `unavailable` (without).
+#[wasm_bindgen(js_name = protocolMessage)]
+pub fn protocol_message(doc: String, data: Option<Vec<u8>>) -> Vec<u8> {
+    match data {
+        Some(data) => crate::protocol::Message::Sync { doc, data },
+        None => crate::protocol::Message::Unavailable { doc },
+    }.encode()
+}
+
+/// A protocol 3 message read: `[type, doc, data or null]`.
+#[wasm_bindgen(js_name = readProtocolMessage)]
+pub fn read_protocol_message(bytes: &[u8]) -> Result<js_sys::Array, JsError> {
+    Ok(match crate::protocol::Message::decode(bytes).map_err(|e| JsError::new(&e.to_string()))? {
+        crate::protocol::Message::Sync { doc, data } => js_sys::Array::of3(&"sync".into(), &doc.into(), &js_sys::Uint8Array::from(&data[..]).into()),
+        crate::protocol::Message::Unavailable { doc } => js_sys::Array::of3(&"unavailable".into(), &doc.into(), &JsValue::NULL),
+    })
+}

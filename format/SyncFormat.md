@@ -134,7 +134,7 @@ Reading the documents back gives a note in the format's canonical form, which is
 
 ## Protocol
 
-**Protocol version 2.** How a device talks to Goby Server. Version 2 is version 1 with documents in mapping version 2. Servers speak only 2, so apps on protocol 1 stop syncing until they're updated. The protocol version is separate from the app and server versions: a server lists the versions it speaks in `GET /api/info`, a device sends the one it speaks when it signs in, and a device that speaks none of them can't sync until it's updated. There's no promise to keep speaking older versions while Goby is unreleased.
+**Protocol version 3.** How a device talks to Goby Server. Version 3 is version 2 with Goby's own `/api/ws` in place of automerge-repo's (below); version 2 was version 1 with documents in mapping version 2. Servers speak only 3, so apps on protocol 2 stop syncing until they're updated. The protocol version is separate from the app and server versions: a server lists the versions it speaks in `GET /api/info`, a device sends the one it speaks when it signs in, and a device that speaks none of them can't sync until it's updated. There's no promise to keep speaking older versions while Goby is unreleased.
 
 Every request but `GET /api/info`, signing in and accepting an invite carries the device's token as `Authorization: Bearer <token>`. WebSocket clients that can't set headers put it in the URL instead: `/api/ws?token=<token>`. Everything else is HTTPS only, unless the server sets `GOBY_ALLOW_HTTP`.
 
@@ -155,7 +155,7 @@ A **profile** is `{username, displayName, color, photo}`: `color` is `#RRGGBB`, 
 
 ### Finding a server and signing in
 
-- `GET /api/info` → `{name, version, protocols: [2], allowsHttp}`. Answers over plain HTTP too, so a device can tell "this server doesn't accept unencrypted connections" apart from "no server here".
+- `GET /api/info` → `{name, version, protocols: [3], allowsHttp}`. Answers over plain HTTP too, so a device can tell "this server doesn't accept unencrypted connections" apart from "no server here".
 - `POST /api/sessions` `{username, password, deviceName, platform, appVersion?, protocol?}` → 201 `{token, device, user}`. `device` is as in `GET /api/devices`, and `user` as in `GET /api/me`. Signing in is rate-limited per username and per address.
 - `POST /api/invites/<code>/accept` `{username, displayName, password, deviceName, platform, appVersion?, protocol?}` → 201, as signing in. A username is 1–40 letters, digits, `.`, `_` and `-`, unique ignoring case. A password is at least 10 characters.
 
@@ -171,7 +171,7 @@ A **profile** is `{username, displayName, color, photo}`: `color` is `#RRGGBB`, 
 
 ### Notes
 
-- `GET /api/notes` → `[{id, document, role, personalDocument, sharedAt, owner}]`: every note the account can see. `id` is the note's UUID, `document` its shared document's automerge-repo ID (the UUID's 16 bytes), `role` is `owner`, `editor` or `viewer`, `personalDocument` the ID of this person's personal document for it, and `owner` a profile (`null` for an orphaned note).
+- `GET /api/notes` → `[{id, document, role, personalDocument, sharedAt, owner}]`: every note the account can see. `id` is the note's UUID, `document` its shared document's ID (the UUID's 16 bytes in base58check, as automerge-repo wrote document IDs), `role` is `owner`, `editor` or `viewer`, `personalDocument` the ID of this person's personal document for it, and `owner` a profile (`null` for an orphaned note).
 - `POST /api/notes` `{id}` → 201 and the note's entry, as above. A device calls it before it first sends a note's shared document: the server only syncs documents it knows. The server makes the owner's personal document then. Posting a note this account already has answers 200 with its entry; one another account has answers 409 `note_taken`.
 - `DELETE /api/notes/<id>`: from the owner, deletes the note for everyone (its shared document, every personal document, its shares), and the others get a `deleted` notice. From anyone else, removes them from it (their share and personal document), and the owner gets a `left` notice. Always 204, even for a note that's already gone, so a queued call can be retried.
 - `GET /api/notes/<id>/shares` → `[{user, role, sharedAt}]`, owner first, then by when it was shared with them. Anyone the note is shared with can read it.
@@ -185,15 +185,20 @@ A **profile** is `{username, displayName, color, photo}`: `color` is `#RRGGBB`, 
 
 ### `/api/ws`: documents
 
-A WebSocket speaking `automerge-repo`'s protocol, for the shared documents and personal documents. Each `join` binds its peer ID to the signed-in device, and the server refuses (closes with 4003) a peer ID another device holds. Every document a device asks for or sends is checked against its permission:
+A WebSocket for the shared documents and personal documents, the same code at both ends (the core's `protocol` and `sync_server`). Each message is binary: one CBOR map, whose keys a receiver doesn't know it skips.
 
-- a note's shared document: everyone it's shared with, read-only for viewers (their changes are dropped, and the rest of their sync messages still answered);
+- `{type: "sync", doc, data}`, both ways: an Automerge sync message (`data`, bytes) for the document `doc` (its ID, a string).
+- `{type: "unavailable", doc}`, from the server: there's no such document, or this device may not have it (any more). The device stops syncing it.
+
+The device starts: it sends a sync message for each document it wants, as `GET /api/notes` lists them (for a new note's shared document, after `POST /api/notes`, with what it has). The server answers, and from then on sends the connection whatever changes in those documents. It announces nothing else. Every document a device sends a message for is checked against its permission:
+
+- a note's shared document: everyone it's shared with, read-only for viewers (the server's sync state for it is Automerge's read-only one: it takes none of their changes and says so, so they stop sending them, and they still get everyone else's);
 - a personal document: only its own person's devices;
-- anything else: `doc-unavailable`.
+- anything else: `unavailable`.
 
-Each connection is a new peer, both ways: the server answers a `join` with a peer ID of its own for that connection, and neither side's storage ID is passed on. So a device starts every connection with a fresh sync state, and must not keep one from an earlier connection: one that counted changes sent into a connection that had died as delivered would never send them again.
+Each connection starts fresh, both ways: neither side keeps a sync state from an earlier connection, whose messages may never have arrived, so a device starts every document again when it reconnects. When someone's permission for a note changes, the server starts that document again on their connections (or says it's unavailable).
 
-The server announces nothing: a device asks for what `GET /api/notes` lists. Ephemeral messages aren't relayed (presence is on `/api/live`). Signing a device out closes its sockets with 4001.
+A message that isn't protocol 3 closes the connection with 4400. Signing a device out closes its sockets with 4001. Presence is on `/api/live`.
 
 ### `/api/live`: presence and notices
 

@@ -20,7 +20,7 @@ test("GET /api/info needs no sign-in", async () => {
   assert.equal(r.status, 200)
   assert.deepEqual(Object.keys(r.json).sort(), ["allowsHttp", "name", "protocols", "version"])
   assert.equal(r.json.name, "Test server")
-  assert.deepEqual(r.json.protocols, [2])
+  assert.deepEqual(r.json.protocols, [3])
 })
 
 test("signing in: wrong passwords, rate limits per username, too-old apps, and every other call needs a token", async () => {
@@ -261,9 +261,9 @@ test("export writes a user's notes as note files with their images, and backup a
     const theirs = (await import("@automerge/automerge")).load<any>(readFileSync(`${fixtures}sync/text.personal.automerge`))
     personal.change((d: any) => Object.assign(d.props, JSON.parse(JSON.stringify(theirs.props))))
     await until(() => s.server.document(r.json.personalDocument)?.props?.fontSize === 14, 3000, "the personal document")
-    await c.repo.flush()
+    // Each change is stored as it arrives.
+    await until(() => s.server.document(noteDocId(id))?.text?.length > 0, 3000, "the shared document")
     c.close()
-    await s.server.repo.flush()
 
     const main = new URL("../src/main.ts", import.meta.url).pathname
     const env = { ...process.env, GOBY_DATA: (s.server.config.dataDir) }

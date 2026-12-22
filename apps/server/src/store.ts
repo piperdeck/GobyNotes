@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto"
-import { interpretAsDocumentId } from "@automerge/automerge-repo"
+import { noteDocId } from "./docid.ts"
 import { type DB, now } from "./db.ts"
 import { newToken, tokenHash } from "./auth.ts"
 
@@ -37,12 +37,8 @@ export type Note = { id: string; doc_id: string; former_owner: string | null; tr
 
 export const COLORS = ["#E5484D", "#F76B15", "#FFC53D", "#46A758", "#12A594", "#0090FF", "#6E56CF", "#D6409F"]
 
-/** A note's shared document ID: its UUID as an automerge-repo document ID. */
-export function noteDocId(uuid: string): string {
-  return interpretAsDocumentId(Buffer.from(uuid.replace(/-/g, ""), "hex") as any)
-}
+export { noteDocId, newDocId } from "./docid.ts"
 export const isUuid = (s: string) => /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/i.test(s)
-export const newDocId = () => interpretAsDocumentId(randomBytes(16) as any)
 
 export class Store {
   readonly db: DB
@@ -91,7 +87,7 @@ export class Store {
   usage(userId: number): number {
     const images = this.one<{ n: number }>("SELECT COALESCE(SUM(size), 0) AS n FROM images WHERE uploader_id = ?", userId)!.n
     const docs = this.one<{ n: number }>(
-      `SELECT COALESCE(SUM(length(c.data)), 0) AS n FROM chunks c
+      `SELECT COALESCE(SUM(length(c.data)), 0) AS n FROM documents c
        WHERE c.doc IN (SELECT n.doc_id FROM notes n JOIN members m ON m.note_id = n.id WHERE m.user_id = ? AND m.role = 'owner'
                        UNION SELECT personal_doc_id FROM members WHERE user_id = ?)`,
       userId, userId,

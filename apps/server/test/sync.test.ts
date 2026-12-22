@@ -178,7 +178,7 @@ test("DELETE /api/notes/<id>: a sharee leaves, the owner deletes for everyone, a
   assert.equal(t.server.store.note(id), undefined)
   assert.equal(t.server.document(docId), null)
   assert.equal(t.server.document(entry.personalDocument), null)
-  assert.equal((t.server.db.prepare("SELECT COUNT(*) AS n FROM chunks WHERE doc = ?").get(docId) as any).n, 0)
+  assert.equal((t.server.db.prepare("SELECT COUNT(*) AS n FROM documents WHERE doc = ?").get(docId) as any).n, 0)
   assert.equal((await call(t, "DELETE", `/api/notes/${id}`, owner.token)).status, 204)
   c.close()
   ownerLive.close()
@@ -227,19 +227,15 @@ test("presence reaches the others in the note, and only them", async () => {
   lx.close()
 })
 
-test("a peer ID can't be taken over by another device", async () => {
-  const a = await user(t, "peer-a")
-  const b = await user(t, "peer-b")
-  const ca = await client(t, a.token, "shared-peer-id")
-  await sleep(200)
-  // Raw join with the same peer ID from b's device: the server hangs up.
-  const { cbor } = await import("@automerge/automerge-repo")
-  const ws = new WebSocket(`ws://localhost:${t.port}/api/ws`, { headers: { authorization: `Bearer ${b.token}` } })
-  await new Promise((r) => ws.once("open", r))
-  const closed = new Promise<number>((r) => ws.once("close", (code) => r(code)))
-  ws.send(cbor.encode({ type: "join", senderId: "shared-peer-id", peerMetadata: {}, supportedProtocolVersions: ["1"] }))
-  assert.equal(await closed, 4003)
-  ca.close()
+test("a message that isn't protocol 3 closes the connection", async () => {
+  const a = await user(t, "garbled")
+  for (const send of [(ws: WebSocket) => ws.send("hello"), (ws: WebSocket) => ws.send(new Uint8Array([1, 2, 3]))]) {
+    const ws = new WebSocket(`ws://localhost:${t.port}/api/ws`, { headers: { authorization: `Bearer ${a.token}` } })
+    await new Promise((r) => ws.once("open", r))
+    const closed = new Promise<number>((r) => ws.once("close", (code) => r(code)))
+    send(ws)
+    assert.equal(await closed, 4400)
+  }
 })
 
 test("a burst of separate changes doesn't stall the server or other documents", async () => {
@@ -285,12 +281,11 @@ test("a device whose connection is cut mid-edit catches up after reconnecting, b
   const cb = await client(t, b.token)
   const hb = await cb.repo.find<any>(docId)
   const ha = await c.repo.find<any>(docId)
-  const bDevice = t.server.store.userNamed("drop-b")!.id
   for (let i = 0; i < 30; i++) {
     ha.change((d: any) => A.splice(d, ["text"], 0, 0, "a"))
     hb.change((d: any) => A.splice(d, ["text"], d.text.length, 0, "b"))
     // b's socket dies without a goodbye, a third of the way through.
-    if (i === 10) for (const conn of t.server.adapter.connections.values()) if (conn.device.user_id === bDevice) conn.socket.terminate()
+    if (i === 10) cb.ws.terminate()
     await sleep(20)
   }
   const done = (h: any) => h.doc().text.startsWith("a".repeat(30)) && h.doc().text.endsWith("b".repeat(30))
@@ -301,31 +296,10 @@ test("a device whose connection is cut mid-edit catches up after reconnecting, b
   cb.close()
 })
 
-test("each connection is a new peer both ways, with no storage ID passed on", async () => {
-  // So both sides start every connection with a fresh sync state: a stale one, which counted changes sent
-  // into a dead connection as delivered, never sent them again (spikes/automerge/simulate.sh, "drop").
-  const a = await user(t, "fresh")
-  const { cbor } = await import("@automerge/automerge-repo")
-  const join = async () => {
-    const ws = new WebSocket(`ws://localhost:${t.port}/api/ws`, { headers: { authorization: `Bearer ${a.token}` } })
-    await new Promise((r) => ws.once("open", r))
-    const reply = new Promise<any>((r) => ws.once("message", (d) => r(cbor.decode(d as Uint8Array))))
-    ws.send(cbor.encode({ type: "join", senderId: "same-peer", peerMetadata: { storageId: "client-storage", isEphemeral: false }, supportedProtocolVersions: ["1"] }))
-    return { ws, peer: await reply }
-  }
-  const first = await join()
-  first.ws.close()
-  await sleep(100)
-  const second = await join()
-  for (const { peer } of [first, second]) {
-    assert.equal(peer.type, "peer")
-    assert.equal(peer.targetId, "same-peer")
-    assert.equal(peer.peerMetadata.storageId, undefined)
-    assert.equal(peer.peerMetadata.isEphemeral, true)
-  }
-  assert.notEqual(first.peer.senderId, second.peer.senderId)
-  const seen = [...t.server.adapter.connections.values()].filter((c) => c.peer === "same-peer")
-  assert.equal(seen.length, 1)
-  assert.match(seen[0].id, /^same-peer~\d+$/)
-  second.ws.close()
+test("an app on protocol 2 is told to update", async () => {
+  await user(t, "old-app")
+  const r = await call(t, "POST", "/api/sessions", null, { username: "old-app", password: "old-app-password", deviceName: "Old Mac", platform: "macOS", protocol: 2 })
+  assert.equal(r.status, 426)
+  assert.equal(r.json.error, "app_too_old")
+  assert.deepEqual(r.json.protocols, [3])
 })

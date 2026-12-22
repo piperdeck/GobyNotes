@@ -1,65 +1,49 @@
 import * as A from "@automerge/automerge"
-import type { Chunk, StorageAdapterInterface, StorageKey } from "@automerge/automerge-repo"
+import { core, type Outcome } from "./core.ts"
 import type { DB } from "./db.ts"
 
-/** automerge-repo's storage, in the `chunks` table. Keys are joined with '/', which IDs never hold. */
-export class SqliteStorage implements StorageAdapterInterface {
-  private db: DB
-  /** Called after a document's changes are saved: every change to every document passes here. */
-  onSave: (docId: string) => void = () => {}
-  constructor(db: DB) {
-    this.db = db
-  }
+/**
+ * The documents, in the `documents` table: each a `snapshot/<n>` and the `incremental/<n>` chunks after it, as the
+ * apps' library keeps them, written and compacted by the core (`SyncServer`). automerge-repo's `chunks` from before
+ * protocol 3 are kept as `chunks_automerge_repo` (`db.ts`, `migrateChunks`).
+ */
 
-  async load(key: StorageKey): Promise<Uint8Array | undefined> {
-    const row = this.db.prepare("SELECT data FROM chunks WHERE key = ?").get(key.join("/")) as { data: Uint8Array } | undefined
-    return row?.data
-  }
+/** A document's stored chunks, as `SyncServer.load` takes them. */
+export function chunks(db: DB, docId: string): { keys: string[]; data: Uint8Array[] } {
+  const rows = db.prepare("SELECT key, data FROM documents WHERE doc = ?").all(docId) as { key: string; data: Uint8Array }[]
+  return { keys: rows.map((r) => r.key), data: rows.map((r) => r.data) }
+}
 
-  async save(key: StorageKey, data: Uint8Array): Promise<void> {
-    if (!this.db.isOpen) return // a debounced save arriving after shutdown; the repo flushed before it
-    this.db.prepare("INSERT INTO chunks (key, doc, data) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET data = excluded.data")
-      .run(key.join("/"), key[0], data)
-    if (key[1] === "incremental" || key[1] === "snapshot") this.onSave(key[0])
-  }
-
-  async remove(key: StorageKey): Promise<void> {
-    this.db.prepare("DELETE FROM chunks WHERE key = ?").run(key.join("/"))
-  }
-
-  async loadRange(prefix: StorageKey): Promise<Chunk[]> {
-    return this.rows(prefix).map((r) => ({ key: r.key.split("/"), data: r.data }))
-  }
-
-  async removeRange(prefix: StorageKey): Promise<void> {
-    for (const r of this.rows(prefix)) this.db.prepare("DELETE FROM chunks WHERE key = ?").run(r.key)
-  }
-
-  private rows(prefix: StorageKey): { key: string; data: Uint8Array }[] {
-    const p = prefix.join("/")
-    const rows = this.db.prepare("SELECT key, data FROM chunks WHERE doc = ?").all(prefix[0]) as { key: string; data: Uint8Array }[]
-    return rows.filter((r) => r.key === p || r.key.startsWith(p + "/"))
+/** Stores and removes what a `SyncServer` call gave. */
+export function write(db: DB, out: Outcome) {
+  if (!db.isOpen) return
+  for (const [doc, key, data] of out.writes) {
+    if (data) db.prepare("INSERT INTO documents (doc, key, data) VALUES (?, ?, ?) ON CONFLICT (doc, key) DO UPDATE SET data = excluded.data").run(doc, key, data)
+    else db.prepare("DELETE FROM documents WHERE doc = ? AND key = ?").run(doc, key)
   }
 }
 
-/** A document straight from storage, without the repo (for export and the admin panel); null if none. */
+/** A document's bytes straight from storage, without a `SyncServer` holding it; null if there's none. */
+export function storedBytes(db: DB, docId: string): Uint8Array | null {
+  const { keys, data } = chunks(db, docId)
+  if (!keys.length) return null
+  const s = new core.SyncServer()
+  s.load(docId, keys, data)
+  return s.save(docId) ?? null
+}
+
+/** A document straight from storage (for export and the admin panel); null if none. */
 export function loadDocument(db: DB, docId: string): A.Doc<any> | null {
-  const rows = db.prepare("SELECT key, data FROM chunks WHERE doc = ? ORDER BY key").all(docId) as { key: string; data: Uint8Array }[]
-  const parts = rows.filter((r) => /^[^/]+\/(snapshot|incremental)\//.test(r.key))
-  if (!parts.length) return null
-  let doc = A.init<any>()
-  // Snapshots first, then incremental changes; Automerge skips any change it already has.
-  for (const r of [...parts].sort((a, b) => Number(b.key.includes("/snapshot/")) - Number(a.key.includes("/snapshot/")))) {
-    doc = A.loadIncremental(doc, r.data)
-  }
-  return doc
+  const bytes = storedBytes(db, docId)
+  return bytes ? A.load<any>(bytes) : null
 }
 
 /** Bytes a document takes in storage. */
 export function documentSize(db: DB, docId: string): number {
-  return (db.prepare("SELECT COALESCE(SUM(length(data)), 0) AS n FROM chunks WHERE doc = ?").get(docId) as { n: number }).n
+  return (db.prepare("SELECT COALESCE(SUM(length(data)), 0) AS n FROM documents WHERE doc = ?").get(docId) as { n: number }).n
 }
 
+/** Every chunk of a document, including any that wouldn't load. */
 export function removeDocument(db: DB, docId: string) {
-  db.prepare("DELETE FROM chunks WHERE doc = ?").run(docId)
+  db.prepare("DELETE FROM documents WHERE doc = ?").run(docId)
 }
