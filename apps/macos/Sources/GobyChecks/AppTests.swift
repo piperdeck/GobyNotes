@@ -420,13 +420,13 @@ struct AppTests {
         pinned.togglePinned(nil)
     }
 
-    /// Only a pinned note floats, and only while Goby is in the background: while it's active, every
-    /// window (Sparkle's and the share panel included) stacks normally.
-    func onlyPinnedNotesFloatAndOnlyInTheBackground() {
-        expect(WindowLevels.level(pinned: true, appActive: false) == .floating)
-        expect(WindowLevels.level(pinned: true, appActive: true) == .normal)
-        expect(WindowLevels.level(pinned: false, appActive: false) == .normal)
-        expect(WindowLevels.level(pinned: false, appActive: true) == .normal)
+    /// A pinned note always floats, so leaving Goby doesn't change its level; the window in use floats too, to come in
+    /// front of pinned notes.
+    func pinnedNotesAlwaysFloatAndSoDoesTheWindowInUse() {
+        expect(WindowLevels.level(pinned: true, inUse: false) == .floating)
+        expect(WindowLevels.level(pinned: true, inUse: true) == .floating)
+        expect(WindowLevels.level(pinned: false, inUse: false) == .normal)
+        expect(WindowLevels.level(pinned: false, inUse: true) == .floating)
     }
 
     func themeSettingSetsTheAppsAppearance() {
@@ -885,7 +885,7 @@ let appChecks: [(String, () throws -> Void)] = [
     ("AppTests.shortcutsReachTheRightActions", { AppTests().shortcutsReachTheRightActions() }),
     ("AppTests.windowCycleVisitsEveryWindowInTurn", { AppTests().windowCycleVisitsEveryWindowInTurn() }),
     ("AppTests.closingANoteFocusesTheOneUsedBefore", { AppTests().closingANoteFocusesTheOneUsedBefore() }),
-    ("AppTests.onlyPinnedNotesFloatAndOnlyInTheBackground", { AppTests().onlyPinnedNotesFloatAndOnlyInTheBackground() }),
+    ("AppTests.pinnedNotesAlwaysFloatAndSoDoesTheWindowInUse", { AppTests().pinnedNotesAlwaysFloatAndSoDoesTheWindowInUse() }),
     ("AppTests.themeSettingSetsTheAppsAppearance", { AppTests().themeSettingSetsTheAppsAppearance() }),
     ("AppTests.settingsWindowOpensFullyOnScreen", { AppTests().settingsWindowOpensFullyOnScreen() }),
     ("AppTests.clickingCircleTogglesCheckbox", { AppTests().clickingCircleTogglesCheckbox() }),
