@@ -69,35 +69,6 @@ public struct NumlistFormat: Codable, Equatable {
         extras = try UnknownKeys(from: decoder, known: CodingKeys.self)
     }
 
-    /// What typing a list's first label (`1.`, `a)`, `(i)`…) at the start of a line asks
-    /// for, or nil when `lead` isn't one.
-    public static func typedStart(_ lead: String) -> (style: Style, punctuation: Punctuation)? {
-        var text = lead
-        let punctuation: Punctuation
-        if text.hasPrefix("("), text.hasSuffix(")"), text.count == 3 {
-            punctuation = .parentheses
-            text = String(text.dropFirst().dropLast())
-        } else if let last = text.last, text.count == 2 {
-            switch last {
-            case ".": punctuation = .period
-            case ")": punctuation = .parenthesis
-            case "–", "-": punctuation = .dash
-            default: return nil
-            }
-            text = String(text.dropLast())
-        } else {
-            return nil
-        }
-        switch text {
-        case "1": return (.numbers, punctuation)
-        case "a": return (.lowerLetters, punctuation)
-        case "A": return (.upperLetters, punctuation)
-        case "i": return (.lowerRoman, punctuation)
-        case "I": return (.upperRoman, punctuation)
-        default: return nil
-        }
-    }
-
     /// The default for each of the first three levels of indentation. Deeper levels take
     /// turns with these.
     public static let levelDefaults: [NumlistFormat] = [

@@ -153,7 +153,7 @@ final class Editor: NSObject, NSTextViewDelegate {
         undo.beginUndoGrouping()
         body()
         // Checklists are put in order once an edit settles (in the app, just after it).
-        if view.checklistTidyScheduled { view.tidyChecklists() }
+        if view.checklistTidyScheduled { view.settleNativeEdits() }
         undo.endUndoGrouping()
     }
 

@@ -454,39 +454,6 @@ extension NoteTextView {
         insertDropped(fragment, at: target > removal.location ? target - removal.length : target, actionName: "Move")
     }
 
-    /// Selects the first image at or after `start`.
-    private func selectImage(from start: Int) {
-        var found = min(start, ns.length)
-        while found < ns.length, !(ownedStorage.attribute(.attachment, at: found, effectiveRange: nil) is ImageAttachment) {
-            found += 1
-        }
-        if found < ns.length { setSelectedRange(NSRange(location: found, length: 1)) }
-    }
-
-    /// Moves the image at `index` to the paragraph boundary `target`, as one undoable change.
-    func moveImage(at index: Int, to target: Int) {
-        guard isEditable, index < ns.length,
-              let attachment = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? ImageAttachment
-        else { return }
-        // The image's line goes with it.
-        let removal = removalRange(for: NSRange(location: index, length: 1))
-        // Dropping it where it already is changes nothing.
-        guard target < removal.location || target > NSMaxRange(removal) else {
-            setSelectedRange(NSRange(location: index, length: 1))
-            return
-        }
-        let newTarget = target > removal.location ? target - removal.length : target
-        breakUndoCoalescing()
-        guard shouldChangeText(in: removal, replacementString: "") else { return }
-        ownedStorage.replaceCharacters(in: removal, with: "")
-        didChangeText()
-        setSelectedRange(NSRange(location: min(newTarget, ns.length), length: 0))
-        insertImages([attachment.block], actionName: "Move Image")
-        // insertImages makes a new attachment for the same image; select it.
-        selectImage(from: newTarget)
-        breakUndoCoalescing()
-    }
-
     private func trackResize(_ hit: ImageHit, edge: ImageEdge, from event: NSEvent) {
         guard let window else { return }
         let block = hit.attachment.block

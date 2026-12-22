@@ -453,7 +453,7 @@ extension NotesController: NoteLinkProvider {
 
 // MARK: - Sync
 
-extension NotesController: @preconcurrency SyncSessionDelegate {
+extension NotesController: SyncSessionDelegate {
     public func flushEdits(to id: UUID) { controllers[id]?.saveNow() }
 
     /// A note changed on another device: its window shows the change, or opens or closes to follow it.

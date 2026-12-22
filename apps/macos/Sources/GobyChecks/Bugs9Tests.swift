@@ -130,12 +130,31 @@ struct Bugs9Tests {
         expect(chrome.visibleIslandFrames.contains { $0.contains(badge.frame) })
         window.close()
     }
+
+    /// Edit's Indent and Outdent are always there; the ⌥⌘→ and ⌥⌘← items only while Tab types a tab.
+    func indentItemsAreEnabledByTheTabSetting() {
+        let saved = Settings.shared.tabKey
+        defer { Settings.shared.tabKey = saved }
+        let e = Editor()
+        e.type("line")
+        for setting in Settings.TabKey.allCases {
+            Settings.shared.tabKey = setting
+            for action in [#selector(NoteTextView.indentLines(_:)), #selector(NoteTextView.outdentLines(_:))] {
+                let plain = NSMenuItem(title: "", action: action, keyEquivalent: "")
+                let arrow = NSMenuItem(title: "", action: action, keyEquivalent: "")
+                arrow.tag = MainMenu.arrowIndentTag
+                expect(e.view.validateMenuItem(plain), "\(setting) \(action)")
+                expect(e.view.validateMenuItem(arrow) == (setting == .typesTab), "\(setting) \(action), arrows")
+            }
+        }
+    }
 }
 
 @MainActor
 let bugs9Checks: [(String, () throws -> Void)] = [
     ("Bugs9Tests.emptyItemBetweenItemsKeepsNextMarker", { Bugs9Tests().emptyItemBetweenItemsKeepsNextMarker() }),
     ("Bugs9Tests.emptyItemBetweenHeadingsStaysPut", { Bugs9Tests().emptyItemBetweenHeadingsStaysPut() }),
+    ("Bugs9Tests.indentItemsAreEnabledByTheTabSetting", { Bugs9Tests().indentItemsAreEnabledByTheTabSetting() }),
     ("Bugs9Tests.textStyleBadgeFitsItsText", { try Bugs9Tests().textStyleBadgeFitsItsText() }),
     ("Bugs9Tests.emptyLinesOfEveryStyleKeepTheirLayout", { Bugs9Tests().emptyLinesOfEveryStyleKeepTheirLayout() }),
 ]

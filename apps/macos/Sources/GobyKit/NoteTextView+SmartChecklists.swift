@@ -15,12 +15,6 @@ extension NoteTextView {
         updateCoreSettings()
     }
 
-    /// Puts the note's checklist groups in order as one undoable change, keeping the selection
-    /// on the lines it was on. `checkingCopies` are copies (by id) to check, with their items.
-    func tidyChecklists() {
-        settleNativeEdits()
-    }
-
     /// After an edit, the checklists are put in order once it's settled, in the same undo step
     /// as the edit: undone on its own, putting them in order would leave its groups half
     /// joined (a Done section in the middle of a group, swallowing the lines after it).

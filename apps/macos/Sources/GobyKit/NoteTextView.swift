@@ -640,9 +640,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             let trailing = onEmptyLastLine ? ownedStorage.trailingLineStyle?.stored : nil
             let trailingHeading = trailing?.heading ?? 0
             if let marker = trailing?.marker {
-                attrs[.paragraphStyle] = marker == .numbered ? numlistItems[ownedStorage.length].map { numlistParagraphStyle($0) }
-                    ?? style.paragraphStyle(indent: 0, hasMarker: true, markerRoom: true)
-                    : style.paragraphStyle(indent: 0, hasMarker: true, markerRoom: true)
+                // A numbered item's text starts past its label, which may be wider than a marker.
+                let item = marker == .numbered ? numlistItems[ownedStorage.length] : nil
+                attrs[.paragraphStyle] = item.map { numlistParagraphStyle($0) } ?? style.paragraphStyle(indent: 0, hasMarker: true, markerRoom: true)
                 if marker == .checked { attrs[.foregroundColor] = Theme.checkedText }
             }
             if newValue[.stCodeBlock] != nil {
@@ -751,16 +751,6 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         liftMarkers(in: inserted)
         if let actionName { undoManager?.setActionName(actionName) }
         return true
-    }
-
-    /// Gives each of `lines` the marker `marker` (nil for none), kept beside the text, so a heading given a marker
-    /// stops being a heading. Returns the text edits that go with it, which are none now that no marker is written
-    /// into the text.
-    /// shortcut: callers still apply the (empty) edits from when markers were text; drop the return value when next
-    /// touching them.
-    func markerChanges(_ lines: [LinePrefix], to marker: Marker?) -> [(NSRange, String)] {
-        setLineStyles(lines.map { ($0.start, .marker(marker)) })
-        return []
     }
 
     /// Markers that code wrote into the text (`Marker.text`, at the start of a line's text, in `inserted`) become the
@@ -906,10 +896,6 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     // MARK: Brackets and quotes
 
-    static let pairs: [unichar: unichar] = Dictionary(uniqueKeysWithValues: [
-        ("(", ")"), ("[", "]"), ("{", "}"), ("<", ">"), ("\"", "\""), ("'", "'"), ("`", "`"), ("“", "”"), ("‘", "’"),
-    ].map { (($0.0 as NSString).character(at: 0), ($0.1 as NSString).character(at: 0)) })
-
     /// The curly quotes a straight quote pairs as, while macOS's Smart Quotes is on (for the
     /// language set in System Settings, as macOS's own substitution uses).
     func smartQuotes(for c: unichar) -> (open: unichar, close: unichar)? {
@@ -929,10 +915,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         super.doCommand(by: selector)
     }
 
-    public override func cut(_ sender: Any?) {
-        guard isEditable, copyAtCursors(to: .general) else { return NSSound.beep() }
-        perform(.deleteSelection, name: "Cut")
-    }
+    public override func cut(_ sender: Any?) { cutAtCursors(to: .general) }
 
     /// While a dead key is held, the accent shows at the primary cursor; the finished
     /// character is typed at all of them.
@@ -1514,12 +1497,6 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     // MARK: Format menu actions
 
-    private var unionOfSelection: NSRange {
-        let ranges = selectedRanges.map(\.rangeValue)
-        guard let first = ranges.first else { return NSRange(location: 0, length: 0) }
-        return ranges.dropFirst().reduce(first) { NSUnionRange($0, $1) }
-    }
-
     /// The lines every selection (⌘-clicked ones too) touches, each once, in order.
     private var selectedPrefixes: [LinePrefix] {
         let starts = Set(allSelectedRanges.flatMap { LineParser.paragraphStarts(ns, covering: $0) })
@@ -2028,7 +2005,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             (item as? NSMenuItem)?.state = isEditable && !selectedPrefixes.isEmpty
                 && selectedPrefixes.allSatisfy { $0.isQuote && !isInCodeBlock($0) } ? .on : .off
             return isEditable
-        case #selector(indentLines(_:)), #selector(outdentLines(_:)) where (item as? NSMenuItem)?.tag == MainMenu.arrowIndentTag:
+        // (Each pattern its own `where`: one after both applies to the second only.)
+        case #selector(indentLines(_:)) where (item as? NSMenuItem)?.tag == MainMenu.arrowIndentTag,
+             #selector(outdentLines(_:)) where (item as? NSMenuItem)?.tag == MainMenu.arrowIndentTag:
             return isEditable && Settings.shared.tabKey == .typesTab
         case #selector(toggleBulletList(_:)), #selector(toggleChecklist(_:)), #selector(toggleNumberedList(_:)),
              #selector(indentLines(_:)), #selector(outdentLines(_:)),
