@@ -235,6 +235,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         for name in [Notification.Name.noteHeadingsDidChange, .noteStoreDidChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(refreshNoteLinkChips(_:)), name: name, object: nil)
         }
+        // An image someone else added shows once sync brings its file.
+        NotificationCenter.default.addObserver(self, selector: #selector(imageArrived(_:)), name: .noteImageDidArrive, object: nil)
         configure()
         updateDragTypeRegistration()
     }

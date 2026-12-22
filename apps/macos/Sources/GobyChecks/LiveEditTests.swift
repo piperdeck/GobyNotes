@@ -211,6 +211,26 @@ enum LiveEditTests {
         }
     }
 
+    /// An image someone else added comes before its file does: it shows once sync writes the file, in the text and in a
+    /// table's cell.
+    static func imagesShowWhenTheirFileArrives() throws {
+        let data = ImageTests.png(width: 40, height: 30)
+        let file = "\(UUID().uuidString).png"
+        var table = TableContent(cells: [["a", "b"]])
+        table.images = [[TableImage(file: file), nil]]
+        let note = Note(text: "x\u{FFFC}\n\u{FFFC}", images: [NoteImage(location: 1, file: file)], tables: [NoteTable(location: 3, content: table)])
+        let e = Editor()
+        e.view.setContent(NoteDocument.attributedString(note))
+        let image = try require(e.view.ownedStorage.attachments(ImageAttachment.self).first?.attachment)
+        expect(image.block.size == nil)
+        try FileManager.default.createDirectory(at: ImageStore.shared.directory, withIntermediateDirectories: true)
+        try data.write(to: ImageStore.shared.url(for: file))
+        NotificationCenter.default.post(name: .noteImageDidArrive, object: file)
+        expect(image.block.size == NSSize(width: 40, height: 30))
+        let tableBlock = try require(e.view.tableAttachments.first?.attachment.block)
+        expect(tableBlock.content.images[0][0]?.block.size == NSSize(width: 40, height: 30))
+    }
+
     static func othersCursorsDraw() {
         let e = Editor()
         e.view.setContent(content("one\ntwo"))
@@ -238,6 +258,7 @@ let liveEditChecks: [(String, () throws -> Void)] = [
     ("LiveEditTests.theViewsOwnEditsAreUndone", { LiveEditTests.theViewsOwnEditsAreUndone() }),
     ("LiveEditTests.undoOutlivesChangesInAWindow", { try LiveEditTests.undoOutlivesChangesInAWindow() }),
     ("LiveEditTests.typingTogetherKeepsTheCaret", { try LiveEditTests.typingTogetherKeepsTheCaret() }),
+    ("LiveEditTests.imagesShowWhenTheirFileArrives", { try LiveEditTests.imagesShowWhenTheirFileArrives() }),
     ("LiveEditTests.othersCursorsDraw", { LiveEditTests.othersCursorsDraw() }),
 ]
 

@@ -8,6 +8,9 @@ extension Notification.Name {
     /// Posted when notes' links to another note show something new (its title, a heading, or it was trashed, put back
     /// or deleted). `userInfo["ids"]` holds the UUIDs of the notes to redraw.
     public static let noteLinksDidChange = Notification.Name("GobyNoteLinksDidChange")
+    /// Posted on the main queue when sync has written an image file, which notes may already show as missing. The
+    /// object is its file name.
+    public static let noteImageDidArrive = Notification.Name("GobyNoteImageDidArrive")
 }
 
 /// The notes, kept by the Rust core's library (`core/src/library.rs`): each note is its Automerge documents under

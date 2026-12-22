@@ -66,7 +66,8 @@ final class CoreHost: SyncHost, @unchecked Sendable {
     func writeImage(name: String, data: Data) {
         guard let file = image(name) else { return }
         try? FileManager.default.createDirectory(at: images, withIntermediateDirectories: true)
-        try? data.write(to: file, options: .atomic)
+        guard (try? data.write(to: file, options: .atomic)) != nil else { return }
+        DispatchQueue.main.async { NotificationCenter.default.post(name: .noteImageDidArrive, object: name) }
     }
 
     // MARK: Storage, the library's

@@ -7,6 +7,27 @@ import GobyCore
 extension NoteTextView {
     // MARK: Images
 
+    /// An image file sync has just written: images here that were waiting for it show it.
+    @objc func imageArrived(_ notification: Notification) {
+        guard let file = notification.object as? String else { return }
+        ImageStore.shared.arrived(file)
+        var changed = false
+        for (location, attachment) in ownedStorage.attachments(ImageAttachment.self) where attachment.block.file == file && attachment.block.size == nil {
+            attachment.block.load()
+            noteLayoutManager.invalidateLayout(forCharacterRange: NSRange(location: location, length: 1), actualCharacterRange: nil)
+            changed = true
+        }
+        // Tables make their images' blocks as they lay out.
+        for (_, attachment) in tableAttachments where attachment.block.content.images.joined().contains(where: { $0?.file == file }) {
+            tableDidChange(attachment.block, notify: false)
+        }
+        if changed {
+            positionTables()
+            updateImageAnimation()
+            needsDisplay = true
+        }
+    }
+
     /// Where pasting and Copy Image read and write images. Checks swap in a private pasteboard.
     nonisolated(unsafe) static var imagePasteboard: NSPasteboard = .general
 
