@@ -16,6 +16,7 @@ pub mod note;
 pub mod open_note;
 pub mod parse;
 pub mod protocol;
+pub mod sync_server;
 pub mod sync;
 pub mod table_paste;
 pub mod widgets;

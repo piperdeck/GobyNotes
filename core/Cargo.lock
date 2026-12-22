@@ -831,6 +831,7 @@ dependencies = [
  "fancy-regex",
  "futures",
  "jni",
+ "js-sys",
  "minicbor",
  "reqwest",
  "rustls",
