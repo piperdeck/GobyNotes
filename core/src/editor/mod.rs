@@ -284,6 +284,12 @@ impl Editor {
         crate::sync::save_edit(&note, &before, &[splice], s, p, true, "", 0).expect("the change goes into the documents");
         let read = crate::sync::read(&*s, Some(&*p), Some(&note)).expect("the documents read");
         assert_eq!(read.get("text"), note.get("text"), "the documents' text after {c:?}");
+        // And everything else: writing the whole note into them now finds nothing left to write.
+        use automerge::transaction::Transactable;
+        let (mut s2, mut p2) = (s.fork(), p.fork());
+        let (mut ts, mut tp) = (s2.transaction(), p2.transaction());
+        crate::sync::apply(&note, &mut ts, &mut tp, true).expect("the note goes into the documents");
+        assert_eq!((ts.pending_ops(), tp.pending_ops()), (0, 0), "the edit left something unwritten after {c:?}: {note:?}");
     }
 }
 

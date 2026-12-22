@@ -18,6 +18,12 @@ const LOCATED: [&str; 7] = ["links", "images", "widgets", "tables", "stamps", "c
 /// Formatting kinds kept as plain ranges; highlights are `highlight-<color>`.
 const PLAIN_KINDS: [&str; 3] = ["bold", "italic", "strikethrough"];
 
+/// The keys of a note an editor owns: its text and everything placed in it, and its lines' data. A note's other keys
+/// are kept as they were when it was opened, and may have changed since (`NoteLibrary::write_edit`).
+pub fn owned_keys() -> impl Iterator<Item = &'static str> {
+    ["text", "highlights", "styles", "collapsed", "anchors", "smartChecklists"].into_iter().chain(PLAIN_KINDS).chain(LOCATED)
+}
+
 /// A line's own data: its `styles` entry without `line` (none: body text), its `anchors` entry without `line`, and
 /// whether it's folded (`collapsed`).
 #[derive(Debug, Clone, PartialEq, Default)]

@@ -101,3 +101,54 @@ fn real_notes_migrate_unchanged() {
     println!("{} notes (sync's documents: {had_sync}): migrated in {migrating:?}, loaded in {loading:?}, {} KB of documents",
         lib.ids().len(), size / 1024);
 }
+
+/// What typing costs with each input written into the note's documents (step 7.5), against the editor alone, in the
+/// folder's longest note: `GOBY_NOTES=<folder> cargo test --release --test real_notes typing -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn typing_into_the_documents() {
+    use goby_core::editor::ffi::{EditInput, EditSettings, NoteEditor};
+    use goby_core::engine::Stored;
+    use goby_core::library::{LibraryHost, NoteLibrary};
+    use goby_core::open_note::TextSpan;
+    use std::collections::BTreeMap;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    struct Host { store: Mutex<BTreeMap<String, Vec<u8>>> }
+    impl LibraryHost for Host {
+        fn load(&self, key: String) -> Option<Vec<u8>> { self.store.lock().unwrap().get(&key).cloned() }
+        fn load_prefix(&self, prefix: String) -> Vec<Stored> {
+            self.store.lock().unwrap().iter().filter(|(k, _)| k.starts_with(&prefix)).map(|(k, v)| Stored { key: k.clone(), data: v.clone() }).collect()
+        }
+        fn keys(&self, prefix: String) -> Vec<String> { self.store.lock().unwrap().keys().filter(|k| k.starts_with(&prefix)).cloned().collect() }
+        fn put(&self, key: String, data: Vec<u8>) { self.store.lock().unwrap().insert(key, data); }
+        fn remove(&self, key: String) { self.store.lock().unwrap().remove(&key); }
+        fn stamp_text(&self, date: String, _: String) -> String { date }
+        fn legacy_ids(&self) -> Vec<String> { vec![] }
+        fn read_legacy(&self, _: String) -> Option<String> { None }
+        fn backup_legacy(&self, _: String) {}
+        fn changed(&self, _: String, _: Option<String>) {}
+    }
+
+    let dir = std::env::var("GOBY_NOTES").expect("GOBY_NOTES");
+    let file = std::fs::read_dir(&dir).unwrap().filter_map(|e| {
+        let p = e.ok()?.path();
+        (p.extension()? == "json").then(|| std::fs::read_to_string(&p).ok()).flatten()
+    }).filter(|f| note::load(f).is_ok()).max_by_key(|f| f.len()).unwrap();
+    let n = note::load(&file).unwrap();
+    let len = n["text"].as_str().unwrap().encode_utf16().count() as u32;
+    let settings = || EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
+        widget_char: String::new(), widget_aliases: vec![], smart_checklists: false };
+    let time = |ed: &NoteEditor| {
+        let start = std::time::Instant::now();
+        for i in 0..200u32 { ed.input(EditInput::Type { text: "x".into(), kinds: None }, vec![TextSpan { location: len / 2 + i, length: 0 }]); }
+        start.elapsed() / 200
+    };
+    let alone = time(&NoteEditor::new(file.clone(), settings()).unwrap());
+    let lib = NoteLibrary::new(Arc::new(Host::default()));
+    lib.load();
+    lib.save(serde_json::Value::Object(n.clone()).to_string());
+    let bound = time(&lib.clone().open(n["id"].as_str().unwrap().into(), settings()).unwrap());
+    println!("A note of {len} characters: each input takes {alone:?} in the editor alone, {bound:?} written into its documents");
+}

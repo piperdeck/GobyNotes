@@ -179,9 +179,19 @@ pub fn save_edit(after: &Note, before: &[u16], splices: &[Splice], shared: &mut 
     use automerge::transaction::CommitOptions;
     let (mut ts, mut tp) = (shared.transaction(), personal.transaction());
     let mut text = before.to_vec();
-    for s in splices { splice(&mut ts, &mut text, *s)?; }
+    // Where each change's text is now, moved by the changes after it, for the lines it touched.
+    let mut touched: Vec<(usize, usize)> = Vec::new();
+    for s in splices {
+        splice(&mut ts, &mut text, *s)?;
+        let map = |p: usize| if p < s.at { p } else if p >= s.at + s.removed { p - s.removed + s.text.len() } else { s.at + s.text.len() };
+        for r in touched.iter_mut() { *r = (map(r.0), map(r.1)); }
+        touched.push((s.at, s.at + s.text.len()));
+    }
     debug_assert_eq!(document_text(&ts)?, after.get("text").and_then(Json::as_str).unwrap_or(""), "the splices make the note's text");
-    apply(after, &mut ts, &mut tp, owner)?;
+    let line_of = |p: usize| text[..p.min(text.len())].iter().filter(|&&c| c == b'\n' as u16).count();
+    let mut lines = std::collections::BTreeSet::new();
+    for (a, b) in touched { lines.extend(line_of(a)..=line_of(b)); }
+    apply_lines(after, &mut ts, &mut tp, owner, Some(&lines))?;
     for tx in [ts, tp] {
         if tx.pending_ops() == 0 { tx.rollback(); } else { tx.commit_with(CommitOptions::default().with_message(message.to_string()).with_time(time)); }
     }
@@ -341,15 +351,29 @@ fn list<'a>(note: &'a Note, key: &str) -> impl Iterator<Item = &'a Note> {
 /// afterwards (or use `save`), so a save is one change. `owner` says whether this person owns the note, which
 /// decides where `trashedAt` goes. A shared document from mapping version 1 is rewritten in mapping 2.
 pub fn apply<S: Transactable, P: Transactable>(note: &Note, shared: &mut S, personal: &mut P, owner: bool) -> Result<()> {
+    apply_lines(note, shared, personal, owner, None)
+}
+
+/// `apply`, or with `edited`, for documents whose text is already the note's (`save_edit` spliced it): the text isn't
+/// compared, the blocks are where the note's lines start, and only the lines in `edited` have theirs written. Reading
+/// a long note's text back from its document costs tens of milliseconds, too much for each keystroke.
+fn apply_lines<S: Transactable, P: Transactable>(note: &Note, shared: &mut S, personal: &mut P, owner: bool,
+                                                edited: Option<&std::collections::BTreeSet<usize>>) -> Result<()> {
     if !is_mapping_2(shared)? { make_shared(shared)?; }
     let text_id = root(shared, "text", ObjType::Text)?;
     let new_text = note.get("text").and_then(Json::as_str).unwrap_or("");
-    let old = lines(shared, &text_id)?;
-    update_text(shared, &text_id, &old.text, new_text)?;
-    let blocks = lines(shared, &text_id)?.blocks;
+    let blocks = match edited {
+        None => {
+            let old = lines(shared, &text_id)?;
+            update_text(shared, &text_id, &old.text, new_text)?;
+            lines(shared, &text_id)?.blocks
+        }
+        Some(_) => std::iter::once(0).chain(new_text.encode_utf16().enumerate().filter(|(_, c)| *c == b'\n' as u16).map(|(i, _)| i + 1)).collect(),
+    };
 
     // Each line's block, key by key, so a style change changes only the style.
-    for (want, &at) in blocks_wanted(note, blocks.len()).iter().zip(&blocks) {
+    for (line, (want, &at)) in blocks_wanted(note, blocks.len()).iter().zip(&blocks).enumerate() {
+        if edited.is_some_and(|e| !e.contains(&line)) { continue; }
         let Some((Value::Object(ObjType::Map), block)) = shared.get(&text_id, at)? else {
             return Err(SyncError::UnexpectedValue("block".into()));
         };

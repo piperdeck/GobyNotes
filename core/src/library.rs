@@ -97,13 +97,15 @@ pub struct NoteLibrary {
     message: RwLock<Option<String>>,
     /// Each synced note's role for this person (`owner`, `editor` or `viewer`), as sync last heard; none is the owner.
     roles: RwLock<BTreeMap<String, String>>,
+    /// Sync, told of each note an editor changed.
+    local_change: RwLock<Option<Box<dyn Fn(&str) + Send + Sync>>>,
 }
 
 #[uniffi::export]
 impl NoteLibrary {
     #[uniffi::constructor]
     pub fn new(host: Arc<dyn LibraryHost>) -> Arc<Self> {
-        Arc::new(NoteLibrary { host, notes: RwLock::default(), message: RwLock::default(), roles: RwLock::default() })
+        Arc::new(NoteLibrary { host, notes: RwLock::default(), message: RwLock::default(), roles: RwLock::default(), local_change: RwLock::default() })
     }
 
     /// Reads every note, migrating the library first if it's from before step 7.5. Returns the ids of the notes that
@@ -154,6 +156,13 @@ impl NoteLibrary {
         let id = key(&id);
         self.notes.write().unwrap().remove(&id);
         for k in self.host.keys(format!("docs/{id}/")) { self.host.remove(k); }
+    }
+
+    /// The note open for editing: each edit goes into its documents as the change it is (step 7.5).
+    pub fn open(self: Arc<Self>, id: String, settings: crate::editor::ffi::EditSettings)
+        -> std::result::Result<Arc<crate::editor::ffi::NoteEditor>, crate::CoreError> {
+        let note = self.note(id.clone()).ok_or_else(|| crate::CoreError::NotANote(format!("no note {id}")))?;
+        crate::editor::ffi::NoteEditor::bound(&note, settings, Arc::downgrade(&self), key(&id))
     }
 
     /// Who makes this device's changes, for their commit messages: the account's username and the device's ID.
@@ -357,6 +366,64 @@ impl NoteLibrary {
         Ok(())
     }
 
+    // For editors (`NoteEditor`)
+
+    /// Writes what an editor did into its note's documents: its text changes as themselves (`sync::save_edit`), and
+    /// the rest of what it owns of the note (`editor::content::owned_keys`), with the note's other keys as they are
+    /// here. `before` is the editor's text the changes were made from.
+    pub(crate) fn write_edit(&self, id: &str, before: &[u16], journal: &crate::editor::Journal, edited: Note) {
+        let mut notes = self.notes.write().unwrap();
+        let Some(held) = notes.get_mut(id) else { return };
+        let mut after = held.note.clone();
+        for k in crate::editor::content::owned_keys() {
+            match edited.get(k) { Some(v) => { after.insert(k.into(), v.clone()); } None => { after.remove(k); } }
+        }
+        let Ok(after) = note::load(&note::save(&after)) else { return };
+        let role = self.roles.read().unwrap().get(id).cloned();
+        let message = self.message.read().unwrap().clone().unwrap_or_default();
+        let written = (|| -> Result<()> {
+            if journal.whole || role.as_deref() == Some("viewer") { return Err(LibraryError::Other("whole".into())); }
+            let docs = self.docs(id, held)?;
+            // The documents' text is the editor's, or the changes would land in the wrong places.
+            {
+                use automerge::ReadDoc;
+                let (_, text) = docs.shared.doc.get(automerge::ROOT, "text")?.ok_or_else(|| LibraryError::Other("no text".into()))?;
+                if docs.shared.doc.length(&text) != before.len() + 1 { return Err(LibraryError::Other("the documents' text isn't the editor's".into())); }
+            }
+            let splices: Vec<sync::Splice> = journal.changes.iter().map(|c| sync::Splice { at: c.at, removed: c.removed, text: &c.text }).collect();
+            sync::save_edit(&after, before, &splices, &mut docs.shared.doc, &mut docs.personal.doc, role.as_deref() != Some("editor"), &message, crate::engine::now())?;
+            Ok(())
+        })();
+        let result = match written {
+            Ok(()) => Ok(()),
+            Err(LibraryError::Other(why)) if why == "whole" => self.write_into(id, held, &after, Some(&message)),
+            Err(e) => {
+                // Never lose an edit to a mismatch: the whole note goes in as a difference instead.
+                eprintln!("Goby: note {id}'s edit written whole: {e}");
+                self.write_into(id, held, &after, Some(&message))
+            }
+        };
+        if let Err(e) = result { eprintln!("Goby: note {id}'s edit not written: {e}"); return; }
+        // The note is what the edit made it (the documents read as it: `save_edit` and the editor tests check that).
+        held.note = after;
+        // Its chunks, but not its cache, which is written when the editor closes: not on every keystroke.
+        if let Some(docs) = held.docs.as_mut() {
+            self.store(&format!("docs/{id}/shared"), &mut docs.shared);
+            self.store(&format!("docs/{id}/personal"), &mut docs.personal);
+        }
+        drop(notes);
+        if let Some(f) = self.local_change.read().unwrap().as_ref() { f(id); }
+    }
+
+    /// An editor closed: its note's cache is brought up to date.
+    pub(crate) fn closed(&self, id: &str) {
+        let notes = self.notes.read().unwrap();
+        if let Some(h) = notes.get(id) { self.write_cache(id, &h.note); }
+    }
+
+    /// Told of each note an editor changed, for sync to send (`Engine::start`).
+    pub(crate) fn on_local_change(&self, f: Box<dyn Fn(&str) + Send + Sync>) { *self.local_change.write().unwrap() = Some(f); }
+
     // For sync (`engine`)
 
     pub(crate) fn set_role(&self, id: &str, role: Option<&str>) {
@@ -385,9 +452,9 @@ impl NoteLibrary {
     /// The documents' heads: shared, then personal.
     pub(crate) fn heads(&self, id: &str) -> Option<sync::Heads> { self.with_docs(id, |s, p| (s.get_heads(), p.get_heads())) }
 
-    /// The changes in the note's documents since `seen` (heads both sides have).
-    pub(crate) fn changes_since(&self, id: &str, seen: &sync::Heads) -> Option<(Vec<automerge::Change>, Vec<automerge::Change>)> {
-        self.with_docs(id, |s, p| (s.get_changes(&seen.0), p.get_changes(&seen.1)))
+    /// The changes in the note's documents since `seen` (heads both sides have), and the heads they reach.
+    pub(crate) fn changes_since(&self, id: &str, seen: &sync::Heads) -> Option<(Vec<automerge::Change>, Vec<automerge::Change>, sync::Heads)> {
+        self.with_docs(id, |s, p| (s.get_changes(&seen.0), p.get_changes(&seen.1), (s.get_heads(), p.get_heads())))
     }
 
     /// Takes in changes made elsewhere: into the note's documents, made from them if it has none yet (a note arriving,

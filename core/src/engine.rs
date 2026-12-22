@@ -157,6 +157,14 @@ impl Engine {
             stopped: Default::default(),
             rendered: tokio::sync::broadcast::channel(64).0,
         }));
+        // Each edit an editor writes into the library goes up straight away.
+        let (weak, runtime) = (Arc::downgrade(&engine.0), tokio::runtime::Handle::current());
+        engine.0.library.on_local_change(Box::new(move |id: &str| {
+            let (weak, id) = (weak.clone(), id.to_string());
+            runtime.spawn(async move {
+                if let Some(inner) = weak.upgrade() && let Err(e) = Engine(inner).edited(&id).await { eprintln!("Goby: note {id}'s edit not sent: {e}"); }
+            });
+        }));
         let mut live = engine.0.live.lock().await;
         for (id, entry) in live.state.entries.clone() {
             engine.map(&id, &entry);
@@ -392,6 +400,17 @@ impl Engine {
 
     // Changes going up
 
+    /// An editor changed a note in the library: what it did goes up, after any image it brought in that the server
+    /// doesn't have yet.
+    async fn edited(&self, id: &str) -> Result<()> {
+        let id = key(id);
+        let mut live = self.0.live.lock().await;
+        if !live.docs.contains_key(&id) { drop(live); return self.note_changed(&id).await; }
+        let new_image = self.note(&id).is_some_and(|n| images(&n).iter().any(|i| !live.state.uploaded.contains(i)));
+        if new_image && live.connected { self.sync_images(&mut live).await; }
+        self.exchange(&mut live, &id)
+    }
+
     /// The app saved a note (or deleted it, when it no longer has it).
     pub async fn note_changed(&self, id: &str) -> Result<()> {
         let id = key(id);
@@ -460,8 +479,11 @@ impl Engine {
         let personal_too = lib.personal_id(id).as_deref() == Some(&entry.personal_document);
         // The library's own changes up (a viewer's shared document has none).
         let mut sent = std::collections::HashSet::new();
-        if !hold_out && let Some((s, p)) = lib.changes_since(id, &seen) {
-            sent.extend(s.iter().chain(&p).map(|c| c.hash()));
+        // The library's heads as its changes were taken: an editor may write more while this runs, which go next time.
+        let mut sent_up_to = seen.clone();
+        if !hold_out && let Some((s, p, heads)) = lib.changes_since(id, &seen) {
+            sent_up_to = heads;
+                sent.extend(s.iter().chain(&p).map(|c| c.hash()));
             if !s.is_empty() && entry.role != "viewer" { shared.with_document(|d: &mut Automerge| d.apply_changes(s))?; }
             if !p.is_empty() && personal_too { personal.with_document(|d: &mut Automerge| d.apply_changes(p))?; }
         }
@@ -470,16 +492,13 @@ impl Engine {
             let theirs = |c: Vec<automerge::Change>| c.into_iter().filter(|c| !sent.contains(&c.hash())).collect::<Vec<_>>();
             let s = theirs(shared.with_document(|d: &mut Automerge| d.get_changes(&seen.0)));
             let p = if personal_too { theirs(personal.with_document(|d: &mut Automerge| d.get_changes(&seen.1))) } else { vec![] };
-            if !s.is_empty() || !p.is_empty() { lib.take_in(id, s, p, &entry.personal_document, |n| n)?; }
+                if !s.is_empty() || !p.is_empty() { lib.take_in(id, s, p, &entry.personal_document, |n| n)?; }
         }
-        // What both sides have now: everything, or, with a direction held back, all that the side it's held from has.
-        let lib_heads = lib.heads(id).unwrap_or_default();
+        // What both sides have now. With incoming let through, the library has all the handles have, so it's the
+        // handles' heads; with it held back, the handles have all the library had when its changes were sent.
         let handle_heads = heads(shared, personal);
-        let now = match (hold_in, hold_out) {
-            (false, false) => lib_heads,
-            (true, _) => (lib_heads.0, if personal_too { lib_heads.1 } else { seen.1 }),
-            (false, true) => (handle_heads.0, if personal_too { handle_heads.1 } else { seen.1 }),
-        };
+        let now = if hold_in { (sent_up_to.0, if personal_too { sent_up_to.1 } else { seen.1 }) }
+            else { (handle_heads.0, if personal_too { handle_heads.1 } else { seen.1 }) };
         live.seen.insert(id.to_string(), now);
         Ok(())
     }
@@ -579,6 +598,15 @@ async fn watch(weak: Weak<Inner>, id: String, mut changes: impl futures::Stream 
         // The images a change from elsewhere brought in.
         if live.connected { engine.sync_images(&mut live).await; }
     }
+}
+
+/// The images a note uses, its tables' cells' included.
+fn images(n: &Note) -> Vec<String> {
+    let files = |v: Option<&serde_json::Value>| v.and_then(|v| v.as_array()).into_iter().flatten()
+        .filter_map(|i| i.get("file")?.as_str().map(String::from)).collect::<Vec<_>>();
+    let mut out = files(n.get("images"));
+    for t in n.get("tables").and_then(|t| t.as_array()).into_iter().flatten() { out.extend(files(t.get("images"))); }
+    out
 }
 
 /// Seconds since 1970, for each change's time.

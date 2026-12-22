@@ -268,3 +268,67 @@ fn a_mapping_1_document_is_rewritten_at_migration() {
     assert_eq!(goby_core::write_note_file(lib.note(A.into()).unwrap()).unwrap(), file);
     assert_eq!(host.load(format!("docs/{A}/personal-id")), Some(b"perA".to_vec()));
 }
+
+fn settings() -> goby_core::editor::ffi::EditSettings {
+    goby_core::editor::ffi::EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
+        widget_char: String::new(), widget_aliases: vec![], smart_checklists: false }
+}
+
+fn typed(ed: &goby_core::editor::ffi::NoteEditor, at: u32, text: &str) {
+    use goby_core::editor::ffi::EditInput;
+    use goby_core::open_note::TextSpan;
+    ed.input(EditInput::Type { text: text.into(), kinds: None }, vec![TextSpan { location: at, length: 0 }]);
+}
+
+#[test]
+fn an_open_notes_edits_go_into_its_documents_as_themselves() {
+    let (host, lib) = library();
+    lib.save(note(A, json!({"text": "aa\nbb"})));
+    let changes = |h: &Host| h.doc(&format!("docs/{A}/shared/")).get_changes(&[]).len();
+    let before = changes(&host);
+    let ed = lib.clone().open(A.into(), settings()).unwrap();
+    typed(&ed, 1, "X");
+    typed(&ed, 2, "Y");
+    assert!(lib.note(A.into()).unwrap().contains("\"text\":\"aXYa\\nbb\""), "{}", lib.note(A.into()).unwrap());
+    // One change per input, in the chunks already.
+    assert_eq!(changes(&host), before + 2);
+    let reloaded = NoteLibrary::new(host.clone());
+    reloaded.load();
+    assert_eq!(reloaded.note(A.into()), lib.note(A.into()));
+
+    // Typed as itself: an edit made elsewhere from before the typing merges with it by place.
+    let mut doc = host.doc(&format!("docs/{A}/shared/"));
+    let untyped: Vec<_> = doc.get_changes(&[])[before - 1..before].iter().map(|c| c.hash()).collect();
+    let mut elsewhere = doc.fork_at(&untyped).unwrap();
+    {
+        use automerge::transaction::Transactable;
+        let mut tx = elsewhere.transaction();
+        let (_, text) = automerge::ReadDoc::get(&tx, automerge::ROOT, "text").unwrap().unwrap();
+        // "aa\nbb" in the document is [block]aa[block]bb: "Z" after the second b.
+        tx.splice_text(&text, 6, 0, "Z").unwrap();
+        tx.commit();
+    }
+    doc.merge(&mut elsewhere).unwrap();
+    assert_eq!(goby_core::sync::document_text(&doc).unwrap(), "aXYa\nbbZ");
+}
+
+#[test]
+fn an_open_note_keeps_what_changed_beside_it() {
+    let (host, lib) = library();
+    lib.save(note(A, json!({"text": "hello"})));
+    let ed = lib.clone().open(A.into(), settings()).unwrap();
+    // The app changes the note's color while it's open (a menu, or another device): typing doesn't put it back.
+    let mut n: serde_json::Value = serde_json::from_str(&lib.note(A.into()).unwrap()).unwrap();
+    n["color"] = "mint".into();
+    lib.save(n.to_string());
+    typed(&ed, 5, "!");
+    let now = lib.note(A.into()).unwrap();
+    assert!(now.contains("\"color\":\"mint\"") && now.contains("hello!"), "{now}");
+    // Closing the editor brings the note's cache up to date, so the next launch reads it from there.
+    drop(ed);
+    let cache: serde_json::Value = serde_json::from_slice(&host.load(format!("docs/{A}/read")).unwrap()).unwrap();
+    assert_eq!(cache["note"]["text"], "hello!");
+    let reloaded = NoteLibrary::new(host.clone());
+    reloaded.load();
+    assert_eq!(reloaded.note(A.into()), lib.note(A.into()));
+}
