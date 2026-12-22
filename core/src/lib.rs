@@ -15,6 +15,7 @@ pub mod note;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod open_note;
 pub mod parse;
+pub mod protocol;
 pub mod sync;
 pub mod table_paste;
 pub mod widgets;

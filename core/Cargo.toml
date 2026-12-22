@@ -25,6 +25,8 @@ unicode-normalization = "0.1"
 fancy-regex = "0.14"
 # A link's icon is base64 PNG data in a note (src/note.rs), and images go up as base64 in sync.
 base64 = "0.22"
+# Protocol 3's messages (src/protocol.rs), on the server too.
+minicbor = { version = "1.1", features = ["alloc"] }
 
 # Sync with Goby Server (src/engine.rs, src/api.rs): not in the WebAssembly build, which only reads notes.
 # TLS is rustls with the standard root certificates everywhere (no OpenSSL on Android).

@@ -831,6 +831,7 @@ dependencies = [
  "fancy-regex",
  "futures",
  "jni",
+ "minicbor",
  "reqwest",
  "rustls",
  "rustls-platform-verifier",
