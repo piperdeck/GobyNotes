@@ -28,10 +28,10 @@ base64 = "0.22"
 # Protocol 3's messages (src/protocol.rs), on the server too.
 minicbor = { version = "1.1", features = ["alloc"] }
 
-# Sync with Goby Server (src/engine.rs, src/api.rs): not in the WebAssembly build, which only reads notes.
+# Sync with Goby Server (src/engine.rs, src/connection.rs, src/api.rs): not in the WebAssembly build, whose side of sync
+# is the server's (src/sync_server.rs).
 # TLS is rustls with the standard root certificates everywhere (no OpenSSL on Android).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-samod = { version = "0.16", features = ["tokio"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 tokio-tungstenite = { version = "0.27", features = ["rustls-tls-webpki-roots"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }

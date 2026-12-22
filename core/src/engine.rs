@@ -1,13 +1,12 @@
 //! Keeps an app's notes in sync with Goby Server (specs/features/sync.md, "When changes go up and come down";
-//! ported from the Mac's `SyncEngine`), on `samod`, the Rust automerge-repo.
+//! ported from the Mac's `SyncEngine`), over protocol 3 (`connection.rs`, `protocol.rs`).
 //!
-//! Each note on the server has its shared document and this person's personal document, kept in the app's storage
-//! (`SyncHost`) by `samod`. Each save of a note is written into them as one change with a message saying who made it,
-//! which `samod` sends up; changes that come down are read back into a note and handed to the app. On each connection,
-//! `catch_up` matches the device's notes with the server's.
+//! Each note on the server has its shared document and this person's personal document. Each save of a note is written
+//! into them as one change with a message saying who made it, which goes up; changes that come down are read back into
+//! a note and handed to the app. On each connection, `catch_up` matches the device's notes with the server's.
 //!
-//! The notes are the library's (`library.rs`, rust-core step 7.5): each note's documents, which `samod`'s are replicas
-//! of in memory, with the library's the one copy on disk (`LibraryStorage`). The two are kept in step by exchanging
+//! The notes are the library's (`library.rs`, rust-core step 7.5): each note's documents, which the connection's are
+//! replicas of in memory, with the library's the one copy on disk. The two are kept in step by exchanging
 //! changes (`exchange`): the app tells the engine when it saved a note (`note_changed`), and changes from elsewhere go
 //! into the library, which tells the app (`LibraryHost::changed`).
 
@@ -15,16 +14,13 @@ use crate::api::{Api, ApiError, NoteEntry};
 use crate::library::NoteLibrary;
 use crate::sync::{self, Heads, Note, SyncError};
 use automerge::{Automerge, ChangeHash};
-use futures::{FutureExt, SinkExt, StreamExt, TryStreamExt, future::BoxFuture};
-use samod::storage::{Storage, StorageKey};
-use samod::{BackoffConfig, DialError, DialerEvent, DocHandle, DocumentId, Repo, Transport, Url};
+use crate::connection::{Connection, DocHandle};
+use futures::{FutureExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::str::FromStr;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::sync::Mutex;
-use tokio_tungstenite::tungstenite::Message;
 
 /// A value in the app's storage, with its key.
 #[derive(Debug, Clone, uniffi::Record)]
@@ -79,8 +75,8 @@ pub enum EngineError {
 type Result<T> = std::result::Result<T, EngineError>;
 
 const STATE_KEY: &str = "sync/state.json";
-/// Documents that aren't a note's yet (being fetched), as `samod` keeps them.
-const DOCS: &str = "sync/docs";
+/// Where `samod` kept documents being fetched, before protocol 3: copies of the server's, removed at start.
+const DOCS: &str = "sync/docs/";
 
 /// What the engine remembers between launches.
 #[derive(Default, Serialize, Deserialize)]
@@ -122,10 +118,10 @@ struct Live {
 struct Inner {
     host: Arc<dyn SyncHost>,
     library: Arc<NoteLibrary>,
-    /// Which note each document ID is, for `LibraryStorage`.
+    /// Which note each document ID is, so its replica can start as the library's (`local`).
     documents: Arc<std::sync::Mutex<HashMap<String, (String, Part)>>>,
     api: Api,
-    repo: Repo,
+    connection: Connection,
     /// Each change's commit message (format/SyncFormat.md, "Who made a change").
     message: String,
     /// Everything the engine does happens under this lock, one thing at a time.
@@ -142,8 +138,7 @@ impl Engine {
     /// Loads the documents from storage. Works offline: saves queue in the documents until `connect`.
     pub async fn start(host: Arc<dyn SyncHost>, library: Arc<NoteLibrary>, api: Api, user: &str, device: &str) -> Result<Engine> {
         let documents: Arc<std::sync::Mutex<HashMap<String, (String, Part)>>> = Arc::default();
-        let storage = LibraryStorage { host: host.clone(), library: library.clone(), documents: documents.clone() };
-        let repo = Repo::build_tokio().with_storage(storage).load().await;
+        for s in host.load_prefix(DOCS.into()) { host.remove(s.key); }
         let mut state: State = host.load(STATE_KEY.into()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         for id in std::mem::take(&mut state.paused) {
             state.paused_incoming.insert(id.clone());
@@ -152,7 +147,7 @@ impl Engine {
         let message = serde_json::json!({ "device": device, "user": user }).to_string();
         library.set_author(user.into(), device.into());
         let engine = Engine(Arc::new(Inner {
-            host, library, documents, api, repo, message,
+            host, library, documents, api, connection: Connection::default(), message,
             live: Mutex::new(Live { state, docs: HashMap::new(), seen: HashMap::new(), connected: false }),
             stopped: Default::default(),
             rendered: tokio::sync::broadcast::channel(64).0,
@@ -179,8 +174,8 @@ impl Engine {
 
     pub fn library(&self) -> &Arc<NoteLibrary> { &self.0.library }
 
-    /// Tells `LibraryStorage` which note an entry's documents are, and the library the note's role. A personal document
-    /// is the library's only once it's adopted it; until then samod keeps the server's on its own.
+    /// Notes which note an entry's documents are, and tells the library the note's role. A personal document is the
+    /// library's only once it's adopted it; until then the connection keeps the server's on its own.
     fn map(&self, id: &str, entry: &NoteEntry) {
         let mut documents = self.0.documents.lock().unwrap();
         documents.insert(entry.document.clone(), (id.to_string(), Part::Shared));
@@ -194,30 +189,23 @@ impl Engine {
     /// Connects to `/api/ws`, reconnecting when the connection drops. The stream says each time it connects (true),
     /// when the caller should `catch_up`, and each time it drops (false).
     pub fn connect(&self) -> Result<futures::stream::BoxStream<'static, bool>> {
-        let url = Url::parse(&self.0.api.websocket_url("api/ws")).map_err(|e| EngineError::Other(e.to_string()))?;
-        let dialer = self.0.repo.dial(BackoffConfig::default(), Arc::new(WsDialer(url))).map_err(|_| EngineError::Other("stopped".into()))?;
+        let (tx, mut events) = futures::channel::mpsc::unbounded();
+        self.0.connection.run(self.0.api.websocket_url("api/ws"), tx);
         let weak = Arc::downgrade(&self.0);
-        let (tx, rx) = futures::channel::mpsc::unbounded();
+        let (out, rx) = futures::channel::mpsc::unbounded();
         tokio::spawn(async move {
-            let mut events = dialer.events();
-            while let Some(event) = events.next().await {
-                let up = match event {
-                    DialerEvent::Connected { .. } => true,
-                    DialerEvent::Disconnected { .. } => false,
-                    _ => continue,
-                };
+            while let Some(up) = events.next().await {
                 let Some(inner) = weak.upgrade() else { return };
                 if !up { inner.live.lock().await.connected = false; }
-                if tx.unbounded_send(up).is_err() { return; }
+                if out.unbounded_send(up).is_err() { return; }
             }
         });
         Ok(rx.boxed())
     }
 
     pub async fn stop(&self) {
-        // samod's stop never returns a second time.
         if self.0.stopped.swap(true, std::sync::atomic::Ordering::SeqCst) { return; }
-        self.0.repo.stop().await;
+        self.0.connection.stop();
     }
 
     /// The engine's state and the documents it kept of its own removed from storage (signing out). The library's
@@ -230,6 +218,7 @@ impl Engine {
         live.docs.clear();
         live.seen.clear();
         live.state = State::default();
+        self.0.connection.clear();
     }
 
     /// The note's role for this person, once the server has it: `owner`, `editor` or `viewer`.
@@ -352,7 +341,7 @@ impl Engine {
             Err(e) => return Err(e.into()),
         };
         live.state.entries.insert(id.to_string(), entry.clone());
-        // The library's shared document goes up as it is, its history with it: `LibraryStorage` gives it to samod.
+        // The library's shared document goes up as it is, its history with it.
         self.map(id, &entry);
         let shared = self.local(&entry.document).await.ok_or_else(|| EngineError::Other("new document not found".into()))?;
         // The server made the personal document, so no two devices make one at once; `hold` adopts it.
@@ -363,19 +352,20 @@ impl Engine {
         Ok(())
     }
 
-    /// A document from storage, or from the server.
+    /// A document this device has (`local`), or from the server.
     async fn fetch(&self, id: &str) -> Result<DocHandle> {
-        self.0.repo.find(doc_id(id)?).await.map_err(|_| EngineError::Other("stopped".into()))?
-            .ok_or_else(|| EngineError::Other(format!("the server doesn't have document {id}")))
+        if let Some(h) = self.local(id).await { return Ok(h); }
+        self.0.connection.fetch(id).await.ok_or_else(|| EngineError::Other(format!("the server doesn't have document {id}")))
     }
 
-    /// A document from storage only: the library's, or one samod kept.
+    /// A document this device has: its replica, or one made from the library's.
     async fn local(&self, id: &str) -> Option<DocHandle> {
-        let in_library = self.0.documents.lock().unwrap().get(id).cloned()
-            .is_some_and(|(note, _)| self.0.library.heads(&note).is_some());
-        let id = doc_id(id).ok()?;
-        if !in_library && self.0.host.load_prefix(format!("{DOCS}/{id}/").into()).is_empty() { return None; }
-        self.0.repo.find(id).await.ok().flatten()
+        if let Some(h) = self.0.connection.get(id) { return Some(h); }
+        let (note, part) = self.0.documents.lock().unwrap().get(id).cloned()?;
+        let mut d = self.0.library.with_docs(&note, |s, p| match part { Part::Shared => s.clone(), Part::Personal => p.clone() })?;
+        // Its own writer, so it never makes a change under the library's.
+        d.set_actor(automerge::ActorId::random());
+        Some(self.0.connection.hold(id, d))
     }
 
     /// Takes a note off this device: it was deleted for everyone, or this person was taken off it.
@@ -393,8 +383,7 @@ impl Engine {
         self.0.library.set_role(id, None);
         for doc in [&entry.document, &entry.personal_document] {
             self.0.documents.lock().unwrap().remove(doc);
-            let Ok(d) = doc_id(doc) else { continue };
-            for s in self.0.host.load_prefix(format!("{DOCS}/{d}/").into()) { self.0.host.remove(s.key); }
+            self.0.connection.remove(doc);
         }
     }
 
@@ -623,90 +612,5 @@ fn heads(shared: &DocHandle, personal: &DocHandle) -> (Vec<ChangeHash>, Vec<Chan
 /// Notes' IDs as the format writes them: upper case.
 fn key(id: &str) -> String { id.to_uppercase() }
 
-fn doc_id(id: &str) -> Result<DocumentId> {
-    DocumentId::from_str(id).map_err(|_| EngineError::Other(format!("bad document ID {id}")))
-}
-
 #[derive(Clone, Copy, Debug)]
 enum Part { Shared, Personal }
-
-/// samod's storage. A document that's a note's is the library's, given whole as one snapshot; what samod writes for it
-/// is already in the library (`exchange` puts it there), so it's dropped. Other documents (ones being fetched) are kept
-/// in the app's storage under `sync/docs/`, as samod lays them out.
-#[derive(Clone)]
-struct LibraryStorage {
-    host: Arc<dyn SyncHost>,
-    library: Arc<NoteLibrary>,
-    documents: Arc<std::sync::Mutex<HashMap<String, (String, Part)>>>,
-}
-
-impl LibraryStorage {
-    fn path(key: &StorageKey) -> String {
-        std::iter::once(DOCS.to_string()).chain(key.into_iter().map(|p| p.to_string())).collect::<Vec<_>>().join("/")
-    }
-    fn key(path: &str) -> Option<StorageKey> {
-        StorageKey::from_parts(path.strip_prefix(DOCS)?.trim_start_matches('/').split('/')).ok()
-    }
-    /// The note a key's document is, if it's one.
-    fn note(&self, key: &StorageKey) -> Option<(String, String, Part)> {
-        let doc = key.into_iter().next()?.to_string();
-        let (note, part) = self.documents.lock().unwrap().get(&doc).cloned()?;
-        Some((doc, note, part))
-    }
-    fn bytes(&self, note: &str, part: Part) -> Option<Vec<u8>> {
-        self.library.with_docs(note, |s, p| match part { Part::Shared => s.save(), Part::Personal => p.save() })
-    }
-}
-
-impl Storage for LibraryStorage {
-    fn load(&self, key: StorageKey) -> impl Future<Output = Option<Vec<u8>>> + Send {
-        let v = match self.note(&key) {
-            Some((_, note, part)) => {
-                let parts: Vec<String> = key.into_iter().map(|p| p.to_string()).collect();
-                (parts.len() == 3 && parts[1] == "snapshot" && parts[2] == "library").then(|| self.bytes(&note, part)).flatten()
-            }
-            None => self.host.load(Self::path(&key)),
-        };
-        async move { v }
-    }
-    fn load_range(&self, prefix: StorageKey) -> impl Future<Output = HashMap<StorageKey, Vec<u8>>> + Send {
-        let found = match self.note(&prefix) {
-            Some((doc, note, part)) => self.bytes(&note, part).into_iter()
-                .filter_map(|b| Some((StorageKey::from_parts([doc.as_str(), "snapshot", "library"]).ok()?, b))).collect(),
-            None => self.host.load_prefix(Self::path(&prefix)).into_iter()
-                .filter_map(|s| Some((Self::key(&s.key)?, s.data)))
-                .filter(|(k, _)| prefix.is_prefix_of(k))
-                .collect(),
-        };
-        async move { found }
-    }
-    fn put(&self, key: StorageKey, data: Vec<u8>) -> impl Future<Output = ()> + Send {
-        if self.note(&key).is_none() { self.host.put(Self::path(&key), data); }
-        async {}
-    }
-    fn delete(&self, key: StorageKey) -> impl Future<Output = ()> + Send {
-        if self.note(&key).is_none() { self.host.remove(Self::path(&key)); }
-        async {}
-    }
-}
-
-/// `/api/ws` over `tokio-tungstenite` with rustls and the device's own trust (`api::tls`). (samod's own dialer uses
-/// native-tls, which is OpenSSL on Android.)
-struct WsDialer(Url);
-
-impl samod::Dialer for WsDialer {
-    type Error = tokio_tungstenite::tungstenite::Error;
-
-    fn url(&self) -> Url { self.0.clone() }
-
-    fn connect(&self) -> BoxFuture<'static, std::result::Result<Transport, DialError<Self::Error>>> {
-        let url = self.0.clone();
-        async move {
-            let (ws, _) = crate::live::connect(url.as_str()).await.map_err(DialError::transient)?;
-            let (sink, stream) = ws.split();
-            let stream = stream.try_filter_map(|m| async move { Ok(match m { Message::Binary(b) => Some(b.to_vec()), _ => None }) });
-            let sink = sink.with(|b: Vec<u8>| async move { Ok::<_, Self::Error>(Message::Binary(b.into())) });
-            Ok(Transport::new(Box::pin(stream), Box::pin(sink)))
-        }.boxed()
-    }
-}
