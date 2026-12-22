@@ -14,7 +14,7 @@ Extract, don't rewrite. Each step moves one piece into `core/`, replacing Androi
 | 6 | Widgets: evaluation, dependencies, the display model, actions | Done 2026-12-14 ("Step 6: where it's got to") |
 | 7 | **Windows**: the editing rules and undo move into the core as an edit API (decided 2026-12-14, so the Windows editor doesn't port them to C++), then the Qt front end on it ([windows.md](../apps/windows.md)) | Spec written 2026-12-14. The edit API ([edit-api.md](../old/edit-api.md)) done 2026-12-20, with Windows, the Mac and Android on it, on `cross-platform/rust-core/changes-6`, ready to merge. Next for Windows: All Notes, settings, sync and the note window's bar |
 | 7.5 | Complete step 3: Automerge documents owned by the core become the source of truth. | **Done 2026-12-22**, merged into `main` from `cross-platform/rust-core/changes-7` (not released): every app keeps its notes in the core's library of Automerge documents, each edit its own change. See "Step 7.5: the plan", "Step 7.5: where it's got to" and [long/2026-12-22-automerge-library.md](../long/2026-12-22-automerge-library.md) |
-| 7.6 | Our own sync protocol on both ends: the `automerge` crate's sync messages, one exchange per document, over a WebSocket Goby defines, in the core for every app and for the server, replacing `samod` and the server's JavaScript automerge-repo. **Protocol 3**, which cuts older apps off. Only `engine.rs`'s samod side (`LibraryStorage`, the handles) and the server's `/api/ws` change: the library, the editor and the apps' APIs don't. Proposed 2026-12-21 | To decide after 7.5 |
+| 7.6 | Our own sync protocol on both ends: the `automerge` crate's sync messages, one exchange per document, over a WebSocket Goby defines, in the core for every app and for the server, replacing `samod` and the server's JavaScript automerge-repo. **Protocol 3**, which cuts older apps off. Only `engine.rs`'s samod side (`LibraryStorage`, the handles) and the server's `/api/ws` change: the library, the editor and the apps' APIs don't. Proposed 2026-12-21 | **Under way** since 2026-12-22 on `cross-platform/rust-core/changes-8` in `.worktrees/rust-core-7.6`: see "Step 7.6: the plan" and "Step 7.6: where it's got to" |
 | 8 | **iOS** ([ios.md](../apps/ios.md)), the edit API's second user | Not started |
 | Later | The web client ([web.md](../apps/web.md)); Linux on the Windows front end | Not started |
 | Aspirational | [P2P sync](../features/p2p-sync.md) and [Goby Monitor](../apps/monitor.md), if there's ever a team | — |
@@ -23,7 +23,7 @@ Extract, don't rewrite. Each step moves one piece into `core/`, replacing Androi
 
 **Goal:** a note's logic is written once, in Rust, in `core/`, and every app is a front end on top of it. That logic is loading, normalising and converting notes, the parsers, widgets, folding and numbering, the editing rules, and the note ↔ Automerge mapping. Adding a platform then means writing its front end, not porting the model again. Today Android is a line-by-line port of the Mac's model (`Parsers.kt`, `WidgetEngine.kt`, `FormatV2`, `NoteSync.kt`), and the server keeps a third copy of the mapping (`apps/server/src/mapping.ts`).
 
-**State (2026-12-22):** step 7.5 is done and merged into `main` (not released): the Mac, Android and Windows keep their notes in the core's library, as Automerge documents ("Step 7.5: where it's got to"). Not yet installed anywhere: the by-hand checks under "Step 7.5: the plan", "Verification", come with installing. Step 7.6 is to decide. Below, the state before it.
+**State (2026-12-22):** step 7.5 is done and merged into `main` (not released): the Mac, Android and Windows keep their notes in the core's library, as Automerge documents ("Step 7.5: where it's got to"). Not yet installed anywhere: the by-hand checks under "Step 7.5: the plan", "Verification", come with installing. Step 7.6 is under way ("Step 7.6: the plan"). Below, the state before it.
 
 **State (2026-12-20):** steps 1, 2, 4, 5 and 6 are done, in `main` and released (the last of them in the Mac's 0.7.2 and Android's 0.7.3) and pushed. **Windows (step 7) is under way:** the edit API is finished (all five phases: the rules and undo in the core, and Windows, the Mac and Android on it), merged into `main` on 2026-12-20 and released in the Mac's 0.7.3 and Android's 0.7.4 ([edit-api.md](../old/edit-api.md)). Windows' Qt app has a note's editor but nothing around it yet (All Notes, settings, sync: [windows.md](../apps/windows.md), "What's built"). Step 3 is decided (Automerge documents as the library with a JSON copy beside each, and the links table for [Linked from](../features/linked-from.md); "Decided (2026-12-14)") and is built as step 7.5, after Windows and before iOS (step 8), as the roadmap in `specs/project.md` orders them. The initiative took over [markdown-characters](../old/markdown-characters.md)'s last steps (see "Taken over from Markdown characters").
 
@@ -303,6 +303,45 @@ Filled in at each handover. Changes to the plan, as they're made, follow the pro
   - **`SyncHost`** loses `note_ids`, `note`, `save_note` and `delete_note`. It keeps its storage methods for `sync/` (state, settings, fallback documents), which is a smaller change than moving them, a deviation from the plan. The app hears about notes changing from elsewhere through `LibraryHost::changed(id, note or none)`.
   - `forget` (signing out) removes `sync/` only, so the library's documents stay.
 
+### Step 7.6: the plan
+
+Started 2026-12-22, in `.worktrees/rust-core-7.6` on `cross-platform/rust-core/changes-8`. Builds and checks only from the worktree; nothing installed or deployed until it's merged.
+
+**Decided (Piper, 2026-12-22):**
+- **The protocol is the core's, on both ends.** The apps run it natively; the server (Node) runs it through the core's WebAssembly build, and keeps its sockets, SQLite, accounts and permission checks in TypeScript. One implementation, so the two ends can't drift.
+- **The server's documents get a new layout**, as the apps' library keeps them (a snapshot and later chunks, compacted), migrated once from automerge-repo's `chunks` table.
+- **Cut over:** protocol 3 only. Apps on protocol 2 are told to update (426 `app_too_old` at sign-in; their `/api/ws` closes). The server and the apps are released together.
+
+**Protocol 3** (`/api/ws`, the same URL):
+- Each WebSocket binary message is one CBOR map: `{type: "sync", doc, data}` (an Automerge sync message for the document `doc`, both ways), or from the server `{type: "unavailable", doc}` (no such document, or no permission). Document IDs stay as they are: a shared document's is the note UUID's 16 bytes in automerge-repo's encoding, a personal document's the server's choice.
+- The device starts: it sends a sync message for each document it wants (as `GET /api/notes` lists them). The server answers, and from then on sends that connection what changes in those documents. It announces nothing else.
+- **Each connection starts fresh**, both ways (sync states aren't kept across connections), as protocol 2 already requires.
+- A viewer's changes are dropped by the server; the rest of their messages are answered. Signing out closes with 4001, as now.
+- No `join`, peer IDs, storage IDs, ephemeral messages or `request`: presence stays on `/api/live`.
+
+**In the core** (`core/src/protocol.rs`, sans-IO: no sockets or threads, so it builds for WebAssembly):
+- The messages, encoded and decoded (`minicbor`, already in the lock file through samod).
+- `Peer`: one connection's sync states, by document. `receive(doc, message)` gives what to apply (the server strips a viewer's changes first); `outgoing(doc)` gives the next message for a document, if any.
+- `Server`, for the server's WebAssembly: documents in memory, loaded from and written to storage through what the server hands in and takes out (no callbacks into JavaScript mid-call); connections, each with the documents it has asked for and its permission for each (the server says, per document, when asked); `receive(connection, bytes)` → the messages to send (to this and other connections), the documents that changed (for the server's notices), and the chunks to store. Compaction as the library's.
+- **The client's engine** (`engine.rs`) keeps its shape: the samod `DocHandle`s become in-memory replicas the engine owns, `exchange` is unchanged between the library and the replicas, and a connection task of its own syncs the replicas with the server over `live::connect`'s WebSocket, reconnecting with backoff. `LibraryStorage`, `WsDialer` and the `samod` dependency go.
+
+**The server:**
+- `sync.ts` speaks protocol 3 through the core's `Server`; `automerge-repo` and its WebSocket adapter go. `PROTOCOLS = [3]`, the core's `PROTOCOL` 3.
+- `storage.ts`: a `documents` table (`doc`, `kind` snapshot or incremental, `n`, `data`). A migration (`db.ts`, which backs up first) loads each document from `chunks` through the core and writes it as one snapshot; `chunks` is renamed `chunks_automerge_repo` and kept until a later release drops it.
+- What used the repo: change notices (`noteChanged`, from the core's changed documents instead of `onSave`), deleting documents, making personal documents, and reading documents for export and the admin panel.
+
+**Order of work** (a commit or more each):
+1. `protocol.rs`: messages and `Peer`, with tests: two peers in memory, a viewer's changes dropped, a fresh connection after a dropped one sending everything again.
+2. The core's `Server` and its WebAssembly bindings, with Rust tests: several connections, permissions, changed documents, storage chunks and reloading them.
+3. The server on it: sync, storage and migration, protocol 3; its `npm test`, with a test migrating a protocol 2 server's data.
+4. The client engine on it, without samod; `core/tests/server_sync.rs` passes against the new server.
+5. The apps: the Mac's checks and `server-sync`, Android's unit tests (two libraries through a real server) and device tests on the emulator, Windows' build (it doesn't sync yet).
+6. At merge: `format/SyncFormat.md` (protocol 3), `format/CHANGELOG.md`, the server spec, the sync feature spec, this initiative, a writeup in `specs/long/`. Deploying to `goby` waits for a release, with the apps.
+
+### Step 7.6: where it's got to
+
+Nothing yet beyond the plan.
+
 ### Step 6: where it's got to
 
 Branch `cross-platform/rust-core/changes-3`, started 2026-12-13 from `android/rust-core/changes`; merged into `main` and released in 0.7 on 2026-12-14.
@@ -540,3 +579,4 @@ The questions it set out with:
 - 2026-12-22 — Fix after 7.5 (`cross-platform/rust-core/bugs`): typing in a Mac window lost characters and moved the caret while signed in to sync. The window's own save moved the documents, after which every edit was merged in from the editor's old heads and told the app of a change; the window then replaced its text with that (possibly stale) note. An edit merged with changes that leave the editor's keys alone now moves the editor to the documents' heads and tells the app nothing, and a library-bound window keeps its own text on `receive`.
 - 2026-12-22 — Performance (`android/various/improvements`): `write_into` writes a save of keys beside the content as `save_edit` does; `NoteLibrary.touch` sets an open note's `modifiedAt` on the writer thread; `save_edit_at` writes at an editor's version in place (`transaction_at`) rather than forking (561 → 2.3 ms on a long note's documents), while `save_at` still forks so `merges/` keeps its results. See [long/2026-12-22-android-performance.md](../long/2026-12-22-android-performance.md).
 - 2026-12-23 — Fixes after 7.5, found trying 7.6 by hand (`cross-platform/rust-core/bugs-2`): an editor open on a note at its first sync went on from the personal document `adopt` replaced (`write_edit` takes that document's heads when the editor's aren't in it), where every edit had failed with "invalid hash"; and the Mac opened a note's editor with smart checklists off, so opening a note took its Done sections apart and put them back, which doubled lines when two devices did it at once (one real note gained about 80 duplicated lines). Plus the Mac fixes in `specs/apps/macos.md`.
+- 2026-12-22 — Step 7.6 decided and started: the protocol in the core on both ends (the server through WebAssembly), the server's documents in a new layout, and a cut-over to protocol 3. See "Step 7.6: the plan".
