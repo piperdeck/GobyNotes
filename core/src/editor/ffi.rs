@@ -368,7 +368,7 @@ impl NoteEditor {
         -> Result<Arc<Self>, CoreError> {
         let note = crate::note::load(note).map_err(|e| CoreError::NotANote(e.0))?;
         let editor = Editor::new(Content::from_note(note), settings.into());
-        let heads = library.upgrade().and_then(|l| l.heads(&id)).unwrap_or_default();
+        let heads = library.upgrade().and_then(|l| { l.opened(&id); l.heads(&id) }).unwrap_or_default();
         let text = Arc::new(Mutex::new(Written { text: editor.content.text.clone(), heads, mirror: editor.content.clone() }));
         let ed = Arc::new(NoteEditor { editor: Mutex::new(editor), bound: Some(Bound { library, id, text }) });
         // What conforming the note changes goes into its documents too.

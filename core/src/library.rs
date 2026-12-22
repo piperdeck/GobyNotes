@@ -25,7 +25,7 @@ use crate::sync;
 use automerge::{Automerge, ChangeHash};
 use serde_json::Value as Json;
 use std::collections::BTreeMap;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 /// The app's side of the library: storage, how it shows a date stamp, and its note files from before step 7.5.
 #[uniffi::export(with_foreign)]
@@ -115,6 +115,8 @@ pub struct NoteLibrary {
     links: RwLock<crate::links::Links>,
     /// Editors' edits, written on a thread of their own (`enqueue`).
     writer: Writer,
+    /// How many library editors each note has open (`open`): while it has any, they own its text.
+    editing: Mutex<BTreeMap<String, usize>>,
     me: std::sync::Weak<NoteLibrary>,
 }
 
@@ -151,7 +153,7 @@ impl NoteLibrary {
     #[uniffi::constructor]
     pub fn new(host: Arc<dyn LibraryHost>) -> Arc<Self> {
         Arc::new_cyclic(|me| NoteLibrary { me: me.clone(), host, notes: RwLock::default(), message: RwLock::default(), roles: RwLock::default(), local_change: RwLock::default(), links: RwLock::default(),
-            writer: Writer::new() })
+            writer: Writer::new(), editing: Mutex::default() })
     }
 
     /// Reads every note, migrating the library first if it's from before step 7.5. Returns the ids of the notes that
@@ -437,6 +439,14 @@ impl NoteLibrary {
     fn save_now(&self, n: Note) -> bool {
         let id = key(n["id"].as_str().unwrap_or_default());
         let mut notes = self.notes.write().unwrap();
+        // A note open in a library editor: its text is the editor's, written as it's edited, and the app's copy of it may
+        // not have caught up with a change from elsewhere yet, which writing it would undo.
+        let mut n = n;
+        if self.editing.lock().unwrap().contains_key(&id) && let Some(h) = notes.get(&id) {
+            for k in crate::editor::content::owned_keys() {
+                match h.note.get(k) { Some(v) => { n.insert(k.into(), v.clone()); } None => { n.remove(k); } }
+            }
+        }
         if notes.get(&id).is_some_and(|h| h.note == n) { return true; }
         let before = self.before(&notes, &id);
         let message = self.message.read().unwrap().clone();
@@ -559,7 +569,13 @@ impl NoteLibrary {
     }
 
     /// An editor closed: its note's cache is brought up to date.
+    /// A library editor of the note opened (`NoteEditor::bound`).
+    pub(crate) fn opened(&self, id: &str) { *self.editing.lock().unwrap().entry(key(id)).or_default() += 1; }
+
     pub(crate) fn closed(&self, id: &str) {
+        let mut editing = self.editing.lock().unwrap();
+        if let Some(n) = editing.get_mut(&key(id)) { *n -= 1; if *n == 0 { editing.remove(&key(id)); } }
+        drop(editing);
         self.flush();
         let notes = self.notes.read().unwrap();
         if let Some(h) = notes.get(id) { self.write_cache(id, &h.note); }
@@ -915,6 +931,25 @@ mod tests {
         assert_eq!(placed.selection, vec![TextSpan { location: 3, length: 0 }], "the caret stays after the two a's it followed");
         assert_ne!(guessed.selection, placed.selection, "(comparing the texts guesses otherwise)");
         assert_eq!(ed.file(), crate::note::save(&serde_json::from_str::<Note>(&lib.note(A.into()).unwrap()).unwrap()));
+    }
+
+    /// The app saving its copy of an open note (its color, say) before its window has caught up with a change from
+    /// elsewhere doesn't undo the change: the editor owns the text. Once it's closed, a save writes the text again.
+    #[test]
+    fn saving_an_open_note_keeps_its_editors_text() {
+        const A: &str = "0D0B8E1A-6A54-4B5E-9A39-2A1F6D7C9E05";
+        let lib = NoteLibrary::new(Arc::new(Host::default()));
+        lib.load();
+        let app = |text: &str, color: &str| serde_json::json!({"id": A, "formatVersion": 2, "tags": [], "text": text, "color": color}).to_string();
+        lib.save(app("one", "mint"));
+        let ed = lib.clone().open(A.into(), settings()).unwrap();
+        elsewhere(&lib, A, 3, 0, " two");
+        lib.save(app("one", "yellow"));
+        assert_eq!(text_of(&lib, A), "one two", "the change from elsewhere stays");
+        assert_eq!(serde_json::from_str::<Json>(&lib.note(A.into()).unwrap()).unwrap()["color"], "yellow", "the rest is saved");
+        drop(ed);
+        lib.save(app("three", "yellow"));
+        assert_eq!(text_of(&lib, A), "three");
     }
 
     /// Random changes from elsewhere, lines included, between typing here: each catching up leaves the editor's note the

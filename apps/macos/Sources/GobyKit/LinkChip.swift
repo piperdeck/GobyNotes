@@ -22,6 +22,8 @@ final class LinkChip: NSObject {
 
     convenience init(_ link: NoteLink) {
         self.init(url: link.url, title: link.title, icon: link.icon.flatMap(NSImage.init(data:)))
+        // Saved back as it came, byte for byte, until the icon changes: encoding it again would change the note.
+        if let icon, let data = link.icon { savedIcon = (icon, data) }
         extras = link.extras
     }
 
