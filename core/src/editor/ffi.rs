@@ -287,7 +287,9 @@ pub struct NoteEditor {
     bound: Option<Bound>,
 }
 
-struct Bound {
+/// What ties an editor to its note in the library: each call's edits go into the note's documents (`write`). Public for
+/// the other bindings (`core/cxx`), which hold their own `Editor`.
+pub struct Bound {
     library: std::sync::Weak<crate::library::NoteLibrary>,
     id: String,
     /// Kept by the library's writer thread, which writes the edits in turn (`NoteLibrary::enqueue`).
@@ -304,9 +306,35 @@ struct Written {
 }
 
 impl Bound {
+    /// The library's note `id`, open for editing with `settings`, and what ties the editor to it.
+    pub fn open(library: &Arc<crate::library::NoteLibrary>, id: String, settings: Settings) -> Result<(Editor, Bound), CoreError> {
+        let note = library.note(id.clone()).ok_or_else(|| CoreError::NotANote(format!("no note {id}")))?;
+        let note = crate::note::load(&note).map_err(|e| CoreError::NotANote(e.0))?;
+        let mut editor = Editor::new(Content::from_note(note), settings);
+        library.opened(&id);
+        let heads = library.heads(&id).unwrap_or_default();
+        let text = Arc::new(Mutex::new(Written { text: editor.content.text.clone(), heads, mirror: editor.content.clone() }));
+        let bound = Bound { library: Arc::downgrade(library), id, text };
+        // What conforming the note changes goes into its documents too.
+        editor.conform(&[]);
+        bound.write(&mut editor);
+        Ok((editor, bound))
+    }
+
+    /// Takes in what's come into the note's documents from elsewhere since the editor last did (`NoteEditor::catch_up`).
+    pub fn catch_up(&self, ed: &mut Editor, selection: &[Span], table: Option<(usize, &[super::CellCursor])>) -> Result<super::Edit, CoreError> {
+        let library = self.library.upgrade().ok_or_else(|| CoreError::NotANote("the library's gone".into()))?;
+        let base = self.written().unwrap_or_default();
+        let (note, heads, edits) = library.since(&self.id, &base).ok_or_else(|| CoreError::NotANote(format!("no note {}", self.id)))?;
+        let edit = ed.receive_with(note, edits.as_deref(), selection, table);
+        self.caught_up(ed, Some(heads));
+        self.write(ed);
+        Ok(edit)
+    }
+
     /// What the call did, handed to the library's writer thread: the keystroke doesn't wait for Automerge, or copy
     /// the note (unless it changed other than by changes, which is rare).
-    fn write(&self, ed: &mut Editor) {
+    pub fn write(&self, ed: &mut Editor) {
         let journal = ed.take_journal();
         if !journal.changed { return; }
         let Some(library) = self.library.upgrade() else { return };
@@ -334,7 +362,7 @@ impl Bound {
     }
 
     /// The editor took in the note as the library has it at `heads` (now, if none).
-    fn caught_up(&self, ed: &Editor, heads: Option<crate::sync::Heads>) {
+    pub fn caught_up(&self, ed: &Editor, heads: Option<crate::sync::Heads>) {
         let Some(library) = self.library.upgrade() else { return };
         let Some(heads) = heads.or_else(|| library.heads(&self.id)) else { return };
         *self.text.lock().unwrap() = Written { text: ed.content.text.clone(), heads, mirror: ed.content.clone() };
@@ -363,17 +391,10 @@ impl NoteEditor {
 
     fn ed(&self) -> Editing<'_> { Editing { ed: self.editor.lock().unwrap(), bound: self.bound.as_ref() } }
 
-    /// An editor of the library's note `id` (`note` is its JSON), whose edits go into the note's documents.
-    pub(crate) fn bound(note: &str, settings: EditSettings, library: std::sync::Weak<crate::library::NoteLibrary>, id: String)
-        -> Result<Arc<Self>, CoreError> {
-        let note = crate::note::load(note).map_err(|e| CoreError::NotANote(e.0))?;
-        let editor = Editor::new(Content::from_note(note), settings.into());
-        let heads = library.upgrade().and_then(|l| { l.opened(&id); l.heads(&id) }).unwrap_or_default();
-        let text = Arc::new(Mutex::new(Written { text: editor.content.text.clone(), heads, mirror: editor.content.clone() }));
-        let ed = Arc::new(NoteEditor { editor: Mutex::new(editor), bound: Some(Bound { library, id, text }) });
-        // What conforming the note changes goes into its documents too.
-        ed.ed().conform(&[]);
-        Ok(ed)
+    /// An editor of the library's note `id`, whose edits go into the note's documents.
+    pub(crate) fn bound(library: &Arc<crate::library::NoteLibrary>, id: String, settings: EditSettings) -> Result<Arc<Self>, CoreError> {
+        let (editor, bound) = Bound::open(library, id, settings.into())?;
+        Ok(Arc::new(NoteEditor { editor: Mutex::new(editor), bound: Some(bound) }))
     }
 }
 
@@ -414,14 +435,9 @@ impl NoteEditor {
     /// did, placed exactly as it was made, as `receive` does otherwise. The library says when (`LibraryHost::changed`).
     pub fn catch_up(&self, selection: Vec<TextSpan>, table: Option<u32>, cells: Vec<CellCaret>) -> Result<EditResult, CoreError> {
         let b = self.bound.as_ref().ok_or_else(|| CoreError::NotANote("not the library's editor".into()))?;
-        let library = b.library.upgrade().ok_or_else(|| CoreError::NotANote("the library's gone".into()))?;
-        let base = b.written().unwrap_or_default();
-        let (note, heads, edits) = library.since(&b.id, &base).ok_or_else(|| CoreError::NotANote(format!("no note {}", b.id)))?;
         let cells = core_carets(&cells);
-        let mut ed = self.ed();
-        let edit = ed.receive_with(note, edits.as_deref(), &spans(&selection), table.map(|at| (at as usize, &cells[..])));
-        b.caught_up(&ed, Some(heads));
-        Ok(edit.into())
+        let mut ed = self.editor.lock().unwrap();
+        Ok(b.catch_up(&mut ed, &spans(&selection), table.map(|at| (at as usize, &cells[..])))?.into())
     }
     /// Takes in an edit the text view made itself: the `length` characters at `location` are now what the note `with`
     /// holds (its text, formatting and objects), and the lines from the one holding `location` on have the data `lines`.

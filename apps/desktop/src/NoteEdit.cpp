@@ -58,6 +58,13 @@ NoteEdit::NoteEdit(const QString& file, QWidget* parent)
     setUp();
 }
 
+NoteEdit::NoteEdit(const goby::Library& library, const QString& id, QWidget* parent)
+    : QTextEdit(parent), m_core(library.open(rstr(id), settings())) {
+    m_font = QFont("Segoe UI Variable Text", 11);
+    document()->setDocumentMargin(16);
+    setUp();
+}
+
 NoteEdit::NoteEdit(rust::Box<goby::NoteEditor> cell, NoteEdit* note, QWidget* parent)
     : QTextEdit(parent), m_core(std::move(cell)), m_note(note) {
     m_font = note->m_font;

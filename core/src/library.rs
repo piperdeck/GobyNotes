@@ -229,8 +229,7 @@ impl NoteLibrary {
     /// The note open for editing: each edit goes into its documents as the change it is (step 7.5).
     pub fn open(self: Arc<Self>, id: String, settings: crate::editor::ffi::EditSettings)
         -> std::result::Result<Arc<crate::editor::ffi::NoteEditor>, crate::CoreError> {
-        let note = self.note(id.clone()).ok_or_else(|| crate::CoreError::NotANote(format!("no note {id}")))?;
-        crate::editor::ffi::NoteEditor::bound(&note, settings, Arc::downgrade(&self), key(&id))
+        crate::editor::ffi::NoteEditor::bound(&self, key(&id), settings)
     }
 
     /// Who makes this device's changes, for their commit messages: the account's username and the device's ID.

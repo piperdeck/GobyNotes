@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QTemporaryDir>
 #include "NoteEdit.h"
 #include "TableView.h"
 
@@ -20,6 +21,27 @@ class EditorChecks : public QObject {
     static void agree(NoteEdit& e) { QCOMPARE(e.documentText(), qstr(e.core().text())); }
 
 private slots:
+    // Typing into the library's note writes it into the note's documents, with the table's cells too.
+    void aLibrarysNoteKeepsWhatsTyped() {
+        QTemporaryDir folder;
+        QFile old(folder.filePath("6F9619FF-8B86-D011-B42D-00C04FC964FF.json"));
+        QVERIFY(old.open(QIODevice::WriteOnly));
+        old.write(note("one").toUtf8());
+        old.close();
+        {
+            rust::Box<goby::Library> library = goby::open_library(rstr(folder.path()));
+            NoteEdit e(*library, "6f9619ff-8b86-d011-b42d-00c04fc964ff");
+            e.show();
+            QTest::keyClick(&e, Qt::Key_End, Qt::ControlModifier);
+            QTest::keyClicks(&e, " two");
+            agree(e);
+        }
+        QVERIFY(QFile::exists(folder.filePath("json-backup/6F9619FF-8B86-D011-B42D-00C04FC964FF.json")));
+        rust::Box<goby::Library> library = goby::open_library(rstr(folder.path()));
+        const QJsonObject n = QJsonDocument::fromJson(qstr(library->note("6F9619FF-8B86-D011-B42D-00C04FC964FF")).toUtf8()).object();
+        QCOMPARE(n["text"].toString(), QString("one two"));
+    }
+
     void typingGoesThroughTheCore() {
         NoteEdit e(note(""));
         e.show();
