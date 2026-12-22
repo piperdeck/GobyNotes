@@ -130,6 +130,67 @@ pub fn save_at(note: &Note, shared: &mut automerge::Automerge, personal: &mut au
     Ok((s.get_heads(), p.get_heads()))
 }
 
+/// One change an editor made to a note's text (`editor::content::Change`): `removed` UTF-16 units at `at` replaced by
+/// `text`.
+#[derive(Debug, Clone, Copy)]
+pub struct Splice<'a> {
+    pub at: usize,
+    pub removed: usize,
+    pub text: &'a [u16],
+}
+
+/// Writes `splice` into a shared document's text as itself, not as a difference: what was deleted is deleted there, and
+/// what was typed is inserted there, so a change merges as the person made it. Each line's block stands for the `\n`
+/// before it, the first block for none, so a position in the note is one more in the document. `before` is the note's
+/// text, which this keeps up with.
+pub fn splice<D: Transactable>(doc: &mut D, before: &mut Vec<u16>, s: Splice) -> Result<()> {
+    const NL: u16 = b'\n' as u16;
+    let text = root(doc, "text", ObjType::Text)?;
+    let end = s.at + s.removed;
+    if end > before.len() { return Err(SyncError::UnexpectedValue(format!("a change past the text's end: {end}"))); }
+    // Deleted back to front, so what's before stays where it is.
+    let mut i = end;
+    while i > s.at {
+        if before[i - 1] == NL {
+            doc.join_block(&text, i)?;
+            i -= 1;
+        } else {
+            let to = i;
+            while i > s.at && before[i - 1] != NL { i -= 1; }
+            doc.splice_text(&text, i + 1, (to - i) as isize, "")?;
+        }
+    }
+    let mut at = s.at + 1;
+    for (k, run) in s.text.split(|&c| c == NL).enumerate() {
+        if k > 0 { new_block(doc, &text, at)?; at += 1; }
+        if !run.is_empty() {
+            doc.splice_text(&text, at, 0, &String::from_utf16_lossy(run))?;
+            at += run.len();
+        }
+    }
+    before.splice(s.at..end, s.text.iter().copied());
+    Ok(())
+}
+
+/// Saves an editor's edit into the note's documents as one change each: its text as `splices` (in order, from the
+/// text `before`), then the rest of what the note `after` is, by `apply`, which finds the text already right.
+pub fn save_edit(after: &Note, before: &[u16], splices: &[Splice], shared: &mut automerge::Automerge,
+                 personal: &mut automerge::Automerge, owner: bool, message: &str, time: i64) -> Result<()> {
+    use automerge::transaction::CommitOptions;
+    let (mut ts, mut tp) = (shared.transaction(), personal.transaction());
+    let mut text = before.to_vec();
+    for s in splices { splice(&mut ts, &mut text, *s)?; }
+    debug_assert_eq!(document_text(&ts)?, after.get("text").and_then(Json::as_str).unwrap_or(""), "the splices make the note's text");
+    apply(after, &mut ts, &mut tp, owner)?;
+    for tx in [ts, tp] {
+        if tx.pending_ops() == 0 { tx.rollback(); } else { tx.commit_with(CommitOptions::default().with_message(message.to_string()).with_time(time)); }
+    }
+    Ok(())
+}
+
+/// A shared document's text, as a note's (`\n` for each block after the first).
+pub fn document_text<D: ReadDoc>(doc: &D) -> Result<String> { Ok(lines(doc, &root(doc, "text", ObjType::Text)?)?.text) }
+
 /// Each of a note's two documents' heads: the shared one's, then the personal one's.
 pub type Heads = (Vec<automerge::ChangeHash>, Vec<automerge::ChangeHash>);
 

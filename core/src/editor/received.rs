@@ -145,7 +145,12 @@ impl Editor {
         let selection = selection.iter().map(|s| { let a = s.location.min(len); Span::new(a, s.length.min(len - a)) }).collect();
         let old = cells.and_then(|(at, _)| self.table(at));
         let mut at = old.as_ref().and(cells).map(|(at, _)| at);
+        self.receiving = true;
         let selection = self.take(Content::from_note(note), selection, &mut at);
+        self.receiving = false;
+        // The test's documents didn't get what came from elsewhere: they're made again from the note.
+        #[cfg(test)]
+        { self.documents = None; }
         let mut edit = Edit { changes: std::mem::take(&mut self.output), selection: merged(&selection), ..Default::default() };
         if let (Some(old), Some(at), Some((_, cursors))) = (old, at, cells) && let Some(new) = self.table(at) {
             edit.cells = placed(&old, &new, cursors);
