@@ -290,25 +290,54 @@ pub struct NoteEditor {
 struct Bound {
     library: std::sync::Weak<crate::library::NoteLibrary>,
     id: String,
-    /// The editor's text, which the next changes are made from, and where it is in the note's documents.
-    text: Mutex<(Vec<u16>, crate::sync::Heads)>,
+    /// Kept by the library's writer thread, which writes the edits in turn (`NoteLibrary::enqueue`).
+    text: Arc<Mutex<Written>>,
+}
+
+/// What the writer thread knows of a library's editor.
+struct Written {
+    /// The editor's text as the documents have it, which the next changes are made from, and where it is in them.
+    text: Vec<u16>,
+    heads: crate::sync::Heads,
+    /// The editor's content, kept up by making its changes to it here, so the keystroke needn't copy the note.
+    mirror: Content,
 }
 
 impl Bound {
+    /// What the call did, handed to the library's writer thread: the keystroke doesn't wait for Automerge, or copy
+    /// the note (unless it changed other than by changes, which is rare).
     fn write(&self, ed: &mut Editor) {
         let journal = ed.take_journal();
         if !journal.changed { return; }
-        let mut text = self.text.lock().unwrap();
         let Some(library) = self.library.upgrade() else { return };
-        if let Some(heads) = library.write_edit(&self.id, &text.0, &text.1, &journal, ed.content.to_note()) {
-            *text = (ed.content.text.clone(), heads);
-        }
+        let whole = (journal.whole || journal.changes.is_empty()).then(|| ed.content.clone());
+        let (state, id, weak) = (self.text.clone(), self.id.clone(), self.library.clone());
+        library.enqueue(Box::new(move || {
+            let Some(library) = weak.upgrade() else { return };
+            let mut w = state.lock().unwrap();
+            match whole {
+                Some(content) => w.mirror = content,
+                None => for c in &journal.changes { w.mirror.apply(c); },
+            }
+            let edited = w.mirror.to_note();
+            if let Some(heads) = library.write_edit(&id, &w.text, &w.heads, &journal, edited) {
+                w.text = w.mirror.text.clone();
+                w.heads = heads;
+            }
+        }));
     }
 
-    /// The editor took in the note as the library has it now.
-    fn caught_up(&self, ed: &Editor) {
-        let Some(heads) = self.library.upgrade().and_then(|l| l.heads(&self.id)) else { return };
-        *self.text.lock().unwrap() = (ed.content.text.clone(), heads);
+    /// Where the editor's text is in the documents, once everything it did is written.
+    fn written(&self) -> Option<crate::sync::Heads> {
+        self.library.upgrade()?.flush();
+        Some(self.text.lock().unwrap().heads.clone())
+    }
+
+    /// The editor took in the note as the library has it at `heads` (now, if none).
+    fn caught_up(&self, ed: &Editor, heads: Option<crate::sync::Heads>) {
+        let Some(library) = self.library.upgrade() else { return };
+        let Some(heads) = heads.or_else(|| library.heads(&self.id)) else { return };
+        *self.text.lock().unwrap() = Written { text: ed.content.text.clone(), heads, mirror: ed.content.clone() };
     }
 }
 
@@ -330,7 +359,7 @@ impl Drop for Editing<'_> {
 
 impl NoteEditor {
     /// Where a library's editor's text is in its note's documents.
-    pub(crate) fn base(&self) -> Option<crate::sync::Heads> { self.bound.as_ref().map(|b| b.text.lock().unwrap().1.clone()) }
+    pub(crate) fn base(&self) -> Option<crate::sync::Heads> { self.bound.as_ref()?.written() }
 
     fn ed(&self) -> Editing<'_> { Editing { ed: self.editor.lock().unwrap(), bound: self.bound.as_ref() } }
 
@@ -340,7 +369,7 @@ impl NoteEditor {
         let note = crate::note::load(note).map_err(|e| CoreError::NotANote(e.0))?;
         let editor = Editor::new(Content::from_note(note), settings.into());
         let heads = library.upgrade().and_then(|l| l.heads(&id)).unwrap_or_default();
-        let text = Mutex::new((editor.content.text.clone(), heads));
+        let text = Arc::new(Mutex::new(Written { text: editor.content.text.clone(), heads, mirror: editor.content.clone() }));
         let ed = Arc::new(NoteEditor { editor: Mutex::new(editor), bound: Some(Bound { library, id, text }) });
         // What conforming the note changes goes into its documents too.
         ed.ed().conform(&[]);
@@ -378,7 +407,7 @@ impl NoteEditor {
         let edit = ed.receive(note, &spans(&selection), table.map(|at| (at as usize, &cells[..])));
         // A library's editor takes changes from elsewhere with `catch_up`, which knows exactly what it has. Given one
         // here, `file` is taken as the library's note as it is now.
-        if let Some(b) = &self.bound { b.caught_up(&ed); }
+        if let Some(b) = &self.bound { b.caught_up(&ed, None); }
         Ok(edit.into())
     }
     /// For an editor the library opened: takes in what's come into the note's documents from elsewhere since it last
@@ -386,12 +415,12 @@ impl NoteEditor {
     pub fn catch_up(&self, selection: Vec<TextSpan>, table: Option<u32>, cells: Vec<CellCaret>) -> Result<EditResult, CoreError> {
         let b = self.bound.as_ref().ok_or_else(|| CoreError::NotANote("not the library's editor".into()))?;
         let library = b.library.upgrade().ok_or_else(|| CoreError::NotANote("the library's gone".into()))?;
-        let base = b.text.lock().unwrap().1.clone();
+        let base = b.written().unwrap_or_default();
         let (note, heads, edits) = library.since(&b.id, &base).ok_or_else(|| CoreError::NotANote(format!("no note {}", b.id)))?;
         let cells = core_carets(&cells);
         let mut ed = self.ed();
         let edit = ed.receive_with(note, edits.as_deref(), &spans(&selection), table.map(|at| (at as usize, &cells[..])));
-        *b.text.lock().unwrap() = (ed.content.text.clone(), heads);
+        b.caught_up(&ed, Some(heads));
         Ok(edit.into())
     }
     /// Takes in an edit the text view made itself: the `length` characters at `location` are now what the note `with`
@@ -422,7 +451,7 @@ impl NoteEditor {
                 let mut ed = self.editor.lock().unwrap();
                 ed.load(&Change { at: 0, removed: 0, text: all.text, marks: all.marks, objects: all.objects, lines: c.lines.clone() });
                 ed.take_journal();
-                b.caught_up(&ed);
+                b.caught_up(&ed, None);
                 return;
             }
         }

@@ -166,7 +166,8 @@ pub fn splice<D: Transactable>(doc: &mut D, before: &mut Vec<u16>, s: Splice) ->
 
 /// Saves an editor's edit into the note's documents as one change each: its text as `splices` (in order, from the
 /// text `before`), then the rest of what the note `after` is, by `apply`, which finds the text already right.
-pub fn save_edit(after: &Note, before: &[u16], splices: &[Splice], shared: &mut automerge::Automerge,
+/// `folds`: which lines are folded may have changed (other than by lines coming or going, which this sees).
+pub fn save_edit(after: &Note, before: &[u16], splices: &[Splice], folds: bool, shared: &mut automerge::Automerge,
                  personal: &mut automerge::Automerge, owner: bool, message: &str, time: i64) -> Result<()> {
     use automerge::transaction::CommitOptions;
     // The document's text has to be the one the changes were made from, or they'd land in the wrong places.
@@ -178,7 +179,12 @@ pub fn save_edit(after: &Note, before: &[u16], splices: &[Splice], shared: &mut 
     let mut text = before.to_vec();
     // Where each change's text is now, moved by the changes after it, for the lines it touched.
     let mut touched: Vec<(usize, usize)> = Vec::new();
+    let (mut objects, mut lines_moved) = (false, false);
+    const OBJ: u16 = 0xFFFC;
     for s in splices {
+        let gone = text.get(s.at..s.at + s.removed).unwrap_or(&[]);
+        objects |= gone.contains(&OBJ) || s.text.contains(&OBJ);
+        lines_moved |= gone.contains(&(b'\n' as u16)) || s.text.contains(&(b'\n' as u16));
         splice(&mut ts, &mut text, *s)?;
         let map = |p: usize| if p < s.at { p } else if p >= s.at + s.removed { p - s.removed + s.text.len() } else { s.at + s.text.len() };
         for r in touched.iter_mut() { *r = (map(r.0), map(r.1)); }
@@ -188,7 +194,7 @@ pub fn save_edit(after: &Note, before: &[u16], splices: &[Splice], shared: &mut 
     let line_of = |p: usize| text[..p.min(text.len())].iter().filter(|&&c| c == b'\n' as u16).count();
     let mut lines = std::collections::BTreeSet::new();
     for (a, b) in touched { lines.extend(line_of(a)..=line_of(b)); }
-    apply_lines(after, &mut ts, &mut tp, owner, Some(&lines))?;
+    apply_lines(after, &mut ts, &mut tp, owner, Some(&Edited { lines, objects, folds: folds || lines_moved }))?;
     for tx in [ts, tp] {
         if tx.pending_ops() == 0 { tx.rollback(); } else { tx.commit_with(CommitOptions::default().with_message(message.to_string()).with_time(time)); }
     }
@@ -210,14 +216,14 @@ fn fork(doc: &automerge::Automerge, base: &[automerge::ChangeHash]) -> Result<au
 /// `save_edit` for an editor whose text is the documents' as they were at `base`: when they've changed since (a change
 /// from elsewhere the editor hasn't taken in yet), the edit is made there and merged, so neither is undone. Returns
 /// where the editor's text now is in each document.
-pub fn save_edit_at(after: &Note, before: &[u16], splices: &[Splice], shared: &mut automerge::Automerge,
+pub fn save_edit_at(after: &Note, before: &[u16], splices: &[Splice], folds: bool, shared: &mut automerge::Automerge,
                     personal: &mut automerge::Automerge, base: &Heads, owner: bool, message: &str, time: i64) -> Result<Heads> {
     if (shared.get_heads(), personal.get_heads()) == *base {
-        save_edit(after, before, splices, shared, personal, owner, message, time)?;
+        save_edit(after, before, splices, folds, shared, personal, owner, message, time)?;
         return Ok((shared.get_heads(), personal.get_heads()));
     }
     let (mut s, mut p) = (fork(shared, &base.0)?, fork(personal, &base.1)?);
-    save_edit(after, before, splices, &mut s, &mut p, owner, message, time)?;
+    save_edit(after, before, splices, folds, &mut s, &mut p, owner, message, time)?;
     shared.merge(&mut s)?;
     personal.merge(&mut p)?;
     Ok((s.get_heads(), p.get_heads()))
@@ -401,8 +407,19 @@ pub fn apply<S: Transactable, P: Transactable>(note: &Note, shared: &mut S, pers
 /// `apply`, or with `edited`, for documents whose text is already the note's (`save_edit` spliced it): the text isn't
 /// compared, the blocks are where the note's lines start, and only the lines in `edited` have theirs written. Reading
 /// a long note's text back from its document costs tens of milliseconds, too much for each keystroke.
+/// What an edit can have changed besides its text (`save_edit`), so `apply_lines` leaves the rest alone: objects are
+/// placed by marks and folds are cursors to blocks, which move with the text by themselves.
+struct Edited {
+    /// The lines whose blocks it wrote.
+    lines: std::collections::BTreeSet<usize>,
+    /// It put in or took out an object's character.
+    objects: bool,
+    /// Which lines are folded changed, or lines came or went.
+    folds: bool,
+}
+
 fn apply_lines<S: Transactable, P: Transactable>(note: &Note, shared: &mut S, personal: &mut P, owner: bool,
-                                                edited: Option<&std::collections::BTreeSet<usize>>) -> Result<()> {
+                                                edited: Option<&Edited>) -> Result<()> {
     if !is_mapping_2(shared)? { make_shared(shared)?; }
     let text_id = root(shared, "text", ObjType::Text)?;
     let new_text = note.get("text").and_then(Json::as_str).unwrap_or("");
@@ -417,7 +434,7 @@ fn apply_lines<S: Transactable, P: Transactable>(note: &Note, shared: &mut S, pe
 
     // Each line's block, key by key, so a style change changes only the style.
     for (line, (want, &at)) in blocks_wanted(note, blocks.len()).iter().zip(&blocks).enumerate() {
-        if edited.is_some_and(|e| !e.contains(&line)) { continue; }
+        if edited.is_some_and(|e| !e.lines.contains(&line)) { continue; }
         let Some((Value::Object(ObjType::Map), block)) = shared.get(&text_id, at)? else {
             return Err(SyncError::UnexpectedValue("block".into()));
         };
@@ -426,7 +443,7 @@ fn apply_lines<S: Transactable, P: Transactable>(note: &Note, shared: &mut S, pe
     }
 
     ranges(shared, note, &text_id)?;
-    objects(shared, note, &text_id, &root(shared, "objects", ObjType::Map)?)?;
+    if edited.is_none_or(|e| e.objects) { objects(shared, note, &text_id, &root(shared, "objects", ObjType::Map)?)?; }
 
     let props = root(shared, "props", ObjType::Map)?;
     let shared_trash = shared.get(&props, "trashedAt")?.is_some();
@@ -455,7 +472,7 @@ fn apply_lines<S: Transactable, P: Transactable>(note: &Note, shared: &mut S, pe
     // Folds, as cursors to their lines' blocks: rewritten whenever they change.
     let want: Vec<usize> = note.get("collapsed").and_then(Json::as_array).into_iter().flatten()
         .filter_map(Json::as_u64).map(|l| l as usize).filter(|&l| l < blocks.len()).collect();
-    if folds(personal, shared, &text_id, &blocks)? != want {
+    if edited.is_none_or(|e| e.folds) && folds(personal, shared, &text_id, &blocks)? != want {
         let list = root(personal, "collapsed", ObjType::List)?;
         for i in (0..personal.length(&list)).rev() { personal.delete(&list, i)?; }
         for (i, line) in want.iter().enumerate() {

@@ -50,6 +50,13 @@ pub fn load(file: &str) -> Result<Note, NotANote> {
     Ok(finish(note))
 }
 
+/// A formatVersion 2 note as reading its file gives it (`load(&save(note))`), without writing and reading the file.
+pub fn canonical(note: Note) -> Note {
+    let mut note = normalize(note);
+    tidy_lines(&mut note);
+    finish(note)
+}
+
 /// A note, formatVersion 2's, as its file: normalised, then written as Apple's `JSONEncoder` writes it.
 pub fn save(note: &Note) -> String {
     let mut note = normalize(note.clone());

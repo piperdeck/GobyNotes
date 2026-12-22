@@ -113,18 +113,51 @@ pub struct NoteLibrary {
     local_change: RwLock<Option<Box<dyn Fn(&str) + Send + Sync>>>,
     /// Which notes link to which (`links.rs`).
     links: RwLock<crate::links::Links>,
+    /// Editors' edits, written on a thread of their own (`enqueue`).
+    writer: Writer,
+    me: std::sync::Weak<NoteLibrary>,
+}
+
+/// Editors' edits are written into their notes' documents on a thread of their own, in the order they're made, so a
+/// keystroke doesn't wait for Automerge (milliseconds in a long note). Whatever reads or writes the notes waits for it
+/// to catch up first (`flush`), so a save, a change from elsewhere or catching up never comes between an edit and its
+/// writing.
+struct Writer {
+    jobs: std::sync::mpsc::Sender<Box<dyn FnOnce() + Send>>,
+    pending: Arc<(std::sync::Mutex<usize>, std::sync::Condvar)>,
+    thread: std::thread::ThreadId,
+}
+
+impl Writer {
+    fn new() -> Writer {
+        let (jobs, inbox) = std::sync::mpsc::channel::<Box<dyn FnOnce() + Send>>();
+        let pending: Arc<(std::sync::Mutex<usize>, std::sync::Condvar)> = Arc::default();
+        let done = pending.clone();
+        let thread = std::thread::Builder::new().name("goby-library-writer".into()).spawn(move || {
+            for job in inbox {
+                // A job that panics still counts as done, or everything waiting on it would wait forever.
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+                let (count, idle) = &*done;
+                *count.lock().unwrap() -= 1;
+                idle.notify_all();
+            }
+        }).expect("the library's writer starts").thread().id();
+        Writer { jobs, pending, thread }
+    }
 }
 
 #[uniffi::export]
 impl NoteLibrary {
     #[uniffi::constructor]
     pub fn new(host: Arc<dyn LibraryHost>) -> Arc<Self> {
-        Arc::new(NoteLibrary { host, notes: RwLock::default(), message: RwLock::default(), roles: RwLock::default(), local_change: RwLock::default(), links: RwLock::default() })
+        Arc::new_cyclic(|me| NoteLibrary { me: me.clone(), host, notes: RwLock::default(), message: RwLock::default(), roles: RwLock::default(), local_change: RwLock::default(), links: RwLock::default(),
+            writer: Writer::new() })
     }
 
     /// Reads every note, migrating the library first if it's from before step 7.5. Returns the ids of the notes that
     /// can't be read, which are left alone, never overwritten.
     pub fn load(&self) -> Vec<String> {
+        self.flush();
         let mut notes = BTreeMap::new();
         let mut unreadable = Vec::new();
         for id in self.stored_ids() {
@@ -143,10 +176,11 @@ impl NoteLibrary {
         unreadable
     }
 
-    pub fn ids(&self) -> Vec<String> { self.notes.read().unwrap().keys().cloned().collect() }
+    pub fn ids(&self) -> Vec<String> { self.flush(); self.notes.read().unwrap().keys().cloned().collect() }
 
     /// A note, as formatVersion 2's JSON.
     pub fn note(&self, id: String) -> Option<String> {
+        self.flush();
         self.notes.read().unwrap().get(&key(&id)).map(|h| Json::Object(h.note.clone()).to_string())
     }
 
@@ -155,23 +189,19 @@ impl NoteLibrary {
     pub fn save(&self, note: String) -> bool {
         let Ok(Json::Object(n)) = serde_json::from_str::<Json>(&note) else { return false };
         let Ok(n) = note::load(&note::save(&n)) else { return false };
-        let id = key(n["id"].as_str().unwrap_or_default());
-        let mut notes = self.notes.write().unwrap();
-        if notes.get(&id).is_some_and(|h| h.note == n) { return true; }
-        let before = self.before(&notes, &id);
-        let message = self.message.read().unwrap().clone();
-        let result = match notes.get_mut(&id) {
-            Some(held) => self.write_into(&id, held, &n, message.as_deref()),
-            None => self.create(&id, &n, message.as_deref()).map(|h| { notes.insert(id.clone(), h); }),
-        };
-        drop(notes);
-        match result {
-            Ok(()) => { self.after_change(&id, before); true }
-            Err(e) => { eprintln!("Goby: note {id} not saved: {e}"); false }
+        // With editors' edits still being written, the save goes after them on the writer thread, rather than the app
+        // waiting for them (an open note's window saves its own keys every few hundred milliseconds as it's typed in).
+        if *self.writer.pending.0.lock().unwrap() > 0 && let Some(me) = self.me.upgrade() {
+            self.enqueue(Box::new(move || { me.save_now(n); }));
+            return true;
         }
+        self.flush();
+        self.save_now(n)
     }
 
+
     pub fn delete(&self, id: String) {
+        self.flush();
         let id = key(&id);
         let mut notes = self.notes.write().unwrap();
         let before = self.before(&notes, &id);
@@ -184,6 +214,7 @@ impl NoteLibrary {
     /// The notes that link to this one, or to its headings, and to what in it. Trashed notes aren't among them, and
     /// neither is the note itself (specs/features/linked-from.md).
     pub fn linked_from(&self, id: String) -> Vec<LinkedFrom> {
+        self.flush();
         let id = key(&id);
         let notes = self.notes.read().unwrap();
         let links = self.links.read().unwrap();
@@ -206,6 +237,7 @@ impl NoteLibrary {
     }
 
     pub fn summary(&self, id: String) -> Option<NoteSummary> {
+        self.flush();
         let notes = self.notes.read().unwrap();
         let s = display::summary(&notes.get(&key(&id))?.note, &self.context(&notes));
         Some(NoteSummary {
@@ -216,6 +248,7 @@ impl NoteLibrary {
 
     /// The ids of the notes holding every one of `terms` (`display::matches`), out of `among`, or out of all.
     pub fn search(&self, terms: Vec<String>, among: Option<Vec<String>>) -> Vec<String> {
+        self.flush();
         let notes = self.notes.read().unwrap();
         let cx = self.context(&notes);
         let ids: Vec<String> = among.map(|a| a.iter().map(|i| key(i)).collect()).unwrap_or_else(|| notes.keys().cloned().collect());
@@ -401,6 +434,23 @@ impl NoteLibrary {
         Ok(())
     }
 
+    fn save_now(&self, n: Note) -> bool {
+        let id = key(n["id"].as_str().unwrap_or_default());
+        let mut notes = self.notes.write().unwrap();
+        if notes.get(&id).is_some_and(|h| h.note == n) { return true; }
+        let before = self.before(&notes, &id);
+        let message = self.message.read().unwrap().clone();
+        let result = match notes.get_mut(&id) {
+            Some(held) => self.write_into(&id, held, &n, message.as_deref()),
+            None => self.create(&id, &n, message.as_deref()).map(|h| { notes.insert(id.clone(), h); }),
+        };
+        drop(notes);
+        match result {
+            Ok(()) => { self.after_change(&id, before); true }
+            Err(e) => { eprintln!("Goby: note {id} not saved: {e}"); false }
+        }
+    }
+
     // The links table
 
     /// The note as it is before a change, if other notes link to it: what they show of it may change.
@@ -438,7 +488,10 @@ impl NoteLibrary {
         for k in crate::editor::content::owned_keys() {
             match edited.get(k) { Some(v) => { after.insert(k.into(), v.clone()); } None => { after.remove(k); } }
         }
-        let after = note::load(&note::save(&after)).ok()?;
+        // As every app reads a note.
+        let after = note::canonical(after);
+        debug_assert_eq!(Some(&after), note::load(&note::save(&after)).ok().as_ref(), "normalised as a note file reads");
+        let folds = after.get("collapsed") != held.note.get("collapsed");
         let role = self.roles.read().unwrap().get(id).cloned();
         let owner = role.as_deref() != Some("editor");
         let message = self.message.read().unwrap().clone().unwrap_or_default();
@@ -448,7 +501,7 @@ impl NoteLibrary {
         let time = crate::engine::now();
         let splices: Vec<sync::Splice> = journal.changes.iter().map(|c| sync::Splice { at: c.at, removed: c.removed, text: &c.text }).collect();
         let spliced = if journal.whole || role.as_deref() == Some("viewer") { None } else {
-            sync::save_edit_at(&after, before, &splices, &mut docs.shared.doc, &mut docs.personal.doc, base, owner, &message, time)
+            sync::save_edit_at(&after, before, &splices, folds, &mut docs.shared.doc, &mut docs.personal.doc, base, owner, &message, time)
                 .map_err(|e| eprintln!("Goby: note {id}'s edit written as a difference: {e}")).ok()
         };
         // Otherwise the note as the editor has it, as a difference from where its text was: never lost, and nothing
@@ -481,6 +534,7 @@ impl NoteLibrary {
     /// What an editor whose text is the documents' at `base` needs to catch up: the note as it is, the heads it's at,
     /// and what happened to its text since (`sync::text_edits`), all as one.
     pub(crate) fn since(&self, id: &str, base: &sync::Heads) -> Option<(Note, sync::Heads, Option<Vec<(usize, usize, usize)>>)> {
+        self.flush();
         let mut notes = self.notes.write().unwrap();
         let held = notes.get_mut(id)?;
         let note = held.note.clone();
@@ -490,8 +544,23 @@ impl NoteLibrary {
         Some((note, heads, edits))
     }
 
+    /// Hands an editor's writing to the writer thread, after what it has already.
+    pub(crate) fn enqueue(&self, job: Box<dyn FnOnce() + Send>) {
+        *self.writer.pending.0.lock().unwrap() += 1;
+        if self.writer.jobs.send(job).is_err() { *self.writer.pending.0.lock().unwrap() -= 1; }
+    }
+
+    /// Waits until the writer thread has written every edit handed to it (not on that thread itself).
+    pub(crate) fn flush(&self) {
+        if std::thread::current().id() == self.writer.thread { return; }
+        let (count, idle) = &*self.writer.pending;
+        let mut n = count.lock().unwrap();
+        while *n > 0 { n = idle.wait(n).unwrap(); }
+    }
+
     /// An editor closed: its note's cache is brought up to date.
     pub(crate) fn closed(&self, id: &str) {
+        self.flush();
         let notes = self.notes.read().unwrap();
         if let Some(h) = notes.get(id) { self.write_cache(id, &h.note); }
     }
@@ -507,6 +576,7 @@ impl NoteLibrary {
     }
 
     pub(crate) fn note_value(&self, id: &str) -> Option<Note> {
+        self.flush();
         self.notes.read().unwrap().get(&key(id)).map(|h| h.note.clone())
     }
 
@@ -517,6 +587,7 @@ impl NoteLibrary {
 
     /// Something to do with a note's documents, loaded if they aren't. None when the note has none.
     pub(crate) fn with_docs<R>(&self, id: &str, f: impl FnOnce(&mut Automerge, &mut Automerge) -> R) -> Option<R> {
+        self.flush();
         let id = key(id);
         let mut notes = self.notes.write().unwrap();
         let held = notes.get_mut(&id)?;
@@ -538,6 +609,7 @@ impl NoteLibrary {
     /// Returns the note as it now is.
     pub(crate) fn take_in(&self, id: &str, shared: Vec<automerge::Change>, personal: Vec<automerge::Change>, personal_id: &str,
                           arrives: impl FnOnce(Note) -> Note) -> Result<Note> {
+        self.flush();
         let before = self.before(&self.notes.read().unwrap(), &key(id));
         let note = self.take_in_now(id, shared, personal, personal_id, arrives);
         self.after_change(&key(id), before);
@@ -600,6 +672,7 @@ impl NoteLibrary {
     /// The server's personal document becomes the note's, with this device's personal values written into it, in
     /// place of the one made with the note (format/SyncFormat.md: the server makes each person's).
     pub(crate) fn adopt(&self, id: &str, personal: Automerge, personal_id: &str) {
+        self.flush();
         let id = key(id);
         let mut notes = self.notes.write().unwrap();
         let Some(held) = notes.get_mut(&id) else { return };
@@ -613,6 +686,7 @@ impl NoteLibrary {
 
     /// The note was deleted for everyone, or this person was taken off it.
     pub(crate) fn remove(&self, id: &str) {
+        self.flush();
         let had = self.notes.read().unwrap().contains_key(&key(id));
         self.delete(id.into());
         if had { self.host.changed(key(id), None); }

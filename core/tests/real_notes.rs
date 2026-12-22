@@ -151,6 +151,12 @@ fn typing_into_the_documents() {
     let lib = NoteLibrary::new(Arc::new(Host::default()));
     lib.load();
     lib.save(serde_json::Value::Object(n.clone()).to_string());
-    let bound = time(&lib.clone().open(n["id"].as_str().unwrap().into(), settings()).unwrap());
-    println!("A note of {len} characters: each input takes {alone:?} in the editor alone, {bound:?} written into its documents");
+    let ed = lib.clone().open(n["id"].as_str().unwrap().into(), settings()).unwrap();
+    let start = std::time::Instant::now();
+    let bound = time(&ed);
+    // The writing happens on the library's thread: waiting for it gives what each edit costs there.
+    lib.ids();
+    let written = start.elapsed() / 200;
+    println!("A note of {len} characters: each input takes {alone:?} in the editor alone, {bound:?} with an editor of the \
+              library's, and {written:?} counting its writing into the documents");
 }

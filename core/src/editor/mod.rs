@@ -266,22 +266,23 @@ thread_local! {
 #[cfg(test)]
 impl Editor {
     /// The text before a change, the documents made from the note the first time.
-    fn check_documents_before(&mut self) -> Vec<u16> {
+    fn check_documents_before(&mut self) -> (Vec<u16>, Option<serde_json::Value>) {
         if self.documents.is_none() {
             let (mut s, mut p) = (crate::sync::new_shared_document(), crate::sync::new_personal_document());
             crate::sync::save(&self.content.to_note(), &mut s, &mut p, true, "", 0).expect("the note goes into documents");
             self.documents = Some((s.document().clone(), p.document().clone()));
         }
-        self.content.text.clone()
+        (self.content.text.clone(), self.content.to_note().get("collapsed").cloned())
     }
 
     /// Every change, written into the documents as its splice, leaves their text exactly the editor's, before the rest
     /// of the note is written; and the documents then read as the note.
-    fn check_documents(&mut self, before: Vec<u16>, c: &Change) {
+    fn check_documents(&mut self, (before, folded): (Vec<u16>, Option<serde_json::Value>), c: &Change) {
         let note = self.content.to_note();
+        let folds = note.get("collapsed") != folded.as_ref();
         let (s, p) = self.documents.as_mut().unwrap();
         let splice = crate::sync::Splice { at: c.at, removed: c.removed, text: &c.text };
-        crate::sync::save_edit(&note, &before, &[splice], s, p, true, "", 0).expect("the change goes into the documents");
+        crate::sync::save_edit(&note, &before, &[splice], folds, s, p, true, "", 0).expect("the change goes into the documents");
         let read = crate::sync::read(&*s, Some(&*p), Some(&note)).expect("the documents read");
         assert_eq!(read.get("text"), note.get("text"), "the documents' text after {c:?}");
         // And everything else: writing the whole note into them now finds nothing left to write.

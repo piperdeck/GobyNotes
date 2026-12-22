@@ -135,13 +135,13 @@ public final class NoteStore {
 
     @discardableResult
     public func save(_ note: Note) -> Bool {
-        if notes[note.id] == note, library.note(id: note.id.uuidString) != nil { return true }
+        if notes[note.id] == note { return true }
+        // (The library may write it after edits it's still writing from an open window: it doesn't wait for them.)
         guard let json = try? Self.compact.encode(note), library.save(note: String(decoding: json, as: UTF8.self)) else {
             NSLog("Goby: failed to save note \(note.id)")
             return false
         }
-        // As the library has it (normalised as every app reads a note), so the next save compares like with like.
-        notes[note.id] = Self.decoded(library.note(id: note.id.uuidString)) ?? note
+        notes[note.id] = note
         NotificationCenter.default.post(name: .noteStoreDidChange, object: self, userInfo: ["id": note.id])
         return true
     }

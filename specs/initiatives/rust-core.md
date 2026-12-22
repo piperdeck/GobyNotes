@@ -239,7 +239,28 @@ Filled in at each handover. Changes to the plan, as they're made, follow the pro
   - Updated as part of each change rather than on a thread of its own, unlike the spec's "off the editor's thread", since it costs microseconds: typing's cost didn't change.
   - **Tested** by `tests/library.rs`'s `notes_know_what_links_to_them`, `notes_linking_to_one_are_told_when_what_it_shows_changes` and `the_links_table_is_quick_to_build`.
   - The apps' lists (where Linked from shows) are each app's work, after this initiative.
-- **Next: step 5**, the apps on the new core: the Mac, then Android, then Windows.
+- **Step 5, the Mac, done** (in the worktree; nothing installed):
+  - **`NoteStore` wraps the core's `NoteLibrary`**, through `LibraryFiles` (its storage as files under `Notes/`, the old note files for the one-time migration, and the library's callbacks). Its Swift API is the same.
+    - `fileURL(for:)` is now the note's documents folder, which Show in Finder reveals.
+    - `CoreHost` keeps only sync's side.
+    - Changes from elsewhere reach the store through `LibraryHost.changed`, and its notifications carry `fromCore` so sync doesn't send them back.
+  - **A note window's editor is the library's** (`NoteLibrary.open`), so typing goes into the documents as it's made. Changes from elsewhere come in through `catchUp`. A bound editor never loads an empty note first, which would empty the documents.
+  - **The window's save timer stays**, for the window's own keys (frame, font, `modifiedAt`). Its text matches what typing wrote, so it adds nothing. (The plan had it go; it carries `modifiedAt`.)
+  - **A scratch library (`GOBY_NOTES_DIR`) doesn't reconnect the real sync account.**
+  - **Core fixes the Mac found:**
+    - A library editor loaded with its note's own text takes the library's note, which keeps keys a front end doesn't know.
+    - A recorded edit keeps a line style's keys that the format doesn't define and the front end left out (`kept_unknown`).
+    - A note deleted here isn't made again from its documents before sync hears of the deletion. That was a race, seen in `server-sync`.
+    - `exchange` no longer marks as sent what it didn't send (step 3's fix).
+  - **Speed:**
+    - **The writer thread:** each editor's edits are written on a thread of the library's own, in order (`Writer`, `enqueue`), from a mirror of the editor's content that the writer keeps by making the journal's changes. So the keystroke neither copies the note nor waits for Automerge. Everything that reads or writes notes waits for the writer first (`flush`), except a save, which joins the writer's queue when edits are pending.
+    - **Less writing per edit:** `save_edit` skips objects unless an object's character came or went, and folds unless which lines are folded changed or lines came or went. `note::canonical` replaces a JSON round trip.
+    - **On the writer, per edit:** about 5 ms in `TypingPerf`'s 42,000-character note (39 ms before the skips), and 2.5 ms on Piper's longest note.
+    - **`TypingPerf` (now with its note in the library, as every window's is):** 7.3–8.1 ms a keystroke, against 7.0–7.7 ms on 2026-12-17, and 6.9–7.4 ms with the writer doing nothing. So the writer costs typing about 0.5 ms by a route not yet found. It isn't the keystroke's own work, the save's waiting, or competing for the processor (a utility-QoS writer made no difference). Near the note's top, the 8 ms budget is sometimes missed by up to 0.3 ms.
+    - **Tried and dropped:** reading marks per character (`get_marks`), which was far slower than reading them all.
+  - **Checks:** all 657 pass, and `server-sync` passes. Two checks were changed to the new behaviour: typing is saved without waiting for the timer, and the live-editing undo check now makes its change from elsewhere through the library.
+  - **Seen once, not explained:** `core/tests/server_sync.rs`'s `devices_sync_through_the_server` timed out once in eight runs, after the save joined the writer's queue.
+- **Next: step 5, Android**, then Windows. Before that, Piper decides whether to try the worktree's Mac build on a copy of their notes. It would share the installed Goby's user defaults, though not its sync account.
 
 
 - **2026-12-21, the read cache** (Piper): loading every note's documents took about 6 ms a note (Piper's 125 notes in about 0.75 s, in release, one with 5,254 changes about 120 ms by itself), against tens of milliseconds for the JSON. So each note has `docs/<UUID>/read`, the note as last read from its documents with the names of the chunks it was read from. At launch it's used when the names match, and the documents are loaded when the note is saved. It's never the truth, and it's rebuilt when it doesn't match. The 125 notes now load in 4 ms.
@@ -491,3 +512,4 @@ The questions it set out with:
 - 2026-12-21 — Step 7.5, step 3: an open note's edits go into its documents as themselves, one change per input, and up to the server as they're made.
 - 2026-12-21 — Step 7.5, step 3b: changes from elsewhere go into an open note's editor where they were made, from the documents' patches, with comparing the notes as the fallback.
 - 2026-12-21 — Step 7.5, step 4: the links table in the core, rebuilt at each launch, with `linked_from` and `links_changed`.
+- 2026-12-21 — Step 7.5, step 5: the Mac on the library, its windows' edits written as they're made on a writer thread of the library's; all its checks pass.
