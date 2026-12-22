@@ -271,7 +271,12 @@ Filled in at each handover. Changes to the plan, as they're made, follow the pro
   - **By hand on the emulator:** six of Piper's old note files migrated at launch, and text typed into one survived a force-stop.
   - The worktree needs `apps/android/local.properties` (ignored by Git) copied from the main checkout to build.
 - **Checks after both (2026-12-22):** `cargo test -p goby-core` all pass; the Mac's 657 checks and `server-sync` pass; Android as above.
-- **Next: step 5, Windows** (`apps/desktop`, built on `wvm` from the Mac's checkout: the VM fetches the worktree's branch `cross-platform/rust-core/changes-7`). Then step 6, the specs, at merge.
+- **Step 5, Windows, done (2026-12-22)** (built and checked on `wvm`, not installed):
+  - **The bridge has the library** (`core/cxx`): `open_library(folder)` over `files::Files`, a `LibraryHost` written in Rust (each key a file, written beside and moved over), so C++ supplies no storage. `changed` and `links_changed` do nothing yet (`shortcut:`): Windows has no sync, one window and no note chips.
+  - **The editor's tie to the library is public** (`editor::ffi::Bound`, with `open`, `write`, `catch_up`, `caught_up`), so the bridge's `NoteEditor`, which holds its own `Editor`, writes each call's edits as UniFFI's does (an `Editing` guard on every `&mut` call). `Library::open` gives one; `catch_up` is on the bridge for when Windows syncs.
+  - **The app** (`apps/desktop/src/main.cpp`) opens a note of the library in `%LOCALAPPDATA%\Goby\Notes` (or `GOBY_NOTES_DIR`): the id given, else the last one open (`QSettings`), else a new one. Its timer saving the file is gone. The `scratch.json` from before is moved in as `Notes/<id>.json` at first launch, which the library migrates and backs up.
+  - **Checks:** the bridge's `a_library_s_editor_writes_each_edit_into_its_note` (an old note file migrated, typed into, reopened, an unknown key kept); the Qt check `aLibrarysNoteKeepsWhatsTyped`; all of `build.cmd`'s on ARM64 (the core's tests on Windows and the Qt checks) pass. Run offscreen on a copy of the VM's scratch note, the app migrated it, its backup byte for byte the original. (Run outside `build.cmd`, `goby.exe` in the build folder needs `C:\Qt\6.12.1\msvc2022_arm64\bin` on `PATH`.)
+- **Next: step 6, the specs, at merge** (the list under "Order of work"), then the merge and the by-hand checks after it (under "Verification"). Install on Windows from `main` after the merge too (`install.cmd`, which migrates the VM's real scratch note).
 
 
 - **2026-12-21, the read cache** (Piper): loading every note's documents took about 6 ms a note (Piper's 125 notes in about 0.75 s, in release, one with 5,254 changes about 120 ms by itself), against tens of milliseconds for the JSON. So each note has `docs/<UUID>/read`, the note as last read from its documents with the names of the chunks it was read from. At launch it's used when the names match, and the documents are loaded when the note is saved. It's never the truth, and it's rebuilt when it doesn't match. The 125 notes now load in 4 ms.
@@ -524,4 +529,5 @@ The questions it set out with:
 - 2026-12-21 — Step 7.5, step 3b: changes from elsewhere go into an open note's editor where they were made, from the documents' patches, with comparing the notes as the fallback.
 - 2026-12-21 — Step 7.5, step 4: the links table in the core, rebuilt at each launch, with `linked_from` and `links_changed`.
 - 2026-12-21 — Step 7.5, step 5: the Mac on the library, its windows' edits written as they're made on a writer thread of the library's; all its checks pass.
+- 2026-12-22 — Step 7.5, step 5: Windows on the library, through the cxx bridge, with a file store in Rust; step 5 done.
 - 2026-12-22 — Step 7.5, step 5: Android on the library, its note screen's edits written as they're made; saving a note open in an editor keeps the editor's text; the Mac's link icons are saved as they came.
