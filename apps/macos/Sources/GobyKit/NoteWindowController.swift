@@ -249,15 +249,21 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         }
         let content = NoteDocument.attributedString(note)
         textView.applyChange(from: content)
-        var shown = note
-        shown.takeContent(from: textView)
-        shown.collapsed = note.collapsed
-        if shown != note {
-            // Formatting changed outside the edit, or folds: everything is replaced, keeping the selection.
-            let selection = textView.selectedRange(), length = content.length
-            textView.setContent(content)
-            textView.setSelectedRange(NSRange(location: min(selection.location, length),
-                                              length: min(NSMaxRange(selection), length) - min(selection.location, length)))
+        if textView.isBound {
+            // The library's editor caught up from the documents themselves, exactly; `incoming` was read when the
+            // library sent it, and may be behind what's been typed since, so the text is what the view shows.
+            note.takeContent(from: textView)
+        } else {
+            var shown = note
+            shown.takeContent(from: textView)
+            shown.collapsed = note.collapsed
+            if shown != note {
+                // Formatting changed outside the edit, or folds: everything is replaced, keeping the selection.
+                let selection = textView.selectedRange(), length = content.length
+                textView.setContent(content)
+                textView.setSelectedRange(NSRange(location: min(selection.location, length),
+                                                  length: min(NSMaxRange(selection), length) - min(selection.location, length)))
+            }
         }
         applyColor()
         applyTitle()
