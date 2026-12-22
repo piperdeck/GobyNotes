@@ -527,12 +527,16 @@ impl NoteLibrary {
         };
         // The note is what the edit made it (the documents read as it: `save_edit` and the editor tests check that), or,
         // merged with a change from elsewhere, what the documents now read as.
-        let note = if moved { read(&docs.shared.doc, &docs.personal.doc, &device, id).unwrap_or(after) } else { after };
+        let note = if moved { read(&docs.shared.doc, &docs.personal.doc, &device, id).unwrap_or_else(|_| after.clone()) } else { after.clone() };
+        // Merged with changes that left the editor's keys as it has them (the app's own save, say): the editor is where
+        // the documents are, so the next edit needn't be merged too, and the app needn't hear of it.
+        let owned_same = moved && crate::editor::content::owned_keys().all(|k| note.get(k) == after.get(k));
+        let heads = if owned_same { (docs.shared.doc.get_heads(), docs.personal.doc.get_heads()) } else { heads };
         // Its chunks, but not its cache, which is written when the editor closes: not on every keystroke.
         self.store(&format!("docs/{id}/shared"), &mut docs.shared);
         self.store(&format!("docs/{id}/personal"), &mut docs.personal);
+        let changed = (moved && note != after).then(|| Json::Object(note.clone()).to_string());
         held.note = note;
-        let changed = moved.then(|| Json::Object(held.note.clone()).to_string());
         drop(notes);
         if let Some(json) = changed { self.host.changed(id.into(), Some(json)); }
         self.after_change(id, was);
@@ -884,6 +888,38 @@ mod tests {
         ed.receive(lib.note(A.into()).unwrap(), vec![], None, vec![]).unwrap();
         ed.input(EditInput::Type { text: "?".into(), kinds: None }, vec![TextSpan { location: 7, length: 0 }]);
         assert!(lib.note(A.into()).unwrap().contains("\"text\":\"!helloX?\""), "{}", lib.note(A.into()).unwrap());
+    }
+
+    /// Typing while the app saves its own keys between the keys (`modifiedAt` changing each time, as the Mac's window
+    /// save does): every character is where it was typed, and the edits after a save aren't each merged in from where
+    /// the editor was before it (which told the app of a change on every key, and lost characters on the Mac).
+    #[test]
+    fn typing_between_saves_keeps_every_character() {
+        use crate::editor::ffi::EditInput;
+        use crate::open_note::TextSpan;
+        const A: &str = "0D0B8E1A-6A54-4B5E-9A39-2A1F6D7C9E06";
+        let lib = NoteLibrary::new(Arc::new(Host::default()));
+        lib.load();
+        let app = |text: &str, n: usize| serde_json::json!({"id": A, "formatVersion": 2, "tags": [], "text": text,
+            "modifiedAt": format!("2026-12-22T22:{:02}:00Z", n)}).to_string();
+        lib.save(app("Start", 0));
+        let ed = lib.clone().open(A.into(), settings()).unwrap();
+        let mut caret = 5;
+        let typed = " the quick brown fox";
+        for (i, ch) in typed.chars().enumerate() {
+            let e = ed.input(EditInput::Type { text: ch.to_string(), kinds: None }, vec![TextSpan { location: caret, length: 0 }]);
+            caret = e.selection[0].location;
+            // The window's save: its own copy of the text (possibly behind), and a new modifiedAt.
+            if i % 5 == 4 { lib.save(app("Start", i + 1)); }
+        }
+        let want = format!("Start{typed}");
+        assert_eq!(serde_json::from_str::<Json>(&ed.file()).unwrap()["text"], want.as_str(), "the editor");
+        assert_eq!(text_of(&lib, A), want, "the library");
+        assert_eq!(caret as usize, want.len());
+        // Each edit after a save is written where the documents are, not merged in from where the editor last was.
+        let writers = lib.with_docs(A, |s, _| s.get_changes(&[]).iter().map(|c| c.actor_id().clone()).collect::<std::collections::BTreeSet<_>>().len()).unwrap();
+        // (The editor's, and one merged edit after each of the four saves.)
+        assert!(writers <= 5, "{writers} writers");
     }
 
     fn settings() -> crate::editor::ffi::EditSettings {

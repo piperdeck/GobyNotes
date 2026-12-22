@@ -136,6 +136,35 @@ enum LiveEditTests {
         }
     }
 
+    /// Typing as a person does, with the window's own saves and the library's notices coming in between the keys: every
+    /// character goes where it was typed, and the caret stays after it.
+    static func typingBetweenSavesKeepsEveryCharacter() throws {
+        let app = AppTests()
+        defer { app.cleanUp() }
+        let notes = app.makeNotes()
+        // As when signed in to sync (paused or not): the library's notices reach the window.
+        notes.store.arrived = { notes.noteDidArrive($0) }
+        notes.store.load()
+        let note = Note(text: "Start")
+        notes.store.save(note)
+        expect(notes.open(note.id))
+        let controller = try require(notes.controllers[note.id])
+        let view = controller.textView
+        view.setSelectedRange(NSRange(location: 5, length: 0))
+        let typed = " the quick brown fox jumps over the lazy dog"
+        // In bursts over a few seconds, so the window's own saves (each with a new `modifiedAt`) come in between, and
+        // the keys of a burst are handled before the library's notices of the ones before them, as real typing can be.
+        for (i, ch) in typed.enumerated() {
+            app.type(String(ch), into: view)
+            if i % 4 == 3 { app.wait(0.8) } else { Thread.sleep(forTimeInterval: 0.03) }
+        }
+        app.wait(1)
+        let want = "Start" + typed
+        if view.string != want { fail("\(currentCheck): reads \(view.string.debugDescription)") }
+        expect(view.selectedRange() == NSRange(location: (want as NSString).length, length: 0))
+        expect(notes.store.library.note(id: note.id.uuidString)?.contains(want) == true)
+    }
+
     static func othersCursorsDraw() {
         let e = Editor()
         e.view.setContent(content("one\ntwo"))
@@ -153,6 +182,7 @@ enum LiveEditTests {
 
 @MainActor
 let liveEditChecks: [(String, () throws -> Void)] = [
+    ("LiveEditTests.typingBetweenSavesKeepsEveryCharacter", { try LiveEditTests.typingBetweenSavesKeepsEveryCharacter() }),
     ("LiveEditTests.cursorsAreSentInTheSavedText", { LiveEditTests.cursorsAreSentInTheSavedText() }),
     ("LiveEditTests.aChangeBelowKeepsUndoAndTheCaret", { LiveEditTests.aChangeBelowKeepsUndoAndTheCaret() }),
     ("LiveEditTests.aChangeAboveMovesTheCaretAndUndo", { LiveEditTests.aChangeAboveMovesTheCaretAndUndo() }),
