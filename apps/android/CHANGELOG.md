@@ -4,6 +4,10 @@ Goby for Android (called Stickler until 2026-12-21) shares its version line with
 
 ## Unreleased
 
+### Tweaks
+
+- Notes are now kept with their full history, synced or not, and each edit is saved the moment it's made. Your notes move over by themselves the first time you open this version; the old note files are kept, unchanged, in the Notes folder's `json-backup` folder. An older version of Goby won't see your notes after this.
+
 ## 0.8 - 2026-12-21
 
 ### Tweaks

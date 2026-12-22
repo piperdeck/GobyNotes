@@ -49,7 +49,7 @@ Content and look sync; window position, pins and collapsed-to-strip stay on each
 
 ## Signing out
 
-Keeps every note the person owns on the device. Notes others shared with them are removed, and Goby says so first. The device's token is revoked.
+Keeps every note the person owns on the device, with its history. Notes others shared with them are removed, and Goby says so first. The device's token is revoked.
 
 ## Later
 
@@ -77,3 +77,4 @@ The encryption would live in the Rust core ([initiatives/rust-core.md](../initia
 - 2026-12-16 — The Settings notice about privacy now says notes are encrypted on their way to the server and that whoever runs it can read them, marked Beta (`cross-platform/sync/tweaks-2`).
 - 2026-12-16 — Signing in with an admin's temporary password asks for a new one in the sign-in form, on the Mac and Android; it used to fail with nowhere to type one (`cross-platform/sync/bugs-2`).
 - 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).
+- 2026-12-22 — Sync works from the library's own documents (every note's are Automerge, synced or not), so there's one copy on disk; a note made signed out keeps its history and its personal values when it first syncs. See [long/2026-12-22-automerge-library.md](../long/2026-12-22-automerge-library.md).

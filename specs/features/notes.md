@@ -16,10 +16,10 @@ A note is a sticky note: a page of rich text in a color of its own. Everything e
 ## Making and keeping notes
 
 - A new note starts empty, in the default color, font and text size for new notes, and opens straight away, ready to type in.
-- **There's no saving.** A note is saved a moment after typing stops, when the person leaves it, and when the app quits or goes to the background. Where there's a save command, it saves pending edits at once and says that notes save themselves.
+- **There's no saving.** Each edit is saved as it's made, and everything else about a note (its color, size, place) a moment after it changes, when the person leaves it, and when the app quits or goes to the background. Where there's a save command, it saves pending edits at once and says that notes save themselves.
 - A new note left empty when it's closed is discarded.
 - Notes that were open come back where they were when the app starts again.
-- Each note is one file (`<library>/Notes/<UUID>.json`), and images are files beside them, named by a hash of their contents. An image no note uses any more is deleted later (with sync, only once it's safe: see [sync](sync.md)).
+- Each note is kept as its Automerge documents, with its history, synced or not (`format/NoteFormat.md`, "Files"), and images are files beside them, named by a hash of their contents. An image no note uses any more is deleted later (with sync, only once it's safe: see [sync](sync.md)).
 
 ## Changes
 
@@ -28,3 +28,4 @@ A note is a sticky note: a page of rich text in a color of its own. Everything e
 - 2026-11-28 — A line of nothing but tags is no longer a note's title.
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
 - 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).
+- 2026-12-22 — Notes are kept as their Automerge documents instead of JSON files, on every app, and each edit is saved as it's made. Existing note files are migrated once and backed up in `Notes/json-backup/`. See [long/2026-12-22-automerge-library.md](../long/2026-12-22-automerge-library.md).

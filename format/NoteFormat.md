@@ -10,10 +10,19 @@ The format version is recorded here and in `CHANGELOG.md`, and from version 2 in
 
 ## Files
 
+A note file (`<UUID>.json`, the UUID in upper case) is the form a note takes outside the library: the fixtures, export and import, paste between apps, and the apps' interfaces to the core. **The library itself keeps no note files** (since 2026-12-22): each note is its two Automerge documents ([SyncFormat.md](SyncFormat.md)), which the core keeps (`core/src/library.rs`):
+
 ```
-<library>/Notes/<UUID>.json      one note per file, the UUID in upper case
-<library>/Notes/Images/<name>    image files, shared between notes
+<library>/Notes/docs/<UUID>/shared/{snapshot,incremental}/<n>     the shared document, in chunks
+<library>/Notes/docs/<UUID>/personal/{snapshot,incremental}/<n>   the personal document
+<library>/Notes/docs/<UUID>/device                                this device's own keys (frame, pinned, collapsedToBar), as JSON
+<library>/Notes/docs/<UUID>/read                                  a cache of the note as last read, never the truth
+<library>/Notes/docs/<UUID>/personal-id                           the server's personal document's ID, once synced
+<library>/Notes/json-backup/<UUID>.json                           note files from before, moved here unchanged when migrated
+<library>/Notes/Images/<name>                                     image files, shared between notes
 ```
+
+A library with note files (`Notes/<UUID>.json`) is migrated once when the core loads it: each becomes documents, is checked to read back the same, and moves to `json-backup/`; one that fails the check is left where it is and not loaded. Each note's text, formatting and line data are as this document describes, in the documents' form.
 
 On the Mac, `<library>` is `~/Library/Application Support/Goby`. An image's file name is the first 32 hex digits (lower case) of the SHA-256 of its bytes, then `.` and its format's usual extension (`png`, `jpeg`, `gif`, `heic`, `webp`, `tiff`, `pdf`, `svg`), so the same image pasted on two devices is one file. Images are kept exactly as they were pasted. Write every file atomically: write a temporary file in the same folder, then rename it.
 

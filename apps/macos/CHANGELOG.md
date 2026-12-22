@@ -9,6 +9,14 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 ## Unreleased
 
+### Bugs
+
+- Saving a note with link chips no longer re-encodes their icons, so it doesn't send them to the server again each time.
+
+### Tweaks
+
+- Notes are now kept with their full history, synced or not, and each edit is saved the moment it's made. Your notes move over by themselves the first time you open this version; the old note files are kept, unchanged, in the Notes folder's `json-backup` folder. An older version of Goby won't see your notes after this.
+
 ## 0.8.1 - 2026-12-21
 
 ### Bugs
