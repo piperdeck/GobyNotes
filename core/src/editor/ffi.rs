@@ -329,6 +329,9 @@ impl Drop for Editing<'_> {
 }
 
 impl NoteEditor {
+    /// Where a library's editor's text is in its note's documents.
+    pub(crate) fn base(&self) -> Option<crate::sync::Heads> { self.bound.as_ref().map(|b| b.text.lock().unwrap().1.clone()) }
+
     fn ed(&self) -> Editing<'_> { Editing { ed: self.editor.lock().unwrap(), bound: self.bound.as_ref() } }
 
     /// An editor of the library's note `id` (`note` is its JSON), whose edits go into the note's documents.
@@ -373,9 +376,22 @@ impl NoteEditor {
         let cells = core_carets(&cells);
         let mut ed = self.ed();
         let edit = ed.receive(note, &spans(&selection), table.map(|at| (at as usize, &cells[..])));
-        // (`file` is the note as the library has it: shortcut: a change arriving between the app reading it and this
-        // is taken as in it, until changes from elsewhere come in as patches, step 3b.)
+        // A library's editor takes changes from elsewhere with `catch_up`, which knows exactly what it has. Given one
+        // here, `file` is taken as the library's note as it is now.
         if let Some(b) = &self.bound { b.caught_up(&ed); }
+        Ok(edit.into())
+    }
+    /// For an editor the library opened: takes in what's come into the note's documents from elsewhere since it last
+    /// did, placed exactly as it was made, as `receive` does otherwise. The library says when (`LibraryHost::changed`).
+    pub fn catch_up(&self, selection: Vec<TextSpan>, table: Option<u32>, cells: Vec<CellCaret>) -> Result<EditResult, CoreError> {
+        let b = self.bound.as_ref().ok_or_else(|| CoreError::NotANote("not the library's editor".into()))?;
+        let library = b.library.upgrade().ok_or_else(|| CoreError::NotANote("the library's gone".into()))?;
+        let base = b.text.lock().unwrap().1.clone();
+        let (note, heads, edits) = library.since(&b.id, &base).ok_or_else(|| CoreError::NotANote(format!("no note {}", b.id)))?;
+        let cells = core_carets(&cells);
+        let mut ed = self.ed();
+        let edit = ed.receive_with(note, edits.as_deref(), &spans(&selection), table.map(|at| (at as usize, &cells[..])));
+        *b.text.lock().unwrap() = (ed.content.text.clone(), heads);
         Ok(edit.into())
     }
     /// Takes in an edit the text view made itself: the `length` characters at `location` are now what the note `with`

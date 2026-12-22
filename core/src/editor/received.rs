@@ -130,7 +130,7 @@ fn placed(old: &Table, new: &Table, cursors: &[CellCursor]) -> Vec<CellCursor> {
         let (row, column) = ((*rows.get(c.row)?)?, (*columns.get(c.column)?)?);
         let cell = |cell: &Cell| cell.content();
         let mut ed = Editor::new(cell(&old.cells[c.row][c.column]), Default::default());
-        let span = ed.take(cell(&new.cells[row][column]), vec![c.span], &mut None)[0];
+        let span = ed.take(cell(&new.cells[row][column]), None, vec![c.span], &mut None)[0];
         Some(CellCursor { row, column, span })
     }).collect()
 }
@@ -141,12 +141,21 @@ impl Editor {
     /// first, or edits since the last save are taken back. With `cells`, a table and the cursors in its cells, the edit
     /// has where those go (none: the cells are gone), and its selection is at the table.
     pub fn receive(&mut self, note: Note, selection: &[Span], cells: Option<(usize, &[CellCursor])>) -> Edit {
+        self.receive_with(note, None, selection, cells)
+    }
+
+    /// `receive`, with what happened to the text known exactly (`sync::text_edits`, from the documents' patches): each
+    /// `(at, removed, added)` in text order, `at` where it is in `note`'s text. They're taken as they are rather than
+    /// worked out by comparing the texts, which can only guess where a character went among others like it. Whatever
+    /// they leave different is compared as `receive` does.
+    pub fn receive_with(&mut self, note: Note, edits: Option<&[(usize, usize, usize)]>, selection: &[Span],
+                        cells: Option<(usize, &[CellCursor])>) -> Edit {
         let len = self.content.text.len();
         let selection = selection.iter().map(|s| { let a = s.location.min(len); Span::new(a, s.length.min(len - a)) }).collect();
         let old = cells.and_then(|(at, _)| self.table(at));
         let mut at = old.as_ref().and(cells).map(|(at, _)| at);
         self.receiving = true;
-        let selection = self.take(Content::from_note(note), selection, &mut at);
+        let selection = self.take(Content::from_note(note), edits, selection, &mut at);
         self.receiving = false;
         // The test's documents didn't get what came from elsewhere: they're made again from the note.
         #[cfg(test)]
@@ -160,7 +169,7 @@ impl Editor {
     }
 
     /// Makes the content `new`, moving `selection`, and the character at `follow` (none once it's gone).
-    fn take(&mut self, new: Content, mut selection: Vec<Span>, follow: &mut Option<usize>) -> Vec<Span> {
+    fn take(&mut self, new: Content, edits: Option<&[(usize, usize, usize)]>, mut selection: Vec<Span>, follow: &mut Option<usize>) -> Vec<Span> {
         // `removed` characters at `at` made what's there in `new`, `added` of them.
         let piece = |at: usize, removed: usize, added: usize| {
             let f = new.fragment(Span::new(at, added));
@@ -173,6 +182,19 @@ impl Editor {
             for s in &mut selection { *s = moved(*s, &c); }
             ed.take_change(c);
         };
+        // The text edits as they were made, if they fit: in order, each within the text it's made to and the new text.
+        if let Some(edits) = edits {
+            let (mut len, mut last) = (self.content.text.len(), 0);
+            let fits = edits.iter().all(|&(at, removed, added)| {
+                let ok = at >= last && at + removed <= len && at + added <= new.text.len();
+                len = len - removed + added;
+                last = at + added;
+                ok
+            }) && len == new.text.len();
+            if fits {
+                for &(at, removed, added) in edits { take(self, piece(at, removed, added)); }
+            }
+        }
         if self.content.text != new.text {
             let (old_text, new_text) = (String::from_utf16_lossy(&self.content.text), String::from_utf16_lossy(&new.text));
             let (a, b): (Vec<&str>, Vec<&str>) = (old_text.graphemes(true).collect(), new_text.graphemes(true).collect());

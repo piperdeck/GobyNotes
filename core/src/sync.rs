@@ -223,6 +223,28 @@ pub fn save_edit_at(after: &Note, before: &[u16], splices: &[Splice], shared: &m
     Ok((s.get_heads(), p.get_heads()))
 }
 
+/// What happened to the note's text between two versions of its shared document, as its patches have it: each
+/// `(at, removed, added)` in UTF-16, in text order, `at` where it ends up in the later text (as `Editor::receive_with`
+/// takes them). None when the patches hold something these can't say (the first block changing, a block replaced).
+pub fn text_edits(doc: &automerge::Automerge, from: &[automerge::ChangeHash], to: &[automerge::ChangeHash]) -> Option<Vec<(usize, usize, usize)>> {
+    use automerge::PatchAction;
+    let text = root(doc, "text", ObjType::Text).ok()?;
+    let mut out = Vec::new();
+    for patch in doc.diff(from, to) {
+        if patch.obj != text { continue; }
+        // A position in the document is one more than in the note: the first block stands for no character.
+        let edit = match patch.action {
+            PatchAction::SpliceText { index, value, .. } if index > 0 => (index - 1, 0, value.make_string().encode_utf16().count()),
+            PatchAction::Insert { index, values, .. } if index > 0 => (index - 1, 0, values.len()),
+            PatchAction::DeleteSeq { index, length } if index > 0 => (index - 1, length, 0),
+            PatchAction::Mark { .. } => continue,
+            _ => return None,
+        };
+        out.push(edit);
+    }
+    Some(out)
+}
+
 /// Each of a note's two documents' heads: the shared one's, then the personal one's.
 pub type Heads = (Vec<automerge::ChangeHash>, Vec<automerge::ChangeHash>);
 

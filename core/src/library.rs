@@ -419,6 +419,18 @@ impl NoteLibrary {
         Some(heads)
     }
 
+    /// What an editor whose text is the documents' at `base` needs to catch up: the note as it is, the heads it's at,
+    /// and what happened to its text since (`sync::text_edits`), all as one.
+    pub(crate) fn since(&self, id: &str, base: &sync::Heads) -> Option<(Note, sync::Heads, Option<Vec<(usize, usize, usize)>>)> {
+        let mut notes = self.notes.write().unwrap();
+        let held = notes.get_mut(id)?;
+        let note = held.note.clone();
+        let docs = self.docs(id, held).ok()?;
+        let heads = (docs.shared.doc.get_heads(), docs.personal.doc.get_heads());
+        let edits = if heads.0 == base.0 { Some(vec![]) } else { sync::text_edits(&docs.shared.doc, &base.0, &heads.0) };
+        Some((note, heads, edits))
+    }
+
     /// An editor closed: its note's cache is brought up to date.
     pub(crate) fn closed(&self, id: &str) {
         let notes = self.notes.read().unwrap();
@@ -710,4 +722,96 @@ mod tests {
         ed.input(EditInput::Type { text: "?".into(), kinds: None }, vec![TextSpan { location: 7, length: 0 }]);
         assert!(lib.note(A.into()).unwrap().contains("\"text\":\"!helloX?\""), "{}", lib.note(A.into()).unwrap());
     }
+
+    fn settings() -> crate::editor::ffi::EditSettings {
+        crate::editor::ffi::EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
+            widget_char: String::new(), widget_aliases: vec![], smart_checklists: false }
+    }
+
+    /// Someone else's change to the note's text: `removed` characters at `at` replaced by `text`, made from the
+    /// documents as they are, and taken in as sync takes changes in.
+    fn elsewhere(lib: &NoteLibrary, id: &str, at: usize, removed: usize, text: &str) {
+        use automerge::transaction::Transactable;
+        let changes = lib.with_docs(id, |s, _| {
+            let mut f = s.fork();
+            f.set_actor(automerge::ActorId::random());
+            let mut before: Vec<u16> = sync::document_text(&f).unwrap().encode_utf16().collect();
+            let mut tx = f.transaction();
+            let t: Vec<u16> = text.encode_utf16().collect();
+            sync::splice(&mut tx, &mut before, sync::Splice { at, removed, text: &t }).unwrap();
+            tx.commit();
+            f.get_changes(&s.get_heads())
+        }).unwrap();
+        lib.take_in(id, changes, vec![], "", |n| n).unwrap();
+    }
+
+    fn text_of(lib: &NoteLibrary, id: &str) -> String {
+        serde_json::from_str::<Json>(&lib.note(id.into()).unwrap()).unwrap()["text"].as_str().unwrap().to_string()
+    }
+
+    /// A character typed elsewhere among others like it goes where it was typed: a caret beside it stays on its side.
+    #[test]
+    fn changes_from_elsewhere_go_where_they_were_made() {
+        use crate::open_note::TextSpan;
+        const A: &str = "0D0B8E1A-6A54-4B5E-9A39-2A1F6D7C9E02";
+        let lib = NoteLibrary::new(Arc::new(Host::default()));
+        lib.load();
+        lib.save(serde_json::json!({"id": A, "formatVersion": 2, "tags": [], "text": "aaaa"}).to_string());
+        let ed = lib.clone().open(A.into(), settings()).unwrap();
+        elsewhere(&lib, A, 0, 0, "a");
+        // Comparing "aaaa" with "aaaaa" can't tell where the a went in; the patch can.
+        let caret = vec![TextSpan { location: 2, length: 0 }];
+        let guessed = crate::editor::ffi::NoteEditor::new(serde_json::json!({"id": A, "formatVersion": 2, "text": "aaaa"}).to_string(), settings()).unwrap()
+            .receive(lib.note(A.into()).unwrap(), caret.clone(), None, vec![]).unwrap();
+        let placed = ed.catch_up(caret, None, vec![]).unwrap();
+        assert_eq!(placed.selection, vec![TextSpan { location: 3, length: 0 }], "the caret stays after the two a's it followed");
+        assert_ne!(guessed.selection, placed.selection, "(comparing the texts guesses otherwise)");
+        assert_eq!(ed.file(), crate::note::save(&serde_json::from_str::<Note>(&lib.note(A.into()).unwrap()).unwrap()));
+    }
+
+    /// Random changes from elsewhere, lines included, between typing here: each catching up leaves the editor's note the
+    /// library's, the text edits make the new text from the old, and they leave what comparing the notes leaves.
+    #[test]
+    fn catching_up_from_patches_matches_comparing() {
+        use crate::editor::ffi::EditInput;
+        use crate::open_note::TextSpan;
+        const A: &str = "0D0B8E1A-6A54-4B5E-9A39-2A1F6D7C9E03";
+        let mut seed = 11u64;
+        let mut next = |n: usize| { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); ((seed >> 33) as usize) % n.max(1) };
+        for round in 0..40 {
+            let lib = NoteLibrary::new(Arc::new(Host::default()));
+            lib.load();
+            lib.save(serde_json::json!({"id": A, "formatVersion": 2, "tags": [], "text": "one two\nthree\n\nfour"}).to_string());
+            let ed = lib.clone().open(A.into(), settings()).unwrap();
+            for _ in 0..6 {
+                for _ in 0..next(3) + 1 {
+                    let len = text_of(&lib, A).encode_utf16().count();
+                    let at = next(len + 1);
+                    let removed = next((len - at).min(3) + 1);
+                    elsewhere(&lib, A, at, removed, ["x", "\n", "yz", "", "a\nb"][next(5)]);
+                }
+                let before: Vec<u16> = serde_json::from_str::<Json>(&ed.file()).unwrap()["text"].as_str().unwrap().encode_utf16().collect();
+                let base = ed.base().unwrap();
+                let (note, _, edits) = lib.since(A, &base).unwrap();
+                let edits = edits.expect("the patches say what happened to the text");
+                // The edits, made in order, give the new text.
+                let mut text = before.clone();
+                for &(at, removed, added) in &edits {
+                    let new: Vec<u16> = note["text"].as_str().unwrap().encode_utf16().collect();
+                    text.splice(at..at + removed, new[at..at + added].iter().copied());
+                }
+                assert_eq!(String::from_utf16_lossy(&text), note["text"].as_str().unwrap(), "round {round}: {edits:?}");
+                let compared = crate::editor::ffi::NoteEditor::new(ed.file(), settings()).unwrap();
+                compared.receive(Json::Object(note.clone()).to_string(), vec![], None, vec![]).unwrap();
+                ed.catch_up(vec![], None, vec![]).unwrap();
+                assert_eq!(ed.file(), compared.file(), "round {round}");
+                assert_eq!(ed.file(), crate::note::save(&serde_json::from_str::<Note>(&lib.note(A.into()).unwrap()).unwrap()));
+                // And some typing here, which goes into the documents from there.
+                let len = text_of(&lib, A).encode_utf16().count();
+                ed.input(EditInput::Type { text: "q".into(), kinds: None }, vec![TextSpan { location: next(len + 1) as u32, length: 0 }]);
+                assert_eq!(serde_json::from_str::<Json>(&ed.file()).unwrap()["text"], text_of(&lib, A));
+            }
+        }
+    }
+
 }
