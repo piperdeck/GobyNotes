@@ -231,7 +231,15 @@ Filled in at each handover. Changes to the plan, as they're made, follow the pro
   - **Tested** in `library.rs`'s unit tests. A character typed elsewhere among others like it lands where it was typed, where comparing guessed otherwise. And in 40 random rounds of changes from elsewhere (lines included) between local typing, the patches always said what happened and left what comparing leaves.
   - **For the apps (step 5):** when `LibraryHost::changed` names an open note, call its editor's `catch_up` where they call `receive` today.
   - Named `text_edits` rather than the plan's `changes_from_patches`, since only the text needs them.
-- **Next: step 4**, the links table.
+- **Step 4 done in the core:** the links table (`core/src/links.rs`), the core's half of [Linked from](../features/linked-from.md).
+  - **What it holds:** each note's targets (a note, or a heading by its anchor) from its `links` and its tables' `links` (`goby://` and `stickler://`, but not web links or the note itself), and the reverse, which notes link to each.
+  - **Kept current** by `NoteLibrary::after_change`, called wherever a note changes: a save, a change from sync, an edit (`write_edit`), a delete. It's built again from the notes in memory at every load, never stored. That's 3.2 ms for 2,000 notes in release, which settles the spec's "keep it on disk or rebuild" question: rebuild.
+  - **Asking:** `NoteLibrary::linked_from(id)` gives each note linking to it (trashed ones left out, counted again once put back), whether it links to the note itself, and which headings.
+  - **Redrawing:** `LibraryHost::links_changed(ids)` names the notes to redraw when what a note's links show changes (its title, a linked heading's text, being trashed, put back, deleted, or arriving). What a link shows is only worked out when something links to the note, so typing in other notes costs nothing more.
+  - Updated as part of each change rather than on a thread of its own, unlike the spec's "off the editor's thread", since it costs microseconds: typing's cost didn't change.
+  - **Tested** by `tests/library.rs`'s `notes_know_what_links_to_them`, `notes_linking_to_one_are_told_when_what_it_shows_changes` and `the_links_table_is_quick_to_build`.
+  - The apps' lists (where Linked from shows) are each app's work, after this initiative.
+- **Next: step 5**, the apps on the new core: the Mac, then Android, then Windows.
 
 
 - **2026-12-21, the read cache** (Piper): loading every note's documents took about 6 ms a note (Piper's 125 notes in about 0.75 s, in release, one with 5,254 changes about 120 ms by itself), against tens of milliseconds for the JSON. So each note has `docs/<UUID>/read`, the note as last read from its documents with the names of the chunks it was read from. At launch it's used when the names match, and the documents are loaded when the note is saved. It's never the truth, and it's rebuilt when it doesn't match. The 125 notes now load in 4 ms.
@@ -482,3 +490,4 @@ The questions it set out with:
 - 2026-12-21 — Step 7.5: the engine pauses each direction of a note's sync on its own (incoming, outgoing), for a later feature; today's pause is both.
 - 2026-12-21 — Step 7.5, step 3: an open note's edits go into its documents as themselves, one change per input, and up to the server as they're made.
 - 2026-12-21 — Step 7.5, step 3b: changes from elsewhere go into an open note's editor where they were made, from the documents' patches, with comparing the notes as the fallback.
+- 2026-12-21 — Step 7.5, step 4: the links table in the core, rebuilt at each launch, with `linked_from` and `links_changed`.

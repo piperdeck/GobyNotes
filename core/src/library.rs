@@ -48,6 +48,18 @@ pub trait LibraryHost: Send + Sync {
     /// A note changed other than by the app's own save (a change from elsewhere, through sync): the note as it now is,
     /// or none when it's gone from this device.
     fn changed(&self, id: String, note: Option<String>);
+    /// These notes' links to another note show something that changed (its title or a linked heading, or it was
+    /// trashed, put back or deleted): redraw their chips (specs/features/linked-from.md).
+    fn links_changed(&self, ids: Vec<String>);
+}
+
+/// A note that links to another (`NoteLibrary::linked_from`): to the note itself (`to_note`), and to each of the
+/// headings `anchors` names.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct LinkedFrom {
+    pub note: String,
+    pub to_note: bool,
+    pub anchors: Vec<String>,
 }
 
 /// What lists show of a note (`display::Summary`).
@@ -99,13 +111,15 @@ pub struct NoteLibrary {
     roles: RwLock<BTreeMap<String, String>>,
     /// Sync, told of each note an editor changed.
     local_change: RwLock<Option<Box<dyn Fn(&str) + Send + Sync>>>,
+    /// Which notes link to which (`links.rs`).
+    links: RwLock<crate::links::Links>,
 }
 
 #[uniffi::export]
 impl NoteLibrary {
     #[uniffi::constructor]
     pub fn new(host: Arc<dyn LibraryHost>) -> Arc<Self> {
-        Arc::new(NoteLibrary { host, notes: RwLock::default(), message: RwLock::default(), roles: RwLock::default(), local_change: RwLock::default() })
+        Arc::new(NoteLibrary { host, notes: RwLock::default(), message: RwLock::default(), roles: RwLock::default(), local_change: RwLock::default(), links: RwLock::default() })
     }
 
     /// Reads every note, migrating the library first if it's from before step 7.5. Returns the ids of the notes that
@@ -120,6 +134,9 @@ impl NoteLibrary {
             }
         }
         unreadable.extend(self.migrate(&mut notes));
+        let mut links = crate::links::Links::default();
+        for (id, held) in &notes { links.set(id, Some(&held.note)); }
+        *self.links.write().unwrap() = links;
         *self.notes.write().unwrap() = notes;
         unreadable.sort();
         unreadable.dedup();
@@ -141,21 +158,39 @@ impl NoteLibrary {
         let id = key(n["id"].as_str().unwrap_or_default());
         let mut notes = self.notes.write().unwrap();
         if notes.get(&id).is_some_and(|h| h.note == n) { return true; }
+        let before = self.before(&notes, &id);
         let message = self.message.read().unwrap().clone();
         let result = match notes.get_mut(&id) {
             Some(held) => self.write_into(&id, held, &n, message.as_deref()),
             None => self.create(&id, &n, message.as_deref()).map(|h| { notes.insert(id.clone(), h); }),
         };
+        drop(notes);
         match result {
-            Ok(()) => true,
+            Ok(()) => { self.after_change(&id, before); true }
             Err(e) => { eprintln!("Goby: note {id} not saved: {e}"); false }
         }
     }
 
     pub fn delete(&self, id: String) {
         let id = key(&id);
-        self.notes.write().unwrap().remove(&id);
+        let mut notes = self.notes.write().unwrap();
+        let before = self.before(&notes, &id);
+        notes.remove(&id);
+        drop(notes);
         for k in self.host.keys(format!("docs/{id}/")) { self.host.remove(k); }
+        self.after_change(&id, before);
+    }
+
+    /// The notes that link to this one, or to its headings, and to what in it. Trashed notes aren't among them, and
+    /// neither is the note itself (specs/features/linked-from.md).
+    pub fn linked_from(&self, id: String) -> Vec<LinkedFrom> {
+        let id = key(&id);
+        let notes = self.notes.read().unwrap();
+        let links = self.links.read().unwrap();
+        links.sources(&id).into_iter()
+            .filter(|from| notes.get(from).is_some_and(|h| !h.note.contains_key("trashedAt")))
+            .map(|from| { let (to_note, anchors) = links.to(&from, &id); LinkedFrom { note: from, to_note, anchors } })
+            .collect()
     }
 
     /// The note open for editing: each edit goes into its documents as the change it is (step 7.5).
@@ -366,6 +401,28 @@ impl NoteLibrary {
         Ok(())
     }
 
+    // The links table
+
+    /// The note as it is before a change, if other notes link to it: what they show of it may change.
+    fn before(&self, notes: &BTreeMap<String, Held>, id: &str) -> Option<Note> {
+        if self.links.read().unwrap().sources(id).is_empty() { return None; }
+        notes.get(id).map(|h| h.note.clone())
+    }
+
+    /// After a note changed (or went): the table has what it links to now, and the notes linking to it are told if what
+    /// their links show of it changed. Not while the notes are locked, since it calls the app.
+    fn after_change(&self, id: &str, before: Option<Note>) {
+        let notes = self.notes.read().unwrap();
+        let now = notes.get(id).map(|h| &h.note);
+        let mut links = self.links.write().unwrap();
+        links.set(id, now);
+        let sources = links.sources(id);
+        drop(links);
+        let redraw = !sources.is_empty() && before.as_ref().map(crate::links::shown) != now.map(crate::links::shown);
+        drop(notes);
+        if redraw { self.host.links_changed(sources.into_iter().collect()); }
+    }
+
     // For editors (`NoteEditor`)
 
     /// Writes what an editor did into its note's documents: its text changes as themselves (`sync::save_edit_at`), and
@@ -375,6 +432,7 @@ impl NoteLibrary {
     pub(crate) fn write_edit(&self, id: &str, before: &[u16], base: &sync::Heads, journal: &crate::editor::Journal, edited: Note)
         -> Option<sync::Heads> {
         let mut notes = self.notes.write().unwrap();
+        let was = self.before(&notes, id);
         let held = notes.get_mut(id)?;
         let mut after = held.note.clone();
         for k in crate::editor::content::owned_keys() {
@@ -415,6 +473,7 @@ impl NoteLibrary {
         let changed = moved.then(|| Json::Object(held.note.clone()).to_string());
         drop(notes);
         if let Some(json) = changed { self.host.changed(id.into(), Some(json)); }
+        self.after_change(id, was);
         if let Some(f) = self.local_change.read().unwrap().as_ref() { f(id); }
         Some(heads)
     }
@@ -479,6 +538,14 @@ impl NoteLibrary {
     /// Returns the note as it now is.
     pub(crate) fn take_in(&self, id: &str, shared: Vec<automerge::Change>, personal: Vec<automerge::Change>, personal_id: &str,
                           arrives: impl FnOnce(Note) -> Note) -> Result<Note> {
+        let before = self.before(&self.notes.read().unwrap(), &key(id));
+        let note = self.take_in_now(id, shared, personal, personal_id, arrives);
+        self.after_change(&key(id), before);
+        note
+    }
+
+    fn take_in_now(&self, id: &str, shared: Vec<automerge::Change>, personal: Vec<automerge::Change>, personal_id: &str,
+                   arrives: impl FnOnce(Note) -> Note) -> Result<Note> {
         let id = key(id);
         let mut notes = self.notes.write().unwrap();
         let before = notes.get(&id).map(|h| h.note.clone());
@@ -686,6 +753,7 @@ mod tests {
         fn read_legacy(&self, _: String) -> Option<String> { None }
         fn backup_legacy(&self, _: String) {}
         fn changed(&self, _: String, _: Option<String>) {}
+        fn links_changed(&self, _: Vec<String>) {}
     }
 
     /// Typing in an open note that a change from elsewhere reached first, before its editor took that in: both stay.

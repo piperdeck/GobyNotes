@@ -10,6 +10,7 @@ pub mod display;
 pub mod editor;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod library;
+pub mod links;
 pub mod note;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod open_note;

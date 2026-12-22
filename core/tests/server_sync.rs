@@ -35,6 +35,7 @@ impl LibraryHost for Disk {
     fn read_legacy(&self, _: String) -> Option<String> { None }
     fn backup_legacy(&self, _: String) {}
     fn changed(&self, _: String, _: Option<String>) {}
+    fn links_changed(&self, _: Vec<String>) {}
 }
 
 /// An app in memory: its library, images, storage, synced settings, and what the session told it.

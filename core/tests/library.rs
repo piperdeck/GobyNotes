@@ -14,6 +14,8 @@ struct Host {
     legacy: Mutex<BTreeMap<String, String>>,
     backup: Mutex<BTreeMap<String, String>>,
     puts: Mutex<u32>,
+    /// Each time the library said which notes' links to redraw.
+    redraw: Mutex<Vec<Vec<String>>>,
 }
 
 impl LibraryHost for Host {
@@ -28,6 +30,7 @@ impl LibraryHost for Host {
     fn legacy_ids(&self) -> Vec<String> { self.legacy.lock().unwrap().keys().cloned().collect() }
     fn read_legacy(&self, id: String) -> Option<String> { self.legacy.lock().unwrap().get(&id).cloned() }
     fn changed(&self, _: String, _: Option<String>) {}
+    fn links_changed(&self, ids: Vec<String>) { self.redraw.lock().unwrap().push(ids); }
     fn backup_legacy(&self, id: String) {
         let f = self.legacy.lock().unwrap().remove(&id).unwrap();
         self.backup.lock().unwrap().insert(id, f);
@@ -331,4 +334,93 @@ fn an_open_note_keeps_what_changed_beside_it() {
     let reloaded = NoteLibrary::new(host.clone());
     reloaded.load();
     assert_eq!(reloaded.note(A.into()), lib.note(A.into()));
+}
+
+const C: &str = "0D0B8E1A-6A54-4B5E-9A39-2A1F6D7C9E03";
+
+fn linking(id: &str, text: &str, urls: &[String]) -> String {
+    let links: Vec<serde_json::Value> = urls.iter().enumerate().map(|(i, u)| json!({"location": i, "url": u, "title": ""})).collect();
+    note(id, json!({"text": format!("{}{text}", "\u{FFFC}".repeat(urls.len())), "links": links}))
+}
+
+#[test]
+fn notes_know_what_links_to_them() {
+    use goby_core::library::LinkedFrom;
+    let (_, lib) = library();
+    lib.save(note(A, json!({"text": "Groceries\nFruit", "anchors": [{"line": 1, "id": "h1"}]})));
+    // B: to A, to a heading in A (written before the rename), a web link, and to itself.
+    lib.save(linking(B, "see", &[format!("goby://note/{}", A.to_lowercase()), format!("stickler://note/{A}#h1"),
+        "https://example.com".into(), format!("goby://note/{B}")]));
+    // C: to A, from a table's cell.
+    lib.save(note(C, json!({"text": "\u{FFFC}", "tables": [{"location": 0, "cells": [["\u{FFFC}"]],
+        "links": [{"row": 0, "column": 0, "location": 0, "url": format!("goby://note/{A}#h1"), "title": ""}]}]})));
+    assert_eq!(lib.linked_from(A.into()), vec![
+        LinkedFrom { note: B.into(), to_note: true, anchors: vec!["h1".into()] },
+        LinkedFrom { note: C.into(), to_note: false, anchors: vec!["h1".into()] },
+    ]);
+    assert!(lib.linked_from(B.into()).is_empty(), "a note's link to itself doesn't count");
+    // A trashed note's links don't count, until it's put back.
+    let trashed = |on: bool| {
+        let mut n: serde_json::Value = serde_json::from_str(&lib.note(B.into()).unwrap()).unwrap();
+        if on { n["trashedAt"] = "2026-12-21T10:00:00Z".into(); } else { n.as_object_mut().unwrap().remove("trashedAt"); }
+        lib.save(n.to_string());
+    };
+    trashed(true);
+    assert_eq!(lib.linked_from(A.into()).len(), 1);
+    trashed(false);
+    assert_eq!(lib.linked_from(A.into()).len(), 2);
+}
+
+#[test]
+fn notes_linking_to_one_are_told_when_what_it_shows_changes() {
+    let (host, lib) = library();
+    lib.save(note(A, json!({"text": "Groceries\nFruit\nmore", "anchors": [{"line": 1, "id": "h1"}]})));
+    lib.save(linking(B, "", &[format!("goby://note/{A}#h1")]));
+    let told = || std::mem::take(&mut *host.redraw.lock().unwrap());
+    told();
+    let a = |text: &str| note(A, json!({"text": text, "anchors": [{"line": 1, "id": "h1"}]}));
+    // Its title, and the linked heading's text.
+    lib.save(a("Shopping\nFruit\nmore"));
+    assert_eq!(told(), vec![vec![B.to_string()]]);
+    lib.save(a("Shopping\nVegetables\nmore"));
+    assert_eq!(told(), vec![vec![B.to_string()]]);
+    // Not for what links don't show.
+    lib.save(a("Shopping\nVegetables\nmore and more"));
+    assert!(told().is_empty());
+    // Trashed, and deleted.
+    let mut n: serde_json::Value = serde_json::from_str(&a("Shopping\nVegetables\nmore and more")).unwrap();
+    n["trashedAt"] = "2026-12-21T10:00:00Z".into();
+    lib.save(n.to_string());
+    assert_eq!(told(), vec![vec![B.to_string()]]);
+    lib.delete(A.into());
+    assert_eq!(told(), vec![vec![B.to_string()]]);
+    // And when it comes back (a note arriving through sync, say).
+    lib.save(a("Shopping\nVegetables"));
+    assert_eq!(told(), vec![vec![B.to_string()]]);
+    // Reloaded, the table is built again from the notes.
+    let reloaded = NoteLibrary::new(host.clone());
+    reloaded.load();
+    assert_eq!(reloaded.linked_from(A.into()).len(), 1);
+}
+
+/// The table is built from the notes at every launch rather than kept: for 2,000 notes with links between them, that
+/// takes milliseconds (printed).
+#[test]
+fn the_links_table_is_quick_to_build() {
+    let host = Arc::new(Host::default());
+    let lib = NoteLibrary::new(host.clone());
+    lib.load();
+    let id = |i: usize| format!("0D0B8E1A-6A54-4B5E-9A39-{i:012X}");
+    for i in 0..2000 { lib.save(linking(&id(i), " a note with some text in it", &[format!("goby://note/{}", id((i * 7 + 1) % 2000)), format!("goby://note/{}#h", id((i * 13 + 5) % 2000))])); }
+    let reloaded = NoteLibrary::new(host.clone());
+    let started = std::time::Instant::now();
+    reloaded.load();
+    println!("2,000 notes loaded, links table and all, in {:?}", started.elapsed());
+    let notes: Vec<(String, serde_json::Map<String, serde_json::Value>)> = reloaded.ids().into_iter()
+        .map(|i| (i.clone(), serde_json::from_str(&reloaded.note(i).unwrap()).unwrap())).collect();
+    let started = std::time::Instant::now();
+    let mut table = goby_core::links::Links::default();
+    for (i, n) in &notes { table.set(i, Some(n)); }
+    println!("the links table alone: {:?}", started.elapsed());
+    assert!(!reloaded.linked_from(id(1)).is_empty());
 }
