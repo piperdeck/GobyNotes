@@ -165,6 +165,52 @@ enum LiveEditTests {
         expect(notes.store.library.note(id: note.id.uuidString)?.contains(want) == true)
     }
 
+    /// Someone else typing in the note while you type: your caret stays after what you type, on another line or at the
+    /// same spot, and both people's text is all there.
+    static func typingTogetherKeepsTheCaret() throws {
+        for sameSpot in [false, true] {
+            let app = AppTests()
+            defer { app.cleanUp() }
+            let notes = app.makeNotes()
+            notes.store.arrived = { notes.noteDidArrive($0) }
+            notes.store.load()
+            let note = Note(text: "Hello\nWorld")
+            notes.store.save(note)
+            expect(notes.open(note.id))
+            let controller = try require(notes.controllers[note.id])
+            let view = controller.textView
+            view.setSelectedRange(NSRange(location: 5, length: 0))
+            // The other person: an editor of their own on the note's documents, as their changes reach them.
+            let other = try notes.store.library.open(id: note.id.uuidString, settings: NoteTextView.blankSettings)
+            var theirs = [TextSpan(location: sameSpot ? 5 : 11, length: 0)]
+            let mine = "abcdefgh", typedThere = "12345678"
+            var jumps: [String] = []
+            for (i, (a, b)) in zip(mine, typedThere).enumerated() {
+                app.type(String(a), into: view)
+                let caught = try other.catchUp(selection: theirs, table: nil, cells: [])
+                if !caught.selection.isEmpty { theirs = caught.selection }
+                let typed = other.input(input: .type(text: String(b), kinds: nil), selection: theirs)
+                if !typed.selection.isEmpty { theirs = typed.selection }
+                if let incoming = notes.store.library.note(id: note.id.uuidString).flatMap({ try? NoteStore.decoder.decode(Note.self, from: Data($0.utf8)) }) {
+                    controller.receive(incoming)
+                }
+                app.wait(0.05)
+                let ns = view.string as NSString
+                let mineSoFar = String(mine.prefix(i + 1))
+                let at = ns.range(of: mineSoFar)
+                if at.location == NSNotFound || view.selectedRange() != NSRange(location: NSMaxRange(at), length: 0) {
+                    jumps.append("\(i): \(view.string.debugDescription) caret \(view.selectedRange().location)")
+                }
+            }
+            app.wait(0.5)
+            expect(jumps.isEmpty, "\(sameSpot ? "same spot" : "other line"): \(jumps)")
+            // Others are told where the caret is in the note's documents, which have every key already, saved or not.
+            app.type("!", into: view)
+            expect(controller.presenceRanges == [view.selectedRange()], "\(controller.presenceRanges) for \(view.selectedRange())")
+            expect(view.string.contains(mine) && view.string.contains(typedThere), view.string.debugDescription)
+        }
+    }
+
     static func othersCursorsDraw() {
         let e = Editor()
         e.view.setContent(content("one\ntwo"))
@@ -191,6 +237,7 @@ let liveEditChecks: [(String, () throws -> Void)] = [
     ("LiveEditTests.composedTextIsTyped", { LiveEditTests.composedTextIsTyped() }),
     ("LiveEditTests.theViewsOwnEditsAreUndone", { LiveEditTests.theViewsOwnEditsAreUndone() }),
     ("LiveEditTests.undoOutlivesChangesInAWindow", { try LiveEditTests.undoOutlivesChangesInAWindow() }),
+    ("LiveEditTests.typingTogetherKeepsTheCaret", { try LiveEditTests.typingTogetherKeepsTheCaret() }),
     ("LiveEditTests.othersCursorsDraw", { LiveEditTests.othersCursorsDraw() }),
 ]
 
