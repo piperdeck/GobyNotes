@@ -173,6 +173,8 @@ extension NoteTextView {
 
     public override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
+        // With no text, TextKit draws no glyphs, and so not the first line's marker either.
+        if ownedStorage.length == 0 { noteLayoutManager.drawTrailingMarker(at: textContainerOrigin) }
         drawEllipses(in: dirtyRect)
         if selectedRanges.count == 1, selectedRange().length == 0 { extraCaretsView.textViewDrew(dirtyRect) }
         guard let target = dropIndicator, let container = textContainer else { return }

@@ -105,14 +105,18 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                 draw(marker, indent: (raw >> 4) & 0xF, faded: raw & Self.fadedMarker != 0, in: rect.offsetBy(dx: origin.x, dy: origin.y))
             }
         }
-        // An empty last line has no character to carry it.
-        if NSMaxRange(charRange) >= storage.length, let rect = trailingMarkerRect(), let marker = storage.trailingLineStyle?.stored.marker,
-           marker != .quote {
-            if marker == .numbered {
-                drawNumlistLabel(at: storage.length, markerRect: rect.offsetBy(dx: origin.x, dy: origin.y))
-            } else {
-                draw(marker, indent: 0, in: rect.offsetBy(dx: origin.x, dy: origin.y))
-            }
+        if NSMaxRange(charRange) >= storage.length { drawTrailingMarker(at: origin) }
+    }
+
+    /// The marker of an empty last line, which has no character to carry it. (In an empty note there are no glyphs to
+    /// draw, so the text view draws it.)
+    func drawTrailingMarker(at origin: NSPoint) {
+        guard let storage = textStorage, let rect = trailingMarkerRect(), let marker = storage.trailingLineStyle?.stored.marker,
+              marker != .quote else { return }
+        if marker == .numbered {
+            drawNumlistLabel(at: storage.length, markerRect: rect.offsetBy(dx: origin.x, dy: origin.y))
+        } else {
+            draw(marker, indent: 0, in: rect.offsetBy(dx: origin.x, dy: origin.y))
         }
     }
 

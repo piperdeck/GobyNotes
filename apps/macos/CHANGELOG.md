@@ -15,6 +15,7 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 - A new empty list item no longer hides the bullet or checkbox of the item below it until you type.
 - An empty item's bullet, checkbox or number no longer moves a point when you start typing in it, and the lines below a new empty item move down straight away.
 - An empty numbered item at the end of a note shows its number straight away.
+- A checklist item, bullet or numbered item made on the first line of an empty note shows its checkbox, bullet or number straight away.
 - The text style button's faint badge on an untitled note is as wide as its name (Checklist, say).
 - Pinned notes no longer flicker when you switch to another app.
 - While someone else is in the note, they see your cursor where it is as you type, rather than jumping back and forth.

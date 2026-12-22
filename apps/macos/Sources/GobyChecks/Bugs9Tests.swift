@@ -148,12 +148,37 @@ struct Bugs9Tests {
             }
         }
     }
+
+    /// An empty item's marker is drawn straight away, on the first line of an empty note too.
+    func firstLineItemShowsItsMarker() throws {
+        for (before, typed) in [("", "-["), ("", "- "), ("", "1. "), ("note\n", "-["), ("note\n", "- ")] {
+            let e = Editor()
+            e.type(before + typed)
+            let lm = e.view.noteLayoutManager
+            lm.ensureLayout(for: e.view.textContainer!)
+            let box = try require(lm.markerRect(for: e.view.linePrefix(containing: e.view.selectedRange().location)))
+                .offsetBy(dx: e.view.textContainerOrigin.x, dy: e.view.textContainerOrigin.y)
+            let rep = try require(e.view.bitmapImageRepForCachingDisplay(in: e.view.bounds))
+            e.view.cacheDisplay(in: e.view.bounds, to: rep)
+            let scale = CGFloat(rep.pixelsWide) / e.view.bounds.width
+            let paper = try require(rep.colorAt(x: 1, y: 1))
+            var ink = 0
+            for x in Int(box.minX * scale)..<Int(box.maxX * scale) {
+                for y in Int(box.minY * scale)..<Int(box.maxY * scale) {
+                    guard let c = rep.colorAt(x: x, y: y) else { continue }
+                    if abs(c.brightnessComponent - paper.brightnessComponent) > 0.2 { ink += 1 }
+                }
+            }
+            expect(ink > 0, "\(before.debugDescription) + \(typed): nothing drawn in \(box)")
+        }
+    }
 }
 
 @MainActor
 let bugs9Checks: [(String, () throws -> Void)] = [
     ("Bugs9Tests.emptyItemBetweenItemsKeepsNextMarker", { Bugs9Tests().emptyItemBetweenItemsKeepsNextMarker() }),
     ("Bugs9Tests.emptyItemBetweenHeadingsStaysPut", { Bugs9Tests().emptyItemBetweenHeadingsStaysPut() }),
+    ("Bugs9Tests.firstLineItemShowsItsMarker", { try Bugs9Tests().firstLineItemShowsItsMarker() }),
     ("Bugs9Tests.indentItemsAreEnabledByTheTabSetting", { Bugs9Tests().indentItemsAreEnabledByTheTabSetting() }),
     ("Bugs9Tests.textStyleBadgeFitsItsText", { try Bugs9Tests().textStyleBadgeFitsItsText() }),
     ("Bugs9Tests.emptyLinesOfEveryStyleKeepTheirLayout", { Bugs9Tests().emptyLinesOfEveryStyleKeepTheirLayout() }),
