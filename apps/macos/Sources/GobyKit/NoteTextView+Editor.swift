@@ -353,6 +353,8 @@ extension NoteTextView {
     private static func lineStyle(_ line: LineInfo) -> LineStyleValue {
         guard var style = parsedStyle(line) else { return .body }
         style.id = nil
+        // Keys the Mac doesn't know are the core's to keep (it holds the library's note), whatever the view has.
+        style.extras = UnknownKeys()
         return LineStyleValue(style)
     }
 
@@ -407,8 +409,9 @@ extension NoteTextView {
     func loadCore() {
         nativeEdit = nil
         let all = NSRange(location: 0, length: ownedStorage.length)
-        // Its checklists are put in order once the note's own choice about them is known (`conformChecklists`).
-        core.load(with: "{}", lines: [])
+        // Its checklists are put in order once the note's own choice about them is known (`conformChecklists`). (Not
+        // a library's note's editor: emptying it would empty the note's documents too.)
+        if !isBound { core.load(with: "{}", lines: []) }
         sentSettings = coreSettings
         _ = core.setSettings(settings: sentSettings!, selection: [])
         core.load(with: Self.noteJSON(ownedStorage), lines: lineInfos(touching: all))

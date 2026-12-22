@@ -444,6 +444,8 @@ impl Engine {
         let Some(entry) = live.state.entries.get(id).cloned() else { return Ok(()) };
         let lib = &self.0.library;
         let Some(seen) = live.seen.get(id).cloned().filter(|_| lib.heads(id).is_some()) else {
+            // Deleted here, with sync still to hear of it (`note_changed`): not to be made again from its documents.
+            if live.seen.contains_key(id) { return Ok(()); }
             // A note this device doesn't have yet: made from its documents, which is incoming.
             if hold_in { return Ok(()); }
             let s = shared.with_document(|d: &mut Automerge| d.get_changes(&[]));

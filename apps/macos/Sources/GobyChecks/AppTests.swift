@@ -72,8 +72,7 @@ struct AppTests {
         notes.store.load()
         let controller = notes.newNote()
         type("* milk\neggs", into: controller.textView)
-        expect(savedNote(controller.note.id)?.version1.text == "")  // debounce hasn't fired yet
-        wait(0.7)
+        // Each edit is in the note's documents as it's made (rust-core step 7.5), with no save to wait for.
         expect(savedNote(controller.note.id)?.version1.text == "• milk\n• eggs")
     }
 

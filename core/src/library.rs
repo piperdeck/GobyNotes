@@ -888,4 +888,31 @@ mod tests {
         }
     }
 
+
+    /// Data a note holds that this version doesn't know stays in it when its editor types: the styles fixture's.
+    #[test]
+    fn typing_keeps_unknown_data() {
+        use crate::editor::ffi::EditInput;
+        use crate::open_note::TextSpan;
+        let file = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../format/fixtures/notes/styles.json")).unwrap();
+        let n = note::load(&file).unwrap();
+        let id = key(n["id"].as_str().unwrap());
+        let lib = NoteLibrary::new(Arc::new(Host::default()));
+        lib.load();
+        assert!(lib.save(Json::Object(n.clone()).to_string()));
+        let before = lib.note_value(&id).unwrap();
+        let ed = lib.clone().open(id.clone(), settings()).unwrap();
+        ed.input(EditInput::Type { text: "Elsewhere ".into(), kinds: None }, vec![TextSpan { location: 0, length: 0 }]);
+        let after = lib.note_value(&id).unwrap();
+        assert_eq!(before["styles"], after["styles"], "the styles, unknown keys and all");
+        // A front end recording an edit on a line, with only the style keys it knows: the others stay.
+        let line3 = ed.file();
+        let at = serde_json::from_str::<Json>(&line3).unwrap()["text"].as_str().unwrap().split('\n').take(3).map(|l| l.encode_utf16().count() + 1).sum::<usize>() as u32;
+        ed.record(at, 0, serde_json::json!({"text": "x"}).to_string(),
+            vec![crate::editor::ffi::LineInfo { style: Some(r#"{"style":"checklist","checked":false}"#.into()), anchor: None, folded: false }],
+            vec![], vec![], crate::editor::ffi::RecordedEdit::Step, vec![], vec![]);
+        let styles = lib.note_value(&id).unwrap()["styles"].clone();
+        assert!(styles.as_array().unwrap().iter().any(|s| s["line"] == 3 && s["priority"] == 1), "{styles}");
+    }
+
 }

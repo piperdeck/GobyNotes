@@ -399,16 +399,35 @@ impl NoteEditor {
     /// `cells`: the cursors in a table's cells, before and after. `settle` gives what follows from it.
     pub fn record(&self, location: u32, length: u32, with: String, lines: Vec<LineInfo>, before: Vec<TextSpan>, after: Vec<TextSpan>,
                   how: RecordedEdit, cells_before: Vec<CellCaret>, cells_after: Vec<CellCaret>) {
-        let change = change_from(location, length, &with, lines);
+        let mut change = change_from(location, length, &with, lines);
         let cells = (!cells_after.is_empty()).then(|| (core_carets(&cells_before), core_carets(&cells_after)));
         let how = match how { RecordedEdit::Step => Recorded::Step, RecordedEdit::Joined => Recorded::Joined, RecordedEdit::Unrecorded => Recorded::Unrecorded };
-        self.ed().record(change, &spans(&before), &spans(&after), how, cells);
+        let mut ed = self.ed();
+        kept_unknown(&ed.content, &mut change);
+        ed.record(change, &spans(&before), &spans(&after), how, cells);
     }
     /// What follows from the edits recorded since the last input, to apply, once the selection is at `after`.
     pub fn settle(&self, after: Vec<TextSpan>) -> EditResult { self.ed().settle(&spans(&after)).into() }
     pub fn forget_undo(&self) { self.ed().forget_undo() }
     /// Starts again with the text, formatting and objects of the note `with` and its lines' data, with nothing to undo.
-    pub fn load(&self, with: String, lines: Vec<LineInfo>) { self.ed().load(&change_from(0, 0, &with, lines)); }
+    /// A library's editor given its note's own text takes the note as the library has it, which a front end's copy may
+    /// not hold all of (keys it doesn't know), and writes nothing; given other text, it takes `with` and writes it.
+    pub fn load(&self, with: String, lines: Vec<LineInfo>) {
+        let given = change_from(0, 0, &with, lines);
+        if let Some(b) = &self.bound && let Some(library) = b.library.upgrade() && let Some(note) = library.note(b.id.clone())
+            && let Ok(note) = crate::note::load(&note) {
+            let c = Content::from_note(note);
+            if c.text == given.text {
+                let all = c.fragment(Span::new(0, c.text.len()));
+                let mut ed = self.editor.lock().unwrap();
+                ed.load(&Change { at: 0, removed: 0, text: all.text, marks: all.marks, objects: all.objects, lines: c.lines.clone() });
+                ed.take_journal();
+                b.caught_up(&ed);
+                return;
+            }
+        }
+        self.ed().load(&given);
+    }
     pub fn undo_count(&self) -> u32 { self.ed().undo_count() as u32 }
     /// Ends the run of typing or deleting, so the next input is undone on its own.
     pub fn break_run(&self) { self.ed().break_run() }
@@ -541,6 +560,22 @@ impl NoteEditor {
     /// into one cell, through its own editor.
     pub fn clipboard_cells(&self, note: Option<String>, text: String) -> Option<String> {
         self.ed().clipboard_cells(note.and_then(|n| object(&n)), &text).map(|t| Json::Object(t).to_string())
+    }
+}
+
+/// A front end may not hold all of a line's style (keys it doesn't know, format/NoteFormat.md, "Unknown data"): a line
+/// it says has the style it had keeps the keys the format doesn't define that the front end left out, since it can't
+/// mean to remove what it doesn't know of. (Lines are matched from the one the change starts on.)
+fn kept_unknown(content: &Content, change: &mut Change) {
+    let first = content.line_of(change.at);
+    for (k, line) in change.lines.iter_mut().enumerate() {
+        let (Some(new), Some(Some(old))) = (line.style.as_mut(), content.lines.get(first + k).map(|l| l.style.as_ref())) else { continue };
+        if new.get("style") != old.get("style") { continue; }
+        // Not the format's own keys, which every app knows and may take away (a numbered item back to `start`'s default).
+        const DEFINED: [&str; 7] = ["line", "style", "level", "checked", "id", "start", "format"];
+        for (key, value) in old {
+            if !DEFINED.contains(&key.as_str()) && !new.contains_key(key) { new.insert(key.clone(), value.clone()); }
+        }
     }
 }
 
