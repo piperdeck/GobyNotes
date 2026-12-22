@@ -420,8 +420,8 @@ struct AppTests {
         pinned.togglePinned(nil)
     }
 
-    /// A pinned note always floats, so leaving Goby doesn't change its level; the window in use floats too, to come in
-    /// front of pinned notes.
+    /// A pinned note always floats, so leaving Goby doesn't change its level; windows used since coming back to Goby
+    /// float too, to stack with pinned notes.
     func pinnedNotesAlwaysFloatAndSoDoesTheWindowInUse() {
         expect(WindowLevels.level(pinned: true, inUse: false) == .floating)
         expect(WindowLevels.level(pinned: true, inUse: true) == .floating)

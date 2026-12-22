@@ -4,10 +4,11 @@ import GobyCore
 /// Which of Goby's windows float above other apps' windows.
 ///
 /// Pinned notes always float, so leaving Goby changes nothing about them: floating them only once Goby had been left
-/// showed the window clicked in another app over them for a frame first, a flicker. So that Goby's other windows can
-/// still come in front of them, the window in use (key or main, whether Goby manages it or not: Sparkle's, the share
-/// panel, About) floats too while Goby is active, and goes back to the normal level once it isn't in use. Child windows
-/// and sheets go with their parents.
+/// showed the window clicked in another app over them for a frame first, a flicker. So that Goby's other windows still
+/// stack with them as in any app, every window used since Goby was last made active floats too (whether Goby manages
+/// it or not: Sparkle's, the share panel, About), until Goby is left: nothing drops behind a pinned note while Goby is in
+/// use, and windows not used since coming back (All Notes behind another app's window) don't jump forward. Child
+/// windows and sheets go with their parents.
 enum WindowLevels {
     private static var observers: [NSObjectProtocol] = []
 
@@ -21,7 +22,10 @@ enum WindowLevels {
         observers = names.map { center.addObserver(forName: $0, object: nil, queue: .main) { note in
             MainActor.assumeIsolated {
                 if note.name == NSApplication.didBecomeActiveNotification { WindowCycle.activated() }
-                if note.name == NSApplication.didResignActiveNotification { WindowCycle.left() }
+                if note.name == NSApplication.didResignActiveNotification {
+                    WindowCycle.left()
+                    used.removeAllObjects()
+                }
                 if note.name == NSWindow.didBecomeKeyNotification, let window = note.object as? NSWindow {
                     WindowCycle.used(window)
                 }
@@ -43,12 +47,15 @@ enum WindowLevels {
         pinned || inUse ? .floating : .normal
     }
 
+    /// The windows used (key or main) since Goby was last made active.
+    @MainActor private static let used = NSHashTable<NSWindow>.weakObjects()
     /// Windows other than notes floated while in use, to put back at the normal level after.
     @MainActor private static let raised = NSHashTable<NSWindow>.weakObjects()
 
     @MainActor static func apply(to window: NSWindow?) {
         guard let window, window.parent == nil, window.sheetParent == nil else { return }
-        let inUse = NSApp.isActive && window.isVisible && (window.isKeyWindow || window.isMainWindow)
+        if NSApp.isActive, window.isKeyWindow || window.isMainWindow { used.add(window) }
+        let inUse = NSApp.isActive && window.isVisible && used.contains(window)
         let level: NSWindow.Level
         if let note = window.windowController as? NoteWindowController {
             level = Self.level(pinned: note.isPinned, inUse: inUse)
