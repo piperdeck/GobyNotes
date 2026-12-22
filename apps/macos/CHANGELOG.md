@@ -12,9 +12,18 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 ### Bugs
 
 - Saving a note with link chips no longer re-encodes their icons, so it doesn't send them to the server again each time.
+- A new empty list item no longer hides the bullet or checkbox of the item below it until you type.
+- An empty item's bullet, checkbox or number no longer moves a point when you start typing in it, and the lines below a new empty item move down straight away.
+- An empty numbered item at the end of a note shows its number straight away.
+- The text style button's faint badge on an untitled note is as wide as its name (Checklist, say).
+- Pinned notes no longer flicker when you switch to another app.
+- While someone else is in the note, they see your cursor where it is as you type, rather than jumping back and forth.
+- An image someone else adds shows as soon as it has downloaded.
+- Edit ▸ Indent and Outdent are no longer greyed out while Tab indents.
 
 ### Tweaks
 
+- Pinned notes float above Goby's other windows too, except the ones you've used since coming back to Goby, which stack with them as usual until you leave Goby.
 - Notes are now kept with their full history, synced or not, and each edit is saved the moment it's made. Your notes move over by themselves the first time you open this version; the old note files are kept, unchanged, in the Notes folder's `json-backup` folder. An older version of Goby won't see your notes after this.
 
 ## 0.8.1 - 2026-12-21
