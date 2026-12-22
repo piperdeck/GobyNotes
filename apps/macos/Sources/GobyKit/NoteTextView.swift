@@ -504,6 +504,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
                 redraw = NSUnionRange(redraw, NSUnionRange(first.paragraphRange, last.paragraphRange))
             }
         }
+        layoutManager?.ensureLayout(forCharacterRange: redraw)
         layoutManager?.invalidateDisplay(forCharacterRange: redraw)
         hoveredFold = nil
         if !pendingFoldReveal {
@@ -637,7 +638,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             let trailing = onEmptyLastLine ? ownedStorage.trailingLineStyle?.stored : nil
             let trailingHeading = trailing?.heading ?? 0
             if let marker = trailing?.marker {
-                attrs[.paragraphStyle] = style.paragraphStyle(indent: 0, hasMarker: true, markerRoom: true)
+                attrs[.paragraphStyle] = marker == .numbered ? numlistItems[ownedStorage.length].map { numlistParagraphStyle($0) }
+                    ?? style.paragraphStyle(indent: 0, hasMarker: true, markerRoom: true)
+                    : style.paragraphStyle(indent: 0, hasMarker: true, markerRoom: true)
                 if marker == .checked { attrs[.foregroundColor] = Theme.checkedText }
             }
             if newValue[.stCodeBlock] != nil {

@@ -96,11 +96,10 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         drawMathAnswers(in: charRange, at: origin)
 
         // Markers kept beside the text, in the room before it.
-        storage.enumerateAttribute(.stLineMarker, in: charRange, options: []) { value, range, _ in
-            guard let raw = value as? Int, let marker = Marker(rawValue: raw & 0xF), !isFolded(range.location),
-                  let rect = lineMarkerRect(forCharacterAt: range.location, after: raw & Self.markerAfter != 0) else { return }
+        for (location, raw, rect) in lineMarkers(in: charRange) {
+            guard let marker = Marker(rawValue: raw & 0xF) else { continue }
             if marker == .numbered {
-                let start = (storage.string as NSString).paragraphRange(for: NSRange(location: range.location, length: 0)).location
+                let start = (storage.string as NSString).paragraphRange(for: NSRange(location: location, length: 0)).location
                 drawNumlistLabel(at: start, markerRect: rect.offsetBy(dx: origin.x, dy: origin.y))
             } else {
                 draw(marker, indent: (raw >> 4) & 0xF, faded: raw & Self.fadedMarker != 0, in: rect.offsetBy(dx: origin.x, dy: origin.y))
@@ -115,6 +114,22 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                 draw(marker, indent: 0, in: rect.offsetBy(dx: origin.x, dy: origin.y))
             }
         }
+    }
+
+    /// The markers kept beside the text in `charRange` that show: each one's character, `stLineMarker` value and box
+    /// (in text-container coordinates).
+    func lineMarkers(in charRange: NSRange) -> [(location: Int, raw: Int, rect: NSRect)] {
+        guard let storage = textStorage else { return [] }
+        var markers: [(location: Int, raw: Int, rect: NSRect)] = []
+        storage.enumerateAttribute(.stLineMarker, in: charRange, options: []) { value, run, _ in
+            guard let raw = value as? Int else { return }
+            // Each character of a run is a line's: an empty item's newline and the next item's first character have
+            // the same value, so they come as one run.
+            for location in run.location..<NSMaxRange(run) where !isFolded(location) {
+                if let rect = lineMarkerRect(forCharacterAt: location, after: raw & Self.markerAfter != 0) { markers.append((location, raw, rect)) }
+            }
+        }
+        return markers
     }
 
     /// The label's box of the numbered item `item`, whose marker (were it a checkbox) would be at `markerRect`: right
@@ -157,7 +172,7 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         let d = style.checkboxDiameter
         // Its text would start where the typing attributes' paragraph style puts it.
         let indent = (firstTextView?.typingAttributes[.paragraphStyle] as? NSParagraphStyle)?.firstLineHeadIndent ?? style.markerWidth
-        let centerY = line.minY + style.regular.ascender - style.regular.capHeight / 2
+        let centerY = line.minY + style.textBaseline - style.regular.capHeight / 2
         return NSRect(x: line.minX + indent - style.markerWidth, y: (centerY - d / 2).rounded(), width: d, height: d)
     }
 
@@ -656,7 +671,7 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         let d = style.checkboxDiameter
         // An empty line's newline isn't put on the baseline (it sits lower), so its baseline is where text would put it.
         let isEmptyLine = textStorage.map { LineParser.isNewline(($0.string as NSString).character(at: charIndex)) } ?? false
-        let centerY = line.minY + (isEmptyLine ? style.regular.ascender : glyph.y) - style.regular.capHeight / 2
+        let centerY = line.minY + (isEmptyLine ? style.textBaseline : glyph.y) - style.regular.capHeight / 2
         return NSRect(x: line.minX + glyph.x, y: (centerY - d / 2).rounded(), width: d, height: d)
     }
 

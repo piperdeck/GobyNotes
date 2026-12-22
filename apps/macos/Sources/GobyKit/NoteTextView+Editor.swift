@@ -205,6 +205,7 @@ extension NoteTextView {
             verifyCore()
         } else if !result.changes.isEmpty {
             isApplyingCore = true
+            let trailingBefore = ownedStorage.trailingLineStyle
             var pool = AttachmentPool()
             for change in result.changes { make(change, &pool) }
             isApplyingCore = false
@@ -216,6 +217,8 @@ extension NoteTextView {
             didChangeText()
             isFromCore = false
             isTidyingChecklists = tidying
+            // A style given to an empty last line changes no text, so nothing after an edit numbered it.
+            if ownedStorage.trailingLineStyle != trailingBefore { refreshNumlists() }
             pendingFoldReveal = false
             take(pool.changedTables)
             verifyCore()

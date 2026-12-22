@@ -10,8 +10,11 @@ nonisolated(unsafe) var currentCheck = ""
 
 struct RequireError: Error {}
 
-func expect(_ condition: @autoclosure () -> Bool, file: StaticString = #fileID, line: UInt = #line) {
-    if !condition() { fail("\(currentCheck) — \(file):\(line)") }
+func expect(_ condition: @autoclosure () -> Bool, _ message: @autoclosure () -> String = "", file: StaticString = #fileID, line: UInt = #line) {
+    if !condition() {
+        let detail = message()
+        fail("\(currentCheck) — \(file):\(line)" + (detail.isEmpty ? "" : ": " + detail))
+    }
 }
 
 /// Records a failure (and, while tracing, prints it straight away, in case a later check crashes).
@@ -82,7 +85,7 @@ MainActor.assumeIsolated {
     let trace = ProcessInfo.processInfo.environment["GOBY_TRACE"] != nil
     // And where to carry on from after one crashed: the check after the one named.
     var waiting = ProcessInfo.processInfo.environment["GOBY_AFTER"]
-    for (name, body) in allChecks + syncedSettingsChecks + coreHostChecks + appChecks + featureChecks + linkChecks + imageChecks + cropChecks + dragChecks + widgetChecks + pasteChecks + foldChecks + tableChecks + tableFormattingChecks + tableImageChecks + tableLinkChecks + exportChecks + collapseChecks + hrChecks + quoteChecks + tagChecks + mathHelperChecks + highlightChecks + stampChecks + multiCursorChecks + tableMultiCursorChecks + headingLinkChecks + numlistChecks + smartChecklistChecks + formatChecks + tocChecks + bugs7Checks + auditChecks + tableWidgetChecks + backAndForthChecks + bugs8Checks + conformanceChecks + liveEditChecks + textEditChecks + indentationChecks + stickyHeadingChecks + readerLayoutChecks + legacyMigrationChecks + coreChecks where filter.map({ name.contains($0) }) ?? true {
+    for (name, body) in allChecks + syncedSettingsChecks + coreHostChecks + appChecks + featureChecks + linkChecks + imageChecks + cropChecks + dragChecks + widgetChecks + pasteChecks + foldChecks + tableChecks + tableFormattingChecks + tableImageChecks + tableLinkChecks + exportChecks + collapseChecks + hrChecks + quoteChecks + tagChecks + mathHelperChecks + highlightChecks + stampChecks + multiCursorChecks + tableMultiCursorChecks + headingLinkChecks + numlistChecks + smartChecklistChecks + formatChecks + tocChecks + bugs7Checks + auditChecks + tableWidgetChecks + backAndForthChecks + bugs8Checks + bugs9Checks + conformanceChecks + liveEditChecks + textEditChecks + indentationChecks + stickyHeadingChecks + readerLayoutChecks + legacyMigrationChecks + coreChecks where filter.map({ name.contains($0) }) ?? true {
         if let after = waiting { if name == after { waiting = nil }; continue }
         if skip.contains(name) { continue }
         if trace { FileHandle.standardError.write(Data("▶ \(name)\n".utf8)) }
