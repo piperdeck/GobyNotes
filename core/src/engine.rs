@@ -6,13 +6,15 @@
 //! which `samod` sends up; changes that come down are read back into a note and handed to the app. On each connection,
 //! `catch_up` matches the device's notes with the server's.
 //!
-//! The app keeps its notes (until the core owns them, rust-core step 4). It tells the engine when it saved one
-//! (`note_changed`), and the engine hands it notes that changed elsewhere (`SyncHost::save_note`). Handing a note back to
-//! the engine that came from it changes nothing, so the app needn't tell the two apart.
+//! The notes are the library's (`library.rs`, rust-core step 7.5): each note's documents, which `samod`'s are replicas
+//! of in memory, with the library's the one copy on disk (`LibraryStorage`). The two are kept in step by exchanging
+//! changes (`exchange`): the app tells the engine when it saved a note (`note_changed`), and changes from elsewhere go
+//! into the library, which tells the app (`LibraryHost::changed`).
 
 use crate::api::{Api, ApiError, NoteEntry};
-use crate::sync::{self, Note, SyncError};
-use automerge::{Automerge, ChangeHash, ReadDoc};
+use crate::library::NoteLibrary;
+use crate::sync::{self, Heads, Note, SyncError};
+use automerge::{Automerge, ChangeHash};
 use futures::{FutureExt, SinkExt, StreamExt, TryStreamExt, future::BoxFuture};
 use samod::storage::{Storage, StorageKey};
 use samod::{BackoffConfig, DialError, DialerEvent, DocHandle, DocumentId, Repo, Transport, Url};
@@ -31,18 +33,10 @@ pub struct Stored {
     pub data: Vec<u8>,
 }
 
-/// What the app supplies: its notes, its images, and storage for the documents and the engine's state.
+/// What the app supplies besides its library: its images, and storage for sync's state and settings (`sync/…`).
 /// Called from the engine's threads; each call should return quickly.
 #[uniffi::export(with_foreign)]
 pub trait SyncHost: Send + Sync {
-    /// The IDs of every note the app has.
-    fn note_ids(&self) -> Vec<String>;
-    /// A note's JSON, as its file holds it.
-    fn note(&self, id: String) -> Option<String>;
-    /// A note changed elsewhere: save it, and show it if it's open.
-    fn save_note(&self, json: String);
-    /// The note was deleted for everyone, or this person was taken off it.
-    fn delete_note(&self, id: String);
     /// Write any edits waiting in the note's window to the app's copy now, before the note changes.
     fn flush_edits(&self, id: String);
     /// A note shared with this person, arriving for the first time with no personal values yet: give it this
@@ -76,6 +70,8 @@ pub enum EngineError {
     Sync(#[from] SyncError),
     #[error(transparent)]
     Automerge(#[from] automerge::AutomergeError),
+    #[error(transparent)]
+    Library(#[from] crate::library::LibraryError),
     #[error("{0}")]
     Other(String),
 }
@@ -83,8 +79,8 @@ pub enum EngineError {
 type Result<T> = std::result::Result<T, EngineError>;
 
 const STATE_KEY: &str = "sync/state.json";
+/// Documents that aren't a note's yet (being fetched), as `samod` keeps them.
 const DOCS: &str = "sync/docs";
-const PAUSED: &str = "sync/paused";
 
 /// What the engine remembers between launches.
 #[derive(Default, Serialize, Deserialize)]
@@ -96,23 +92,38 @@ struct State {
     pending_deletes: BTreeSet<String>,
     /// Images the server has.
     uploaded: BTreeSet<String>,
-    /// Notes whose syncing is paused on this device (specs/features/sync.md, "The sync indicator in a note").
+    /// Notes whose changes from elsewhere are held back on this device: they wait in its handles, and reach the
+    /// library when this direction is resumed.
     #[serde(default)]
+    paused_incoming: BTreeSet<String>,
+    /// Notes whose changes made here are held back: they wait in the library, and go up when this direction is resumed.
+    #[serde(default)]
+    paused_outgoing: BTreeSet<String>,
+    /// From before the two directions: paused both ways (read only, into the two above).
+    #[serde(default, skip_serializing)]
     paused: BTreeSet<String>,
+}
+
+impl State {
+    fn incoming(&self, id: &str) -> bool { self.paused_incoming.contains(id) }
+    fn outgoing(&self, id: &str) -> bool { self.paused_outgoing.contains(id) }
+    fn both(&self, id: &str) -> bool { self.incoming(id) && self.outgoing(id) }
 }
 
 struct Live {
     state: State,
     docs: HashMap<String, (DocHandle, DocHandle)>,
-    /// Each note's documents' heads when the engine last wrote or read them, to tell others' changes from its own.
-    seen: HashMap<String, (Vec<ChangeHash>, Vec<ChangeHash>)>,
-    /// A paused note's edits go into forks of its documents, which nothing syncs, until it's resumed.
-    forks: HashMap<String, (Automerge, Automerge)>,
+    /// The heads each note's handles and the library's documents both have: what's after them on either side is
+    /// still to exchange. None for a note the library doesn't have yet.
+    seen: HashMap<String, Heads>,
     connected: bool,
 }
 
 struct Inner {
     host: Arc<dyn SyncHost>,
+    library: Arc<NoteLibrary>,
+    /// Which note each document ID is, for `LibraryStorage`.
+    documents: Arc<std::sync::Mutex<HashMap<String, (String, Part)>>>,
     api: Api,
     repo: Repo,
     /// Each change's commit message (format/SyncFormat.md, "Who made a change").
@@ -129,29 +140,55 @@ pub struct Engine(Arc<Inner>);
 
 impl Engine {
     /// Loads the documents from storage. Works offline: saves queue in the documents until `connect`.
-    pub async fn start(host: Arc<dyn SyncHost>, api: Api, user: &str, device: &str) -> Result<Engine> {
-        let repo = Repo::build_tokio().with_storage(HostStorage(host.clone())).load().await;
-        let state: State = host.load(STATE_KEY.into()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    pub async fn start(host: Arc<dyn SyncHost>, library: Arc<NoteLibrary>, api: Api, user: &str, device: &str) -> Result<Engine> {
+        let documents: Arc<std::sync::Mutex<HashMap<String, (String, Part)>>> = Arc::default();
+        let storage = LibraryStorage { host: host.clone(), library: library.clone(), documents: documents.clone() };
+        let repo = Repo::build_tokio().with_storage(storage).load().await;
+        let mut state: State = host.load(STATE_KEY.into()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        for id in std::mem::take(&mut state.paused) {
+            state.paused_incoming.insert(id.clone());
+            state.paused_outgoing.insert(id);
+        }
         let message = serde_json::json!({ "device": device, "user": user }).to_string();
+        library.set_author(user.into(), device.into());
         let engine = Engine(Arc::new(Inner {
-            host, api, repo, message,
-            live: Mutex::new(Live { state, docs: HashMap::new(), seen: HashMap::new(), forks: HashMap::new(), connected: false }),
+            host, library, documents, api, repo, message,
+            live: Mutex::new(Live { state, docs: HashMap::new(), seen: HashMap::new(), connected: false }),
             stopped: Default::default(),
             rendered: tokio::sync::broadcast::channel(64).0,
         }));
+        // Each edit an editor writes into the library goes up straight away.
+        let (weak, runtime) = (Arc::downgrade(&engine.0), tokio::runtime::Handle::current());
+        engine.0.library.on_local_change(Box::new(move |id: &str| {
+            let (weak, id) = (weak.clone(), id.to_string());
+            runtime.spawn(async move {
+                if let Some(inner) = weak.upgrade() && let Err(e) = Engine(inner).edited(&id).await { eprintln!("Goby: note {id}'s edit not sent: {e}"); }
+            });
+        }));
         let mut live = engine.0.live.lock().await;
         for (id, entry) in live.state.entries.clone() {
+            engine.map(&id, &entry);
             // From storage only: one that isn't there is fetched on the next catch-up.
             if let (Some(s), Some(p)) = (engine.local(&entry.document).await, engine.local(&entry.personal_document).await) {
                 engine.hold(&mut live, &id, s, p);
             }
         }
-        for id in live.state.paused.clone() {
-            let load = |part| engine.0.host.load(format!("{PAUSED}/{id}/{part}").into()).and_then(|b| Automerge::load(&b).ok());
-            if let (Some(s), Some(p)) = (load("shared"), load("personal")) { live.forks.insert(id, (s, p)); }
-        }
         drop(live);
         Ok(engine)
+    }
+
+    pub fn library(&self) -> &Arc<NoteLibrary> { &self.0.library }
+
+    /// Tells `LibraryStorage` which note an entry's documents are, and the library the note's role. A personal document
+    /// is the library's only once it's adopted it; until then samod keeps the server's on its own.
+    fn map(&self, id: &str, entry: &NoteEntry) {
+        let mut documents = self.0.documents.lock().unwrap();
+        documents.insert(entry.document.clone(), (id.to_string(), Part::Shared));
+        if self.0.library.personal_id(id).as_deref() == Some(&entry.personal_document) {
+            documents.insert(entry.personal_document.clone(), (id.to_string(), Part::Personal));
+        }
+        drop(documents);
+        self.0.library.set_role(id, Some(&entry.role));
     }
 
     /// Connects to `/api/ws`, reconnecting when the connection drops. The stream says each time it connects (true),
@@ -183,11 +220,13 @@ impl Engine {
         self.0.repo.stop().await;
     }
 
-    /// Every note's documents, and the engine's state, removed from storage (signing out).
+    /// The engine's state and the documents it kept of its own removed from storage (signing out). The library's
+    /// documents stay: they're the notes.
     pub async fn forget(&self) {
         self.stop().await;
         let mut live = self.0.live.lock().await;
         for s in self.0.host.load_prefix("sync/".into()) { self.0.host.remove(s.key); }
+        for id in live.state.entries.keys() { self.0.library.set_role(id, None); }
         live.docs.clear();
         live.seen.clear();
         live.state = State::default();
@@ -207,44 +246,41 @@ impl Engine {
 
     // Pausing
 
-    pub async fn paused(&self) -> BTreeSet<String> { self.0.live.lock().await.state.paused.clone() }
-
-    /// Stops the note's changes going up or coming down on this device: its edits go into forks of its documents,
-    /// which nothing syncs. It stays paused across launches.
-    pub async fn pause(&self, id: &str) {
-        let id = key(id);
-        let mut live = self.0.live.lock().await;
-        if !live.state.paused.insert(id.clone()) { return; }
-        if let Some((s, p)) = live.docs.get(&id) {
-            let forks = (s.with_document(|d| d.fork()), p.with_document(|d| d.fork()));
-            live.forks.insert(id.clone(), forks);
-            self.save_forks(&mut live, &id);
-        }
-        self.save_state(&live);
+    /// The notes paused both ways on this device (specs/features/sync.md, "The sync indicator in a note").
+    pub async fn paused(&self) -> BTreeSet<String> {
+        let live = self.0.live.lock().await;
+        live.state.paused_incoming.intersection(&live.state.paused_outgoing).cloned().collect()
     }
 
-    /// Merges both ways, as after being offline: the edits made while paused go up, others' come down.
-    pub async fn resume(&self, id: &str) -> Result<()> {
+    /// Whether the note's changes from elsewhere, and its changes made here, are held back on this device.
+    pub async fn paused_directions(&self, id: &str) -> (bool, bool) {
+        let live = self.0.live.lock().await;
+        (live.state.incoming(&key(id)), live.state.outgoing(&key(id)))
+    }
+
+    /// Stops the note's changes going up and coming down on this device. It stays paused across launches.
+    pub async fn pause(&self, id: &str) -> Result<()> { self.set_paused(id, true, true).await }
+
+    /// Exchanges both ways, as after being offline: the edits made while paused go up, others' come down.
+    pub async fn resume(&self, id: &str) -> Result<()> { self.set_paused(id, false, false).await }
+
+    /// Holds back, or lets through, each direction on its own: `incoming` (changes from elsewhere coming into the
+    /// note here) and `outgoing` (changes made here going to everyone else). What a direction held back is exchanged
+    /// as soon as it's let through, so the note merges both ways. Kept across launches.
+    pub async fn set_paused(&self, id: &str, incoming: bool, outgoing: bool) -> Result<()> {
         let id = key(id);
         let mut live = self.0.live.lock().await;
-        if !live.state.paused.remove(&id) { return Ok(()); }
+        let was = (live.state.incoming(&id), live.state.outgoing(&id));
+        if was == (incoming, outgoing) { return Ok(()); }
+        let state = &mut live.state;
+        for (set, on) in [(&mut state.paused_incoming, incoming), (&mut state.paused_outgoing, outgoing)] {
+            if on { set.insert(id.clone()); } else { set.remove(&id); }
+        }
         self.save_state(&live);
-        for s in self.0.host.load_prefix(format!("{PAUSED}/{id}/").into()) { self.0.host.remove(s.key); }
-        if let (Some((mut fs, mut fp)), Some((s, p))) = (live.forks.remove(&id), live.docs.get(&id)) {
-            s.with_document(|d| d.merge(&mut fs))?;
-            p.with_document(|d| d.merge(&mut fp))?;
-            // `seen` stays at the forks' heads, so what others changed while paused is rendered.
-        } else if live.connected && !live.state.entries.contains_key(&id) {
+        if !outgoing && !live.docs.contains_key(&id) && live.connected && !live.state.entries.contains_key(&id) {
             self.upload(&mut live, &id).await?;
         }
         self.render(&mut live, &id)
-    }
-
-    fn save_forks(&self, live: &mut Live, id: &str) {
-        if let Some((s, p)) = live.forks.get_mut(id) {
-            self.0.host.put(format!("{PAUSED}/{id}/shared").into(), s.save());
-            self.0.host.put(format!("{PAUSED}/{id}/personal").into(), p.save());
-        }
     }
 
     /// The note was deleted for everyone, or this person was taken off it (a notice said so).
@@ -280,33 +316,24 @@ impl Engine {
         }
         for (id, entry) in &remote {
             live.state.entries.insert(id.clone(), entry.clone());
+            self.map(id, entry);
             if !live.docs.contains_key(id) {
-                // A note another device has only just registered may not have its documents up yet: the next catch-up has it.
-                // The server has nothing for a document of a note this device has (an older server emptied small
-                // ones, or an upload stopped after registering): it's made again from the note, to be held and go up
-                // from the next start (samod won't look in storage again for one it found nowhere).
-                let made = |personal: bool| -> Option<Vec<u8>> {
-                    let note = self.note(id)?;
-                    if !personal && entry.role == "viewer" { return None; }
-                    let (mut s, mut p) = (sync::new_shared_document(), sync::new_personal_document());
-                    sync::save(&note, &mut s, &mut p, entry.role != "editor", &self.0.message, now()).ok()?;
-                    Some(if personal { p.save() } else { s.save() })
-                };
-                let shared = self.fetch_or_make(&entry.document, || made(false)).await;
-                let personal = self.fetch_or_make(&entry.personal_document, || made(true)).await;
+                // A note another device has only just registered may not have its documents up yet: the next catch-up has
+                // it. A note this device has is found in the library, so the server gets it even if it has nothing.
+                let shared = self.fetch(&entry.document).await;
+                let personal = self.fetch(&entry.personal_document).await;
                 let (shared, personal) = match (shared, personal) {
                     (Ok(s), Ok(p)) => (s, p),
                     (Err(e), _) | (_, Err(e)) => { eprintln!("Goby: note {id} not fetched yet: {e}"); continue; }
                 };
                 self.hold(&mut live, id, shared, personal);
-                if self.note(id).is_some() { self.write(&mut live, id)?; } else { live.seen.remove(id); }
             }
             // One note that can't be read (still in mapping 1, with no device yet to rewrite it) holds up no others.
             if let Err(e) = self.render(&mut live, id) { eprintln!("Goby: note {id} not read: {e}"); }
         }
-        let ids: Vec<String> = self.0.host.note_ids().iter().map(|i| key(i)).collect();
+        let ids: Vec<String> = self.0.library.ids();
         for id in ids {
-            if remote.contains_key(&id) || live.state.paused.contains(&id) { continue; }
+            if remote.contains_key(&id) || live.state.outgoing(&id) { continue; }
             self.upload(&mut live, &id).await?;
         }
         self.save_state(&live);
@@ -325,21 +352,13 @@ impl Engine {
             Err(e) => return Err(e.into()),
         };
         live.state.entries.insert(id.to_string(), entry.clone());
-        // samod has no import: the new document goes into its storage under the note's ID, then it's found there.
-        let doc_id = doc_id(&entry.document)?;
-        let parts = [DOCS.to_string(), doc_id.to_string(), "snapshot".into(), "new".into()];
-        // Made with the note in it, as one change, so no device ever fetches it half made. (Its personal values go into
-        // the server's personal document below.)
-        let mut shared = sync::new_shared_document();
-        if let Some(note) = self.note(id) {
-            sync::save(&note, &mut shared, &mut sync::new_personal_document(), true, &self.0.message, now())?;
-        }
-        self.0.host.put(parts.join("/").into(), shared.save());
+        // The library's shared document goes up as it is, its history with it: `LibraryStorage` gives it to samod.
+        self.map(id, &entry);
         let shared = self.local(&entry.document).await.ok_or_else(|| EngineError::Other("new document not found".into()))?;
-        // The server made the personal document, so no two devices make one at once.
+        // The server made the personal document, so no two devices make one at once; `hold` adopts it.
         let personal = self.fetch(&entry.personal_document).await?;
         self.hold(live, id, shared, personal);
-        self.write(live, id)?;
+        self.exchange(live, id)?;
         self.save_state(live);
         Ok(())
     }
@@ -350,46 +369,47 @@ impl Engine {
             .ok_or_else(|| EngineError::Other(format!("the server doesn't have document {id}")))
     }
 
-    /// A document from storage or the server. One the server has nothing for is put in storage as `made` gives it, if it
-    /// gives one, for the next start.
-    async fn fetch_or_make(&self, id: &str, made: impl FnOnce() -> Option<Vec<u8>>) -> Result<DocHandle> {
-        let found = self.fetch(id).await;
-        if let Err(EngineError::Other(e)) = &found && e.starts_with("the server doesn't have")
-            && self.0.host.load_prefix(format!("{DOCS}/{}/", doc_id(id)?).into()).is_empty() && let Some(bytes) = made() {
-            eprintln!("Goby: the server has nothing for document {id}; made again from the note, held from the next start");
-            self.0.host.put(format!("{DOCS}/{}/snapshot/new", doc_id(id)?).into(), bytes);
-        }
-        found
-    }
-
-    /// A document from storage only.
+    /// A document from storage only: the library's, or one samod kept.
     async fn local(&self, id: &str) -> Option<DocHandle> {
+        let in_library = self.0.documents.lock().unwrap().get(id).cloned()
+            .is_some_and(|(note, _)| self.0.library.heads(&note).is_some());
         let id = doc_id(id).ok()?;
-        let prefix = format!("{DOCS}/{id}/");
-        if self.0.host.load_prefix(prefix.into()).is_empty() { return None; }
+        if !in_library && self.0.host.load_prefix(format!("{DOCS}/{id}/").into()).is_empty() { return None; }
         self.0.repo.find(id).await.ok().flatten()
     }
 
     /// Takes a note off this device: it was deleted for everyone, or this person was taken off it.
     fn remove(&self, live: &mut Live, id: &str) {
         if let Some(entry) = live.state.entries.remove(id) { self.drop_docs(live, id, &entry); }
-        self.0.host.delete_note(id.into());
+        self.0.library.remove(id);
         self.save_state(live);
     }
 
     fn drop_docs(&self, live: &mut Live, id: &str, entry: &NoteEntry) {
         live.docs.remove(id);
         live.seen.remove(id);
-        live.forks.remove(id);
-        live.state.paused.remove(id);
-        for s in self.0.host.load_prefix(format!("{PAUSED}/{id}/").into()) { self.0.host.remove(s.key); }
+        live.state.paused_incoming.remove(id);
+        live.state.paused_outgoing.remove(id);
+        self.0.library.set_role(id, None);
         for doc in [&entry.document, &entry.personal_document] {
+            self.0.documents.lock().unwrap().remove(doc);
             let Ok(d) = doc_id(doc) else { continue };
             for s in self.0.host.load_prefix(format!("{DOCS}/{d}/").into()) { self.0.host.remove(s.key); }
         }
     }
 
     // Changes going up
+
+    /// An editor changed a note in the library: what it did goes up, after any image it brought in that the server
+    /// doesn't have yet.
+    async fn edited(&self, id: &str) -> Result<()> {
+        let id = key(id);
+        let mut live = self.0.live.lock().await;
+        if !live.docs.contains_key(&id) { drop(live); return self.note_changed(&id).await; }
+        let new_image = self.note(&id).is_some_and(|n| images(&n).iter().any(|i| !live.state.uploaded.contains(i)));
+        if new_image && live.connected { self.sync_images(&mut live).await; }
+        self.exchange(&mut live, &id)
+    }
 
     /// The app saved a note (or deleted it, when it no longer has it).
     pub async fn note_changed(&self, id: &str) -> Result<()> {
@@ -406,34 +426,82 @@ impl Engine {
         if live.docs.contains_key(&id) {
             // Images go up first, so the server has them by the time others get the change that uses them.
             if live.connected { self.sync_images(&mut live).await; }
-            self.write(&mut live, &id)?;
-        } else if live.connected && !live.state.entries.contains_key(&id) && !live.state.paused.contains(&id) {
+            self.exchange(&mut live, &id)?;
+        } else if live.connected && !live.state.entries.contains_key(&id) && !live.state.outgoing(&id) {
             self.upload(&mut live, &id).await?;
         }
         Ok(())
     }
 
-    /// Writes the app's copy of the note into its documents, as one change each made by this device. It's written as a
-    /// change from what the app's copy was last read from or written into (`seen`), so changes from elsewhere that
-    /// haven't reached the app yet are merged with it, not undone.
-    fn write(&self, live: &mut Live, id: &str) -> Result<()> {
-        let role = live.state.entries.get(id).map(|e| e.role.clone());
-        let Some(note) = self.note(id) else { return Ok(()) };
-        if role.as_deref() == Some("viewer") { return Ok(()); }
-        let owner = role.as_deref() != Some("editor");
-        let (message, time) = (self.0.message.clone(), now());
-        if let Some((s, p)) = live.forks.get_mut(id) {
-            // Nothing else writes into a paused note's forks.
-            let seen = sync::save_at(&note, s, p, None, owner, &message, time)?;
-            live.seen.insert(id.to_string(), seen);
-            self.save_forks(live, id);
-            return Ok(());
-        }
+    /// Exchanges what's new between a note's handles and the library's documents: the library's own changes go to
+    /// the handles (and so up), unless outgoing is paused, and others' to the library (which tells the app), unless
+    /// incoming is. The first time both are let through, the server's personal document is adopted, with this device's
+    /// personal values written into it.
+    fn exchange(&self, live: &mut Live, id: &str) -> Result<()> {
+        let (hold_in, hold_out) = (live.state.incoming(id), live.state.outgoing(id));
+        if hold_in && hold_out { return Ok(()); }
         let Some((shared, personal)) = live.docs.get(id) else { return Ok(()) };
-        let base = live.seen.get(id).cloned();
-        // Changes from elsewhere that the app hasn't read stay unseen, to render next.
-        let seen = shared.with_document(|s| personal.with_document(|p| sync::save_at(&note, s, p, base.as_ref(), owner, &message, time)))?;
-        live.seen.insert(id.to_string(), seen);
+        let Some(entry) = live.state.entries.get(id).cloned() else { return Ok(()) };
+        let lib = &self.0.library;
+        let Some(seen) = live.seen.get(id).cloned().filter(|_| lib.heads(id).is_some()) else {
+            // Deleted here, with sync still to hear of it (`note_changed`): not to be made again from its documents.
+            if live.seen.contains_key(id) { return Ok(()); }
+            // A note this device doesn't have yet: made from its documents, which is incoming.
+            if hold_in { return Ok(()); }
+            let s = shared.with_document(|d: &mut Automerge| d.get_changes(&[]));
+            let p = personal.with_document(|d: &mut Automerge| d.get_changes(&[]));
+            if s.is_empty() { return Ok(()); } // Still arriving.
+            let host = self.0.host.clone();
+            lib.take_in(id, s, p, &entry.personal_document, |n| {
+                let json = host.shared_note_arrives(serde_json::Value::Object(n.clone()).to_string());
+                serde_json::from_str(&json).unwrap_or(n)
+            })?;
+            self.0.documents.lock().unwrap().insert(entry.personal_document.clone(), (id.to_string(), Part::Personal));
+            live.seen.insert(id.to_string(), lib.heads(id).unwrap_or_default());
+            return Ok(());
+        };
+        let mut seen = seen;
+        // Until it's adopted, the two personal documents have separate histories, and aren't exchanged.
+        let adopted = lib.personal_id(id).as_deref() == Some(&entry.personal_document);
+        if !adopted && !hold_in && !hold_out {
+            // The server's personal document becomes the library's, with this device's values in it.
+            let note = lib.note_value(id).unwrap_or_default();
+            let owner = entry.role != "editor";
+            let (message, time) = (self.0.message.clone(), now());
+            let doc = personal.with_document(|p: &mut Automerge| -> Result<Automerge> {
+                let mut throwaway = shared.with_document(|s: &mut Automerge| s.fork());
+                let base = (throwaway.get_heads(), p.get_heads());
+                sync::save_at(&note, &mut throwaway, p, Some(&base), owner, &message, time)?;
+                Ok(p.clone())
+            })?;
+            lib.adopt(id, doc, &entry.personal_document);
+            self.0.documents.lock().unwrap().insert(entry.personal_document.clone(), (id.to_string(), Part::Personal));
+            seen.1 = personal.with_document(|p: &mut Automerge| p.get_heads());
+        }
+        let personal_too = lib.personal_id(id).as_deref() == Some(&entry.personal_document);
+        // The library's own changes up (a viewer's shared document has none).
+        let mut sent = std::collections::HashSet::new();
+        // The library's heads as its changes were taken: an editor may write more while this runs, which go next time.
+        let mut sent_up_to = seen.clone();
+        if !hold_out && let Some((s, p, heads)) = lib.changes_since(id, &seen) {
+            sent_up_to = heads;
+                sent.extend(s.iter().chain(&p).map(|c| c.hash()));
+            if !s.is_empty() && entry.role != "viewer" { shared.with_document(|d: &mut Automerge| d.apply_changes(s))?; }
+            if !p.is_empty() && personal_too { personal.with_document(|d: &mut Automerge| d.apply_changes(p))?; }
+        }
+        // Others' down: what the handles have after `seen` that the library didn't just send.
+        if !hold_in {
+            let theirs = |c: Vec<automerge::Change>| c.into_iter().filter(|c| !sent.contains(&c.hash())).collect::<Vec<_>>();
+            let s = theirs(shared.with_document(|d: &mut Automerge| d.get_changes(&seen.0)));
+            let p = if personal_too { theirs(personal.with_document(|d: &mut Automerge| d.get_changes(&seen.1))) } else { vec![] };
+                if !s.is_empty() || !p.is_empty() { lib.take_in(id, s, p, &entry.personal_document, |n| n)?; }
+        }
+        // What both sides have now. With incoming let through, the library has all the handles have, so it's the
+        // handles' heads; with it held back, the handles have all the library had when its changes were sent.
+        let handle_heads = heads(shared, personal);
+        let now = if hold_in { (sent_up_to.0, if personal_too { sent_up_to.1 } else { seen.1 }) }
+            else { (handle_heads.0, if personal_too { handle_heads.1 } else { seen.1 }) };
+        live.seen.insert(id.to_string(), now);
         Ok(())
     }
 
@@ -441,43 +509,29 @@ impl Engine {
 
     /// Keeps a note's documents, and renders them whenever someone else's changes arrive.
     fn hold(&self, live: &mut Live, id: &str, shared: DocHandle, personal: DocHandle) {
-        live.seen.insert(id.to_string(), heads(&shared, &personal));
+        // The library's documents and the handles start out with what they share: for a note the library gave samod,
+        // its heads; for one fetched, nothing yet.
+        let handles = heads(&shared, &personal);
+        match self.0.library.heads(id) {
+            Some(l) if l.0 == handles.0 => { live.seen.insert(id.to_string(), (l.0, if l.1 == handles.1 { l.1 } else { vec![] })); }
+            Some(l) => {
+                // Fetched from the server while the library has the note: what both have is what they share.
+                let common = |h: &[ChangeHash], l: &[ChangeHash]| l.iter().filter(|x| h.contains(x)).cloned().collect::<Vec<_>>();
+                live.seen.insert(id.to_string(), (common(&handles.0, &l.0), vec![]));
+            }
+            None => { live.seen.remove(id); }
+        }
         let changes = futures::stream::select(shared.changes(), personal.changes());
         live.docs.insert(id.to_string(), (shared, personal));
         let (weak, id) = (Arc::downgrade(&self.0), id.to_string());
         tokio::spawn(watch(weak, id, changes));
     }
 
-    /// Reads the note back from its documents into the app, if someone else changed them.
+    /// Takes others' changes into the library, the window's waiting edits saved first so they merge.
     fn render(&self, live: &mut Live, id: &str) -> Result<()> {
-        if live.state.paused.contains(id) { return Ok(()); }
-        let Some((shared, personal)) = live.docs.get(id) else { return Ok(()) };
-        // A note still in mapping 1 is rewritten in mapping 2 (by `write`) by a device that has it, changed or not.
-        let old = shared.with_document(|s| sync::is_mapping_2(s).is_ok_and(|v| !v));
-        if !old && live.seen.get(id) == Some(&heads(shared, personal)) { return Ok(()); }
-        // The window's waiting edits are saved and written in first, so they merge rather than being overwritten.
+        if live.state.both(id) || !live.docs.contains_key(id) { return Ok(()); }
         self.0.host.flush_edits(id.into());
-        if self.note(id).is_some() { self.write(live, id)?; }
-        let Some((shared, personal)) = live.docs.get(id) else { return Ok(()) };
-        let device = self.note(id);
-        // Read under the same locks as the heads: a change arriving between the two would be in the note but not in
-        // `seen`, and the next `write` would put it in again as this device's (typing doubled on the other device).
-        let (now, note) = shared.with_document(|s| personal.with_document(|p| {
-            ((s.get_heads(), p.get_heads()), sync::read(s, Some(p), device.as_ref()))
-        }));
-        let mut note = note?;
-        // A document still arriving may not have its props yet: the note is still this one.
-        note.insert("id".into(), id.into());
-        let role = live.state.entries.get(id).map(|e| e.role.as_str());
-        let personal_empty = personal.with_document(|p| {
-            p.get(automerge::ROOT, "props").ok().flatten().is_none_or(|(_, props)| p.length(&props) == 0)
-        });
-        if device.is_none() && role != Some("owner") && personal_empty {
-            let json = self.0.host.shared_note_arrives(serde_json::Value::Object(note).to_string());
-            note = serde_json::from_str(&json).map_err(|e| EngineError::Other(e.to_string()))?;
-        }
-        live.seen.insert(id.to_string(), now);
-        if device.as_ref() != Some(&note) { self.0.host.save_note(serde_json::Value::Object(note).to_string()); }
+        self.exchange(live, id)?;
         let _ = self.0.rendered.send(id.to_string());
         Ok(())
     }
@@ -487,10 +541,12 @@ impl Engine {
     /// Told the ID of each note after a change from elsewhere was handed to the app.
     pub fn rendered(&self) -> tokio::sync::broadcast::Receiver<String> { self.0.rendered.subscribe() }
 
-    /// The version of the note the app's copy was last written from or read into, which its cursors are measured in:
-    /// the shared document's heads, in hex.
+    /// The version of the note the app has, which its cursors are measured in: the library's shared document's
+    /// heads, in hex.
     pub async fn version(&self, id: &str) -> Option<Vec<String>> {
-        self.0.live.lock().await.seen.get(&key(id)).map(|(s, _)| s.iter().map(|h| h.to_string()).collect())
+        let live = self.0.live.lock().await;
+        live.docs.get(&key(id))?;
+        self.0.library.heads(id).map(|(s, _)| s.iter().map(|h| h.to_string()).collect())
     }
 
     /// Moves `offsets` (UTF-16, in the note's text as at `version`, another device's) to the text as the app's copy has
@@ -499,7 +555,7 @@ impl Engine {
         let version: Vec<ChangeHash> = version.iter().map(|h| h.parse().ok()).collect::<Option<_>>()?;
         let live = self.0.live.lock().await;
         let (shared, _) = live.docs.get(&key(id))?;
-        let seen = live.seen.get(&key(id))?.0.clone();
+        let seen = self.0.library.heads(id)?.0;
         shared.with_document(|d: &mut Automerge| sync::place(d, &version, &seen, offsets))
     }
 
@@ -525,9 +581,7 @@ impl Engine {
 
     // Helpers
 
-    fn note(&self, id: &str) -> Option<Note> {
-        self.0.host.note(id.into()).and_then(|j| serde_json::from_str(&j).ok())
-    }
+    fn note(&self, id: &str) -> Option<Note> { self.0.library.note_value(id) }
 
     fn save_state(&self, live: &Live) {
         self.0.host.put(STATE_KEY.into(), serde_json::to_vec(&live.state).unwrap_or_default());
@@ -548,6 +602,15 @@ async fn watch(weak: Weak<Inner>, id: String, mut changes: impl futures::Stream 
     }
 }
 
+/// The images a note uses, its tables' cells' included.
+fn images(n: &Note) -> Vec<String> {
+    let files = |v: Option<&serde_json::Value>| v.and_then(|v| v.as_array()).into_iter().flatten()
+        .filter_map(|i| i.get("file")?.as_str().map(String::from)).collect::<Vec<_>>();
+    let mut out = files(n.get("images"));
+    for t in n.get("tables").and_then(|t| t.as_array()).into_iter().flatten() { out.extend(files(t.get("images"))); }
+    out
+}
+
 /// Seconds since 1970, for each change's time.
 pub(crate) fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
@@ -564,37 +627,65 @@ fn doc_id(id: &str) -> Result<DocumentId> {
     DocumentId::from_str(id).map_err(|_| EngineError::Other(format!("bad document ID {id}")))
 }
 
-/// The app's storage, as `samod`'s: keys under `sync/docs/`.
-#[derive(Clone)]
-struct HostStorage(Arc<dyn SyncHost>);
+#[derive(Clone, Copy, Debug)]
+enum Part { Shared, Personal }
 
-impl HostStorage {
+/// samod's storage. A document that's a note's is the library's, given whole as one snapshot; what samod writes for it
+/// is already in the library (`exchange` puts it there), so it's dropped. Other documents (ones being fetched) are kept
+/// in the app's storage under `sync/docs/`, as samod lays them out.
+#[derive(Clone)]
+struct LibraryStorage {
+    host: Arc<dyn SyncHost>,
+    library: Arc<NoteLibrary>,
+    documents: Arc<std::sync::Mutex<HashMap<String, (String, Part)>>>,
+}
+
+impl LibraryStorage {
     fn path(key: &StorageKey) -> String {
         std::iter::once(DOCS.to_string()).chain(key.into_iter().map(|p| p.to_string())).collect::<Vec<_>>().join("/")
     }
     fn key(path: &str) -> Option<StorageKey> {
         StorageKey::from_parts(path.strip_prefix(DOCS)?.trim_start_matches('/').split('/')).ok()
     }
+    /// The note a key's document is, if it's one.
+    fn note(&self, key: &StorageKey) -> Option<(String, String, Part)> {
+        let doc = key.into_iter().next()?.to_string();
+        let (note, part) = self.documents.lock().unwrap().get(&doc).cloned()?;
+        Some((doc, note, part))
+    }
+    fn bytes(&self, note: &str, part: Part) -> Option<Vec<u8>> {
+        self.library.with_docs(note, |s, p| match part { Part::Shared => s.save(), Part::Personal => p.save() })
+    }
 }
 
-impl Storage for HostStorage {
+impl Storage for LibraryStorage {
     fn load(&self, key: StorageKey) -> impl Future<Output = Option<Vec<u8>>> + Send {
-        let v = self.0.load(Self::path(&key));
+        let v = match self.note(&key) {
+            Some((_, note, part)) => {
+                let parts: Vec<String> = key.into_iter().map(|p| p.to_string()).collect();
+                (parts.len() == 3 && parts[1] == "snapshot" && parts[2] == "library").then(|| self.bytes(&note, part)).flatten()
+            }
+            None => self.host.load(Self::path(&key)),
+        };
         async move { v }
     }
     fn load_range(&self, prefix: StorageKey) -> impl Future<Output = HashMap<StorageKey, Vec<u8>>> + Send {
-        let found = self.0.load_prefix(Self::path(&prefix)).into_iter()
-            .filter_map(|s| Some((Self::key(&s.key)?, s.data)))
-            .filter(|(k, _)| prefix.is_prefix_of(k))
-            .collect();
+        let found = match self.note(&prefix) {
+            Some((doc, note, part)) => self.bytes(&note, part).into_iter()
+                .filter_map(|b| Some((StorageKey::from_parts([doc.as_str(), "snapshot", "library"]).ok()?, b))).collect(),
+            None => self.host.load_prefix(Self::path(&prefix)).into_iter()
+                .filter_map(|s| Some((Self::key(&s.key)?, s.data)))
+                .filter(|(k, _)| prefix.is_prefix_of(k))
+                .collect(),
+        };
         async move { found }
     }
     fn put(&self, key: StorageKey, data: Vec<u8>) -> impl Future<Output = ()> + Send {
-        self.0.put(Self::path(&key), data);
+        if self.note(&key).is_none() { self.host.put(Self::path(&key), data); }
         async {}
     }
     fn delete(&self, key: StorageKey) -> impl Future<Output = ()> + Send {
-        self.0.remove(Self::path(&key));
+        if self.note(&key).is_none() { self.host.remove(Self::path(&key)); }
         async {}
     }
 }

@@ -19,10 +19,21 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     var lastLine = NSTextStorage.LastLine()
     var isRestyling = false
     private var isReplacingContent = false
-    /// The note's editor, which is the core's, and its undo history (`NoteTextView+Editor`).
-    let core = try! NoteEditor(file: "{\"id\":\"00000000-0000-0000-0000-000000000000\",\"formatVersion\":2,\"text\":\"\"}",
-                               settings: EditSettings(autoPairs: [], smartQuotes: nil, tabTypesTab: false, numberedFormats: [], widgetChar: "",
-                                                      widgetAliases: [], smartChecklists: false))
+    /// Settings for an editor until `updateCoreSettings` gives it the app's.
+    static let blankSettings = EditSettings(autoPairs: [], smartQuotes: nil, tabTypesTab: false, numberedFormats: [], widgetChar: "",
+                                            widgetAliases: [], smartChecklists: false)
+    /// The note's editor, which is the core's, and its undo history (`NoteTextView+Editor`). A note window's is the
+    /// library's (`bind`), so each edit goes into the note's documents as it's made; others' (cells, checks) are their own.
+    private(set) var core = try! NoteEditor(file: "{\"id\":\"00000000-0000-0000-0000-000000000000\",\"formatVersion\":2,\"text\":\"\"}",
+                                            settings: NoteTextView.blankSettings)
+    /// The editor is the library's note's.
+    private(set) var isBound = false
+
+    /// Edits go into the library's note through `editor` (`NoteLibrary.open`): call before `setContent`.
+    func bind(to editor: NoteEditor) {
+        core = editor
+        isBound = true
+    }
     private(set) lazy var noteUndo = NoteUndoManager(self)
     /// (None while AppKit is asked about an edit: it would register its own undo of it, whatever `allowsUndo` is.)
     public override var undoManager: UndoManager? { isAskingAppKit ? nil : noteUndo }

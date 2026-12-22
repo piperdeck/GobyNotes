@@ -237,6 +237,61 @@ pub struct Editor {
     trigger_changes: usize,
     /// What the next step's `cells` are.
     cell_cursors: Option<(Vec<CellCursor>, Vec<CellCursor>)>,
+    /// Every change made here since the journal was last taken, for the note's documents (`take_journal`). Changes
+    /// from elsewhere (`receive`) aren't in it: they came from the documents.
+    journal: Journal,
+    receiving: bool,
+    /// Tests write every change into a pair of documents as it's made (`check_documents`).
+    #[cfg(test)]
+    documents: Option<(automerge::Automerge, automerge::Automerge)>,
+}
+
+/// What an editor did to its note since the journal was last taken.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Journal {
+    /// The changes to its text, in order.
+    pub changes: Vec<Change>,
+    /// The note changed (its text, or keys beside it): write it.
+    pub changed: bool,
+    /// It started again with a note of its own (`load`): write it whole.
+    pub whole: bool,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Off for the rest of a test that makes many thousands of editors, once it's checked enough of them.
+    pub(crate) static CHECK_DOCUMENTS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+#[cfg(test)]
+impl Editor {
+    /// The text before a change, the documents made from the note the first time.
+    fn check_documents_before(&mut self) -> (Vec<u16>, Option<serde_json::Value>) {
+        if self.documents.is_none() {
+            let (mut s, mut p) = (crate::sync::new_shared_document(), crate::sync::new_personal_document());
+            crate::sync::save(&self.content.to_note(), &mut s, &mut p, true, "", 0).expect("the note goes into documents");
+            self.documents = Some((s.document().clone(), p.document().clone()));
+        }
+        (self.content.text.clone(), self.content.to_note().get("collapsed").cloned())
+    }
+
+    /// Every change, written into the documents as its splice, leaves their text exactly the editor's, before the rest
+    /// of the note is written; and the documents then read as the note.
+    fn check_documents(&mut self, (before, folded): (Vec<u16>, Option<serde_json::Value>), c: &Change) {
+        let note = self.content.to_note();
+        let folds = note.get("collapsed") != folded.as_ref();
+        let (s, p) = self.documents.as_mut().unwrap();
+        let splice = crate::sync::Splice { at: c.at, removed: c.removed, text: &c.text };
+        crate::sync::save_edit(&note, &before, &[splice], folds, s, p, true, "", 0).expect("the change goes into the documents");
+        let read = crate::sync::read(&*s, Some(&*p), Some(&note)).expect("the documents read");
+        assert_eq!(read.get("text"), note.get("text"), "the documents' text after {c:?}");
+        // And everything else: writing the whole note into them now finds nothing left to write.
+        use automerge::transaction::Transactable;
+        let (mut s2, mut p2) = (s.fork(), p.fork());
+        let (mut ts, mut tp) = (s2.transaction(), p2.transaction());
+        crate::sync::apply(&note, &mut ts, &mut tp, true).expect("the note goes into the documents");
+        assert_eq!((ts.pending_ops(), tp.pending_ops()), (0, 0), "the edit left something unwritten after {c:?}: {note:?}");
+    }
 }
 
 impl Editor {
@@ -245,8 +300,14 @@ impl Editor {
             content, settings, is_cell: false, worked_out: Default::default(), closers: BTreeSet::new(), dash_bullets: Vec::new(), typing: None, undo: Vec::new(), redo: Vec::new(),
             run_broken: false, output: Vec::new(), pending: Vec::new(), step_before: Vec::new(), effects: Vec::new(),
             guarded: Vec::new(), refused: false, several: false, held: None, trigger_changes: 0, cell_cursors: None,
+            journal: Journal::default(), receiving: false,
+            #[cfg(test)]
+            documents: None,
         }
     }
+
+    /// What's been done here since the last time, for the note's documents.
+    pub fn take_journal(&mut self) -> Journal { std::mem::take(&mut self.journal) }
 
     /// Does what `input` does at `selection` (the main selection first).
     pub fn input(&mut self, input: Input, selection: &[Span]) -> Edit {
@@ -425,7 +486,15 @@ impl Editor {
     }
 
     fn apply(&mut self, c: &Change) -> Change {
+        #[cfg(test)]
+        let before = (!self.receiving && CHECK_DOCUMENTS.get()).then(|| self.check_documents_before());
         let inverse = self.content.apply(c);
+        if !self.receiving {
+            self.journal.changes.push(c.clone());
+            self.journal.changed = true;
+            #[cfg(test)]
+            if let Some(before) = before { self.check_documents(before, c); }
+        }
         *self.worked_out.borrow_mut() = None;
         let end = c.at + c.removed;
         self.closers = std::mem::take(&mut self.closers).into_iter()

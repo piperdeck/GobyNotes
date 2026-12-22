@@ -122,8 +122,8 @@ pub async fn plan(api: &Api, local: &[String]) -> Result<Plan, ApiError> {
 
 impl Session {
     /// Starts syncing as a signed-in device (`api` has its token), and keeps at it until `stop` or `sign_out`.
-    pub async fn start(host: Arc<dyn SyncHost>, api: Api, username: &str, device: &str) -> Result<Session, EngineError> {
-        let engine = Engine::start(host.clone(), api.clone(), username, device).await?;
+    pub async fn start(host: Arc<dyn SyncHost>, library: Arc<crate::library::NoteLibrary>, api: Api, username: &str, device: &str) -> Result<Session, EngineError> {
+        let engine = Engine::start(host.clone(), library, api.clone(), username, device).await?;
         let session = Session(Arc::new(Inner { host, engine: engine.clone(), username: username.into(), state: Mutex::default() }));
         session.set_status(SyncStatus::Connecting);
 
@@ -359,7 +359,7 @@ impl Session {
         if paused == self.0.engine.paused().await.contains(&note) { return Ok(()); }
         if paused {
             self.send_leave(&note).await;
-            self.0.engine.pause(&note).await;
+            self.0.engine.pause(&note).await?;
             if self.0.state.lock().unwrap().peers.remove(&note).is_some() {
                 self.0.host.event(SyncEvent::Peers { note, peers: vec![] });
             }
@@ -441,7 +441,7 @@ impl Session {
     pub async fn sign_out(&self) {
         let shared: Vec<String> = self.0.engine.entries().await.into_iter().filter(|e| e.role != "owner").map(|e| e.id).collect();
         self.stop().await;
-        for id in shared { self.0.host.delete_note(id.to_uppercase()); }
+        for id in shared { self.0.engine.library().remove(&id); }
         self.0.engine.forget().await;
         let _ = self.api().sign_out("current").await;
     }

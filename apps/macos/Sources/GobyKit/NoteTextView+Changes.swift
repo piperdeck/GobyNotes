@@ -18,8 +18,11 @@ extension NoteTextView {
         let table = tableViews.values.first { $0.active != nil }
         let cells = table?.coreCursors ?? []
         let steps = core.undoCount()
-        guard let result = try? core.receive(file: file, selection: coreSelection,
-                                             table: table.flatMap { location(of: $0.block) }.map(UInt32.init), cells: cells) else { return }
+        let at = table.flatMap { location(of: $0.block) }.map(UInt32.init)
+        // A library's editor takes in what reached the note's documents, from their patches, so each change goes where
+        // it was made; `file` is then only what the window shows.
+        guard let result = try? (isBound ? core.catchUp(selection: coreSelection, table: at, cells: cells)
+                                         : core.receive(file: file, selection: coreSelection, table: at, cells: cells)) else { return }
         noteUndo.dropped(Int(steps) - Int(core.undoCount()))
         guard !result.changes.isEmpty else { return }
         // The first line in view stays where it is when the change is above it.

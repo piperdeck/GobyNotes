@@ -2316,6 +2316,8 @@ fn steps_fit_whatever_comes_from_elsewhere() {
     };
     let (mut kept, mut dropped) = (0, 0);
     for round in 0..500 {
+        // Every change goes into documents too (`Editor::check_documents`): for the first 10 rounds, which is enough (each costs about 0.2 s in a debug build).
+        super::CHECK_DOCUMENTS.set(round < 10);
         let mut ed = editor(start.clone());
         for _ in 0..next(4) + 2 {
             let mut act = |ed: &mut Editor| {

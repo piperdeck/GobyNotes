@@ -66,6 +66,7 @@ impl Editor {
     /// Turns smart checklists on or off for this note (none: the setting decides), and puts its checklists in order.
     pub fn set_smart_checklists(&mut self, choice: Option<bool>, selection: &[Span]) -> Edit {
         self.content.set_smart_checklists(choice);
+        self.journal.changed = true;
         self.conform(selection)
     }
 

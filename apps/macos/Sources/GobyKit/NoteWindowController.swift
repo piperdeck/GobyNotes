@@ -82,6 +82,9 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         chrome.titleField.delegate = self
         chrome.titleField.onDoubleClick = { [weak self] in self?.beginEditingTitle() }
         textView.noteID = note.id
+        if let editor = try? store.library.open(id: note.id.uuidString, settings: NoteTextView.blankSettings) {
+            textView.bind(to: editor)
+        }
         textView.setContent(NoteDocument.attributedString(note))
         textView.onFoldChange = { [weak self] in self?.scheduleSave() }
         textView.onPlaceChange = { [weak self] in self?.reportPresence() }

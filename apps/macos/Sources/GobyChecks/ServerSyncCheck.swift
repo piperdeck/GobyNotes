@@ -31,11 +31,12 @@ enum ServerSyncCheck {
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.received(event) } }
             }
             self.host = host
-            client = try await startSync(host: host, server: server, username: signed.user.username, device: signed.device.id)
+            client = try await startSync(host: host, library: store.library, server: server, username: signed.user.username,
+                                         device: signed.device.id)
             events.mac = self
-            // As SyncSession does: saves here go up, the core's own don't.
+            // As SyncSession does: saves here go up, changes from elsewhere don't.
             observer = NotificationCenter.default.addObserver(forName: .noteStoreDidChange, object: store, queue: nil) { [client] n in
-                guard let id = n.userInfo?["id"] as? UUID, !host.applying, let client else { return }
+                guard let id = n.userInfo?["id"] as? UUID, n.userInfo?["fromCore"] as? Bool != true, let client else { return }
                 Task { try? await client.noteChanged(id: id.uuidString) }
             }
         }

@@ -8,12 +8,13 @@ Extract, don't rewrite. Each step moves one piece into `core/`, replacing Androi
 | --- | --- | --- |
 | 1 | Spike: `core/` crate, UniFFI into both apps, a WebAssembly build, and how it fits each build (an XCFramework for SwiftPM, `cargo-ndk` for Gradle) | Done 2026-12-13 ([writeup](../long/2026-12-13-rust-core-spike.md)) |
 | 2 | The note ↔ Automerge mapping as **mapping version 2 (blocks)**, on the `automerge` crate directly: **used for Android's sync** ([server-sync](../old/server-sync.md), step 5), by the Mac in place of `GobySync`'s mapping, and by the server through the WebAssembly build. Protocol 2 cuts older apps off (approved 2026-12-13). Sync moves into the core on `samod` | Done 2026-12-13 ([writeup](../long/2026-12-13-sync-on-the-core.md)) |
-| 3 | Note storage: the core owns the library, as Automerge documents on disk, behind a storage interface each platform supplies (files on desktops and phones, the server on the web). Done with step 2 if Android's sync needs it | Decided 2026-12-14 (see "Decided (2026-12-14)"): the Automerge documents become the library, with a JSON file written beside each for reading and recovery. Built as step 7.5, after Windows and before iOS. **Includes the links table** for [Linked from](../features/linked-from.md) |
+| 3 | Note storage: the core owns the library, as Automerge documents on disk, behind a storage interface each platform supplies (files on desktops and phones, the server on the web). Done with step 2 if Android's sync needs it | **Done 2026-12-22, as step 7.5** (below). Decided 2026-12-14 with a JSON copy beside each note, revised 2026-12-21 to none. **Includes the links table** for [Linked from](../features/linked-from.md) |
 | 4 | Loading, normalising and writing notes: formatVersion conversion, and JSON byte-identical to today's (`AppleJson`) | Done 2026-12-14 ("Step 4: where it's got to") |
 | 5 | Parsers (line, code, quote, heading, fold, tag), titles, previews and search | Done 2026-12-14 ("Step 5: where it's got to") |
 | 6 | Widgets: evaluation, dependencies, the display model, actions | Done 2026-12-14 ("Step 6: where it's got to") |
 | 7 | **Windows**: the editing rules and undo move into the core as an edit API (decided 2026-12-14, so the Windows editor doesn't port them to C++), then the Qt front end on it ([windows.md](../apps/windows.md)) | Spec written 2026-12-14. The edit API ([edit-api.md](../old/edit-api.md)) done 2026-12-20, with Windows, the Mac and Android on it, on `cross-platform/rust-core/changes-6`, ready to merge. Next for Windows: All Notes, settings, sync and the note window's bar |
-| 7.5 | Complete step 3: Automerge documents owned by the core become the source of truth. | Not done |
+| 7.5 | Complete step 3: Automerge documents owned by the core become the source of truth. | **Done 2026-12-22**, merged into `main` from `cross-platform/rust-core/changes-7` (not released): every app keeps its notes in the core's library of Automerge documents, each edit its own change. See "Step 7.5: the plan", "Step 7.5: where it's got to" and [long/2026-12-22-automerge-library.md](../long/2026-12-22-automerge-library.md) |
+| 7.6 | Our own sync protocol on both ends: the `automerge` crate's sync messages, one exchange per document, over a WebSocket Goby defines, in the core for every app and for the server, replacing `samod` and the server's JavaScript automerge-repo. **Protocol 3**, which cuts older apps off. Only `engine.rs`'s samod side (`LibraryStorage`, the handles) and the server's `/api/ws` change: the library, the editor and the apps' APIs don't. Proposed 2026-12-21 | To decide after 7.5 |
 | 8 | **iOS** ([ios.md](../apps/ios.md)), the edit API's second user | Not started |
 | Later | The web client ([web.md](../apps/web.md)); Linux on the Windows front end | Not started |
 | Aspirational | [P2P sync](../features/p2p-sync.md) and [Goby Monitor](../apps/monitor.md), if there's ever a team | — |
@@ -21,6 +22,8 @@ Extract, don't rewrite. Each step moves one piece into `core/`, replacing Androi
 ## Goal and state
 
 **Goal:** a note's logic is written once, in Rust, in `core/`, and every app is a front end on top of it. That logic is loading, normalising and converting notes, the parsers, widgets, folding and numbering, the editing rules, and the note ↔ Automerge mapping. Adding a platform then means writing its front end, not porting the model again. Today Android is a line-by-line port of the Mac's model (`Parsers.kt`, `WidgetEngine.kt`, `FormatV2`, `NoteSync.kt`), and the server keeps a third copy of the mapping (`apps/server/src/mapping.ts`).
+
+**State (2026-12-22):** step 7.5 is done and merged into `main` (not released): the Mac, Android and Windows keep their notes in the core's library, as Automerge documents ("Step 7.5: where it's got to"). Not yet installed anywhere: the by-hand checks under "Step 7.5: the plan", "Verification", come with installing. Step 7.6 is to decide. Below, the state before it.
 
 **State (2026-12-20):** steps 1, 2, 4, 5 and 6 are done, in `main` and released (the last of them in the Mac's 0.7.2 and Android's 0.7.3) and pushed. **Windows (step 7) is under way:** the edit API is finished (all five phases: the rules and undo in the core, and Windows, the Mac and Android on it), merged into `main` on 2026-12-20 and released in the Mac's 0.7.3 and Android's 0.7.4 ([edit-api.md](../old/edit-api.md)). Windows' Qt app has a note's editor but nothing around it yet (All Notes, settings, sync: [windows.md](../apps/windows.md), "What's built"). Step 3 is decided (Automerge documents as the library with a JSON copy beside each, and the links table for [Linked from](../features/linked-from.md); "Decided (2026-12-14)") and is built as step 7.5, after Windows and before iOS (step 8), as the roadmap in `specs/project.md` orders them. The initiative took over [markdown-characters](../old/markdown-characters.md)'s last steps (see "Taken over from Markdown characters").
 
@@ -52,6 +55,253 @@ The engine decides **what** the note is and what an edit does. The front end dec
 - **Performance isn't the reason for this initiative.** Typing speed is mostly text layout and drawing, which stay native. Widget maths takes microseconds in any language. Redrawing only the widgets that changed comes from dependency tracking, which could be added to the current apps too. Measure with the Mac's `TypingPerf` before and after each step.
 
 ## How each step went
+
+### Step 7.5: the plan
+
+Agreed with Piper 2026-12-21. Where this disagrees with "Decided (2026-12-14)", this wins.
+
+#### Context
+
+Today each note's JSON file is the truth. Only synced notes have Automerge documents, which `samod` keeps in `Notes/sync/docs/`. The engine keeps them in step by diffing the whole note on each save (`core/src/engine.rs` `write`/`render`, `core/src/sync.rs` `save_at`/`read`). The result is two copies that can disagree, no history for unsynced notes, and a rediff of the whole note on every save. Step 3 was decided on 2026-12-14 and is built as 7.5: every note's documents are the note, and the links table for Linked from comes with it.
+
+Piper decided (2026-12-21):
+- **Everything at once:** the documents as the truth, migration, the links table, and **each edit as its own Automerge change** (not a whole-note diff).
+- **No JSON copy** (this revises 2026-12-14's option C to option B). The documents are the only form on disk. Migration reads each JSON file once, then moves it to `Notes/json-backup/` untouched. "The apps watch their JSON files" goes; it comes back later as plain-text sync, with Markdown folders.
+- **The library uses only the `automerge` crate.** `samod`, which is experimental, stays only as sync's network layer. Its storage is an adapter over the library's documents, so there's one copy on disk and replacing `samod` later touches only `engine.rs`.
+- **First sync of an unsynced note:** its local personal document's values are copied into the one the server makes, and the local document is dropped. No protocol change.
+
+**Where:** a worktree, `.worktrees/rust-core-7.5`, on branch `cross-platform/rust-core/changes-7` off `main`.
+- Builds and checks only: nothing is installed from it.
+- The merge is done there too, when Piper asks, and the worktree is removed afterwards.
+- The apps are installed from `main` after the merge.
+- It's several sessions' work, with `specs/initiatives/rust-core.md` updated at the end of each one.
+
+#### Design
+
+**Storage, one copy:**
+- Each note is `docs/<UUID>/shared/` and `docs/<UUID>/personal/`, held through the host's key/value storage.
+- Each folder holds a snapshot (`snapshot`) plus incremental chunks (`incremental/<n>`, from `save_incremental` after each change). Every 64 chunks, the library compacts them into a new snapshot and removes them.
+- Loading reads chunk by chunk. A chunk that won't load is moved to `docs-unreadable/<UUID>/`, never deleted, and the rest of the note still loads.
+- `library/state.json` maps each note to its personal document's ID: a random one while it's unsynced, the server's once synced.
+- A shared document's ID is the note UUID's 16 bytes, as today, so an unsynced note's document becomes its synced one with its history intact.
+
+**`NoteLibrary`** (`core/src/library.rs`, rewritten): holds each note's two `Automerge` documents and the `Note` read from them (`sync::read`), which lists, search and the editor use.
+- `load`, `ids`, `note`, `summary`, `search`: the same API as today.
+- `save(json)`: `sync::save_at`, against the heads the note was last read at, for everything the editor doesn't make (window frames, pinning, states, new notes).
+- `delete`
+- `open`: gives an editor (see below).
+
+**The host trait.** A single `LibraryHost` replaces `NoteFiles` and the storage half of `SyncHost`:
+- `load`, `load_prefix`, `put`, `remove`
+- `stamp_text`
+- `note_changed(id, json)`: a note changed underneath the app
+- `links_changed(ids)`
+- `legacy_ids`/`read_legacy`/`backup_legacy`: the old `.json` files, for migration
+
+`SyncHost` keeps only images, `flush_edits`, `shared_note_arrives`, events and settings. Its `note_ids`, `note`, `save_note` and `delete_note` go.
+
+**Migration, once, at `load`:**
+- `sync/docs/` (samod's) is read for synced notes' documents (its snapshot and incremental keys, merged) and written into `docs/`.
+- Each JSON file with no documents gets documents made from it with `sync::save`, and is checked: `note::save(sync::read(docs))` must equal `note::save(note::load(file))`.
+- **A note that fails that check keeps its JSON file and isn't migrated.** It's logged and listed as unreadable, so nothing is lost.
+- Then the JSON files move to `json-backup/` and the old `sync/docs/` keys are removed.
+- JSON files that aren't notes stay where they are, as today.
+
+**Sync (`core/src/engine.rs`):**
+- The engine gets the library instead of reading notes through the host.
+- `samod`'s `Storage` is an adapter, `LibraryStorage`. `load`/`load_range` for a document give the library's saved bytes as one snapshot. `put` merges the bytes into the library's document (`load_incremental`), which then re-reads the note. `delete` is ignored, because the library does its own compacting.
+- The library's own new changes go to the `samod` handle with `handle.with_document(|d| d.merge(...))`.
+- `seen`, `write` and `render` shrink accordingly, and `render` becomes the library re-reading a note whose documents changed.
+- `upload` registers the note, puts the library's shared document up as it is, copies the personal values into the server's personal document, and updates the ID map.
+- **Signing out** (`forget`) keeps the library's documents. It removes the sync state, the paused forks, and the notes shared with this person (as today).
+- Pausing is unchanged: the edits go into forks, which the engine owns.
+
+**Each edit as an Automerge change:**
+- `NoteLibrary::open(id, settings) -> NoteEditor`: the editor holds a link back to its note's documents.
+- After each `input`, `undo`, `redo`, `settle`, `record`, cell or table edit, the editor's `Made` changes (`core/src/editor/content.rs` `Change`: `at`, `removed`, `text`, `marks`, `objects`, `lines`) are written as one transaction. That's a splice of the text (newlines as blocks, as `sync::apply` writes them), marks over the range, objects, and the touched lines' block attributes. It's a new `sync::apply_change`, beside `apply`, reusing its block and mark helpers.
+- **The invariant, checked:** after each transaction, the whole-note `apply` must add no operations.
+  - In debug builds and in every editor test (`core/src/editor/tests.rs`, run with documents attached), it's an assert.
+  - In release, a mismatch is logged and the whole-note `save_at` writes the note, so a bug in `apply_change` never loses an edit.
+- **Coming down, as patches** (Piper, 2026-12-21): the editor keeps the heads its content matches. When the documents change from elsewhere, `doc.diff(editor_heads, new_heads)` gives Automerge's patches, and a new `sync::changes_from_patches` turns them into the editor's `Change`s.
+  - Text splices become text changes, block splits and joins become line breaks with their line data, block attribute puts become line data, marks become mark spans, and object puts and deletes become objects.
+  - Table cells are edited as whole-object puts, so a cell's change becomes its table object's change.
+  - The undo stack is moved through those changes with the code `receive` already uses (`received.rs`, via `cursors::carried`).
+  - **Fallback:** a patch the converter doesn't handle sends that change through `receive` with the re-read note, so nothing is dropped.
+  - **Checked:** every live-editing and editor receive test runs both ways, and the patches must leave the editor's content equal to `receive`'s.
+  - The library then tells the app with `note_changed`.
+- The apps stop saving the note's text on a timer. They still save their own properties through `save`.
+
+**The links table** (`core/src/links.rs`):
+- For each note, the notes and headings it links to, read from its `links` and its tables' `links` (`goby://` and `stickler://`).
+- It's built at load from the notes in memory, and updated on each save and each change from elsewhere, off the editor's path.
+- `linked_from(id)` gives the backlinks.
+- `links_changed` names the notes whose chips need redrawing after a change of title or headings, trashing, putting back or deleting.
+- A rebuild over 2,000 notes is timed. It's expected to stay in memory, with nothing stored.
+
+**The apps:**
+- **Mac:** `NoteStore` (`apps/macos/Sources/GobyCore/NoteStore.swift`) wraps the core's `NoteLibrary`, keeping its Swift API (`notes`, `save`, `delete`, `noteStoreDidChange`) so its callers don't change.
+  - `fileURL(for:)` and the per-file writes go.
+  - `CoreHost` (`apps/macos/Sources/GobySync/CoreHost.swift`) keeps its storage methods for the `LibraryHost`, and loses the note methods.
+  - Note windows get their `NoteEditor` from `library.open`.
+  - The `GobyChecks` that read fixtures as files stay, since the fixtures are still JSON.
+- **Android:** `Library.kt` and `sync/LibraryHost.kt` move to the new host trait in the same way, and the editor gets its `NoteEditor` from the library. `Sync.kt`'s backup before the first sync copies the folder, and so keeps working.
+- **Windows:** `apps/desktop/src/main.cpp` opens notes through the library, via a `cxx` bridge for `NoteLibrary` in `core/cxx`, under `GOBY_NOTES_DIR` or `%LOCALAPPDATA%\Goby\Notes`.
+- **Server:** unchanged. The protocol is the same, and the library isn't in the WebAssembly build. Note JSON (`note::load`/`save`) stays for the fixtures, export, import and the FFI.
+
+#### Handing over between sessions
+
+This plan file isn't seen by later sessions, so the plan is kept in the repository.
+
+- **First commit in the worktree:** this plan goes into `specs/initiatives/rust-core.md` as "Step 7.5: the plan" (the decisions above, the design and the order of work). Under it goes "Step 7.5: where it's got to", which stays empty until the first handover. The step's row in the table points to both.
+- **"Prepare for handover"** (Piper, at a session's end):
+  - Everything is committed on the branch, with no work left uncommitted and nothing half-done that hasn't been committed or written down.
+  - "Where it's got to" is updated: the worktree and branch, the date, and what's done, with the commits.
+  - **"Next"**: the exact next task, its files and functions, and how far it got.
+  - Which tests pass and which fail, with the command that runs them.
+  - The choices made without asking, and anything learned that the next session would otherwise rediscover.
+  - The initiative's changes list gets an entry. The handover's update is committed on the branch, so it's in the worktree's copy of `rust-core.md`.
+- **"Continue rust-core.md":** read `specs/project.md`, then `specs/initiatives/rust-core.md` **from the worktree** (`.worktrees/rust-core-7.5`, since `main`'s copy doesn't have the progress), then the specs it names. Check the branch and `git status` match the handover, run the tests it lists, and carry on from "Next".
+- Both phrases go in Claude's memory as a feedback memory, so they're understood in any session.
+
+#### Order of work (a commit or more each)
+
+1. Storage, `NoteLibrary` and migration, with tests in `core/tests/library.rs`: a fresh library, a JSON-only library, a synced one with `sync/docs/`, an unreadable chunk, a migration that fails its check, and a reopen.
+2. The engine on the library: `LibraryStorage`, the host split, `forget`, and the personal values copied on upload. `core/tests/server_sync.rs` passes, with a new test: a note made signed out, then synced, keeps its shared history and its personal values.
+3. `sync::apply_change` and the editor bound to the library, with the invariant asserted across the editor tests.
+3b. `sync::changes_from_patches` with `receive` as its fallback, checked against `receive` across the receive and live-editing tests.
+4. The links table and `links_changed`.
+5. The Mac, then Android, then Windows (built on `wvm`, pulled from the Mac's checkout's worktree branch).
+6. Specs, at merge:
+   - `format/NoteFormat.md` "Files": the library is `docs/`, and the note file is the format for fixtures, export and import
+   - `format/CHANGELOG.md`
+   - `features/notes.md` and `features/sync.md` (signing out keeps the documents)
+   - `features/linked-from.md` (the core's half is built)
+   - the app specs and the initiative (7.5 done, the choices below, and the 2026-12-14 decision revised)
+   - `project.md`'s roadmap
+   - a writeup in `specs/long/`
+
+#### Choices made without asking (to record in the initiative)
+
+- The chunk layout (a snapshot plus incrementals, compacted every 64).
+- One Automerge change per input. History size is checked on a long typing run.
+- An older Goby run after this one sees the notes as they were at migration only if the JSON files are moved back by hand. That goes in the changelog.
+
+#### Verification
+
+- `cargo test` in `core/`: migration, recovery and reopen; the per-edit invariant across every editor test; the links table; the `format/fixtures` unchanged.
+- `GOBY_NOTES=<a copy of Piper's notes> cargo test --test real_notes`: every real note migrates and reads back byte-identical (`note::save`). Load time is measured too, and raised with Piper if it's slow.
+- `scripts/check-all.sh`, including the server sync test through a real server.
+- **Mac:**
+  - `swift run GobyChecks server-sync` and the live-editing checks.
+  - `TypingPerf` before and after, since per-keystroke transactions mustn't slow typing.
+  - The worktree's build run against a copy of Piper's library through `GOBY_NOTES_DIR`, not installed.
+- **Android:** unit tests and device tests on the `stickler` emulator. Installed on the Pixel only after the merge.
+- **Windows:** built and run on `wvm`, with a note edited and reopened.
+- **By hand, after the merge, from `main`:**
+  - Back up `~/Library/Application Support/Goby/Notes` first.
+  - Two devices editing one note live, with pausing and resuming.
+  - Signing out and back in.
+  - An unsynced note's first sync.
+
+### Step 7.5: where it's got to
+
+Filled in at each handover. Changes to the plan, as they're made, follow the progress.
+
+**Progress (2026-12-21, worktree `.worktrees/rust-core-7.5`, branch `cross-platform/rust-core/changes-7`):**
+- **Step 1 done** (`96f1d4a`, `7c5e50d`): `core/src/library.rs`, with tests in `core/tests/library.rs` (11) and `real_notes_migrate_unchanged` in `core/tests/real_notes.rs`. Piper's 125 notes, copied, migrate byte for byte in 1.4 s, and load in 5 ms after that.
+- **Step 2 done in the core** (`866de7d`): `core/src/engine.rs` on the library, and `core/tests/server_sync.rs`'s three tests pass, with a new one for a note made signed out.
+- **The apps don't build against the core yet:** the Mac (`GobySync`, `NoteStore`) and Android (`Library.kt`, `LibraryHost.kt`) still use `NoteFiles`, the old `SyncHost` and `start_sync`'s old signature. That's step 5. `scripts/check-all.sh` fails until then; the core's own tests pass.
+- **Tests:** `cd core && cargo test -p goby-core`, then `scripts/build.sh wasm` once in a fresh worktree, then `cargo test --test server_sync -- --ignored`. Real notes: `GOBY_NOTES=<copy of Notes> cargo test --release --test real_notes -- --ignored --nocapture`.
+- **Pausing split into two directions in the engine** (Piper, 2026-12-21: for a later feature, pausing each direction on its own; nothing user-facing yet). `State` has `paused_incoming` and `paused_outgoing`, and an old state file's `paused` reads as both. `Engine::set_paused(id, incoming, outgoing)` sets them, `pause`/`resume` set both, `paused()` is the notes paused both ways (what the session and the apps use today), and `paused_directions` gives a note's two. `exchange` gates each half on its own, and `seen` advances only as far as the side something was held from, so what was held back is sent once it's let through. Tested by `server_sync.rs`'s `each_direction_pauses_on_its_own`. Left for the feature: what cursors show with one direction held, and whether personal values pause too.
+- **Step 3 done in the core:**
+  - **Writing an edit:** `sync::splice`/`sync::save_edit` write each change's text as itself, with lines as blocks.
+  - **The journal:** the editor keeps one of its own changes (`Editor::take_journal`). Changes from elsewhere aren't in it.
+  - **Binding:** `NoteLibrary::open(id, settings)` gives a `NoteEditor` whose every call writes its journal into the note's documents, one Automerge change per input (`NoteLibrary::write_edit`).
+    - The editor owns only `editor::content::owned_keys()` (the text, its formatting and objects, line styles, anchors, folds and `smartChecklists`). The note's other keys are the library's, so a colour changed while the note is open isn't put back by typing.
+    - The read cache is written when the editor closes, not on every keystroke.
+    - Sync hears of each edit from the library (`on_local_change` → `Engine::edited`), so the apps don't call `note_changed` for typing.
+  - **The invariant, checked:** in every editor test, each change also goes into a pair of documents, whose text must be the editor's, and the whole-note `apply` must then find nothing left to write. It's checked for the first 10 of `steps_fit_whatever_comes_from_elsewhere`'s 500 random rounds, which keeps the suite at about 5 s.
+  - **Safety:** in release, a mismatch (the documents' text length isn't the editor's) writes the whole note as a difference instead, so no edit is lost.
+  - **Cost:** about 4 ms an input on Piper's longest note (18,000 characters), against 10 µs for the editor alone. It was 67 ms before `save_edit` stopped reading the text back from the document and writing every line's block. The rest is normalising the note (1 ms) and the whole-note marks and objects (2 ms). If the Mac's `TypingPerf` shows it, the next step is writing edits on a thread of their own. Measured by `real_notes.rs`'s `typing_into_the_documents`.
+  - **Fixed on the way:** `exchange` could mark as shared a change an editor wrote while it ran, after which nothing more went up. What both sides have now comes from the handle's heads, or from the library's as its changes were taken. `server_sync.rs`'s `typing_goes_up_as_it_happens` covers it.
+  - **Edits made from text the documents have moved on from** (a change from elsewhere in the library that the editor hasn't taken in yet) go into a fork at the editor's heads and are merged (`sync::save_edit_at`). The whole-note fallback is a difference from those heads too, so nothing from elsewhere is undone. `NoteEditor::receive` brings the editor's starting point (its text and heads) up to date. `shortcut:` it takes the library's heads at the moment of `receive`, so a change arriving between the app reading the note and calling `receive` is treated as already in it. Step 3b, where the library hands the editor patches itself, ends that. Tested by `library.rs`'s `typing_after_a_change_from_elsewhere_undoes_neither`.
+- **Step 3b done in the core:** `NoteEditor::catch_up(selection, table, cells)`, for an editor the library opened, takes in what reached the note's documents since the editor's heads.
+  - The note, the heads and Automerge's patches come under one lock (`NoteLibrary::since`), which also ends step 3's `receive` shortcut.
+  - The text patches become exact `(at, removed, added)` edits (`sync::text_edits`). `Editor::receive_with` lines the text up with them instead of comparing texts (Myers), then brings objects, marks and line data up to date by position, as `receive` always did.
+  - **Fallback:** if the patches hold something the converter can't say (the first block changing, a block replaced) or don't fit, the comparison runs on whatever's left different.
+  - The undo stack moves through the changes as before (`take_change`).
+  - **Tested** in `library.rs`'s unit tests. A character typed elsewhere among others like it lands where it was typed, where comparing guessed otherwise. And in 40 random rounds of changes from elsewhere (lines included) between local typing, the patches always said what happened and left what comparing leaves.
+  - **For the apps (step 5):** when `LibraryHost::changed` names an open note, call its editor's `catch_up` where they call `receive` today.
+  - Named `text_edits` rather than the plan's `changes_from_patches`, since only the text needs them.
+- **Step 4 done in the core:** the links table (`core/src/links.rs`), the core's half of [Linked from](../features/linked-from.md).
+  - **What it holds:** each note's targets (a note, or a heading by its anchor) from its `links` and its tables' `links` (`goby://` and `stickler://`, but not web links or the note itself), and the reverse, which notes link to each.
+  - **Kept current** by `NoteLibrary::after_change`, called wherever a note changes: a save, a change from sync, an edit (`write_edit`), a delete. It's built again from the notes in memory at every load, never stored. That's 3.2 ms for 2,000 notes in release, which settles the spec's "keep it on disk or rebuild" question: rebuild.
+  - **Asking:** `NoteLibrary::linked_from(id)` gives each note linking to it (trashed ones left out, counted again once put back), whether it links to the note itself, and which headings.
+  - **Redrawing:** `LibraryHost::links_changed(ids)` names the notes to redraw when what a note's links show changes (its title, a linked heading's text, being trashed, put back, deleted, or arriving). What a link shows is only worked out when something links to the note, so typing in other notes costs nothing more.
+  - Updated as part of each change rather than on a thread of its own, unlike the spec's "off the editor's thread", since it costs microseconds: typing's cost didn't change.
+  - **Tested** by `tests/library.rs`'s `notes_know_what_links_to_them`, `notes_linking_to_one_are_told_when_what_it_shows_changes` and `the_links_table_is_quick_to_build`.
+  - The apps' lists (where Linked from shows) are each app's work, after this initiative.
+- **Step 5, the Mac, done** (in the worktree; nothing installed):
+  - **`NoteStore` wraps the core's `NoteLibrary`**, through `LibraryFiles` (its storage as files under `Notes/`, the old note files for the one-time migration, and the library's callbacks). Its Swift API is the same.
+    - `fileURL(for:)` is now the note's documents folder, which Show in Finder reveals.
+    - `CoreHost` keeps only sync's side.
+    - Changes from elsewhere reach the store through `LibraryHost.changed`, and its notifications carry `fromCore` so sync doesn't send them back.
+  - **A note window's editor is the library's** (`NoteLibrary.open`), so typing goes into the documents as it's made. Changes from elsewhere come in through `catchUp`. A bound editor never loads an empty note first, which would empty the documents.
+  - **The window's save timer stays**, for the window's own keys (frame, font, `modifiedAt`). Its text matches what typing wrote, so it adds nothing. (The plan had it go; it carries `modifiedAt`.)
+  - **A scratch library (`GOBY_NOTES_DIR`) doesn't reconnect the real sync account.**
+  - **Core fixes the Mac found:**
+    - A library editor loaded with its note's own text takes the library's note, which keeps keys a front end doesn't know.
+    - A recorded edit keeps a line style's keys that the format doesn't define and the front end left out (`kept_unknown`).
+    - A note deleted here isn't made again from its documents before sync hears of the deletion. That was a race, seen in `server-sync`.
+    - `exchange` no longer marks as sent what it didn't send (step 3's fix).
+  - **Speed:**
+    - **The writer thread:** each editor's edits are written on a thread of the library's own, in order (`Writer`, `enqueue`), from a mirror of the editor's content that the writer keeps by making the journal's changes. So the keystroke neither copies the note nor waits for Automerge. Everything that reads or writes notes waits for the writer first (`flush`), except a save, which joins the writer's queue when edits are pending.
+    - **Less writing per edit:** `save_edit` skips objects unless an object's character came or went, and folds unless which lines are folded changed or lines came or went. `note::canonical` replaces a JSON round trip.
+    - **On the writer, per edit:** about 5 ms in `TypingPerf`'s 42,000-character note (39 ms before the skips), and 2.5 ms on Piper's longest note.
+    - **`TypingPerf` (now with its note in the library, as every window's is):** 7.3–8.1 ms a keystroke, against 7.0–7.7 ms on 2026-12-17, and 6.9–7.4 ms with the writer doing nothing. So the writer costs typing about 0.5 ms by a route not yet found. It isn't the keystroke's own work, the save's waiting, or competing for the processor (a utility-QoS writer made no difference). Near the note's top, the 8 ms budget is sometimes missed by up to 0.3 ms.
+    - **Tried and dropped:** reading marks per character (`get_marks`), which was far slower than reading them all.
+  - **Checks:** all 657 pass, and `server-sync` passes. Two checks were changed to the new behaviour: typing is saved without waiting for the timer, and the live-editing undo check now makes its change from elsewhere through the library.
+  - **Seen once, not explained:** `core/tests/server_sync.rs`'s `devices_sync_through_the_server` timed out once in eight runs, after the save joined the writer's queue.
+- **The Mac tried on a copy of Piper's notes (2026-12-22):** the worktree's build, copied as "Goby Scratch" with its own bundle ID (`app.gobynotes.Goby.scratch`, so its own user defaults) and Sparkle off, run with `GOBY_NOTES_DIR` at a copy of `Notes/`, while the installed Goby kept running. All 125 notes migrated, none unreadable, and its window reopened as it was. `sync/docs/` kept three documents: two notes shared with Piper by the test account `jane` (`71330613…`, `DDBF5D27…`) that have no note file, so they aren't shown today either. Migration leaves documents it has no note for alone, so nothing is lost; a later sync fetches them again.
+- **Core fix (2026-12-22): saving a note open in a library editor keeps the editor's keys** (`owned_keys`, from the library's note): the editor writes them as they're typed, and the app's copy may not have caught up with a change from elsewhere yet, which the save would have undone. The library counts its open editors (`opened`/`closed`). Tested by `saving_an_open_note_keeps_its_editors_text`.
+  - **It found a Mac bug:** reading a link chip back from the view encoded its icon again (`LinkChip.iconData`), so every window save changed the note's icons, and sync sent them. A chip now keeps the bytes it was made from until its icon changes. (`undoOutlivesChangesInAWindow` failed on the `objects` fixture until then: the window's note and the library's differed, so the window replaced its whole content.)
+- **Step 5, Android, done (2026-12-22)** (in the worktree; tested on the `stickler` emulator, nothing on the Pixel):
+  - **`Library` is the core's `LibraryHost`** (`Library.Files`): files under `Notes/`, the old note files migrated and moved to `Notes/json-backup/`, and `changed` updating `notes`. `linksChanged` does nothing yet (`shortcut:`), since Android's chips read titles as they're drawn.
+  - **Sync's state moves from `library/sync/` into `Notes/sync/`** once, at load, so the core finds its old documents where the Mac keeps them. `sync/LibraryHost` only stores through `library.files` now, and `startSync` takes `library.core`.
+  - **A note's screen edits through the library's editor** (`NoteEditText.library`, then `load` opens it), catches up from the documents in `loadFromElsewhere` (no retyping needed: what's typed is in the documents), and lets it go on leaving (`close`).
+  - **Tests:** unit tests 25 pass, among them `SyncTest.aLibraryFromBeforeIsMigrated` (new) and two libraries syncing through a real server. Device tests 28 pass on the emulator, among them `EditorTest.aLibrarysEditorsWriteEachEditAndCatchUp` (new: two library editors of one note, with the keyboard composing). `TypingPerf` now types into a library editor: 703 ms a keystroke on the emulator's debug build against 701 ms unbound (the debug build's known slowness), with the writer finishing 0.2 ms a keystroke behind.
+  - **By hand on the emulator:** six of Piper's old note files migrated at launch, and text typed into one survived a force-stop.
+  - The worktree needs `apps/android/local.properties` (ignored by Git) copied from the main checkout to build.
+- **Checks after both (2026-12-22):** `cargo test -p goby-core` all pass; the Mac's 657 checks and `server-sync` pass; Android as above.
+- **Step 5, Windows, done (2026-12-22)** (built and checked on `wvm`, not installed):
+  - **The bridge has the library** (`core/cxx`): `open_library(folder)` over `files::Files`, a `LibraryHost` written in Rust (each key a file, written beside and moved over), so C++ supplies no storage. `changed` and `links_changed` do nothing yet (`shortcut:`): Windows has no sync, one window and no note chips.
+  - **The editor's tie to the library is public** (`editor::ffi::Bound`, with `open`, `write`, `catch_up`, `caught_up`), so the bridge's `NoteEditor`, which holds its own `Editor`, writes each call's edits as UniFFI's does (an `Editing` guard on every `&mut` call). `Library::open` gives one; `catch_up` is on the bridge for when Windows syncs.
+  - **The app** (`apps/desktop/src/main.cpp`) opens a note of the library in `%LOCALAPPDATA%\Goby\Notes` (or `GOBY_NOTES_DIR`): the id given, else the last one open (`QSettings`), else a new one. Its timer saving the file is gone. The `scratch.json` from before is moved in as `Notes/<id>.json` at first launch, which the library migrates and backs up.
+  - **Checks:** the bridge's `a_library_s_editor_writes_each_edit_into_its_note` (an old note file migrated, typed into, reopened, an unknown key kept); the Qt check `aLibrarysNoteKeepsWhatsTyped`; all of `build.cmd`'s on ARM64 (the core's tests on Windows and the Qt checks) pass. Run offscreen on a copy of the VM's scratch note, the app migrated it, its backup byte for byte the original. (Run outside `build.cmd`, `goby.exe` in the build folder needs `C:\Qt\6.12.1\msvc2022_arm64\bin` on `PATH`.)
+  - **In a window on the VM's desktop (2026-12-22):** the build folder's app, run on a copy of the VM's scratch note through a scheduled task in the signed-in session: typed into (two bullets, each keystroke its own chunk), closed cleanly, reopened with the text there; the backup byte for byte the original. **Scheduled tasks don't start on battery by default**, and the VM is on battery when the Mac is: the trial's task stayed "Queued" until `-AllowStartIfOnBatteries`. `install.cmd`'s `Goby` and `Goby quit` tasks have the same defaults, so they'll stall the same way when the Mac's on battery (not changed yet).
+- **Re-checked after the binding change (2026-12-22):** the Mac's 657 checks; Android's 25 unit tests and 28 device tests on the emulator.
+- **Step 6, the specs, done at the merge (2026-12-22):** `format/NoteFormat.md` ("Files") and `format/CHANGELOG.md`, the notes, sync and Linked from feature specs, the three app specs, the roadmap, and [long/2026-12-22-automerge-library.md](../long/2026-12-22-automerge-library.md). Merged into `main`; the worktree is removed.
+- **Next, when Piper asks:** install from `main` (back up `~/Library/Application Support/Goby/Notes` first; Android on the Pixel; Windows with `install.cmd`, which migrates the VM's real scratch note, and whose scheduled tasks stall while the Mac's on battery) and the by-hand checks under "Verification". Then step 7.6, to decide.
+
+
+- **2026-12-21, the read cache** (Piper): loading every note's documents took about 6 ms a note (Piper's 125 notes in about 0.75 s, in release, one with 5,254 changes about 120 ms by itself), against tens of milliseconds for the JSON. So each note has `docs/<UUID>/read`, the note as last read from its documents with the names of the chunks it was read from. At launch it's used when the names match, and the documents are loaded when the note is saved. It's never the truth, and it's rebuilt when it doesn't match. The 125 notes now load in 4 ms.
+- **Chunk names:** `snapshot/<n>` and `incremental/<n>`, with `n` only ever rising, so a name is never used twice (which the cache relies on). A document's first write is a snapshot (compressed: 502 KB for the 125 notes, against 3.7 MB as one chunk).
+- **The device's own keys** (`frame`, `pinned`, `collapsedToBar`, in neither document) are kept in `docs/<UUID>/device`, as JSON.
+- **No `library/state.json`:** a synced note's personal document ID is already in sync's state (`sync/state.json`), so the library keeps none of its own.
+- **`LibraryHost` has `keys(prefix)`**, so listing chunks doesn't read them.
+- **`sync::read` takes each line's block from `spans()`** rather than fetching it again by index, which cost as much as reading the text (291 ms to 115 ms over the 125 notes).
+- **Step 2's design, as built 2026-12-21:**
+  - The library's documents and `samod`'s handles are two replicas in memory, with one copy on disk (the library's). They're merged both ways by changes: `seen` is the heads both have, and each way sends `get_changes(seen)`, which avoids copying whole documents.
+    - A local save (the app calls `note_changed`, as now) sends library → handle, and samod sends it up.
+    - The handle changing (`watch` → `render`) sends handle → library, which stores the change, reads the note again and tells the app.
+  - **`LibraryStorage`**, samod's `Storage`: for a document the engine maps to a note (shared: the note's; personal: from `state.entries`), `load_range` gives the library's `save()` as one snapshot, and `put`/`delete` do nothing, because the library stores what's merged into it. Other document IDs (ones being fetched before they're a note's) fall back to the host's storage under `sync/docs/`, as before.
+  - **Pausing** is not merging, either way. The forks go: the library keeps the paused edits. `sync/paused/<id>/*` forks from before are merged into the library's documents at migration.
+  - **`upload`:** the shared document goes up as the library's, with its history intact. The personal values are written into the server's personal document (on a throwaway fork of the shared one), and the library then takes that document as its own (`replace_personal`).
+  - **Roles:** the engine tells the library each note's role (`set_role`). A viewer's save writes only its personal document. An editor's goes through `sync::apply` with `owner = false`.
+  - **Mapping 1:** if a merged shared document doesn't read (still mapping 1), the library writes its own note into it again, which is the "a device that has it rewrites it" rule. Migration does the same (`a_mapping_1_document_is_rewritten_at_migration`). The server test for it went, since a device can no longer keep a mapping 1 document of its own.
+  - **A personal document is samod's alone until the library adopts it** (`docs/<UUID>/personal-id` records which it is), so a local personal document and the server's, with separate histories, are never merged as one.
+  - **`SyncHost`** loses `note_ids`, `note`, `save_note` and `delete_note`. It keeps its storage methods for `sync/` (state, settings, fallback documents), which is a smaller change than moving them, a deviation from the plan. The app hears about notes changing from elsewhere through `LibraryHost::changed(id, note or none)`.
+  - `forget` (signing out) removes `sync/` only, so the library's documents stay.
 
 ### Step 6: where it's got to
 
@@ -220,6 +470,8 @@ The questions it set out with:
 
 ## Decided (2026-12-14)
 
+*Items 1 and 2 revised 2026-12-21 (see "Step 7.5: the plan"): no JSON copy, so no watching JSON files; plain-text sync comes back later with Markdown folders.*
+
 1. **Step 3: Automerge documents are the library, with a JSON copy beside each** (option C of three: the JSON files as the library with Automerge only sync's record; Automerge only; or Automerge with a JSON copy). Each note's Automerge documents are the note, for every user, synced or not, and keep its history. After each save the core also writes the note's JSON file as today's, byte for byte, so notes stay readable and recoverable with ordinary tools; it's never read back except to recover a note or (below) to take in an edit made to it. One copy is the truth, so the two can't disagree as the JSON file and the sync documents can today. The benefit comes with step 8's edit API, when each edit becomes an Automerge change rather than a diff of the whole note, so it's **built before step 8**, not before Windows: Windows uses the core's library through its storage interface either way. Existing libraries are migrated once (synced ones already have their documents).
 2. **The apps watch their notes' JSON files** (later, with or after step 3): when one changes on disk from outside Goby, the core reads it, diffs it against the note and applies the difference through the engine as an edit, so it shows up in live editing on every device. People can edit notes by editing the JSON files. With the platform's file watcher (inotify on Linux, FSEvents on the Mac, the Windows equivalent: Rust's `notify` crate, as Monitor's). The core must tell its own writes from others' so it doesn't take in what it just wrote. *To decide when built: whether the phones watch too (an Android app's files are private to it, so only on rooted or debug devices).*
 3. **Step 3 includes the links table** for [Linked from](../features/linked-from.md): the core keeps which notes link to which notes and headings, updated in the background whenever a note is saved or synced, and tells the apps which chips to redraw when a note is renamed, trashed or deleted. The feature spec's "How the core keeps it" is the brief. The apps' lists come after, each in its own app spec.
@@ -275,3 +527,13 @@ The questions it set out with:
 - 2026-12-20 — Step 7: the edit API is done, with Android on it too (its phase 5), and ready to merge; Windows goes on with what's around the note. Steps 4–6 noted as released (the Mac's 0.7.2, Android's 0.7.3).
 - 2026-12-20 — Step 7: the edit API merged into `main` (the Mac's 0.7.3, Android's 0.7.4), its initiative moved to `old/`; Windows' front end goes on.
 - 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).
+- 2026-12-21 — Step 7.5 planned: the documents as the only copy of each note (no JSON copy, revising 2026-12-14), the library on the `automerge` crate with `samod` only for the network, each edit as its own change, changes from elsewhere as patches, and the links table.
+- 2026-12-21 — Step 7.6 proposed: Goby's own sync protocol on both ends in place of `samod` and automerge-repo (protocol 3), to decide after 7.5.
+- 2026-12-21 — Step 7.5: the engine pauses each direction of a note's sync on its own (incoming, outgoing), for a later feature; today's pause is both.
+- 2026-12-21 — Step 7.5, step 3: an open note's edits go into its documents as themselves, one change per input, and up to the server as they're made.
+- 2026-12-21 — Step 7.5, step 3b: changes from elsewhere go into an open note's editor where they were made, from the documents' patches, with comparing the notes as the fallback.
+- 2026-12-21 — Step 7.5, step 4: the links table in the core, rebuilt at each launch, with `linked_from` and `links_changed`.
+- 2026-12-21 — Step 7.5, step 5: the Mac on the library, its windows' edits written as they're made on a writer thread of the library's; all its checks pass.
+- 2026-12-22 — Step 7.5, step 5: Windows on the library, through the cxx bridge, with a file store in Rust; step 5 done.
+- 2026-12-22 — Step 7.5, step 5: Android on the library, its note screen's edits written as they're made; saving a note open in an editor keeps the editor's text; the Mac's link icons are saved as they came.
+- 2026-12-22 — Step 7.5 done and merged into `main`: the specs updated. See [long/2026-12-22-automerge-library.md](../long/2026-12-22-automerge-library.md).

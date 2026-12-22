@@ -26,6 +26,8 @@ class NoteEdit : public QTextEdit {
 public:
     // The note in `file` (its JSON). Throws `rust::Error` when it isn't a note.
     explicit NoteEdit(const QString& file, QWidget* parent = nullptr);
+    // The library's note `id`, each edit written into it as it's made. Throws `rust::Error` when there's no such note.
+    NoteEdit(const goby::Library& library, const QString& id, QWidget* parent = nullptr);
 
     // The editor for a table's cell, in the note `note`: the core's for that cell, with no margins or scroll bars.
     NoteEdit(rust::Box<goby::NoteEditor> cell, NoteEdit* note, QWidget* parent);

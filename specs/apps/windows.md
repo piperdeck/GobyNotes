@@ -4,7 +4,7 @@
 
 ## What's built (2026-12-16)
 
-`apps/desktop/` (`CLAUDE.md` there says how to build): `goby.exe [note.json]`, one note's window, saving each edit with `QSaveFile`; no All Notes, settings, sync or note window chrome yet.
+`apps/desktop/` (`CLAUDE.md` there says how to build): `goby.exe [note id]`, one window on a note of the core's library (the one given, else the last open, else a new one), each edit written into it as it's made; no All Notes, settings, sync or note window chrome yet.
 
 - **What works:** every text feature (lists, checklists, smart checklists, headings, folding, quotes, code, formatting, several cursors, copy and paste), tags, stamps, links (an address only), widgets with their values, math, and tables. **What's missing** is under each feature below: images, code colouring, clicking objects, find, and everything around the note (All Notes, settings, sync, the note window's own bar).
 - **`NoteEdit`** (a `QTextEdit`) sends keys, typed text and an input method's finished text to the core's `NoteEditor` (`core/cxx`) and applies the changes it gives back, and nothing else changes its document: a stray change (a Qt default not caught) reloads it from the core. Its own undo is off. Each character's formatting kinds and each line's data are kept on the document's formats (`KindsProperty`, `StyleProperty`…), and objects' JSON on their U+FFFC (`Objects.h`).
@@ -77,8 +77,8 @@ Grouped by when they're needed, and numbered so the sections below can refer to 
 
 ## Storage
 
-- Notes in `%LOCALAPPDATA%\Goby\Notes\<UUID>.json`, images in `Notes\Images\`, the core's sync documents and state in `Notes\sync\`, laid out as on the Mac. Local rather than Roaming: a roaming profile would copy the sync documents between PCs behind the core's back.
-- Files are read and written by the core (`readNoteFile`, `writeNoteFile`) and replaced atomically (a temporary file, then `ReplaceFileW`).
+- The library in `%LOCALAPPDATA%\Goby\Notes\`, laid out as on the Mac (`format/NoteFormat.md`, "Files"): each note's Automerge documents in `docs\`, images in `Images\`, sync's state in `sync\`. Local rather than Roaming: a roaming profile would copy the documents between PCs behind the core's back.
+- The core keeps it, through `core/cxx`'s `Library` (`open_library`), whose `LibraryHost` is written in Rust (`core/cxx/src/files.rs`: each key a file, written beside and moved over it). The `scratch.json` from before the library is moved in as a note file at first launch, which the core migrates and backs up in `json-backup\`. *Shortcuts: its `changed` and `links_changed` do nothing until Windows syncs and has note chips, and stamps are searched as ISO dates.*
 - `GOBY_NOTES_DIR` points the app elsewhere, for tests, as on the Mac.
 - Window places and pins are kept per device in `QSettings`, by note ID (decision 15).
 
@@ -311,3 +311,4 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 - 2026-12-21 — Stickler is now Goby (`goby.exe`, `%LOCALAPPDATA%\Goby`), before any tester installed it. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).
 - 2026-12-21 — The core's fixture tests pass on Windows: `.gitattributes` keeps `format/fixtures/` byte for byte, where `core.autocrlf` had given them CRLF line endings. `build.cmd` (ARM64) now runs the core's `cargo test` too, after the Qt checks, in the environment it sets up (`vcvarsall.bat` and LLVM for `ring`), which a bare SSH session lacks.
 - 2026-12-21 — The VM's clone pulls from `~/Documents/GobyNotes`, where the Mac's checkout moved.
+- 2026-12-22 — The note is the core's library's (Automerge documents in `%LOCALAPPDATA%\Goby\Notes`), through `core/cxx`'s `Library`, each edit written as it's made; the scratch note is migrated at first launch. See [long/2026-12-22-automerge-library.md](../long/2026-12-22-automerge-library.md).

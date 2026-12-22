@@ -10,14 +10,39 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use goby_core::api::Api;
 use goby_core::engine::{SyncHost, Stored};
+use goby_core::library::{LibraryHost, NoteLibrary};
 use goby_core::session::{SyncEvent, TextRange, Session, SyncStatus};
 
-/// An app in memory: its notes, images, storage, synced settings, and what the session told it.
+/// An app's storage in memory, which its library and its sync both keep things in, as an app's folder.
 #[derive(Default)]
-struct App {
-    notes: Mutex<BTreeMap<String, String>>,
-    images: Mutex<HashMap<String, Vec<u8>>>,
+struct Disk {
     storage: Mutex<BTreeMap<String, Vec<u8>>>,
+}
+
+impl LibraryHost for Disk {
+    fn load(&self, key: String) -> Option<Vec<u8>> { self.storage.lock().unwrap().get(&key).cloned() }
+    fn load_prefix(&self, prefix: String) -> Vec<Stored> {
+        self.storage.lock().unwrap().range(prefix.clone()..).take_while(|(k, _)| k.starts_with(&prefix))
+            .map(|(k, v)| Stored { key: k.clone(), data: v.clone() }).collect()
+    }
+    fn keys(&self, prefix: String) -> Vec<String> {
+        self.storage.lock().unwrap().range(prefix.clone()..).take_while(|(k, _)| k.starts_with(&prefix)).map(|(k, _)| k.clone()).collect()
+    }
+    fn put(&self, key: String, data: Vec<u8>) { self.storage.lock().unwrap().insert(key, data); }
+    fn remove(&self, key: String) { self.storage.lock().unwrap().remove(&key); }
+    fn stamp_text(&self, date: String, _: String) -> String { date }
+    fn legacy_ids(&self) -> Vec<String> { vec![] }
+    fn read_legacy(&self, _: String) -> Option<String> { None }
+    fn backup_legacy(&self, _: String) {}
+    fn changed(&self, _: String, _: Option<String>) {}
+    fn links_changed(&self, _: Vec<String>) {}
+}
+
+/// An app in memory: its library, images, storage, synced settings, and what the session told it.
+struct App {
+    disk: Arc<Disk>,
+    library: Arc<NoteLibrary>,
+    images: Mutex<HashMap<String, Vec<u8>>>,
     settings: Mutex<String>,
     applied: Mutex<Vec<Json>>,
     events: Mutex<Vec<SyncEvent>>,
@@ -25,22 +50,24 @@ struct App {
     typing: Mutex<Option<String>>,
 }
 
-impl SyncHost for App {
-    fn note_ids(&self) -> Vec<String> { self.notes.lock().unwrap().keys().cloned().collect() }
-    fn note(&self, id: String) -> Option<String> { self.notes.lock().unwrap().get(&id).cloned() }
-    fn save_note(&self, json: String) {
-        let id = serde_json::from_str::<Json>(&json).unwrap()["id"].as_str().unwrap().to_string();
-        self.notes.lock().unwrap().insert(id, json);
+impl Default for App {
+    fn default() -> Self {
+        let disk = Arc::new(Disk::default());
+        let library = NoteLibrary::new(disk.clone());
+        library.load();
+        App { disk, library, images: Mutex::default(), settings: Mutex::default(), applied: Mutex::default(), events: Mutex::default(), typing: Mutex::default() }
     }
-    fn delete_note(&self, id: String) { self.notes.lock().unwrap().remove(&id); }
+}
+
+impl SyncHost for App {
     fn flush_edits(&self, _: String) {
         if let Some(json) = self.typing.lock().unwrap().take() { self.save_note(json); }
     }
     fn shared_note_arrives(&self, json: String) -> String { json }
     /// As the apps do: the images the notes use, theirs and their tables' cells'.
     fn image_names(&self) -> Vec<String> {
-        let notes = self.notes.lock().unwrap();
-        let mut names: Vec<String> = notes.values().flat_map(|j| {
+        let notes: Vec<String> = self.library.ids().into_iter().filter_map(|id| self.library.note(id)).collect();
+        let mut names: Vec<String> = notes.iter().flat_map(|j| {
             let n: Json = serde_json::from_str(j).unwrap();
             let cells = n["tables"].as_array().cloned().unwrap_or_default().into_iter().flat_map(|t| t["images"].as_array().cloned().unwrap_or_default());
             n["images"].as_array().cloned().unwrap_or_default().into_iter().chain(cells)
@@ -52,19 +79,25 @@ impl SyncHost for App {
     }
     fn read_image(&self, name: String) -> Option<Vec<u8>> { self.images.lock().unwrap().get(&name).cloned() }
     fn write_image(&self, name: String, data: Vec<u8>) { self.images.lock().unwrap().insert(name, data); }
-    fn load(&self, key: String) -> Option<Vec<u8>> { self.storage.lock().unwrap().get(&key).cloned() }
-    fn load_prefix(&self, prefix: String) -> Vec<Stored> {
-        self.storage.lock().unwrap().range(prefix.clone()..).take_while(|(k, _)| k.starts_with(&prefix))
-            .map(|(k, v)| Stored { key: k.clone(), data: v.clone() }).collect()
-    }
-    fn put(&self, key: String, data: Vec<u8>) { self.storage.lock().unwrap().insert(key, data); }
-    fn remove(&self, key: String) { self.storage.lock().unwrap().remove(&key); }
+    fn load(&self, key: String) -> Option<Vec<u8>> { self.disk.load(key) }
+    fn load_prefix(&self, prefix: String) -> Vec<Stored> { self.disk.load_prefix(prefix) }
+    fn put(&self, key: String, data: Vec<u8>) { self.disk.put(key, data) }
+    fn remove(&self, key: String) { self.disk.remove(key) }
     fn event(&self, event: SyncEvent) { self.events.lock().unwrap().push(event); }
     fn settings(&self) -> String { self.settings.lock().unwrap().clone() }
     fn apply_settings(&self, json: String) { self.applied.lock().unwrap().push(serde_json::from_str(&json).unwrap()); }
 }
 
 impl App {
+    fn note(&self, id: String) -> Option<String> { self.library.note(id) }
+    fn save_note(&self, json: String) { assert!(self.library.save(json)); }
+    fn delete_note(&self, id: String) { self.library.delete(id); }
+    /// Every change in a note's shared document, as this app's library keeps it.
+    fn shared_changes(&self, id: &str) -> Vec<automerge::ChangeHash> {
+        let mut doc = automerge::Automerge::new();
+        for s in self.disk.load_prefix(format!("docs/{}/shared/", id.to_uppercase())) { doc.load_incremental(&s.data).unwrap(); }
+        doc.get_changes(&[]).iter().map(|c| c.hash()).collect()
+    }
     fn text(&self, id: &str) -> String {
         self.note(id.into()).map(|j| serde_json::from_str::<Json>(&j).unwrap()["text"].as_str().unwrap().to_string()).unwrap_or_default()
     }
@@ -85,7 +118,7 @@ async fn device(base: &str, username: &str, password: &str, name: &str, settings
     let signed = api.sign_in(username, password, name, "Test", "0.6").await.unwrap();
     let app = Arc::new(App::default());
     *app.settings.lock().unwrap() = settings.to_string();
-    let session = Session::start(app.clone(), api, &signed.user.profile.username, &signed.device.id).await.unwrap();
+    let session = Session::start(app.clone(), app.library.clone(), api, &signed.user.profile.username, &signed.device.id).await.unwrap();
     (app, session)
 }
 
@@ -262,11 +295,11 @@ async fn documents_the_server_lost_are_made_again() {
     let mac = Arc::new(App::default());
     *mac.settings.lock().unwrap() = "{}".into();
     mac.save_note(fixture.clone());
-    let first = Session::start(mac.clone(), api.clone(), &user, &signed.device.id).await.unwrap();
+    let first = Session::start(mac.clone(), mac.library.clone(), api.clone(), &user, &signed.device.id).await.unwrap();
     until("the Mac to connect", async || first.status() == SyncStatus::Connected).await;
     first.stop().await;
     // From the next start, the document it made goes up.
-    let mac_session = Session::start(mac.clone(), api, &user, &signed.device.id).await.unwrap();
+    let mac_session = Session::start(mac.clone(), mac.library.clone(), api, &user, &signed.device.id).await.unwrap();
     let (phone, phone_session) = device(&base, &user, &password, "Pixel", json!({})).await;
     until("the note on the phone", async || {
         phone_session.sync_now().await;
@@ -277,11 +310,11 @@ async fn documents_the_server_lost_are_made_again() {
     server.wait().unwrap();
 }
 
-/// A note still in mapping 1 is rewritten by a device that has it when it starts, though nothing changed, so a device
-/// without it can read it.
+/// A note made while signed out, then synced: its shared document goes up with its history, and its personal values
+/// (its color) reach the account's other devices, written into the personal document the server made.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
-async fn an_unchanged_mapping_1_note_is_rewritten() {
+async fn a_note_made_signed_out_keeps_its_history() {
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/server.mjs");
     let mut server = Command::new("node").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("node");
     let mut line = String::new();
@@ -291,39 +324,119 @@ async fn an_unchanged_mapping_1_note_is_rewritten() {
     let (base, user, password) = (s("base"), s("username"), s("password"));
 
     let fixture = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../format/fixtures/notes/styles.json")).unwrap();
-    let note: Json = serde_json::from_str(&fixture).unwrap();
+    let mut note: Json = serde_json::from_str(&fixture).unwrap();
     let id = note["id"].as_str().unwrap().to_string();
-    let mut api = Api::new(&base, None);
-    let signed = api.sign_in(&user, &password, "Mac", "Test", "0.6").await.unwrap();
+    note["color"] = "mint".into();
     let mac = Arc::new(App::default());
     *mac.settings.lock().unwrap() = "{}".into();
-    mac.save_note(fixture.clone());
-    let first = Session::start(mac.clone(), api.clone(), &user, &signed.device.id).await.unwrap();
-    first.engine().note_changed(&id).await.unwrap();
-    until("the note on the server", async || first.engine().role(&id).await.is_some()).await;
-    let shared = first.engine().entries().await.into_iter().find(|e| e.id.eq_ignore_ascii_case(&id)).unwrap().document;
-    first.stop().await;
+    // Signed out: saved twice, so its history has two changes of its own.
+    mac.save_note(note.to_string());
+    note["text"] = format!("{} More.", note["text"].as_str().unwrap()).into();
+    mac.save_note(note.to_string());
+    let history = mac.shared_changes(&id);
+    assert!(history.len() >= 2);
 
-    // Its shared document, as this device stores it, made a mapping 1 one (a version that isn't 2).
-    let prefix = format!("sync/docs/{shared}/");
-    let mut doc = {
-        let storage = mac.storage.lock().unwrap();
-        let bytes: Vec<u8> = storage.range(prefix.clone()..).take_while(|(k, _)| k.starts_with(&prefix)).flat_map(|(_, v)| v.clone()).collect();
-        automerge::AutoCommit::load(&bytes).unwrap()
-    };
-    automerge::transaction::Transactable::put(&mut doc, automerge::ROOT, "version", 1).unwrap();
-    {
-        let mut storage = mac.storage.lock().unwrap();
-        storage.retain(|k, _| !k.starts_with(&prefix));
-        storage.insert(format!("{prefix}snapshot/new"), doc.save());
-    }
-
-    let mac_session = Session::start(mac.clone(), api, &user, &signed.device.id).await.unwrap();
+    let mut api = Api::new(&base, None);
+    let signed = api.sign_in(&user, &password, "Mac", "Test", "0.6").await.unwrap();
+    let mac_session = Session::start(mac.clone(), mac.library.clone(), api, &user, &signed.device.id).await.unwrap();
+    until("the note on the server", async || mac_session.engine().role(&id).await.is_some()).await;
     let (phone, phone_session) = device(&base, &user, &password, "Pixel", json!({})).await;
-    until("the note on the phone", async || {
-        phone_session.sync_now().await;
-        phone.text(&id) == note["text"].as_str().unwrap()
+    let parse = |j: String| serde_json::from_str::<Json>(&j).unwrap();
+    until("the note on the phone, with its color", async || {
+        phone.note(id.clone()).map(parse).is_some_and(|n| n["text"] == note["text"] && n["color"] == "mint")
     }).await;
+    let theirs = phone.shared_changes(&id);
+    assert!(history.iter().all(|h| theirs.contains(h)), "the shared document's history went up with it");
+    // An edit on the phone reaches the Mac, into the same documents.
+    edit(&phone, &phone_session, &id, "From the phone.".into()).await;
+    until("the phone's edit on the Mac", async || mac.text(&id) == "From the phone.").await;
+    for s in [mac_session, phone_session] { s.stop().await; }
+    drop(server.stdin.take());
+    server.wait().unwrap();
+}
+
+/// Each direction of a note's sync held back on its own, then let through: what was held back is exchanged, and both
+/// devices end with every edit.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn each_direction_pauses_on_its_own() {
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/server.mjs");
+    let mut server = Command::new("node").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("node");
+    let mut line = String::new();
+    BufReader::new(server.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    let info: Json = serde_json::from_str(&line).expect("the server's details");
+    let s = |k: &str| info[k].as_str().unwrap().to_string();
+    let (base, user, password) = (s("base"), s("username"), s("password"));
+
+    let (mac, mac_session) = device(&base, &user, &password, "Mac", json!({})).await;
+    let (phone, phone_session) = device(&base, &user, &password, "Pixel", json!({})).await;
+    let fixture = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../format/fixtures/notes/styles.json")).unwrap();
+    let id = serde_json::from_str::<Json>(&fixture).unwrap()["id"].as_str().unwrap().to_string();
+    mac.save_note(fixture);
+    mac_session.engine().note_changed(&id).await.unwrap();
+    until("the note on the phone", async || { phone_session.sync_now().await; phone.note(id.clone()).is_some() }).await;
+    let phone_engine = phone_session.engine();
+    let quiet = || tokio::time::sleep(Duration::from_millis(1500));
+
+    // The phone holds back what it types: the Mac's typing still reaches it.
+    phone_engine.set_paused(&id, false, true).await.unwrap();
+    edit(&phone, &phone_session, &id, format!("Phone. {}", phone.text(&id))).await;
+    edit(&mac, &mac_session, &id, format!("{} Mac.", mac.text(&id))).await;
+    until("the Mac's edit on the phone", async || phone.text(&id).ends_with(" Mac.")).await;
+    quiet().await;
+    assert!(!mac.text(&id).starts_with("Phone."), "the phone's edit was held back");
+    phone_engine.set_paused(&id, false, false).await.unwrap();
+    until("the phone's held-back edit on the Mac", async || mac.text(&id).starts_with("Phone.")).await;
+
+    // The phone holds back what comes in: its own typing still reaches the Mac.
+    phone_engine.set_paused(&id, true, false).await.unwrap();
+    edit(&mac, &mac_session, &id, format!("{} Again.", mac.text(&id))).await;
+    edit(&phone, &phone_session, &id, format!("Phone again. {}", phone.text(&id))).await;
+    until("the phone's edit on the Mac", async || mac.text(&id).starts_with("Phone again.")).await;
+    quiet().await;
+    assert!(!phone.text(&id).ends_with(" Again."), "the Mac's edit was held back");
+    phone_engine.set_paused(&id, false, false).await.unwrap();
+    until("the Mac's held-back edit on the phone", async || phone.text(&id).ends_with(" Again.")).await;
+    until("the two the same", async || phone.text(&id) == mac.text(&id)).await;
+    assert!(mac.text(&id).starts_with("Phone again. Phone.") && mac.text(&id).ends_with("Mac. Again."), "{}", mac.text(&id));
+
+    for s in [mac_session, phone_session] { s.stop().await; }
+    drop(server.stdin.take());
+    server.wait().unwrap();
+}
+
+/// Typing in an editor the library opened reaches another device by itself: each input goes into the documents, and
+/// up, with nothing else to tell sync.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn typing_goes_up_as_it_happens() {
+    use goby_core::editor::ffi::{EditInput, EditSettings};
+    use goby_core::open_note::TextSpan;
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/server.mjs");
+    let mut server = Command::new("node").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("node");
+    let mut line = String::new();
+    BufReader::new(server.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    let info: Json = serde_json::from_str(&line).expect("the server's details");
+    let s = |k: &str| info[k].as_str().unwrap().to_string();
+    let (base, user, password) = (s("base"), s("username"), s("password"));
+
+    let (mac, mac_session) = device(&base, &user, &password, "Mac", json!({})).await;
+    let (phone, phone_session) = device(&base, &user, &password, "Pixel", json!({})).await;
+    let fixture = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../format/fixtures/notes/styles.json")).unwrap();
+    let id = serde_json::from_str::<Json>(&fixture).unwrap()["id"].as_str().unwrap().to_string();
+    mac.save_note(fixture);
+    mac_session.engine().note_changed(&id).await.unwrap();
+    until("the note on the phone", async || { phone_session.sync_now().await; phone.note(id.clone()).is_some() }).await;
+
+    let settings = EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
+        widget_char: String::new(), widget_aliases: vec![], smart_checklists: false };
+    let editor = mac.library.clone().open(id.clone(), settings).unwrap();
+    for (i, c) in "Typed".chars().enumerate() {
+        editor.input(EditInput::Type { text: c.to_string(), kinds: None }, vec![TextSpan { location: i as u32, length: 0 }]);
+    }
+    until("the typing on the phone", async || phone.text(&id).starts_with("Typed")).await;
+    assert_eq!(phone.text(&id), mac.text(&id));
+    drop(editor);
     for s in [mac_session, phone_session] { s.stop().await; }
     drop(server.stdin.take());
     server.wait().unwrap();

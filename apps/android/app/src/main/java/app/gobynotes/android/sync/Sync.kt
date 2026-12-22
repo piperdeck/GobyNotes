@@ -120,7 +120,7 @@ object Sync {
     private fun settings(): AppSettings = runBlocking { Prefs.settings(context).first() }
 
     private fun host() = LibraryHost(
-        Library.shared, File(context.filesDir, "library"), ::received,
+        Library.shared, ::received,
         settings = { SyncedSettings.json(settings()).toString() },
         applySettings = { json -> runBlocking { Prefs.update(context) { SyncedSettings.apply(Json.parseToJsonElement(json).jsonObject) } } },
         flush = { id -> flushers[id]?.let { save -> runBlocking(Dispatchers.Main) { save() } } },
@@ -194,7 +194,7 @@ object Sync {
         // Saves made while it starts wait for it.
         Library.shared.changed = { id -> scope.launch { runCatching { ready.await().noteChanged(id) }.onFailure { Log.w("Goby", "Note $id not synced", it) } } }
         scope.launch {
-            val c = try { startSync(host(), server, account.username, account.deviceId) } catch (e: SyncFailure) {
+            val c = try { startSync(host(), Library.shared.core, server, account.username, account.deviceId) } catch (e: SyncFailure) {
                 lastError.value = e.words()
                 status.value = SyncStatus.Offline
                 return@launch

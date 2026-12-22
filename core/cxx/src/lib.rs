@@ -4,6 +4,7 @@
 //! positions are UTF-16, as everywhere in Goby. Kept in step with the core by hand, as the front end needs more.
 
 use goby_core::editor::content::{Change as CoreChange, Content};
+use goby_core::editor::ffi::Bound;
 use goby_core::editor::{Edit, Editor, TableOp, Effect, Input as CoreInput, Settings, SmartQuotes};
 use goby_core::parse::Span as CoreSpan;
 
@@ -308,6 +309,20 @@ mod ffi {
     }
 
     extern "Rust" {
+        /// The notes in a folder, as Automerge documents (core/src/library.rs), each key a file under it.
+        type Library;
+        /// The library in `folder`, every note read, and the note files from before step 7.5 taken in.
+        fn open_library(folder: &str) -> Box<Library>;
+        /// The notes that couldn't be read when it was opened, which are left as they are.
+        fn unreadable(self: &Library) -> Vec<String>;
+        fn ids(self: &Library) -> Vec<String>;
+        /// The note's JSON (empty: there's none).
+        fn note(self: &Library, id: &str) -> String;
+        /// Saves a note's JSON into its documents. False when it isn't a note.
+        fn save(self: &Library, note: &str) -> bool;
+        /// The library's note `id`, open for editing: each edit is written into its documents as it's made.
+        fn open(self: &Library, id: &str, settings: &EditSettings) -> Result<Box<NoteEditor>>;
+
         type NoteEditor;
         /// The note in `file` (its file's JSON, any format version), open for editing.
         fn open_editor(file: &str, settings: &EditSettings) -> Result<Box<NoteEditor>>;
@@ -321,6 +336,8 @@ mod ffi {
         /// here: save first). Undo still takes back only what was done here. With cursors in the cells of the table at
         /// `table`, gives where those go in `cells` (none: their cells are gone), the selection then at the table.
         fn receive(self: &mut NoteEditor, file: &str, selection: &[Span], table: u32, cells: &[CellCursor]) -> Result<EditResult>;
+        /// For the library's editor: takes in what's come into the note's documents from elsewhere since it last did.
+        fn catch_up(self: &mut NoteEditor, selection: &[Span], table: u32, cells: &[CellCursor]) -> Result<EditResult>;
         /// Gives what changes in the note for the new settings (smart checklists turned on or off).
         fn set_settings(self: &mut NoteEditor, settings: &EditSettings, selection: &[Span]) -> EditResult;
         fn smart_choice(self: &NoteEditor) -> SmartChoice;
@@ -390,8 +407,46 @@ mod ffi {
 
 use ffi::*;
 
+mod files;
+
+pub struct Library {
+    core: std::sync::Arc<goby_core::library::NoteLibrary>,
+    unreadable: Vec<String>,
+}
+
+fn open_library(folder: &str) -> Box<Library> {
+    let core = goby_core::library::NoteLibrary::new(std::sync::Arc::new(files::Files::new(folder.into())));
+    let unreadable = core.load();
+    Box::new(Library { core, unreadable })
+}
+
+impl Library {
+    fn unreadable(&self) -> Vec<String> { self.unreadable.clone() }
+    fn ids(&self) -> Vec<String> { self.core.ids() }
+    fn note(&self, id: &str) -> String { self.core.note(id.into()).unwrap_or_default() }
+    fn save(&self, note: &str) -> bool { self.core.save(note.into()) }
+    fn open(&self, id: &str, settings: &EditSettings) -> Result<Box<NoteEditor>, String> {
+        let (editor, bound) = Bound::open(&self.core, id.to_uppercase(), settings.into()).map_err(|e| e.to_string())?;
+        Ok(Box::new(NoteEditor { editor, bound: Some(bound) }))
+    }
+}
+
 pub struct NoteEditor {
     editor: Editor,
+    /// The library's editor: what each call does goes into the note's documents.
+    bound: Option<Bound>,
+}
+
+/// The editor, for one call that changes it; what the call did is written into the note's documents when it's done.
+struct Editing<'a> {
+    ed: &'a mut Editor,
+    bound: Option<&'a Bound>,
+}
+
+impl std::ops::Deref for Editing<'_> { type Target = Editor; fn deref(&self) -> &Editor { self.ed } }
+impl std::ops::DerefMut for Editing<'_> { fn deref_mut(&mut self) -> &mut Editor { self.ed } }
+impl Drop for Editing<'_> {
+    fn drop(&mut self) { if let Some(b) = self.bound { b.write(self.ed); } }
 }
 
 /// (None: there was no such table.)
@@ -401,34 +456,43 @@ fn open_editor(file: &str, settings: &EditSettings) -> Result<Box<NoteEditor>, S
     let note = goby_core::note::load(file).map_err(|e| e.0)?;
     let mut editor = Editor::new(Content::from_note(note), settings.into());
     editor.conform(&[]);
-    Ok(Box::new(NoteEditor { editor }))
+    Ok(Box::new(NoteEditor { editor, bound: None }))
 }
 
 impl NoteEditor {
+    fn ed(&mut self) -> Editing<'_> { Editing { ed: &mut self.editor, bound: self.bound.as_ref() } }
     fn input(&mut self, input: &Input, selection: &[Span]) -> EditResult {
         let Some(input) = core_input(input) else { return EditResult { changes: vec![], selection: vec![], beep: false, cells: vec![] } };
-        self.editor.input(input, &core_spans(selection)).into()
+        self.ed().input(input, &core_spans(selection)).into()
     }
-    fn undo(&mut self) -> EditResult { self.editor.undo().into() }
-    fn redo(&mut self) -> EditResult { self.editor.redo().into() }
+    fn undo(&mut self) -> EditResult { self.ed().undo().into() }
+    fn redo(&mut self) -> EditResult { self.ed().redo().into() }
     fn can_undo(&self) -> bool { self.editor.can_undo() }
     fn can_redo(&self) -> bool { self.editor.can_redo() }
-    fn break_run(&mut self) { self.editor.break_run() }
+    fn break_run(&mut self) { self.ed().break_run() }
     fn receive(&mut self, file: &str, selection: &[Span], table: u32, cells: &[CellCursor]) -> Result<EditResult, String> {
         let note = goby_core::note::load(file).map_err(|e| e.0)?;
         let cells = core_cursors(cells);
-        Ok(self.editor.receive(note, &core_spans(selection), (!cells.is_empty()).then_some((table as usize, &cells[..]))).into())
+        let edit = self.ed().receive(note, &core_spans(selection), (!cells.is_empty()).then_some((table as usize, &cells[..])));
+        // A library's editor takes changes from elsewhere with `catch_up`; given one here, `file` is the library's note now.
+        if let Some(b) = &self.bound { b.caught_up(&self.editor, None); }
+        Ok(edit.into())
+    }
+    fn catch_up(&mut self, selection: &[Span], table: u32, cells: &[CellCursor]) -> Result<EditResult, String> {
+        let b = self.bound.as_ref().ok_or("not the library's editor")?;
+        let cells = core_cursors(cells);
+        Ok(b.catch_up(&mut self.editor, &core_spans(selection), (!cells.is_empty()).then_some((table as usize, &cells[..]))).map_err(|e| e.to_string())?.into())
     }
     fn set_settings(&mut self, settings: &EditSettings, selection: &[Span]) -> EditResult {
-        self.editor.settings = settings.into();
-        self.editor.conform(&core_spans(selection)).into()
+        self.ed().settings = settings.into();
+        self.ed().conform(&core_spans(selection)).into()
     }
     fn smart_choice(&self) -> SmartChoice {
         match self.editor.content.smart_checklists() { Some(true) => SmartChoice::On, Some(false) => SmartChoice::Off, None => SmartChoice::UseSetting }
     }
     fn set_smart_choice(&mut self, choice: SmartChoice, selection: &[Span]) -> EditResult {
         let choice = match choice { SmartChoice::On => Some(true), SmartChoice::Off => Some(false), _ => None };
-        self.editor.set_smart_checklists(choice, &core_spans(selection)).into()
+        self.ed().set_smart_checklists(choice, &core_spans(selection)).into()
     }
     fn done_sections(&self) -> Vec<DoneSection> {
         self.editor.done_sections().into_iter().map(|s| DoneSection {
@@ -548,10 +612,10 @@ impl NoteEditor {
     fn cell_editor(&self, at: u32, row: u32, column: u32) -> Box<NoteEditor> {
         let editor = self.editor.cell_editor(at as usize, row as usize, column as usize)
             .unwrap_or_else(|| Editor::new(Content::plain(""), self.editor.settings.clone()));
-        Box::new(NoteEditor { editor })
+        Box::new(NoteEditor { editor, bound: None })
     }
     fn table_op(&mut self, at: u32, op: TableOp, selection: &[Span]) -> EditResult {
-        self.editor.input(CoreInput::Table { at: at as usize, op }, &core_spans(selection)).into()
+        self.ed().input(CoreInput::Table { at: at as usize, op }, &core_spans(selection)).into()
     }
     fn set_cell(&mut self, at: u32, row: u32, column: u32, cell: &NoteEditor, selection: &[Span]) -> EditResult {
         self.table_op(at, TableOp::SetCell { row: row as usize, column: column as usize, cell: cell.editor.content.to_note() }, selection)
@@ -578,7 +642,7 @@ impl NoteEditor {
         self.table_op(at, TableOp::Format { range: core_range(&range), input: Box::new(input) }, selection)
     }
     fn prune_table(&mut self, at: u32, keep_row: i32, keep_column: i32) -> EditResult {
-        self.editor.prune_table(at as usize, usize::try_from(keep_row).ok(), usize::try_from(keep_column).ok()).into()
+        self.ed().prune_table(at as usize, usize::try_from(keep_row).ok(), usize::try_from(keep_column).ok()).into()
     }
     fn copy_cells(&self, at: u32, range: CellRange) -> Copied {
         let offset = self.editor.settings.utc_offset_minutes;
@@ -608,7 +672,7 @@ impl NoteEditor {
         let (Some(many), Some(input)) = (many.0.as_mut(), core_input(input)) else {
             return CellsEdit { edit: Edit::default().into(), cursors: cursors.to_vec() };
         };
-        let (edit, after) = self.editor.input_at_cells(many, input, &core_cursors(cursors), &core_spans(selection));
+        let (edit, after) = self.ed().input_at_cells(many, input, &core_cursors(cursors), &core_spans(selection));
         CellsEdit { edit: edit.into(), cursors: after.iter().map(cell_cursor).collect() }
     }
     fn copy_at_cells(&self, many: &CellCursors, cursors: &[CellCursor]) -> Copied {
@@ -823,5 +887,31 @@ mod tests {
         cell.input(&Input { kind: InputKind::Type, text: "5".into(), kinds: vec![], has_kinds: false, json: String::new(), at: -1 }, &[Span { location: 1, length: 0 }]);
         ed.set_cell(0, 0, 0, &cell, &[Span { location: 0, length: 0 }]);
         assert_eq!((ed.table(0).cells[0].whole.text.as_str(), ed.widgets()[0].value.as_str()), ("15", "15"));
+    }
+
+    #[test]
+    fn a_library_s_editor_writes_each_edit_into_its_note() {
+        let id = "6F9619FF-8B86-D011-B42D-00C04FC964FF";
+        let folder = std::env::temp_dir().join(format!("goby-cxx-library-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = format!(r#"{{"id": "{id}", "formatVersion": 2, "text": "one", "kept": {{"unknown": true}}}}"#);
+        std::fs::write(folder.join(format!("{id}.json")), &file).unwrap();
+        let settings = EditSettings { auto_pairs: String::new(), smart_quotes: String::new(), tab_types_tab: false, widget_char: String::new(), utc_offset_minutes: 0, smart_checklists: false };
+        {
+            let library = open_library(folder.to_str().unwrap());
+            assert!(library.unreadable().is_empty());
+            // The note file from before is in the documents now, and backed up unchanged.
+            assert!(!folder.join(format!("{id}.json")).exists());
+            assert_eq!(std::fs::read_to_string(folder.join("json-backup").join(format!("{id}.json"))).unwrap(), file);
+            let mut ed = library.open(&id.to_lowercase(), &settings).unwrap();
+            ed.input(&Input { kind: InputKind::Type, text: " two".into(), kinds: vec![], has_kinds: false, json: String::new(), at: -1 }, &[Span { location: 3, length: 0 }]);
+        }
+        let library = open_library(folder.to_str().unwrap());
+        assert_eq!(library.ids(), vec![id.to_string()]);
+        let note: serde_json::Value = serde_json::from_str(&library.note(id)).unwrap();
+        assert_eq!((note["text"].as_str(), &note["kept"]), (Some("one two"), &serde_json::json!({"unknown": true})));
+        assert!(library.open("no such note", &settings).is_err());
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

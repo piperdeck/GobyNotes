@@ -3,6 +3,7 @@
 //! follows from them (checklists put in order, folds opened) comes from `settle`, once the view has put the selection
 //! where it goes.
 
+use super::Journal;
 use super::content::{Change, Content};
 use super::tables::CellCursor;
 use super::smart_checklists::Arrange;
@@ -68,5 +69,6 @@ impl Editor {
         let is_cell = self.is_cell;
         *self = Editor::new(content, self.settings.clone());
         self.is_cell = is_cell;
+        self.journal = Journal { changes: Vec::new(), changed: true, whole: true };
     }
 }

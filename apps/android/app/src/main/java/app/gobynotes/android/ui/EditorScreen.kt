@@ -180,6 +180,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
     val editor = remember {
         NoteEditText(context).apply {
             highlightColor = { Palette.highlight(it, dark) }
+            this.library = library.core
             load(current)
             onChanged = { changes++ }
             onSelection = { selection++ }
@@ -219,7 +220,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
     // into the core (rust-core step 8).
     DisposableEffect(id) {
         Sync.flushers[id] = { save() }
-        onDispose { Sync.flushers.remove(id); Sync.leave(id) }
+        onDispose { Sync.flushers.remove(id); Sync.leave(id); editor.close() }
     }
     LaunchedEffect(id) {
         library.notes.map { it[id] }.distinctUntilChanged().collect { stored ->

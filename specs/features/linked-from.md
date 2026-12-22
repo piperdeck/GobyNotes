@@ -1,6 +1,6 @@
 # Linked from
 
-**Planned, not built.** Designed 2026-12-14, to be built with the core's note storage ([rust-core](../initiatives/rust-core.md), step 3). No app has it yet.
+**The core's half is built** (2026-12-22, with the core's note library, [rust-core](../initiatives/rust-core.md) step 7.5): the links table, `NoteLibrary.linked_from(id)` and the `links_changed` notice. **No app shows the list or acts on `links_changed` yet** (the Mac passes it on as `noteLinksDidChange`, which nothing observes; Android's and Windows' hosts ignore it).
 
 Each note knows which notes link to it, so it can list them, and links to it stay current as the note changes.
 
@@ -16,11 +16,11 @@ Each note knows which notes link to it, so it can list them, and links to it sta
 
 ## How the core keeps it
 
-For the session that builds step 3. Everything below is in the core, so every app gets it the same way.
+Built in `core/src/links.rs` and `core/src/library.rs`. Everything below is in the core, so every app gets it the same way.
 
 - **A links table:** for each note, the notes and headings it links to (note ID, anchor ID or none), read from its `links` and its tables' `links` (`goby://note/<id>#<anchor>`, or `stickler://` from before the rename). Looking it up the other way round gives "linked from".
 - **Updated off the editor's thread**, whenever the core saves a note or a change to one arrives from sync, never on each keystroke. The links table is not something the editor waits on.
-- **Built from the whole library** when it's missing: on first start after step 3, or when a library is migrated or recovered. Whether to keep it on disk beside the library or rebuild it on every start is decided when it's built, by measuring a rebuild over a few thousand notes.
+- **Built from the whole library at every load**, in memory, and never stored: a rebuild over the notes in memory is quick enough.
 - **The core tells the apps** which notes' links need redrawing when a note's title or headings change, or it's trashed, put back or deleted. Only the notes that link to it get the signal, so apps redraw those chips and nothing else.
 - **Also for later:** the `:graph` widget's data ([graph](graph.md)), when it's designed.
 
@@ -33,3 +33,4 @@ For the session that builds step 3. Everything below is in the core, so every ap
 
 - 2026-12-14 — Designed: the list of notes that link to a note, and dead links and renamed notes shown straight away, from a links table the core keeps. To be built with rust-core step 3.
 - 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).
+- 2026-12-22 — The core's half built: the links table, `linked_from` and `links_changed`, kept in memory and rebuilt at load. No app shows the list yet. See [long/2026-12-22-automerge-library.md](../long/2026-12-22-automerge-library.md).

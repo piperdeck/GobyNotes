@@ -12,36 +12,38 @@ import java.io.File
 import java.security.MessageDigest
 import java.time.Instant
 import java.time.temporal.ChronoUnit
+import uniffi.goby_core.LibraryHost as CoreHost
 import uniffi.goby_core.NoteLibrary as CoreLibrary
-import uniffi.goby_core.NoteFiles
 import uniffi.goby_core.NoteSummary
+import uniffi.goby_core.Stored
 
 /**
- * The note library: `<filesDir>/library/Notes/<UUID>.json`, one note per file, and images in
- * `Notes/Images/`, as on the Mac. Every write is atomic (a temporary file, then a rename).
+ * The note library, in `<filesDir>/library/Notes/` as on the Mac: each note is its Automerge documents under
+ * `docs/<UUID>/`, kept by the Rust core's library, and images are in `Images/`. Note files from before
+ * (`Notes/<UUID>.json`) are migrated at the first [load] and moved to `Notes/json-backup/`. Every write is atomic (a
+ * temporary file, then a rename).
  *
- * The Rust core's library holds the notes, reads and writes their files, and says what lists show of them ([summary],
- * [search]). The notes here are the same notes in memory as Android keeps them (formatVersion 2's),
- * for the screens and the editor.
+ * The core's library says what lists show of the notes ([summary], [search]), and gives a note's editor ([open]),
+ * whose edits go into the note's documents as they're made. The notes here are the same notes in memory as Android
+ * keeps them (formatVersion 2's), for the screens.
  */
-class Library(root: File) {
+class Library(private val root: File) {
     val notesDir = File(root, "Notes")
     val imagesDir = File(notesDir, "Images")
     private val _notes = MutableStateFlow<Map<String, Note>>(emptyMap())
     val notes: StateFlow<Map<String, Note>> = _notes
 
-    private val core = CoreLibrary(object : NoteFiles {
-        override fun ids() = notesDir.listFiles { f -> f.name.endsWith(".json") && !f.name.startsWith(".") }?.map { it.name.removeSuffix(".json") }.orEmpty()
-        override fun read(id: String) = runCatching { file(id).readText() }.getOrNull()
-        override fun write(id: String, file: String) = writeAtomically(file(id), file.toByteArray())
-        override fun remove(id: String) { file(id).delete() }
-        override fun stampText(date: String, kind: String) = stampDisplay(parseDate(date) ?: Instant.EPOCH, kind)
-    })
+    /** The core's storage, as files under the notes folder; sync keeps its state there too (`sync/`). */
+    val files = Files()
+    val core = CoreLibrary(files)
 
-    /** Notes whose files couldn't be read are left alone, never overwritten. */
+    /** Notes that can't be read are left alone, never overwritten. */
     fun load() {
         notesDir.mkdirs()
-        for (id in core.load()) Log.w("Goby", "Skipping unreadable note $id.json")
+        // Sync's state was beside the notes before; the library looks for its old documents inside, as the Mac has them.
+        val oldSync = File(root, "sync")
+        if (oldSync.isDirectory && !File(notesDir, "sync").exists()) oldSync.renameTo(File(notesDir, "sync"))
+        for (id in core.load()) Log.w("Goby", "Skipping unreadable note $id")
         _notes.value = core.ids().mapNotNull { id -> core.note(id)?.let(Note::fromJson) }.associateBy { it.id }
         purgeTrash()
     }
@@ -67,8 +69,8 @@ class Library(root: File) {
 
     fun save(note: Note, fromSync: Boolean = false) {
         synchronized(this) {
-            if (_notes.value[note.id] == note && file(note.id).exists()) return
-            core.save(note.json.toString())
+            if (_notes.value[note.id] == note) return
+            if (!core.save(note.json.toString())) { Log.w("Goby", "Note ${note.id} not saved"); return }
             _notes.value = _notes.value + (note.id to note)
         }
         if (!fromSync) changed?.invoke(note.id)
@@ -90,7 +92,49 @@ class Library(root: File) {
         }
     }
 
-    private fun file(id: String) = File(notesDir, "$id.json")
+    /** The core's side of the library (`LibraryHost`). The core calls it from its own threads. */
+    inner class Files : CoreHost {
+        // Keys are `/`-separated paths, so each is a file under the notes folder.
+        private fun file(key: String) = File(notesDir, key)
+        override fun load(key: String) = file(key).takeIf { it.isFile }?.readBytes()
+        private fun found(prefix: String) = file(prefix.substringBeforeLast('/', "")).walkTopDown()
+            .filter { it.isFile && !it.name.startsWith(".") }
+            .map { it.relativeTo(notesDir).invariantSeparatorsPath to it }.filter { it.first.startsWith(prefix) }
+        override fun keys(prefix: String) = found(prefix).map { it.first }.toList()
+        override fun loadPrefix(prefix: String) = found(prefix).map { Stored(it.first, it.second.readBytes()) }.toList()
+        // One at a time: the core stores and removes from several threads, and a folder emptied by one mustn't go while
+        // another puts a file in it.
+        override fun put(key: String, data: ByteArray) = synchronized(this) { writeAtomically(file(key), data) }
+        override fun remove(key: String) = synchronized(this) {
+            // The folders a key's file was in go once they're empty, so deleting or signing out leaves none behind.
+            var f: File? = file(key).takeIf { it.delete() }?.parentFile
+            while (f != null && f != notesDir && f.delete()) f = f.parentFile
+        }
+        override fun stampText(date: String, kind: String) = stampDisplay(parseDate(date) ?: Instant.EPOCH, kind)
+
+        // The note files from before
+        private fun legacy(id: String) = File(notesDir, "$id.json")
+        override fun legacyIds() = notesDir.listFiles { f -> f.name.endsWith(".json") && !f.name.startsWith(".") }?.map { it.name.removeSuffix(".json") }.orEmpty()
+        override fun readLegacy(id: String) = runCatching { legacy(id).readText() }.getOrNull()
+        override fun backupLegacy(id: String) {
+            val backup = File(notesDir, "json-backup/$id.json")
+            backup.parentFile?.mkdirs()
+            backup.delete()
+            legacy(id).renameTo(backup)
+        }
+
+        /** A note changed through sync, or went. */
+        override fun changed(id: String, note: String?) {
+            stayAttached()
+            synchronized(this@Library) {
+                _notes.value = if (note == null) _notes.value.filterKeys { !it.equals(id, ignoreCase = true) }
+                    else Note.fromJson(note).let { n -> _notes.value + (n.id to n) }
+            }
+        }
+        // shortcut: Android's link chips read titles when they're drawn, so they aren't redrawn when one changes; redraw
+        // them here once Linked from is built on Android.
+        override fun linksChanged(ids: List<String>) {}
+    }
 
     /** Stores image bytes under the name every Goby gives them: the first 32 hex digits of their SHA-256. */
     fun addImage(bytes: ByteArray, extension: String): String {
@@ -136,6 +180,14 @@ class Library(root: File) {
     }
 
     companion object {
+        /**
+         * Keeps a core thread attached to the JVM after a callback that calls back into the core. JNA detaches a native
+         * thread when such a nested callback returns, while the outer one is still running, and Android aborts the app
+         * for it ("attempting to detach while still running code"). The core's threads are a fixed pool, so they stay
+         * attached for good.
+         */
+        fun stayAttached() { runCatching { com.sun.jna.Native.detach(false) } }
+
         lateinit var shared: Library
             private set
 

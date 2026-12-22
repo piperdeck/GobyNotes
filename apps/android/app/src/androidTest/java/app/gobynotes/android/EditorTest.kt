@@ -466,6 +466,41 @@ class EditorTest {
         }
     }
 
+    /** A note's screen's editor is the library's: each edit goes into the note's documents as it's made, and a change
+     * from elsewhere comes in from them, where it was made, with the keyboard's word in progress left alone. */
+    @Test fun aLibrarysEditorsWriteEachEditAndCatchUp() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            Library.init(context)
+            val library = Library.shared
+            val saved = note("Shopping\nmil", 1 to "checklist")
+            library.save(saved)
+            fun bound() = NoteEditText(context).also { it.library = library.core; it.load(saved); editors += it }
+            fun stored() = Note.fromJson(library.core.note(saved.id)!!)
+            val here = bound()
+            val there = bound()
+            here.setSelection(here.text!!.length)
+            val ic = here.onCreateInputConnection(android.view.inputmethod.EditorInfo())!!
+            ic.setComposingRegion(here.text!!.length - 3, here.text!!.length)
+            ic.setComposingText("milk", 1)
+            assertEquals("Shopping\nmilk", stored().text)
+            // Meanwhile the other editor changes the first line, from the note as it was.
+            there.setSelection(8)
+            type(there, " list")
+            assertEquals("Shopping list\nmilk", stored().text)
+            here.loadFromElsewhere(stored())
+            ic.setComposingText("milks", 1)
+            ic.finishComposingText()
+            there.loadFromElsewhere(stored())
+            for (e in listOf(here, there)) {
+                assertEquals("Shopping list\nmilks", e.text.toString())
+                assertEquals(listOf(1 to "checklist"), styles(e))
+            }
+            assertEquals("Shopping list\nmilks", stored().text)
+            here.close(); there.close()
+            library.delete(saved.id)
+        }
+    }
+
     /** Typing as a keyboard that composes words does: the word being composed stays composing as letters reach the
      * core, and what the core does differently (a trigger, a pair, a list carried on) still happens. */
     @Test fun typingThroughAComposingKeyboard() {

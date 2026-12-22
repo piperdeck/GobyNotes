@@ -3,20 +3,48 @@
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
-use goby_core::library::{NoteLibrary, NoteFiles};
+use automerge::Automerge;
+use goby_core::engine::Stored;
+use goby_core::library::{NoteLibrary, LibraryHost};
 
+/// The app's storage, in memory, with note files from before step 7.5 and the backup they're moved to.
 #[derive(Default)]
-struct Files {
-    files: Mutex<BTreeMap<String, String>>,
-    writes: Mutex<u32>,
+struct Host {
+    store: Mutex<BTreeMap<String, Vec<u8>>>,
+    legacy: Mutex<BTreeMap<String, String>>,
+    backup: Mutex<BTreeMap<String, String>>,
+    puts: Mutex<u32>,
+    /// Each time the library said which notes' links to redraw.
+    redraw: Mutex<Vec<Vec<String>>>,
 }
 
-impl NoteFiles for Files {
-    fn ids(&self) -> Vec<String> { self.files.lock().unwrap().keys().cloned().collect() }
-    fn read(&self, id: String) -> Option<String> { self.files.lock().unwrap().get(&id).cloned() }
-    fn write(&self, id: String, file: String) { *self.writes.lock().unwrap() += 1; self.files.lock().unwrap().insert(id, file); }
-    fn remove(&self, id: String) { self.files.lock().unwrap().remove(&id); }
+impl LibraryHost for Host {
+    fn load(&self, key: String) -> Option<Vec<u8>> { self.store.lock().unwrap().get(&key).cloned() }
+    fn load_prefix(&self, prefix: String) -> Vec<Stored> {
+        self.store.lock().unwrap().iter().filter(|(k, _)| k.starts_with(&prefix)).map(|(k, v)| Stored { key: k.clone(), data: v.clone() }).collect()
+    }
+    fn keys(&self, prefix: String) -> Vec<String> { self.store.lock().unwrap().keys().filter(|k| k.starts_with(&prefix)).cloned().collect() }
+    fn put(&self, key: String, data: Vec<u8>) { *self.puts.lock().unwrap() += 1; self.store.lock().unwrap().insert(key, data); }
+    fn remove(&self, key: String) { self.store.lock().unwrap().remove(&key); }
     fn stamp_text(&self, date: String, kind: String) -> String { format!("{kind} {}", &date[..10]) }
+    fn legacy_ids(&self) -> Vec<String> { self.legacy.lock().unwrap().keys().cloned().collect() }
+    fn read_legacy(&self, id: String) -> Option<String> { self.legacy.lock().unwrap().get(&id).cloned() }
+    fn changed(&self, _: String, _: Option<String>) {}
+    fn links_changed(&self, ids: Vec<String>) { self.redraw.lock().unwrap().push(ids); }
+    fn backup_legacy(&self, id: String) {
+        let f = self.legacy.lock().unwrap().remove(&id).unwrap();
+        self.backup.lock().unwrap().insert(id, f);
+    }
+}
+
+impl Host {
+    fn keys(&self, prefix: &str) -> Vec<String> { self.store.lock().unwrap().keys().filter(|k| k.starts_with(prefix)).cloned().collect() }
+    /// A document as storage has it, all its chunks loaded.
+    fn doc(&self, prefix: &str) -> Automerge {
+        let mut d = Automerge::new();
+        for s in self.load_prefix(prefix.into()) { d.load_incremental(&s.data).unwrap(); }
+        d
+    }
 }
 
 const A: &str = "0D0B8E1A-6A54-4B5E-9A39-2A1F6D7C9E01";
@@ -28,12 +56,12 @@ fn note(id: &str, extra: serde_json::Value) -> String {
     n.to_string()
 }
 
-fn library() -> (Arc<Files>, Arc<NoteLibrary>) {
-    let files = Arc::new(Files::default());
-    files.files.lock().unwrap().insert("junk".into(), "not a note".into());
-    let library = NoteLibrary::new(files.clone());
+fn library() -> (Arc<Host>, Arc<NoteLibrary>) {
+    let host = Arc::new(Host::default());
+    host.legacy.lock().unwrap().insert("junk".into(), "not a note".into());
+    let library = NoteLibrary::new(host.clone());
     assert_eq!(library.load(), vec!["junk".to_string()]);
-    (files, library)
+    (host, library)
 }
 
 #[test]
@@ -95,16 +123,305 @@ fn search() {
 
 #[test]
 fn saving_writes_only_what_changed() {
-    let (files, lib) = library();
-    assert!(lib.save(note(A, json!({"text": "x"}))));
-    assert!(lib.save(note(A, json!({"text": "x"}))));
-    assert_eq!(*files.writes.lock().unwrap(), 1);
-    assert!(lib.save(note(A, json!({"text": "y"}))));
-    assert_eq!(*files.writes.lock().unwrap(), 2);
+    let (host, lib) = library();
+    assert!(lib.save(note(A, json!({"text": "x", "frame": {"x": 1}}))));
+    let puts = *host.puts.lock().unwrap();
+    assert!(lib.save(note(A, json!({"text": "x", "frame": {"x": 1}}))));
+    assert_eq!(*host.puts.lock().unwrap(), puts);
+    assert!(lib.save(note(A, json!({"text": "y", "frame": {"x": 1}}))));
+    // One chunk for the shared document, and the cache; the personal one and the device's keys didn't change.
+    assert_eq!(*host.puts.lock().unwrap(), puts + 2);
     assert!(!lib.save("[]".into()));
-    // The file is what every app writes, and the library reads it back.
-    let reloaded = NoteLibrary::new(files.clone());
+    // The documents are the note: a library reading the same storage has it, the device's own keys included.
+    let reloaded = NoteLibrary::new(host.clone());
     assert_eq!(reloaded.load(), vec!["junk".to_string()]);
     assert_eq!(reloaded.note(A.into()), lib.note(A.into()));
-    assert_eq!(files.files.lock().unwrap().get("junk").unwrap(), "not a note");
+    assert!(lib.note(A.into()).unwrap().contains("\"frame\""));
+    assert_eq!(host.legacy.lock().unwrap().get("junk").unwrap(), "not a note");
+    lib.delete(A.into());
+    assert!(host.keys("docs/").is_empty());
+}
+
+#[test]
+fn chunks_are_folded_into_a_snapshot() {
+    let (host, lib) = library();
+    for i in 0..70 { lib.save(note(A, json!({"text": format!("line {i}")}))); }
+    let chunks = host.keys(&format!("docs/{A}/shared/incremental/")).len();
+    assert_eq!(host.keys(&format!("docs/{A}/shared/snapshot/")).len(), 1);
+    assert!(chunks < 64, "{chunks} chunks");
+    let reloaded = NoteLibrary::new(host.clone());
+    reloaded.load();
+    assert_eq!(reloaded.note(A.into()), lib.note(A.into()));
+}
+
+#[test]
+fn a_chunk_that_wont_load_is_moved_aside() {
+    let (host, lib) = library();
+    lib.save(note(A, json!({"text": "kept"})));
+    host.put(format!("docs/{A}/shared/incremental/5"), vec![1, 2, 3]);
+    host.remove(format!("docs/{A}/read"));
+    let reloaded = NoteLibrary::new(host.clone());
+    assert_eq!(reloaded.load(), vec!["junk".to_string()]);
+    assert!(reloaded.note(A.into()).unwrap().contains("kept"));
+    assert_eq!(host.keys("docs-unreadable/"), [format!("docs-unreadable/{A}/shared/incremental/5")]);
+}
+
+#[test]
+fn a_library_of_note_files_is_migrated() {
+    let host = Arc::new(Host::default());
+    let a = note(A, json!({"text": "Alpha\nmore", "styles": [{"line": 0, "style": "heading", "level": 1}], "pinned": true, "color": "mint"}));
+    let file_a = goby_core::write_note_file(a).unwrap();
+    host.legacy.lock().unwrap().insert(A.into(), file_a.clone());
+    host.legacy.lock().unwrap().insert("junk".into(), "not a note".into());
+    let lib = NoteLibrary::new(host.clone());
+    assert_eq!(lib.load(), vec!["junk".to_string()]);
+    // The file is moved to the backup unchanged, and the note reads back byte for byte.
+    assert_eq!(host.backup.lock().unwrap().get(A).unwrap(), &file_a);
+    assert_eq!(goby_core::write_note_file(lib.note(A.into()).unwrap()).unwrap(), file_a);
+    assert_eq!(host.legacy_ids(), ["junk"]);
+    let reloaded = NoteLibrary::new(host.clone());
+    reloaded.load();
+    assert_eq!(reloaded.note(A.into()), lib.note(A.into()));
+}
+
+#[test]
+fn a_synced_note_keeps_its_documents_history() {
+    use goby_core::sync;
+    let host = Arc::new(Host::default());
+    // Sync's documents from before step 7.5, made from an older version of the note.
+    let (mut s, mut p) = (sync::new_shared_document(), sync::new_personal_document());
+    let old: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&note(A, json!({"text": "first"}))).unwrap();
+    sync::save(&old, &mut s, &mut p, true, "{}", 0).unwrap();
+    let synced_heads = s.get_heads();
+    host.put("sync/docs/docA/snapshot/h1".into(), s.save());
+    host.put("sync/docs/perA/snapshot/h2".into(), p.save());
+    host.put("sync/state.json".into(), json!({"entries": {A: {"id": A, "document": "docA", "personalDocument": "perA", "role": "owner"}}}).to_string().into_bytes());
+    let file = goby_core::write_note_file(note(A, json!({"text": "first, then more"}))).unwrap();
+    host.legacy.lock().unwrap().insert(A.into(), file.clone());
+
+    let lib = NoteLibrary::new(host.clone());
+    assert!(lib.load().is_empty());
+    assert_eq!(goby_core::write_note_file(lib.note(A.into()).unwrap()).unwrap(), file);
+    // The file went into the documents sync had, as a change after theirs.
+    let shared = host.doc(&format!("docs/{A}/shared/"));
+    let all: Vec<_> = shared.get_changes(&[]).iter().map(|c| c.hash()).collect();
+    assert!(synced_heads.iter().all(|h| all.contains(h)));
+    assert!(host.backup.lock().unwrap().contains_key(A));
+    assert!(host.keys("sync/docs/").is_empty(), "sync's copies went once they were the library's");
+}
+
+#[test]
+fn launch_reads_the_cache_and_checks_it() {
+    let (host, lib) = library();
+    lib.save(note(A, json!({"text": "cached", "frame": {"x": 2}})));
+    // A cache that matches its chunks is what launch reads: the documents aren't touched.
+    let mut cache: serde_json::Value = serde_json::from_slice(&host.load(format!("docs/{A}/read")).unwrap()).unwrap();
+    cache["note"]["text"] = "from the cache".into();
+    host.put(format!("docs/{A}/read"), cache.to_string().into_bytes());
+    let reloaded = NoteLibrary::new(host.clone());
+    reloaded.load();
+    assert!(reloaded.note(A.into()).unwrap().contains("from the cache"));
+    // Once the chunks are others (saved elsewhere, or sync), the cache is read again from them.
+    cache["chunks"] = json!(["docs/elsewhere"]);
+    host.put(format!("docs/{A}/read"), cache.to_string().into_bytes());
+    let reloaded = NoteLibrary::new(host.clone());
+    reloaded.load();
+    let n = reloaded.note(A.into()).unwrap();
+    assert!(n.contains("\"cached\"") && n.contains("\"frame\""));
+    // A note from its cache loads its documents to save.
+    let reloaded = NoteLibrary::new(host.clone());
+    reloaded.load();
+    assert!(reloaded.save(note(A, json!({"text": "saved after"}))));
+    let again = NoteLibrary::new(host.clone());
+    again.load();
+    assert!(again.note(A.into()).unwrap().contains("saved after"));
+}
+
+#[test]
+fn personal_values_survive_saves_and_reloads() {
+    let (host, lib) = library();
+    lib.save(note(A, json!({"text": "one", "color": "mint"})));
+    assert!(lib.note(A.into()).unwrap().contains("\"color\":\"mint\""), "{}", lib.note(A.into()).unwrap());
+    lib.save(note(A, json!({"text": "two", "color": "mint"})));
+    assert!(lib.note(A.into()).unwrap().contains("\"color\":\"mint\""), "{}", lib.note(A.into()).unwrap());
+    let reloaded = NoteLibrary::new(host.clone());
+    reloaded.load();
+    assert!(reloaded.note(A.into()).unwrap().contains("\"color\":\"mint\""));
+    host.remove(format!("docs/{A}/read"));
+    let reloaded = NoteLibrary::new(host.clone());
+    reloaded.load();
+    assert!(reloaded.note(A.into()).unwrap().contains("\"color\":\"mint\""), "from the documents");
+}
+
+#[test]
+fn a_mapping_1_document_is_rewritten_at_migration() {
+    use goby_core::sync;
+    use automerge::transaction::Transactable;
+    let host = Arc::new(Host::default());
+    let (mut s, mut p) = (sync::new_shared_document(), sync::new_personal_document());
+    let old: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&note(A, json!({"text": "old"}))).unwrap();
+    sync::save(&old, &mut s, &mut p, true, "{}", 0).unwrap();
+    s.put(automerge::ROOT, "version", 1).unwrap();
+    host.put("sync/docs/docA/snapshot/h1".into(), s.save());
+    host.put("sync/docs/perA/snapshot/h2".into(), p.save());
+    host.put("sync/state.json".into(), json!({"entries": {A: {"id": A, "document": "docA", "personalDocument": "perA", "role": "owner"}}}).to_string().into_bytes());
+    let file = goby_core::write_note_file(note(A, json!({"text": "the note"}))).unwrap();
+    host.legacy.lock().unwrap().insert(A.into(), file.clone());
+    let lib = NoteLibrary::new(host.clone());
+    assert!(lib.load().is_empty());
+    assert_eq!(goby_core::write_note_file(lib.note(A.into()).unwrap()).unwrap(), file);
+    assert_eq!(host.load(format!("docs/{A}/personal-id")), Some(b"perA".to_vec()));
+}
+
+fn settings() -> goby_core::editor::ffi::EditSettings {
+    goby_core::editor::ffi::EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
+        widget_char: String::new(), widget_aliases: vec![], smart_checklists: false }
+}
+
+fn typed(ed: &goby_core::editor::ffi::NoteEditor, at: u32, text: &str) {
+    use goby_core::editor::ffi::EditInput;
+    use goby_core::open_note::TextSpan;
+    ed.input(EditInput::Type { text: text.into(), kinds: None }, vec![TextSpan { location: at, length: 0 }]);
+}
+
+#[test]
+fn an_open_notes_edits_go_into_its_documents_as_themselves() {
+    let (host, lib) = library();
+    lib.save(note(A, json!({"text": "aa\nbb"})));
+    let changes = |h: &Host| h.doc(&format!("docs/{A}/shared/")).get_changes(&[]).len();
+    let before = changes(&host);
+    let ed = lib.clone().open(A.into(), settings()).unwrap();
+    typed(&ed, 1, "X");
+    typed(&ed, 2, "Y");
+    assert!(lib.note(A.into()).unwrap().contains("\"text\":\"aXYa\\nbb\""), "{}", lib.note(A.into()).unwrap());
+    // One change per input, in the chunks already.
+    assert_eq!(changes(&host), before + 2);
+    let reloaded = NoteLibrary::new(host.clone());
+    reloaded.load();
+    assert_eq!(reloaded.note(A.into()), lib.note(A.into()));
+
+    // Typed as itself: an edit made elsewhere from before the typing merges with it by place.
+    let mut doc = host.doc(&format!("docs/{A}/shared/"));
+    let untyped: Vec<_> = doc.get_changes(&[])[before - 1..before].iter().map(|c| c.hash()).collect();
+    let mut elsewhere = doc.fork_at(&untyped).unwrap();
+    {
+        use automerge::transaction::Transactable;
+        let mut tx = elsewhere.transaction();
+        let (_, text) = automerge::ReadDoc::get(&tx, automerge::ROOT, "text").unwrap().unwrap();
+        // "aa\nbb" in the document is [block]aa[block]bb: "Z" after the second b.
+        tx.splice_text(&text, 6, 0, "Z").unwrap();
+        tx.commit();
+    }
+    doc.merge(&mut elsewhere).unwrap();
+    assert_eq!(goby_core::sync::document_text(&doc).unwrap(), "aXYa\nbbZ");
+}
+
+#[test]
+fn an_open_note_keeps_what_changed_beside_it() {
+    let (host, lib) = library();
+    lib.save(note(A, json!({"text": "hello"})));
+    let ed = lib.clone().open(A.into(), settings()).unwrap();
+    // The app changes the note's color while it's open (a menu, or another device): typing doesn't put it back.
+    let mut n: serde_json::Value = serde_json::from_str(&lib.note(A.into()).unwrap()).unwrap();
+    n["color"] = "mint".into();
+    lib.save(n.to_string());
+    typed(&ed, 5, "!");
+    let now = lib.note(A.into()).unwrap();
+    assert!(now.contains("\"color\":\"mint\"") && now.contains("hello!"), "{now}");
+    // Closing the editor brings the note's cache up to date, so the next launch reads it from there.
+    drop(ed);
+    let cache: serde_json::Value = serde_json::from_slice(&host.load(format!("docs/{A}/read")).unwrap()).unwrap();
+    assert_eq!(cache["note"]["text"], "hello!");
+    let reloaded = NoteLibrary::new(host.clone());
+    reloaded.load();
+    assert_eq!(reloaded.note(A.into()), lib.note(A.into()));
+}
+
+const C: &str = "0D0B8E1A-6A54-4B5E-9A39-2A1F6D7C9E03";
+
+fn linking(id: &str, text: &str, urls: &[String]) -> String {
+    let links: Vec<serde_json::Value> = urls.iter().enumerate().map(|(i, u)| json!({"location": i, "url": u, "title": ""})).collect();
+    note(id, json!({"text": format!("{}{text}", "\u{FFFC}".repeat(urls.len())), "links": links}))
+}
+
+#[test]
+fn notes_know_what_links_to_them() {
+    use goby_core::library::LinkedFrom;
+    let (_, lib) = library();
+    lib.save(note(A, json!({"text": "Groceries\nFruit", "anchors": [{"line": 1, "id": "h1"}]})));
+    // B: to A, to a heading in A (written before the rename), a web link, and to itself.
+    lib.save(linking(B, "see", &[format!("goby://note/{}", A.to_lowercase()), format!("stickler://note/{A}#h1"),
+        "https://example.com".into(), format!("goby://note/{B}")]));
+    // C: to A, from a table's cell.
+    lib.save(note(C, json!({"text": "\u{FFFC}", "tables": [{"location": 0, "cells": [["\u{FFFC}"]],
+        "links": [{"row": 0, "column": 0, "location": 0, "url": format!("goby://note/{A}#h1"), "title": ""}]}]})));
+    assert_eq!(lib.linked_from(A.into()), vec![
+        LinkedFrom { note: B.into(), to_note: true, anchors: vec!["h1".into()] },
+        LinkedFrom { note: C.into(), to_note: false, anchors: vec!["h1".into()] },
+    ]);
+    assert!(lib.linked_from(B.into()).is_empty(), "a note's link to itself doesn't count");
+    // A trashed note's links don't count, until it's put back.
+    let trashed = |on: bool| {
+        let mut n: serde_json::Value = serde_json::from_str(&lib.note(B.into()).unwrap()).unwrap();
+        if on { n["trashedAt"] = "2026-12-21T10:00:00Z".into(); } else { n.as_object_mut().unwrap().remove("trashedAt"); }
+        lib.save(n.to_string());
+    };
+    trashed(true);
+    assert_eq!(lib.linked_from(A.into()).len(), 1);
+    trashed(false);
+    assert_eq!(lib.linked_from(A.into()).len(), 2);
+}
+
+#[test]
+fn notes_linking_to_one_are_told_when_what_it_shows_changes() {
+    let (host, lib) = library();
+    lib.save(note(A, json!({"text": "Groceries\nFruit\nmore", "anchors": [{"line": 1, "id": "h1"}]})));
+    lib.save(linking(B, "", &[format!("goby://note/{A}#h1")]));
+    let told = || std::mem::take(&mut *host.redraw.lock().unwrap());
+    told();
+    let a = |text: &str| note(A, json!({"text": text, "anchors": [{"line": 1, "id": "h1"}]}));
+    // Its title, and the linked heading's text.
+    lib.save(a("Shopping\nFruit\nmore"));
+    assert_eq!(told(), vec![vec![B.to_string()]]);
+    lib.save(a("Shopping\nVegetables\nmore"));
+    assert_eq!(told(), vec![vec![B.to_string()]]);
+    // Not for what links don't show.
+    lib.save(a("Shopping\nVegetables\nmore and more"));
+    assert!(told().is_empty());
+    // Trashed, and deleted.
+    let mut n: serde_json::Value = serde_json::from_str(&a("Shopping\nVegetables\nmore and more")).unwrap();
+    n["trashedAt"] = "2026-12-21T10:00:00Z".into();
+    lib.save(n.to_string());
+    assert_eq!(told(), vec![vec![B.to_string()]]);
+    lib.delete(A.into());
+    assert_eq!(told(), vec![vec![B.to_string()]]);
+    // And when it comes back (a note arriving through sync, say).
+    lib.save(a("Shopping\nVegetables"));
+    assert_eq!(told(), vec![vec![B.to_string()]]);
+    // Reloaded, the table is built again from the notes.
+    let reloaded = NoteLibrary::new(host.clone());
+    reloaded.load();
+    assert_eq!(reloaded.linked_from(A.into()).len(), 1);
+}
+
+/// The table is built from the notes at every launch rather than kept: for 2,000 notes with links between them, that
+/// takes milliseconds (printed).
+#[test]
+fn the_links_table_is_quick_to_build() {
+    let host = Arc::new(Host::default());
+    let lib = NoteLibrary::new(host.clone());
+    lib.load();
+    let id = |i: usize| format!("0D0B8E1A-6A54-4B5E-9A39-{i:012X}");
+    for i in 0..2000 { lib.save(linking(&id(i), " a note with some text in it", &[format!("goby://note/{}", id((i * 7 + 1) % 2000)), format!("goby://note/{}#h", id((i * 13 + 5) % 2000))])); }
+    let reloaded = NoteLibrary::new(host.clone());
+    let started = std::time::Instant::now();
+    reloaded.load();
+    println!("2,000 notes loaded, links table and all, in {:?}", started.elapsed());
+    let notes: Vec<(String, serde_json::Map<String, serde_json::Value>)> = reloaded.ids().into_iter()
+        .map(|i| (i.clone(), serde_json::from_str(&reloaded.note(i).unwrap()).unwrap())).collect();
+    let started = std::time::Instant::now();
+    let mut table = goby_core::links::Links::default();
+    for (i, n) in &notes { table.set(i, Some(n)); }
+    println!("the links table alone: {:?}", started.elapsed());
+    assert!(!reloaded.linked_from(id(1)).is_empty());
 }

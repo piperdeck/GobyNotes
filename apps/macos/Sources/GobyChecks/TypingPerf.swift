@@ -32,7 +32,12 @@ enum TypingPerf {
         defer { try? FileManager.default.removeItem(at: storeDir) }
         let store = NoteStore(directory: storeDir)
         store.load()
-        let controller = NoteWindowController(note: longNote(), store: store)
+        // In the library first, as every note a window opens is, so its edits go into the note's documents.
+        let note = longNote()
+        // TYPING_PERF_NOTE=<file> writes the long note there, for timing the core alone.
+        if let path = ProcessInfo.processInfo.environment["TYPING_PERF_NOTE"] { try? NoteStore.file(for: note).write(to: URL(fileURLWithPath: path)) }
+        store.save(note)
+        let controller = NoteWindowController(note: note, store: store)
         let window = controller.window!
         window.makeKeyAndOrderFront(nil)
         let view = controller.textView

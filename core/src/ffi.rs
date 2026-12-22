@@ -140,11 +140,13 @@ impl Server {
 #[derive(uniffi::Object)]
 pub struct SyncClient(Session);
 
-/// Starts syncing as the device `server` is signed in as (its token, the account's `username`, the `device` ID).
+/// Starts syncing the `library` as the device `server` is signed in as (its token, the account's `username`, the
+/// `device` ID).
 #[uniffi::export]
-pub async fn start_sync(host: Arc<dyn SyncHost>, server: Arc<Server>, username: String, device: String) -> Result<Arc<SyncClient>> {
+pub async fn start_sync(host: Arc<dyn SyncHost>, library: Arc<crate::library::NoteLibrary>, server: Arc<Server>, username: String,
+                        device: String) -> Result<Arc<SyncClient>> {
     let api = server.api();
-    let session = run(async move { Session::start(host, api, &username, &device).await }).await?;
+    let session = run(async move { Session::start(host, library, api, &username, &device).await }).await?;
     Ok(Arc::new(SyncClient(session)))
 }
 

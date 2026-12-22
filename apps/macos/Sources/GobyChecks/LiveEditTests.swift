@@ -1,4 +1,5 @@
 import AppKit
+import GobyRust
 @testable import GobyCore
 @testable import GobyKit
 
@@ -123,16 +124,12 @@ enum LiveEditTests {
             view.setSelectedRange(NSRange(location: (view.string as NSString).length, length: 0))
             app.type("here", into: view)
             controller.saveNow()
-            let saved = try require(notes.store.note(note.id))
-            let other = Editor()
-            other.view.smartChecklistsEnabled = view.smartChecklistsEnabled
-            other.view.setContent(NoteDocument.attributedString(saved))
-            other.view.setSelectedRange(NSRange(location: 0, length: 0))
-            other.event { other.view.insertText("Elsewhere ", replacementRange: NSRange(location: NSNotFound, length: 0)) }
-            var incoming = saved
-            incoming.takeContent(from: other.view)
+            // Typed elsewhere: into the note's documents, as a change from another device reaches them.
+            let other = try notes.store.library.open(id: note.id.uuidString, settings: NoteTextView.blankSettings)
+            _ = other.input(input: .type(text: "Elsewhere ", kinds: nil), selection: [TextSpan(location: 0, length: 0)])
+            let incoming = try require(NoteStore.decoder.decode(Note.self, from: Data(try require(notes.store.library.note(id: note.id.uuidString)).utf8)))
             controller.receive(incoming)
-            expect(view.string == other.view.string)
+            if !(view.string.hasPrefix("Elsewhere ") && view.string.contains("here")) { fail("\(currentCheck): \(name) reads \(view.string.debugDescription)") }
             guard view.undoManager!.canUndo else { fail("\(currentCheck): undo is gone in \(name)"); continue }
             view.undoManager!.undo()
             expect(view.string.contains("Elsewhere ") && !view.string.contains("here", after: "Elsewhere "))
