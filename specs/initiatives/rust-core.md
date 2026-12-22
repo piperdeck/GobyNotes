@@ -340,7 +340,14 @@ Started 2026-12-22, in `.worktrees/rust-core-7.6` on `cross-platform/rust-core/c
 
 ### Step 7.6: where it's got to
 
-Nothing yet beyond the plan.
+In `.worktrees/rust-core-7.6`, branch `cross-platform/rust-core/changes-8` (2026-12-22).
+
+- **Step 1 done** (`19aee22`): `core/src/protocol.rs`, the messages (CBOR maps through `minicbor`) and `Peer`. A viewer is Automerge's read-only sync state (`sync::State::new_read_only`), not changes stripped from messages: stripping looped, the server asking again for the change it dropped and the viewer sending it again.
+- **Step 2 done** (`436e92c`): `core/src/sync_server.rs` (`SyncServer`: documents, connections, `receive`/`reset`/`remove`/`put`/`load`, chunks as the library's), and its WebAssembly bindings (`wasm.rs`: `SyncServer`, `SyncOutcome`, `protocolMessage`, `readProtocolMessage`; `js-sys` added for arrays of bytes).
+- **Step 3 done** (`45b0ea4`): the server on it. `src/core.ts` loads the core once; `src/sync.ts` (`Sync`), `src/storage.ts` (the `documents` table), `src/docid.ts` (base58check IDs, checked identical to automerge-repo's on 2,000 random IDs), and `db.ts`'s second migration (`migrateChunks`, a function: migrations can now be SQL or a function), which keeps the old table as `chunks_automerge_repo` (dropped on a new server, where it's empty). `PROTOCOLS = [3]`; automerge-repo, its WebSocket adapter and `cbor-x` are gone. The tests' devices (`test/helpers.ts`, `Client`) speak protocol 3 with JavaScript Automerge's sync states and the core's messages, behind the few automerge-repo calls the tests used. The peer-ID and storage-ID tests became "a message that isn't protocol 3 closes the connection" (4400) and "an app on protocol 2 is told to update"; `test/migrate.test.ts` is new. `format/SyncFormat.md`'s protocol section is protocol 3's.
+- **Tests:** `cd core && cargo test -p goby-core --lib protocol sync_server`; `cd apps/server && npm test` (37 pass) and `npm run typecheck`. The core's `PROTOCOL` is still 2, so the apps and `core/tests/server_sync.rs` can't sync with this server until step 4.
+- **Next: step 4**, the client engine (`core/src/engine.rs`): samod's `Repo`, `DocHandle`s, `LibraryStorage` and `WsDialer` replaced by in-memory replicas and a connection task of the engine's own over `live::connect`, with `Peer`; `PROTOCOL` 3; the `samod` dependency removed. `exchange` stays as it is, between the library and the replicas. Then `core/tests/server_sync.rs` against the new server.
+- **Not checked yet:** the server's Docker image (its `npm ci` against the new lock file).
 
 ### Step 6: where it's got to
 
