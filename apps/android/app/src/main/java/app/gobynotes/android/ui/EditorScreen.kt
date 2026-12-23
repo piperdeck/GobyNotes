@@ -95,6 +95,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.IntState
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -160,8 +163,10 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
     val paused = id.uppercase() in pausedNotes
     val peers = if (paused) emptyList() else allPeers[id.uppercase()].orEmpty()
     val readOnly = !current.isActive || viewer
-    var changes by remember { mutableIntStateOf(0) }
-    var selection by remember { mutableIntStateOf(0) }
+    // Counts of the editor's changes and selection changes: read only where they're needed (the toolbar, the lists
+    // above the keyboard, the save, presence), so a keystroke doesn't compose the whole screen again.
+    val changes = remember { mutableIntStateOf(0) }
+    val selection = remember { mutableIntStateOf(0) }
     var received by remember { mutableIntStateOf(0) }
     var history by remember { mutableIntStateOf(0) }
     var menu by remember { mutableStateOf(false) }
@@ -180,8 +185,8 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
             highlightColor = { Palette.highlight(it, dark) }
             this.library = library.core
             load(current)
-            onChanged = { changes++ }
-            onSelection = { selection++ }
+            onChanged = { changes.intValue++ }
+            onSelection = { selection.intValue++ }
             onHistory = { history++ }
             markClipboardSeen()
         }
@@ -215,7 +220,11 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
     }
 
     // While others are in the note, changes go up about every 100 ms (specs/features/live-editing.md).
-    LaunchedEffect(changes) { if (changes > 0) { delay(if (peers.isEmpty()) 500 else 100); save() } }
+    val saveNow by rememberUpdatedState { save() }
+    val othersHere by rememberUpdatedState(peers.isNotEmpty())
+    LaunchedEffect(Unit) {
+        snapshotFlow { changes.intValue }.collectLatest { if (it > 0) { delay(if (othersHere) 100 else 500); saveNow() } }
+    }
     // Changes from elsewhere go into the open note in place. Before they're read, what's waiting here is saved, so the
     // two merge; text typed in the moment between that save and the change arriving is typed again into it.
     // shortcut: only text is carried over that way, not a style changed in that moment, and keys arriving in bursts of
@@ -241,11 +250,13 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
     // what the others have seen: typing here that hasn't gone up yet is left out of what's sent, and others' cursors are
     // moved along by it.
     val currentNote by rememberUpdatedState(note)
-    LaunchedEffect(selection, role, note) {
+    LaunchedEffect(role, note) {
         val synced = note?.text ?: return@LaunchedEffect
-        val now = editor.text.toString()
-        fun at(i: Int) = keptOffset(now, synced, i)
-        Sync.present(id, listOf(at(editor.selectionStart) until at(editor.selectionEnd)))
+        snapshotFlow { selection.intValue }.collect {
+            val now = editor.text.toString()
+            fun at(i: Int) = keptOffset(now, synced, i)
+            Sync.present(id, listOf(at(editor.selectionStart) until at(editor.selectionEnd)))
+        }
     }
     // Read again when the note changes elsewhere, since others' cursors moved with their own changes; not when it's
     // saved here, since what they sent was about the note before it.
@@ -517,9 +528,9 @@ private fun fetch(editor: NoteEditText, span: ObjectSpan, scope: kotlinx.corouti
 /** The formatting toolbar, docked above the keyboard. */
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun Toolbar(editor: NoteEditText, selection: Int, linkDialog: () -> Unit, image: () -> Unit) {
-    // Compose only recomposes for parameters that are read: `selection` counts changes to the editor's selection.
-    if (selection < 0) return
+internal fun Toolbar(editor: NoteEditText, selection: IntState, linkDialog: () -> Unit, image: () -> Unit) {
+    // Compose only recomposes for what's read: `selection` counts changes to the editor's selection.
+    if (selection.intValue < 0) return
     var colors by remember { mutableStateOf(false) }
     val dark = isSystemInDarkTheme()
     FlexibleBottomAppBar(horizontalArrangement = Arrangement.Start, contentPadding = PaddingValues(horizontal = 4.dp)) {
@@ -558,8 +569,8 @@ internal fun Toolbar(editor: NoteEditText, selection: Int, linkDialog: () -> Uni
  * choosing one makes the tag. Put away without choosing, what was typed stays text.
  */
 @Composable
-private fun TagSuggestions(editor: NoteEditText, selection: Int) {
-    if (selection < 0) return
+private fun TagSuggestions(editor: NoteEditText, selection: IntState) {
+    if (selection.intValue < 0) return
     val text = editor.text ?: return
     val caret = editor.selectionStart
     if (caret < 1 || caret != editor.selectionEnd) return

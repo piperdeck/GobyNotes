@@ -24,6 +24,7 @@ import app.gobynotes.android.format.isNewline
 import uniffi.goby_core.NumberingOptions
 import uniffi.goby_core.OpenNote
 import uniffi.goby_core.ParagraphStyle
+import uniffi.goby_core.writeNoteFile
 import app.gobynotes.android.format.Obj
 import app.gobynotes.android.format.Styled
 import app.gobynotes.android.format.int
@@ -246,37 +247,51 @@ object NoteContent {
      * text there too), whether it's a Done header, a numbered item's options, and whether it holds an `:end` widget.
      * Text without styles of its own (formatVersion 1's form) has the style its marker or heading marks spell.
      */
-    fun paragraphStyle(s: Spanned, para: Span): ParagraphStyle {
-        val mark = style(s, para.location)
-        val p = LineParser.parse(s, para)
-        val (name, level) = when {
-            mark != null -> (mark.style ?: "body") to (mark.json.int("level") ?: 0)
-            s is LineSource -> "body" to 0
-            else -> (styleFor(p.marker, p.heading)?.str("style") ?: "body") to p.heading
-        }
-        val objects = s.getSpans(para.location, para.end, ObjectSpan::class.java).filter { s.getSpanStart(it) >= para.location }
-        val done = p.marker == null && p.contentEnd - p.contentStart == 1 &&
-            objects.any { s.getSpanStart(it) == p.contentStart && (it.obj as? Obj.Check)?.json?.str("kind") == "done" }
-        val ends = objects.any { (it.obj as? Obj.Widget)?.json?.str("kind") == "end" }
-        val numbering = if (name == "numbered") NumberingOptions(mark?.json?.str("start") ?: "auto", mark?.json?.obj("format")?.let(NumberedLists::coreFormat)) else null
-        return ParagraphStyle(para.location.toUInt(), name, level.coerceAtLeast(0).toUInt(), done, numbering, ends)
-    }
-
     /** The styles of the paragraphs `range` touches, and of the one starting just past it (which a line break at a
-     * paragraph's end splits off). */
+     * paragraph's end splits off). Each paragraph's style is as the core keeps it: its style (one this version doesn't
+     * know goes as it is, and is body text there too), whether it's a Done header, a numbered item's options, and
+     * whether it holds an `:end` widget. Text without styles of its own (formatVersion 1's form) has the style its
+     * marker or heading marks spell. */
     fun paragraphStyles(s: Spanned, range: Span): List<ParagraphStyle> {
         val start = range.location.coerceIn(0, s.length)
         val reach = minOf(range.end + 1, s.length)
+        val from = paragraphRange(s, start).location
+        val to = if (reach >= s.length) s.length else paragraphRange(s, reach).end
+        // The spans looked up once for them all, rather than for each paragraph: the whole note's, on loading it.
+        val marks = HashMap<Int, LineStyleMark>()
+        for (m in s.getSpans(from, to, LineStyleMark::class.java)) marks.putIfAbsent(s.getSpanStart(m), m)
+        val objects = s.getSpans(from, to, ObjectSpan::class.java).map { s.getSpanStart(it) to it.obj }.sortedBy { it.first }
+        var next = 0
+        val lines: CharSequence = if (s is LineSource) StyledLines(s.toString(), marks.mapValues { it.value.stored }) else s
+        fun style(para: Span): ParagraphStyle {
+            val mark = marks[para.location]
+            val p = LineParser.parse(lines, para)
+            val (name, level) = when {
+                mark != null -> (mark.style ?: "body") to (mark.json.int("level") ?: 0)
+                s is LineSource -> "body" to 0
+                else -> (styleFor(p.marker, p.heading)?.str("style") ?: "body") to p.heading
+            }
+            while (next < objects.size && objects[next].first < para.location) next++
+            var k = next
+            var done = false; var ends = false
+            while (k < objects.size && objects[k].first < maxOf(para.end, para.location + 1)) {
+                val (at, o) = objects[k++]
+                if (p.marker == null && p.contentEnd - p.contentStart == 1 && at == p.contentStart && (o as? Obj.Check)?.json?.str("kind") == "done") done = true
+                if ((o as? Obj.Widget)?.json?.str("kind") == "end") ends = true
+            }
+            val numbering = if (name == "numbered") NumberingOptions(mark?.json?.str("start") ?: "auto", mark?.json?.obj("format")?.let(NumberedLists::coreFormat)) else null
+            return ParagraphStyle(para.location.toUInt(), name, level.coerceAtLeast(0).toUInt(), done, numbering, ends)
+        }
         val out = ArrayList<ParagraphStyle>()
-        var at = paragraphRange(s, start).location
+        var at = from
         while (at < reach) {
             val para = paragraphRange(s, at)
-            out += paragraphStyle(s, para)
+            out += style(para)
             if (para.end <= at) break
             at = para.end
         }
         // An empty last paragraph, which has no characters to be found by.
-        if (reach >= s.length && (s.isEmpty() || isNewline(s[s.length - 1]))) out += paragraphStyle(s, Span(s.length, 0))
+        if (reach >= s.length && (s.isEmpty() || isNewline(s[s.length - 1]))) out += style(Span(s.length, 0))
         return out
     }
 
@@ -322,8 +337,7 @@ object NoteContent {
         note.strikethrough.forEach { set(StrikeMark(), it.location, it.end) }
         note.highlights.forEach { set(HighlightMark(it.color, highlightColor(it.color)), it.location, it.location + it.length) }
         // Each object goes on its U+FFFC, if it's still there; the last one for a character wins, as on the Mac.
-        val styled = Styled.of(note)
-        for ((loc, obj) in styled.objects()) set(ObjectSpan(obj), loc, loc + 1)
+        for ((loc, obj) in Styled.objectsOf(note)) set(ObjectSpan(obj), loc, loc + 1)
         for (anchor in note.anchors) starts.getOrNull(anchor.int("line") ?: -1)?.let { set(PlaceMark("anchors", JsonObject(anchor - "line")), it, it, Spanned.SPAN_MARK_MARK) }
         for (k in note.collapsed) starts.getOrNull(k)?.let { set(PlaceMark("collapsed", JsonObject(emptyMap())), it, it, Spanned.SPAN_MARK_MARK) }
         // A line in a code block has no style (format/NoteFormat.md, "Lines"); one there is kept, and shown as body text.
@@ -332,7 +346,15 @@ object NoteContent {
     }
 
     /** `base` with its content taken from the editor's text. Keys the editor doesn't touch stay as they were. */
-    fun note(base: Note, s: Spanned): Note {
+    fun note(base: Note, s: Spanned): Note = base.with(*content(s).toTypedArray())
+
+    /** The editor's text as a note's file, for the core: its characters, formatting, objects and lines' data. Not
+     * normalized here first, since the core reads it as a file. */
+    fun fragment(s: Spanned): String = writeNoteFile(JsonObject(blank.json + content(s)).toString())
+    private val blank by lazy { Note.new() }
+
+    /** A note's content keys, from the editor's text. */
+    private fun content(s: Spanned): List<Pair<String, JsonElement>> {
         var text = s.toString()
         if (text.isNotEmpty() && text.last() == TRAILER && lineStart(text, text.length - 1) == text.length - 1 && style(s, text.length - 1) != null)
             text = text.dropLast(1)
@@ -369,7 +391,7 @@ object NoteContent {
         val styles = s.getSpans(0, s.length, LineStyleMark::class.java)
             .mapNotNull { m -> lineOf[s.getSpanStart(m)]?.let { k -> k to m } }.sortedBy { it.first }.distinctBy { it.first }
             .map { (k, m) -> JsonObject(mapOf("line" to json(k)) + m.json) }
-        return base.with(
+        return listOf(
             "formatVersion" to json(Note.FORMAT_VERSION),
             "text" to json(text),
             "bold" to runs(s.getSpans(0, s.length, BoldMark::class.java)),

@@ -263,8 +263,13 @@ object Styler {
         }
 
         // The spans already right stay; the rest go, and the new ones are set, in order.
+        val had = s.getSpans(0, s.length, Display::class.java)
+        if (had.isEmpty()) {
+            for (w in wanted) s.setSpan(w.span, w.start, w.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            return wanted.isNotEmpty() || reset.isNotEmpty()
+        }
         val have = HashMap<Triple<Any, Int, Int>, ArrayDeque<Display>>()
-        for (span in s.getSpans(0, s.length, Display::class.java)) have.getOrPut(Triple(span.key, s.getSpanStart(span), s.getSpanEnd(span))) { ArrayDeque() }.add(span)
+        for (span in had) have.getOrPut(Triple(span.key, s.getSpanStart(span), s.getSpanEnd(span))) { ArrayDeque() }.add(span)
         val fresh = ArrayList<Wanted>()
         for (w in wanted) {
             val kept = have[Triple(w.span.key, w.start, w.end)]?.removeFirstOrNull()

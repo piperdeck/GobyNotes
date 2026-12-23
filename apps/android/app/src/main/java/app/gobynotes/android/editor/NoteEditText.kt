@@ -519,7 +519,7 @@ class NoteEditText(context: Context) : EditText(context) {
     }
 
     /** The view's text from `a` to `b` as a note, for the core: its characters, formatting and objects. */
-    private fun fragment(e: Spanned, a: Int, b: Int): String = NoteContent.note(Note.new(), SpannableStringBuilder(e, a, b)).encode()
+    private fun fragment(e: Spanned, a: Int, b: Int): String = NoteContent.fragment(if (a == 0 && b == coreLength(e)) e else SpannableStringBuilder(e, a, b))
 
     /** The note's own spans from `a` to `b` (formatting, objects, lines' styles and marks), copied, over its text. */
     private fun noteSpans(s: Spanned, a: Int, b: Int): SpannableStringBuilder {
@@ -751,6 +751,7 @@ class NoteEditText(context: Context) : EditText(context) {
     /** Code blocks and inline code overlapping start..end. */
     private fun codeIn(e: CharSequence, start: Int, end: Int): List<Span> {
         val blocks = structure().fencedBlocks().map(::span)
+        if (android.text.TextUtils.indexOf(e, '`', start) < 0) return blocks.filter { it.location < maxOf(end, start + 1) && it.end > start }
         val inline = paragraphs(e).filter { p -> p.location <= end && p.end >= start && blocks.none { p.location >= it.location && p.location < it.end } }
             .flatMap { CodeParser.inlineSpans(e, LineParser.parse(e, it).contentRange) }
         return (blocks + inline).filter { it.location < maxOf(end, start + 1) && it.end > start }.sortedBy { it.location }

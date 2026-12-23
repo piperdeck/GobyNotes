@@ -53,9 +53,9 @@ import kotlinx.serialization.json.jsonObject
 
 /** Widgets, stamps, math operations or variables on offer at the caret, else the tags; tapping one puts it in. */
 @Composable
-fun Suggestions(editor: NoteEditText, selection: Int, tags: @Composable () -> Unit) {
-    // Compose only recomposes for parameters that are read: `selection` counts changes to the editor's selection.
-    if (selection < 0) return
+fun Suggestions(editor: NoteEditText, selection: androidx.compose.runtime.IntState, tags: @Composable () -> Unit) {
+    // Compose only recomposes for what's read: `selection` counts changes to the editor's selection.
+    if (selection.intValue < 0) return
     val text = editor.text ?: return
     val caret = editor.selectionStart
     if (caret < 0 || caret != editor.selectionEnd) return

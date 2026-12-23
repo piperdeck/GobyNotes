@@ -103,7 +103,7 @@ fun TableEditor(note: NoteEditText, span: ObjectSpan, settings: AppSettings, don
     val table = remember(version) { at()?.let(note::tableJson) } ?: run { LaunchedEffect(Unit) { done() }; return }
     var row by remember { mutableIntStateOf(0) }
     var column by remember { mutableIntStateOf(0) }
-    var selection by remember { mutableIntStateOf(0) }
+    val selection = remember { mutableIntStateOf(0) }
     var menu by remember { mutableStateOf(false) }
     var sizing by remember { mutableStateOf<Boolean?>(null) }
     val markdown = Markdown(settings.stampFormat)
@@ -112,7 +112,7 @@ fun TableEditor(note: NoteEditText, span: ObjectSpan, settings: AppSettings, don
     // The cell being edited has an editor of its own from the core, and each edit to it goes back into the note.
     val cellEditor = remember {
         NoteEditText(context).apply {
-            onSelection = { selection++ }
+            onSelection = { selection.intValue++ }
             highlightColor = { Palette.highlight(it, dark) }
         }
     }

@@ -43,6 +43,7 @@ class TypingPerf {
         val note = Note.new().with("text" to JsonPrimitive(text), "styles" to JsonArray(styles), "collapsed" to JsonArray(collapsed))
         var perKey = 0.0
         var writing = 0.0
+        var opening = 0.0
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             Library.init(context)
             val library = Library.shared
@@ -50,10 +51,12 @@ class TypingPerf {
             val e = NoteEditText(context)
             e.library = library.core
             e.layoutParams = android.view.ViewGroup.LayoutParams(1080, 2000)
+            val opened = SystemClock.elapsedRealtimeNanos()
             e.load(note)
             e.measure(android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY),
                 android.view.View.MeasureSpec.makeMeasureSpec(2000, android.view.View.MeasureSpec.EXACTLY))
             e.layout(0, 0, 1080, 2000)
+            opening = (SystemClock.elapsedRealtimeNanos() - opened) / 1e6
             e.setSelection(text.length / 2)
             val keys = "the quick brown fox jumps over the lazy dog ".repeat(2)
             val start = SystemClock.elapsedRealtimeNanos()
@@ -83,7 +86,7 @@ class TypingPerf {
             e.close()
             library.delete(note.id)
         }
-        val report = "%.2f ms a keystroke, %.2f ms each to write into the documents, %d characters".format(perKey, writing, text.length)
+        val report = "%.2f ms a keystroke, %.2f ms each to write into the documents, %.0f ms to open and lay out, %d characters".format(perKey, writing, opening, text.length)
         android.util.Log.i("TypingPerf", report)
         InstrumentationRegistry.getInstrumentation().sendStatus(0, android.os.Bundle().apply { putString("perf", "$report ") })
     }

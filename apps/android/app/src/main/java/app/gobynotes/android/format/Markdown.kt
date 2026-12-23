@@ -120,17 +120,27 @@ class Styled(text: String) {
 
         fun of(note: Note): Styled {
             val s = of(note.text, note.bold, note.italic, note.strikethrough, note.highlights)
-            note.links.forEach { s.attach(it.int("location"), Obj.Link(it)) }
-            note.images.forEach { s.attach(it.int("location"), Obj.Image(it)) }
-            note.widgets.forEach { s.attach(it.int("location"), Obj.Widget(it)) }
-            note.tables.forEach { s.attach(it.int("location"), Obj.Table(it)) }
-            note.stamps.forEach { s.attach(it.int("location"), Obj.Stamp(it)) }
-            note.checklist.filter { it.str("kind") == "done" || (it.str("kind") == "copy" && it.str("id") != null) }
-                .forEach { s.attach(it.int("location"), Obj.Check(it)) }
-            note.tags.forEach { s.attach(it.int("location"), Obj.Tag(it)) }
+            for ((at, o) in objectsOf(note)) s.attach(at, o)
             val starts = Note.lineStarts(note.text)
             for (style in note.styles) starts.getOrNull(style.int("line") ?: -1)?.let { s.setLineStyle(it, style) }
             return s
+        }
+
+        /** Each of the note's objects on its U+FFFC, if it's still there, in order; the last one for a character wins,
+         * as on the Mac. */
+        fun objectsOf(note: Note): List<Pair<Int, Obj>> {
+            val text = note.text
+            val at = HashMap<Int, Obj>()
+            fun attach(o: JsonObject, obj: Obj) { o.int("location")?.takeIf { it in text.indices && text[it] == '\uFFFC' }?.let { at[it] = obj } }
+            note.links.forEach { attach(it, Obj.Link(it)) }
+            note.images.forEach { attach(it, Obj.Image(it)) }
+            note.widgets.forEach { attach(it, Obj.Widget(it)) }
+            note.tables.forEach { attach(it, Obj.Table(it)) }
+            note.stamps.forEach { attach(it, Obj.Stamp(it)) }
+            note.checklist.filter { it.str("kind") == "done" || (it.str("kind") == "copy" && it.str("id") != null) }
+                .forEach { attach(it, Obj.Check(it)) }
+            note.tags.forEach { attach(it, Obj.Tag(it)) }
+            return at.entries.sortedBy { it.key }.map { it.key to it.value }
         }
 
         /**
