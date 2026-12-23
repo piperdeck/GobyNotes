@@ -1,6 +1,7 @@
 //! RichEdit with no window of its own (`ITextServices2`), so Goby draws in the same picture as it, and what it asks of
 //! the window it's in (`ITextHost2`).
 #![allow(non_snake_case)]
+use crate::draw::{Rgb, bgr};
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::rc::Rc;
@@ -36,8 +37,41 @@ pub struct Shared {
     pub strayed: Cell<bool>,
     pub ink: Cell<u32>,
     pub selected: Cell<u32>,
+    /// One line of plain text (`Field`), which RichEdit edits itself.
+    pub plain: bool,
     pub cf: CHARFORMATW,
     pub pf: PARAFORMAT,
+}
+
+impl Shared {
+    /// `size` in points of 1/96 inch.
+    pub fn new(size: f32, ink: Rgb, plain: bool) -> Shared {
+        let mut cf = CHARFORMATW { cbSize: size_of::<CHARFORMATW>() as u32, ..Default::default() };
+        cf.dwMask = CFM_MASK(CFM_FACE.0 | CFM_SIZE.0 | CFM_COLOR.0 | CFM_CHARSET.0);
+        cf.yHeight = (size * 0.75 * 20.0) as i32;
+        cf.bCharSet = DEFAULT_CHARSET;
+        cf.crTextColor = COLORREF(bgr(ink));
+        for (to, c) in cf.szFaceName.iter_mut().zip("Segoe UI".encode_utf16()) { *to = c; }
+        let pf = PARAFORMAT { cbSize: size_of::<PARAFORMAT>() as u32, dwMask: PFM_ALL, wAlignment: PFA_LEFT, ..Default::default() };
+        Shared { cf, pf, plain, ..Default::default() }
+    }
+}
+
+pub fn send(to: &ITextServices2, message: u32, w: usize, l: isize) -> (HRESULT, LRESULT) {
+    let mut out = LRESULT(0);
+    let how = unsafe { (Interface::vtable(to).base__.TxSendMessage)(to.as_raw(), message, WPARAM(w), LPARAM(l), &mut out) };
+    (how, out)
+}
+
+/// Draws at `scale`, and gives how much of it RichEdit doesn't get from the screen's own.
+pub fn zoom(to: &ITextServices2, scale: f32) -> f32 {
+    unsafe {
+        let dc = GetDC(None);
+        let dpi = GetDeviceCaps(Some(dc), LOGPIXELSY);
+        ReleaseDC(None, dc);
+        send(to, EM_SETZOOM, (scale * 96.0).round() as usize, dpi as isize);
+        scale * 96.0 / dpi as f32
+    }
 }
 
 #[implement(ITextHost2)]
@@ -91,14 +125,14 @@ impl ITextHost_Impl for Host_Impl {
     }
     fn TxGetBackStyle(&self, p: *mut TXTBACKSTYLE) -> Result<()> { unsafe { *p = TXTBACK_TRANSPARENT }; Ok(()) }
     fn TxGetMaxLength(&self, p: *mut u32) -> Result<()> { unsafe { *p = i32::MAX as u32 }; Ok(()) }
-    fn TxGetScrollBars(&self, p: *mut u32) -> Result<()> { unsafe { *p = WS_VSCROLL.0 | ES_AUTOVSCROLL as u32 | ES_MULTILINE as u32 }; Ok(()) }
+    fn TxGetScrollBars(&self, p: *mut u32) -> Result<()> { unsafe { *p = if self.0.plain { ES_AUTOHSCROLL as u32 } else { WS_VSCROLL.0 | ES_AUTOVSCROLL as u32 | ES_MULTILINE as u32 } }; Ok(()) }
     fn TxGetPasswordChar(&self) -> Result<i8> { Err(S_FALSE.into()) }
     fn TxGetAcceleratorPos(&self, p: *mut i32) -> Result<()> { unsafe { *p = -1 }; Ok(()) }
     fn TxGetExtent(&self, _: *mut SIZE) -> Result<()> { Err(E_NOTIMPL.into()) }
     fn OnTxCharFormatChange(&self, _: *const CHARFORMATW) -> Result<()> { Ok(()) }
     fn OnTxParaFormatChange(&self, _: *const PARAFORMAT) -> Result<()> { Ok(()) }
     fn TxGetPropertyBits(&self, mask: u32, p: *mut u32) -> Result<()> {
-        let on = TXTBIT_RICHTEXT | TXTBIT_MULTILINE | TXTBIT_WORDWRAP | TXTBIT_DISABLEDRAG | TXTBIT_D2DDWRITE;
+        let on = TXTBIT_DISABLEDRAG | TXTBIT_D2DDWRITE | if self.0.plain { Default::default() } else { TXTBIT_RICHTEXT | TXTBIT_MULTILINE | TXTBIT_WORDWRAP };
         unsafe { *p = mask & on };
         Ok(())
     }

@@ -4,7 +4,11 @@
 pub mod files;
 mod access;
 pub mod draw;
+mod elements;
+pub mod field;
+pub mod home;
 pub mod host;
+pub mod samples;
 pub mod table;
 pub mod view;
 pub mod window;

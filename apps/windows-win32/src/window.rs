@@ -74,9 +74,11 @@ pub fn draw(view: &mut View, to: &ID2D1RenderTarget, scale: f32, width: i32) -> 
     }
 }
 
-pub struct NoteWindow { pub view: View, pub handle: HWND, gfx: Rc<Gfx>, scale: f32, target: Option<ID2D1HwndRenderTarget>, high: Option<u16>, access: Option<IRawElementProviderSimple>, fixed_theme: bool, ends_app: bool }
+pub struct NoteWindow { pub view: View, pub handle: HWND, gfx: Rc<Gfx>, scale: f32, target: Option<ID2D1HwndRenderTarget>, high: Option<u16>, access: Option<IRawElementProviderSimple>, fixed_theme: bool, ends_app: bool,
+    /// Done as it closes.
+    pub closing: Option<Box<dyn FnOnce()>> }
 
-fn held(key: VIRTUAL_KEY) -> bool { unsafe { GetKeyState(key.0 as i32) < 0 } }
+pub fn held(key: VIRTUAL_KEY) -> bool { unsafe { GetKeyState(key.0 as i32) < 0 } }
 
 impl NoteWindow {
     /// `dark`: always, or never (none: as Windows is).
@@ -90,7 +92,7 @@ impl NoteWindow {
             let look = look(&ed, dark.unwrap_or_else(is_dark));
             let view = View::new(ed, bound, gfx.clone(), look, scale, handle, text_area(460, 640, scale))?;
             // shortcut: never freed; the window lives as long as the app, or a check.
-            let it: &'static RefCell<NoteWindow> = Box::leak(Box::new(RefCell::new(NoteWindow { view, handle, gfx, scale, target: None, high: None, access: None, fixed_theme: dark.is_some(), ends_app })));
+            let it: &'static RefCell<NoteWindow> = Box::leak(Box::new(RefCell::new(NoteWindow { view, handle, gfx, scale, target: None, high: None, access: None, fixed_theme: dark.is_some(), ends_app, closing: None })));
             SetWindowLongPtrW(handle, GWLP_USERDATA, it as *const _ as isize);
             it.borrow().frame();
             SetWindowPos(handle, None, 0, 0, (size.0 * scale) as i32, (size.1 * scale) as i32, SWP_NOMOVE | SWP_NOZORDER | SWP_FRAMECHANGED)?;
@@ -181,6 +183,7 @@ impl NoteWindow {
                 let m = Mods { ctrl: held(VK_CONTROL), shift: held(VK_SHIFT), alt: held(VK_MENU) };
                 let key = VIRTUAL_KEY(w.0 as u16);
                 match (key, m.ctrl, m.shift, m.alt) {
+                    (VK_W, true, false, false) => unsafe { PostMessageW(Some(self.handle), WM_CLOSE, WPARAM(0), LPARAM(0))?; }
                     (VK_C, true, false, false) => { self.copy()?; }
                     (VK_X, true, false, false) => if self.copy()? { self.view.act(Input::DeleteSelection)?; }
                     (VK_V, true, shift, false) => if let Some(text) = self.pasted() { self.view.act(Input::Paste { text, plain: shift })?; }
@@ -251,7 +254,7 @@ impl NoteWindow {
                 if self.access.is_none() { self.access = Some(self.view.automation()?); }
                 Some(unsafe { UiaReturnRawElementProvider(self.handle, w, l, self.access.as_ref()) })
             }
-            WM_DESTROY => { if self.ends_app { unsafe { PostQuitMessage(0) } } DONE }
+            WM_DESTROY => { if let Some(f) = self.closing.take() { f(); } if self.ends_app { unsafe { PostQuitMessage(0) } } DONE }
             _ => None,
         })
     }

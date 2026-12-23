@@ -89,14 +89,7 @@ impl View {
 
     #[allow(clippy::too_many_arguments)]
     fn make(ed: Editor, bound: Option<Bound>, gfx: Rc<Gfx>, look: Look, scale: f32, window: HWND, area: RECT, is_cell: bool) -> Result<View> {
-        let mut cf = CHARFORMATW { cbSize: size_of::<CHARFORMATW>() as u32, ..Default::default() };
-        cf.dwMask = CFM_MASK(CFM_FACE.0 | CFM_SIZE.0 | CFM_COLOR.0 | CFM_CHARSET.0);
-        cf.yHeight = (pt(look.size) * 20.0) as i32;
-        cf.bCharSet = DEFAULT_CHARSET;
-        cf.crTextColor = COLORREF(bgr(look.ink()));
-        for (to, c) in cf.szFaceName.iter_mut().zip("Segoe UI".encode_utf16()) { *to = c; }
-        let pf = PARAFORMAT { cbSize: size_of::<PARAFORMAT>() as u32, dwMask: PFM_ALL, wAlignment: PFA_LEFT, ..Default::default() };
-        let shared = Rc::new(Shared { cf, pf, ..Default::default() });
+        let shared = Rc::new(Shared::new(look.size, look.ink(), false));
         shared.window.set(window);
         shared.area.set(area);
         let (services, host) = services(shared.clone())?;
@@ -113,21 +106,13 @@ impl View {
             v.send(EM_SETUNDOLIMIT, 0, 0);
             v.send(EM_SETTYPOGRAPHYOPTIONS, TO_DISPLAYFONTCOLOR, TO_DISPLAYFONTCOLOR as isize);
             v.send(EM_SETEVENTMASK, 0, ENM_CHANGE as isize);
-            let dc = GetDC(None);
-            let dpi = GetDeviceCaps(Some(dc), LOGPIXELSY);
-            ReleaseDC(None, dc);
-            v.zoom = scale * 96.0 / dpi as f32;
-            v.send(EM_SETZOOM, (scale * 96.0).round() as usize, dpi as isize);
+            v.zoom = crate::host::zoom(&v.services, scale);
         }
         v.reload()?;
         Ok(v)
     }
 
-    pub fn send(&self, message: u32, w: usize, l: isize) -> (HRESULT, LRESULT) {
-        let mut out = LRESULT(0);
-        let how = unsafe { (Interface::vtable(&self.services).base__.TxSendMessage)(self.services.as_raw(), message, WPARAM(w), LPARAM(l), &mut out) };
-        (how, out)
-    }
+    pub fn send(&self, message: u32, w: usize, l: isize) -> (HRESULT, LRESULT) { crate::host::send(&self.services, message, w, l) }
 
     fn range(&self, a: usize, b: usize) -> Result<ITextRange2> { unsafe { self.doc.Range2(a as i32, b as i32) } }
 
@@ -537,6 +522,8 @@ impl View {
         self.focused = on;
         Ok(())
     }
+    /// Only to be looked at: nothing to fold, and no scrollbar.
+    pub fn for_show(&mut self) { self.foldable.clear(); self.is_cell = true; }
     pub fn focus_all(&mut self, on: bool) -> Result<()> {
         self.focused = on;
         if let Some(c) = &mut self.cell { return c.view.focus(on); }

@@ -27,7 +27,17 @@ struct Root { window: HWND, text: Text }
 #[implement(IRawElementProviderWindowlessSite)]
 struct Site(IRawElementProviderFragment);
 
-fn nothing<T>() -> Result<T> { Err(Error::empty()) }
+/// RichEdit's own element, inside `parent`.
+pub fn inside(parent: IRawElementProviderFragment, services: &ITextServices2) -> Result<IRawElementProviderFragment> {
+    let site: IRawElementProviderWindowlessSite = Site(parent).into();
+    let mut made = std::ptr::null_mut();
+    unsafe {
+        services.cast::<WindowlessAccess>()?.CreateProvider(site.as_raw(), &mut made).ok()?;
+        IRawElementProviderSimple::from_raw(made).cast()
+    }
+}
+
+pub fn nothing<T>() -> Result<T> { Err(Error::empty()) }
 impl Root { fn text(&self) -> Result<IRawElementProviderFragment> { self.text.borrow().clone().ok_or_else(Error::empty) } }
 
 impl IRawElementProviderSimple_Impl for Root_Impl {
@@ -70,12 +80,8 @@ impl IRawElementProviderWindowlessSite_Impl for Site_Impl {
 pub fn root(window: HWND, services: &ITextServices2) -> Result<IRawElementProviderSimple> {
     let text = Text::default();
     let root: IRawElementProviderFragment = Root { window, text: text.clone() }.into();
-    let site: IRawElementProviderWindowlessSite = Site(root.clone()).into();
-    unsafe {
-        let mut made = std::ptr::null_mut();
-        services.cast::<WindowlessAccess>()?.CreateProvider(site.as_raw(), &mut made).ok()?;
-        // shortcut: these two keep each other, so neither is freed with the window; let go of the text when it closes.
-        *text.borrow_mut() = Some(IRawElementProviderSimple::from_raw(made).cast()?);
-    }
+    // shortcut: these two keep each other, so neither is freed with the window; let go of the text when it closes.
+    let made = inside(root.clone(), services)?;
+    *text.borrow_mut() = Some(made);
     root.cast()
 }

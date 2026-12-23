@@ -80,6 +80,16 @@ impl Gfx {
     }
     pub fn clear_picture(&self) -> Option<IStream> { unsafe { SHCreateMemStream(Some(&self.png)) } }
 
+    /// One line of the interface's text, ending in … where it doesn't fit; or Windows' icons (`Segoe Fluent Icons`).
+    pub fn line(&self, text: &str, font: PCWSTR, size: f32, weight: i32, width: f32) -> Result<IDWriteTextLayout> {
+        unsafe {
+            let format = self.write.CreateTextFormat(font, None, DWRITE_FONT_WEIGHT(weight), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!(""))?;
+            format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            format.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() }, &self.write.CreateEllipsisTrimmingSign(&format)?)?;
+            self.write.CreateTextLayout(&text.encode_utf16().collect::<Vec<_>>(), &format, width.max(0.0), 1e4)
+        }
+    }
+
     pub fn text(&self, text: &[u16], size: f32, bold: bool, width: f32) -> Result<IDWriteTextLayout> {
         unsafe {
             let weight = if bold { DWRITE_FONT_WEIGHT_BOLD } else { DWRITE_FONT_WEIGHT_NORMAL };
@@ -140,6 +150,12 @@ impl<'a> Pen<'a> {
         let radius = (r.bottom - r.top) / 2.6;
         unsafe { self.to.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: radius, radiusY: radius }, self.ink(c, alpha)) }
     }
+    pub fn round(&self, r: D2D_RECT_F, radius: f32, (c, alpha): (Rgb, f32)) {
+        unsafe { self.to.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: radius, radiusY: radius }, self.ink(c, alpha)) }
+    }
+    pub fn ring(&self, r: D2D_RECT_F, radius: f32, (c, alpha): (Rgb, f32), width: f32) {
+        unsafe { self.to.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: radius, radiusY: radius }, self.ink(c, alpha), width, None) }
+    }
     pub fn dot(&self, x: f32, y: f32, r: f32, c: Rgb, filled: bool) {
         let e = D2D1_ELLIPSE { point: Vector2 { X: x, Y: y }, radiusX: r, radiusY: r };
         unsafe { if filled { self.to.FillEllipse(&e, self.ink(c, 1.0)) } else { self.to.DrawEllipse(&e, self.ink(c, 1.0), 1.3, None) } }
@@ -175,10 +191,28 @@ pub fn label(o: &Placed, widget: Option<&WidgetDisplay>) -> String {
     }
 }
 
-/// A stamp's UTC date in the person's own time zone and format.
-fn stamp(iso: &str, day_only: bool) -> Option<String> {
+fn utc(iso: &str) -> Option<SYSTEMTIME> {
     let part = |r: std::ops::Range<usize>| iso.get(r)?.parse::<u16>().ok();
-    let utc = SYSTEMTIME { wYear: part(0..4)?, wMonth: part(5..7)?, wDay: part(8..10)?, wHour: part(11..13)?, wMinute: part(14..16)?, ..Default::default() };
+    Some(SYSTEMTIME { wYear: part(0..4)?, wMonth: part(5..7)?, wDay: part(8..10)?, wHour: part(11..13)?, wMinute: part(14..16)?, ..Default::default() })
+}
+/// Now, as notes write dates.
+pub fn now() -> String {
+    let t = unsafe { windows::Win32::System::SystemInformation::GetSystemTime() };
+    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
+}
+/// Days from one date to another.
+pub fn days(from: &str, to: &str) -> Option<f64> {
+    let ticks = |iso: &str| {
+        let mut f = FILETIME::default();
+        unsafe { SystemTimeToFileTime(&utc(iso)?, &mut f).ok()?; }
+        Some(((f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64) as f64)
+    };
+    Some((ticks(to)? - ticks(from)?) / 864e9)
+}
+
+/// A stamp's UTC date in the person's own time zone and format.
+pub fn stamp(iso: &str, day_only: bool) -> Option<String> {
+    let utc = utc(iso)?;
     unsafe {
         let mut local = SYSTEMTIME::default();
         SystemTimeToTzSpecificLocalTime(None, &utc, &mut local).ok()?;
