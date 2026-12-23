@@ -53,15 +53,16 @@ final class RemoteCursorsView: NSView {
         }
     }
 
-    private func caretRect(at index: Int, _ layoutManager: NSLayoutManager, _ container: NSTextContainer, _ length: Int) -> NSRect {
+    func caretRect(at index: Int, _ layoutManager: NSLayoutManager, _ container: NSTextContainer, _ length: Int) -> NSRect {
         if length == 0 || (index >= length && !layoutManager.extraLineFragmentRect.isEmpty) {
             let line = layoutManager.extraLineFragmentRect
             return NSRect(x: layoutManager.extraLineFragmentUsedRect.minX, y: line.minY, width: 2, height: max(line.height, 14))
         }
         let glyph = layoutManager.glyphIndexForCharacter(at: min(index, length - 1))
         let line = layoutManager.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil)
+        // A glyph's location is from its line fragment's start, not from where its used part starts (after a list's indent).
         let x = index >= length ? layoutManager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container).maxX
-                                : line.minX + layoutManager.location(forGlyphAt: glyph).x
+                                : layoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minX + layoutManager.location(forGlyphAt: glyph).x
         return NSRect(x: x - 1, y: line.minY, width: 2, height: line.height)
     }
 

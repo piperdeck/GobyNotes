@@ -43,6 +43,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// The core's changes are being made to the text, and then what follows from them is worked out.
     var isApplyingCore = false
     var isFromCore = false
+    /// A change from elsewhere is going into the text (`receive`): nothing was edited here.
+    var isReceiving = false
     var isLoadingCore = false
     /// An edit of the view's own that the core hasn't been given yet, and the cursors before it.
     var nativeEdit: NativeEdit?

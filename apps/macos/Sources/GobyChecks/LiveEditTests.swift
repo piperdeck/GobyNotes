@@ -297,6 +297,48 @@ enum LiveEditTests {
         } }
         expect(red)
     }
+
+    /// Someone's caret on an indented line (a list's or a checklist's) is drawn at its character, not an indent further on.
+    static func othersCaretsSitOnTheirCharacter() {
+        let e = Editor()
+        e.view.setContent(content("one\ntwo three"))
+        let indent = NSMutableParagraphStyle()
+        indent.firstLineHeadIndent = 60
+        indent.headIndent = 60
+        e.view.textStorage!.addAttribute(.paragraphStyle, value: indent, range: NSRange(location: 4, length: 9))
+        let (layout, container) = (e.view.layoutManager!, e.view.textContainer!)
+        layout.ensureLayout(for: container)
+        for index in [4, 8] {
+            let glyph = layout.glyphIndexForCharacter(at: index)
+            let want = layout.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container).minX
+            let caret = e.view.remoteCursorsView.caretRect(at: index, layout, container, e.view.textStorage!.length)
+            expect(abs(caret.midX - want) < 2, "caret at \(index): \(caret.midX), its character at \(want)")
+        }
+    }
+
+    /// A change from elsewhere going into an open window isn't stamped as edited here or saved again: that sent the other
+    /// device a change back for each of its own.
+    static func aChangeFromElsewhereIsNotStampedHere() throws {
+        let app = AppTests()
+        defer { app.cleanUp() }
+        let notes = app.makeNotes()
+        notes.store.arrived = { notes.noteDidArrive($0) }
+        notes.store.load()
+        var note = Note(text: "Start")
+        note.modifiedAt = Date(timeIntervalSince1970: 1_000_000)
+        notes.store.save(note)
+        expect(notes.open(note.id))
+        let controller = try require(notes.controllers[note.id])
+        let other = try notes.store.library.open(id: note.id.uuidString, settings: NoteTextView.blankSettings)
+        _ = other.input(input: .type(text: "Elsewhere ", kinds: nil), selection: [TextSpan(location: 0, length: 0)])
+        let incoming = try require(NoteStore.decoder.decode(Note.self, from: Data(try require(notes.store.library.note(id: note.id.uuidString)).utf8)))
+        controller.receive(incoming)
+        app.wait(1.5)
+        expect(controller.textView.string.hasPrefix("Elsewhere "), controller.textView.string.debugDescription)
+        let saved = try require(NoteStore.decoder.decode(Note.self, from: Data(try require(notes.store.library.note(id: note.id.uuidString)).utf8)))
+        expect(saved.modifiedAt == incoming.modifiedAt && controller.note.modifiedAt == incoming.modifiedAt,
+               "modified \(saved.modifiedAt), window \(controller.note.modifiedAt), sent \(incoming.modifiedAt)")
+    }
 }
 
 @MainActor
@@ -314,6 +356,8 @@ let liveEditChecks: [(String, () throws -> Void)] = [
     ("LiveEditTests.makingATableWhileSomeoneTypes", { try LiveEditTests.makingATableWhileSomeoneTypes() }),
     ("LiveEditTests.imagesShowWhenTheirFileArrives", { try LiveEditTests.imagesShowWhenTheirFileArrives() }),
     ("LiveEditTests.othersCursorsDraw", { LiveEditTests.othersCursorsDraw() }),
+    ("LiveEditTests.othersCaretsSitOnTheirCharacter", { LiveEditTests.othersCaretsSitOnTheirCharacter() }),
+    ("LiveEditTests.aChangeFromElsewhereIsNotStampedHere", { try LiveEditTests.aChangeFromElsewhereIsNotStampedHere() }),
 ]
 
 private extension String {

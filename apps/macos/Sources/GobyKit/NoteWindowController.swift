@@ -319,9 +319,13 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     }
 
     public func textDidChange(_ notification: Notification) {
-        note.modifiedAt = Date()
+        // A change from elsewhere was made, and saved, where it was made: stamping and saving it here too sent a change
+        // back to that device for every one it sent.
+        if !textView.isReceiving {
+            note.modifiedAt = Date()
+            scheduleSave()
+        }
         updateTitle()
-        scheduleSave()
         // Formatting can change without the selection moving (a highlight recolored, say).
         chrome.bar.refreshFormatting()
         showPeers(peers)

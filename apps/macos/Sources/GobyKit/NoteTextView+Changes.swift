@@ -31,7 +31,9 @@ extension NoteTextView {
         let selection = coreSelection
         var moved = result
         if table != nil { moved.selection = [] }
+        isReceiving = true
         apply(moved, sent: selection)
+        isReceiving = false
         if let table {
             if result.cells.isEmpty { table.deactivate() } else if result.cells != cells { table.placeCursors(result.cells) }
         }
