@@ -15,3 +15,4 @@ Several people (or one person on several devices) editing the same note at once,
 - 2026-12-03 — Live editing on the Mac: others' changes in place, cursors and selections with name flags, badges in the indicator. See [old/stickler-server.md](../old/stickler-server.md).
 - 2026-12-04 — Spec written in the specs reorganisation.
 - 2026-12-15 — Typing from another device is no longer written back doubled by a device watching it, and others' cursors stay with the text while they type: presence says which version of the note it's measured in, and each device places it in the note as it has it ([long/2026-12-15-live-editing-typing-and-cursors.md](../long/2026-12-15-live-editing-typing-and-cursors.md)).
+- 2026-12-23 — Others' carets sit on their character on indented lines (the Mac); a device taking in someone's change no longer saves it again as its own edit, so nothing is sent back for each change.

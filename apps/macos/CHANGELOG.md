@@ -11,6 +11,11 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 ### Bugs
 
+- Opening a note with a Done section no longer rewrites its checklists, which could double their lines when two devices opened the note at about the same time.
+- Typing in a note no longer stops being saved after the note's first sync while its window is open.
+- Others' carets sit on the character they're at on bullet and checklist lines, rather than an indent to the right.
+- A change from another device no longer counts as an edit here: it isn't saved again and sent back, which made typing on the other device lag.
+- Settings ▸ Sync no longer flips between two sizes when you click Connect.
 - Saving a long note while it's open (as Goby does while you type) is much quicker, and typing in it while it changes on another device no longer stalls.
 
 - Saving a note with link chips no longer re-encodes their icons, so it doesn't send them to the server again each time.
