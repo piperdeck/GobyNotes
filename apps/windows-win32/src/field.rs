@@ -45,9 +45,6 @@ impl Field {
     }
     /// The caret's left, top and height, in pixels.
     pub fn caret(&self) -> Option<(i32, i32, i32)> { (self.focused && self.lit).then(|| self.shared.caret.get()) }
-    pub fn draw(&self, to: &ID2D1RenderTarget) -> Result<()> {
-        let mut area = self.shared.area.get();
-        unsafe { self.services.TxDrawD2D(to, &mut RECTL { left: area.left, top: area.top, right: area.right, bottom: area.bottom }, &mut area, 0) }
-    }
+    pub fn draw(&self, to: &ID2D1RenderTarget) -> Result<()> { crate::host::draw(&self.services, to, self.shared.area.get()) }
     pub fn element(&self, parent: IRawElementProviderFragment) -> Result<IRawElementProviderFragment> { crate::access::inside(parent, &self.services) }
 }

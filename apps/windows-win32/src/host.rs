@@ -7,6 +7,7 @@ use std::ffi::c_void;
 use std::rc::Rc;
 use std::sync::OnceLock;
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Direct2D::ID2D1RenderTarget;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::*;
 use windows::Win32::UI::Controls::RichEdit::*;
@@ -63,15 +64,31 @@ pub fn send(to: &ITextServices2, message: u32, w: usize, l: isize) -> (HRESULT, 
     (how, out)
 }
 
-/// Draws at `scale`, and gives how much of it RichEdit doesn't get from the screen's own.
-pub fn zoom(to: &ITextServices2, scale: f32) -> f32 {
+/// Draws RichEdit in its `area`. It lays text out in the screen's pixels, but draws it in the target's units, so the two
+/// have to be the same: Goby's targets are always at 96 to the inch, whatever the screen.
+pub fn draw(it: &ITextServices2, to: &ID2D1RenderTarget, mut area: RECT) -> Result<()> {
+    unsafe {
+        let dpi = if std::env::var_os("GOBY_TEMP").is_some() { 96.0 } else { screen_dpi() as f32 };
+        to.SetDpi(dpi, dpi);
+        let done = it.TxDrawD2D(to, &mut RECTL { left: area.left, top: area.top, right: area.right, bottom: area.bottom }, &mut area, 0);
+        to.SetDpi(96.0, 96.0);
+        done
+    }
+}
+fn screen_dpi() -> i32 {
     unsafe {
         let dc = GetDC(None);
         let dpi = GetDeviceCaps(Some(dc), LOGPIXELSY);
         ReleaseDC(None, dc);
-        send(to, EM_SETZOOM, (scale * 96.0).round() as usize, dpi as isize);
-        scale * 96.0 / dpi as f32
+        dpi
     }
+}
+
+/// Draws at `scale`, and gives how much of it RichEdit doesn't get from the screen's own.
+pub fn zoom(to: &ITextServices2, scale: f32) -> f32 {
+    let dpi = screen_dpi();
+    send(to, EM_SETZOOM, (scale * 96.0).round() as usize, dpi as isize);
+    scale * 96.0 / dpi as f32
 }
 
 #[implement(ITextHost2)]

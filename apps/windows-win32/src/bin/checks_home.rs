@@ -481,7 +481,21 @@ fn live(g: &Rc<Gfx>, log: &str, out: &mut Vec<String>) -> Done {
         let (notes, side) = { let h = it.borrow(); (h.shown.len(), 3 + h.tags.len()) };
         check("a screen reader", match reader.join().map_err(|_| "panicked")? { Ok(s) => s, Err(e) => e.to_string() }, &format!("{notes} notes, {side} in the sidebar, Sort/Show as a grid/New Note, search true, chosen true, focused true, unnamed 0"));
 
-        said.borrow_mut().push(format!("TEMP with no window: {:?}", cards(g, HWND::default()).map_err(|e| e.to_string().chars().take(90).collect::<String>())));
+        said.borrow_mut().push(format!("TEMP effects {:?}", windows::UI::ViewManagement::UISettings::new()?.AdvancedEffectsEnabled()));
+        for (name, off) in [("temp-before", true), ("note", false)] {
+            unsafe { if off { std::env::set_var("GOBY_TEMP", "1") } else { std::env::remove_var("GOBY_TEMP") } }
+            it.borrow_mut().field.set("café plums"); it.borrow_mut().search("café plums");
+            let (ed, bound) = goby_core::editor::ffi::Bound::open(&f.1, "7B1D0C52-3E0A-4C55-9A53-0F2C5E6D7A10".into(), window::settings())?;
+            let w = window::NoteWindow::open(ed, Some(bound), g.clone(), Some(false), (460.0, 640.0), false)?;
+            let n = w.borrow().handle;
+            unsafe { let _ = SetWindowPos(n, Some(HWND_TOPMOST), 200, 60, 0, 0, SWP_NOSIZE); }
+            wait(500);
+            seen(g, n, &png(name))?;
+            unsafe { DestroyWindow(n)?; let _ = SetForegroundWindow(handle); }
+            wait(300);
+            seen(g, handle, &png(&format!("{name}-search")))?;
+        }
+        it.borrow_mut().field.set(""); it.borrow_mut().search("");
         check("the grid's cards, at the screen's own scale", match cards(g, handle) { Ok(()) => "right".into(), Err(e) => e.to_string() }, "right");
 
         // The grid, by its button; then in the dark, with a menu open.

@@ -620,8 +620,7 @@ impl View {
             if let (Some(top), Some(bottom)) = (self.top(c.content_start(*k)), bottom) { pen.fill(rect(x - MARKER / 2.0 - 1.5, top, x - MARKER / 2.0 + 1.5, bottom), faint); }
         }
         pen.points(false);
-        let mut area = self.shared.area.get();
-        unsafe { self.services.TxDrawD2D(to, &mut RECTL { left: area.left, top: area.top, right: area.right, bottom: area.bottom }, &mut area, 0)?; }
+        crate::host::draw(&self.services, to, self.shared.area.get())?;
         pen.points(true);
         for &(k, x, y) in &lines {
             let mid = (x - MARKER / 2.0 - 1.0, y - size * 0.27);
