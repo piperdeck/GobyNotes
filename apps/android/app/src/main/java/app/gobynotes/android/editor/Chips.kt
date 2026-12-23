@@ -58,6 +58,13 @@ data class EditorColors(
 
 /** Draws the objects in one editor. Sizes are Material's, in dp; a point is a dp. */
 class ObjectRenderer(private val density: Float, private val availableWidth: () -> Int) {
+    companion object {
+        /** Image formats Android doesn't show: kept as they are, and shown as their type. */
+        private val UNSHOWN = setOf("tiff", "tif", "pdf", "svg")
+        private val decoder = java.util.concurrent.Executors.newSingleThreadExecutor()
+        private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    }
+
     var colors = EditorColors(0xFF000000.toInt(), 0xFF555555.toInt(), 0xFF888888.toInt(), 0x22000000, 0xFF6750A4.toInt(), 0x14000000, 0x61000000, 0x1F000000)
     /** Numbered items' labels, by where their line's text starts (drawn by the Styler's `LineMarker`). */
     var numberLabels: Map<Int, String> = emptyMap()
@@ -221,14 +228,53 @@ class ObjectRenderer(private val density: Float, private val availableWidth: () 
         override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
     }
     private val icons = LruCache<String, Bitmap>(64)
+    // These three are the main thread's only.
     private val failed = HashSet<String>()
+    /** Images' sizes, upright, read from their files' headers (null: not from the header). */
+    private val sizes = HashMap<String, Pair<Int, Int>?>()
+    /** Images being decoded. */
+    private val loading = HashSet<String>()
 
+    /** Called on the main thread when an image file decoded in the background is ready to draw. */
+    var onImageReady: (String) -> Unit = {}
+
+    /**
+     * The image's picture, if it's decoded. One whose size its file's header gives is decoded on a thread of its own,
+     * and drawn once it's ready (the line is as tall from the start, from the header: nothing moves); others are
+     * decoded now, as the line is measured.
+     */
     private fun bitmap(file: String, width: Int): Bitmap? {
         cache.get(file)?.let { return it }
         if (file in failed) return null
+        if (header(file) != null) {
+            if (loading.add(file)) decoder.execute {
+                val bmp = decode(file, width)
+                main.post { loading.remove(file); if (bmp == null) failed += file else cache.put(file, bmp); onImageReady(file) }
+            }
+            return null
+        }
+        return decode(file, width).also { if (it == null) failed += file else cache.put(file, it) }
+    }
+
+    /** Whether an image's picture is decoded (for tests). */
+    internal fun decoded(file: String) = cache.get(file) != null
+
+    /** The image's width and height, upright, from its file's header: a few bytes read, not the picture decoded. */
+    private fun header(file: String): Pair<Int, Int>? = sizes.getOrPut(file) {
+        val f = Library.shared.imageFile(file)
+        if (!f.exists() || file.substringAfterLast('.', "").lowercase() in UNSHOWN) return@getOrPut null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        runCatching { BitmapFactory.decodeFile(f.path, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@getOrPut null
+        // ImageDecoder turns a photo upright from its orientation; the header's size doesn't.
+        val turned = runCatching { android.media.ExifInterface(f.path).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1) }.getOrDefault(1) in 5..8
+        if (turned) bounds.outHeight to bounds.outWidth else bounds.outWidth to bounds.outHeight
+    }
+
+    private fun decode(file: String, width: Int): Bitmap? {
         val f = Library.shared.imageFile(file)
         val ext = file.substringAfterLast('.', "").lowercase()
-        val bmp = if (!f.exists() || ext in listOf("tiff", "tif", "pdf", "svg")) null else runCatching {
+        return if (!f.exists() || ext in UNSHOWN) null else runCatching {
             if (Build.VERSION.SDK_INT >= 28) {
                 ImageDecoder.decodeBitmap(ImageDecoder.createSource(f)) { d, info, _ ->
                     val scale = min(1f, width.toFloat() * 1.5f / info.size.width)
@@ -242,9 +288,7 @@ class ObjectRenderer(private val density: Float, private val availableWidth: () 
                 while (bounds.outWidth / (sample * 2) >= width) sample *= 2
                 BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = sample })
             }
-        }.getOrNull()
-        if (bmp == null) failed += file else cache.put(file, bmp)
-        return bmp
+        }.getOrNull()?.also { it.prepareToDraw() }
     }
 
     private fun crop(image: JsonObject): RectF {
@@ -258,9 +302,11 @@ class ObjectRenderer(private val density: Float, private val availableWidth: () 
         val file = image.str("file") ?: ""
         val max = image.double("maxWidth")?.let { dp(it.toFloat()) } ?: Float.MAX_VALUE
         val w = min(width.toFloat(), max)
-        val bmp = bitmap(file, width)
+        // The header's size, when there is one, so the line is as tall before the picture's decoded as after.
+        // (Its picture starts decoding now, so it's usually ready by the time the line's drawn.)
+        val size = header(file)?.also { bitmap(file, width) } ?: bitmap(file, width)?.let { it.width to it.height }
         val crop = crop(image)
-        val h = if (bmp == null) dp(96f) else w * (bmp.height * crop.height()) / (bmp.width * crop.width()).coerceAtLeast(1f)
+        val h = if (size == null) dp(96f) else w * (size.second * crop.height()) / (size.first * crop.width()).coerceAtLeast(1f)
         val left = when (image.str("alignment")) { "center" -> (width - w) / 2; "right" -> width - w; else -> 0f }
         return RectF(left, 0f, left + w, h)
     }
@@ -272,7 +318,10 @@ class ObjectRenderer(private val density: Float, private val availableWidth: () 
             "white" -> 0xFFFFFFFF; "light" -> 0xFFD9D9D9; "gray" -> 0xFF8C8C8C; "dark" -> 0xFF404040; "black" -> 0xFF000000; else -> null
         }
         if (bg != null) { fill.color = bg.toInt(); c.drawRect(r, fill) }
-        val bmp = bitmap(image.str("file") ?: "", width)
+        val file = image.str("file") ?: ""
+        val bmp = bitmap(file, width)
+        // Still being decoded: drawn when it's ready.
+        if (bmp == null && file in loading) return
         if (bmp == null) {
             // Files Android can't show (TIFF, PDF, SVG, or missing) are kept as they are, and shown as their type.
             fill.style = Paint.Style.STROKE; fill.color = colors.outline; fill.strokeWidth = density

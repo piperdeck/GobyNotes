@@ -71,6 +71,39 @@ class EditorTest {
         }
     }
 
+    /** An image's picture is decoded off the main thread; its line is as tall before as after, from the file's header. */
+    @Test fun imagesAreDecodedOffTheMainThread() {
+        val file = "offmain${System.nanoTime()}.png"
+        Library.init(context)
+        val f = Library.shared.imageFile(file).apply { parentFile?.mkdirs() }
+        f.outputStream().use { android.graphics.Bitmap.createBitmap(400, 200, android.graphics.Bitmap.Config.ARGB_8888).compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        lateinit var e: NoteEditText
+        var before = 0
+        val image = JsonObject(mapOf("file" to JsonPrimitive(file), "location" to JsonPrimitive(1), "alignment" to JsonPrimitive("left")))
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            e = editor(Note.new().with("text" to JsonPrimitive("a\uFFFC\nb"), "images" to JsonArray(listOf(image))))
+            e.layoutParams = android.view.ViewGroup.LayoutParams(1080, android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
+            e.measure(android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY), android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED))
+            e.layout(0, 0, 1080, e.measuredHeight)
+            before = e.layout.height
+            assertTrue(!e.renderer.decoded(file))
+        }
+        val until = android.os.SystemClock.uptimeMillis() + 5000
+        while (android.os.SystemClock.uptimeMillis() < until) {
+            var done = false
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { done = e.renderer.decoded(file) }
+            if (done) break
+            Thread.sleep(20)
+        }
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            assertTrue(e.renderer.decoded(file))
+            assertEquals(before, e.layout.height)
+            // Twice as wide as tall, at the line's width.
+            assertEquals(e.renderer.blockWidth() / 2f, e.renderer.imageRect(image, e.renderer.blockWidth()).height(), 1f)
+        }
+        f.delete()
+    }
+
     /** As the Mac's unknownKeysSurviveEditing: typing before everything keeps every unknown key, and moves every object. */
     @Test fun unknownKeysSurviveEditing() {
         val note = fixture("unknown.json")

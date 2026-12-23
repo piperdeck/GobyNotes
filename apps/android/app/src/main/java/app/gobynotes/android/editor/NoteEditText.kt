@@ -75,7 +75,8 @@ import kotlinx.serialization.json.jsonObject
 @SuppressLint("AppCompatCustomView", "ClickableViewAccessibility")
 class NoteEditText(context: Context) : EditText(context) {
     private val density = resources.displayMetrics.density
-    val renderer = ObjectRenderer(density) { (width - totalPaddingLeft - totalPaddingRight).takeIf { it > 0 } ?: resources.displayMetrics.widthPixels }
+    // Before its first layout the view has no width yet: the screen's, less the same padding, is its best guess.
+    val renderer = ObjectRenderer(density) { (if (width > 0) width else resources.displayMetrics.widthPixels) - totalPaddingLeft - totalPaddingRight }.also { it.onImageReady = ::imageReady }
     var highlightColor: (String) -> Int = { 0x66FFEB3B }
     /** Brackets and quotes close themselves (Settings). */
     var autoPairs = true
@@ -917,6 +918,22 @@ class NoteEditText(context: Context) : EditText(context) {
     }
 
     private fun spanAt(i: Int): ObjectSpan? = text?.getSpans(i, i + 1, ObjectSpan::class.java)?.firstOrNull { text!!.getSpanStart(it) == i }
+
+    /** An image's picture is decoded: its spans are set again, which is what makes Android draw their lines again (a
+     * view's invalidate alone redraws the text as it was recorded). Their size is the same, from the file's header. */
+    private fun imageReady(file: String) {
+        val e = text ?: return
+        // Not laid out (gone, or not yet shown): it's drawn as it is when it is.
+        if (layout == null || layoutParams == null) return
+        applying = true
+        for (o in e.getSpans(0, e.length, ObjectSpan::class.java)) {
+            if ((o.obj as? Obj.Image)?.json?.str("file") != file) continue
+            val at = e.getSpanStart(o)
+            e.removeSpan(o); e.setSpan(o, at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        applying = false
+        invalidate()
+    }
 
     /** Puts an object at the caret, in place of the selection; images and other blocks go on a line of their own. Gives
      * its span, once it's there. */
