@@ -783,7 +783,7 @@ impl Home {
             }
             WM_GETMINMAXINFO => { unsafe { (*(l.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: (640.0 * self.scale) as i32, y: (360.0 * self.scale) as i32 }; } DONE }
             WM_KEYDOWN | WM_SYSKEYDOWN => {
-                if self.focus == Part::Search && let Some(accent) = crate::window::waiting(self.handle, VIRTUAL_KEY(w.0 as u16), &mods()) { self.edit(WM_CHAR, WPARAM(accent as usize), LPARAM(0))?; }
+                if self.focus == Part::Search && let Some(accent) = crate::window::waiting(self.handle, VIRTUAL_KEY(w.0 as u16), &mods()) { self.edit(WM_CHAR, WPARAM(accent as usize), LPARAM(0)); }
                 if self.key(VIRTUAL_KEY(w.0 as u16), &mods()) { return Ok(DONE); }
                 if message == WM_SYSKEYDOWN || self.focus != Part::Search { return Ok(None); }
                 self.edit(message, w, l)
