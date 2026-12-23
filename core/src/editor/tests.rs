@@ -2392,3 +2392,23 @@ fn a_recorded_edit_is_undone_like_any_other() {
     ed.undo();
     assert_eq!(ed.content, start);
 }
+
+#[test]
+fn a_recorded_edit_goes_in_as_only_what_changed() {
+    // A word put in a checklist item, reported as the rest of the line and its end: what's written is the word alone,
+    // so the line's end (its block in the note's documents) stays the one it was.
+    let (start, sel) = note("{c}first item|\n{c}second");
+    let mut ed = editor(start.clone());
+    let mut coarse = ed.content.fragment(Span::new(4, 7));
+    coarse.text = "QQt item\n".encode_utf16().collect();
+    let lines = ed.content.lines_touched(4, 13);
+    let change = Change { at: 4, removed: 7, text: coarse.text, marks: vec![], objects: vec![], lines };
+    let mut want = ed.content.clone();
+    want.apply(&change);
+    ed.take_journal();
+    ed.record(change, &[sel], &[sel], Recorded::Step, None);
+    assert_eq!(ed.content, want);
+    let journal = ed.take_journal();
+    assert_eq!(journal.changes.iter().map(|c| (c.at, c.removed, String::from_utf16_lossy(&c.text))).collect::<Vec<_>>(),
+               vec![(4, 0, "QQ".to_string())]);
+}

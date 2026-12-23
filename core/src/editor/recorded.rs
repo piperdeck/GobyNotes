@@ -21,13 +21,33 @@ pub enum Recorded {
     Unrecorded,
 }
 
+/// `change` without the text at either end it leaves as it was. A view reports an edit as the range it touched, which
+/// takes in the restyling after it: a word put in a line came as the rest of the line and its end, which written into
+/// the note's documents took the line's block out and made a new one, and others' carets at the line's end went
+/// with it onto the next line. Only when it makes the content exactly as `change` would.
+fn trimmed(content: &Content, change: Change) -> Change {
+    let old = &content.text[change.at.min(content.text.len())..(change.at + change.removed).min(content.text.len())];
+    let new = &change.text;
+    let prefix = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+    let suffix = old[prefix..].iter().rev().zip(new[prefix..].iter().rev()).take_while(|(a, b)| a == b).count();
+    if prefix + suffix == 0 { return change; }
+    let mut after = content.clone();
+    after.apply(&change);
+    let (at, removed, added) = (change.at + prefix, old.len() - prefix - suffix, new.len() - prefix - suffix);
+    let f = after.fragment(Span::new(at, added));
+    let small = Change { at, removed, text: f.text, marks: f.marks, objects: f.objects, lines: after.lines_touched(at, at + added) };
+    let mut check = content.clone();
+    check.apply(&small);
+    if check == after { small } else { change }
+}
+
 impl Editor {
     /// Takes in `change`, which the view has made, with the selection either side. `cells`: where the cursors in a
     /// table's cells were and are.
     pub fn record(&mut self, change: Change, before: &[Span], after: &[Span], how: Recorded, cells: Option<(Vec<CellCursor>, Vec<CellCursor>)>) {
         self.typing = None;
         self.dash_bullets.clear();
-        let made = self.make(change);
+        let made = self.make(trimmed(&self.content, change));
         self.output.clear();
         if made.change == made.inverse || how == Recorded::Unrecorded { return; }
         self.step_before = before.to_vec();
