@@ -1,6 +1,7 @@
 // The trial's checks: that keys and typed text reach the core, and that the view shows exactly what the core holds.
 //   Goby.Checks            the checks
 //   Goby.Checks perf       a keystroke's time in long notes
+//   Goby.Checks live LOG   real key presses, dead keys and snapping (needs a desktop: takes the keyboard for some seconds)
 //   Goby.Checks shots DIR  pictures of trial/note.json, light and dark
 using System.Diagnostics;
 using System.IO;
@@ -18,9 +19,9 @@ using ICSharpCode.AvalonEdit.Editing;
 using ICSharpCode.AvalonEdit.Rendering;
 using uniffi.goby_core;
 
-static class Checks {
+static partial class Checks {
     const string Id = "6F9619FF-8B86-D011-B42D-00C04FC964FF";
-    static string Note(string text, string extra = "") => $$"""{"id":"{{Id}}","formatVersion":2,"text":"{{text}}"{{extra}}}""";
+    internal static string Note(string text, string extra = "") => $$"""{"id":"{{Id}}","formatVersion":2,"text":"{{text}}"{{extra}}}""";
     static string TrialNote => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "note.json"));
 
     [STAThread]
@@ -28,6 +29,7 @@ static class Checks {
         Console.OutputEncoding = Encoding.UTF8;
         var app = new Application { ThemeMode = ThemeMode.Light, ShutdownMode = ShutdownMode.OnExplicitShutdown };
         if (args is ["perf", ..]) { Perf(); return 0; }
+        if (args is ["live", var log]) return Live.Run(log);
         if (args is ["shots", var dir]) { Shots(app, dir); return 0; }
         var failed = 0;
         foreach (var check in typeof(Checks).GetMethods(BindingFlags.Static | BindingFlags.NonPublic).Where(m => m.GetCustomAttribute<CheckAttribute>() is not null)) {
@@ -47,9 +49,9 @@ static class Checks {
         if (!EqualityComparer<T>.Default.Equals(got, wanted)) throw new Exception($"{what}: got {JsonSerializer.Serialize(got)}, wanted {JsonSerializer.Serialize(wanted)}");
     }
     static void True(bool ok, string what) { if (!ok) throw new Exception(what); }
-    static void Settle() => Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+    internal static void Settle() => Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
 
-    static NoteView Open(string file, double width = 460) {
+    internal static NoteView Open(string file, double width = 460) {
         var w = new NoteWindow(new NoteEditor(file, NoteView.Settings)) { Width = width, Left = 40, Top = 40 };
         w.Show();
         w.Activate();
@@ -66,7 +68,7 @@ static class Checks {
     static void Move(NoteView v, RoutedUICommand command) => command.Execute(null, v.TextArea);
 
     /// The view shows what the core holds: the text, and every character's and line's look.
-    static void Agree(NoteView v) {
+    internal static void Agree(NoteView v) {
         var whole = v.Core.Whole();
         Same(v.Document.Text, whole.Text, "text");
         Same(v.Document.LineCount, whole.Lines.Length, "lines");
@@ -376,6 +378,13 @@ static class Checks {
             w.Height = 1500;
             Settle();
             Save(w, Path.Combine(dir, dark ? "dark.png" : "light.png"));
+            // The rest of it, with a cell being edited.
+            var at = v.Document.Text.IndexOf('\uFFFC', v.Document.Text.IndexOf("Table", StringComparison.Ordinal));
+            v.ScrollToEnd();
+            Settle();
+            v.TableAt(at).Edit(1, 1);
+            Settle();
+            Save(w, Path.Combine(dir, dark ? "dark-end.png" : "light-end.png"));
             w.Close();
         }
     }
