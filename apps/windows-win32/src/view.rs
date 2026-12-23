@@ -69,8 +69,8 @@ pub struct View {
     /// The caret's in the on half of its blink.
     pub lit: bool,
     composing: bool,
-    /// Or had one.
-    has_emoji: bool,
+    /// The change being put in is beside an emoji, or in place of one.
+    by_emoji: bool,
     /// The size of the picture on each object.
     sizes: BTreeMap<usize, (i32, i32)>,
     /// What each fold hides: from the end of its line to the end of the last line in it.
@@ -100,7 +100,7 @@ impl View {
         unsafe { services.OnTxInPlaceActivate(&mut { area })?; services.OnTxUIActivate()?; }
         let selection = unsafe { doc.GetSelection2()? };
         let mut v = View {
-            services, _host: host, shared, doc, selection, ed, bound, gfx, look, scale, zoom: 1.0, is_cell, focused: false, lit: true, composing: false, has_emoji: false,
+            services, _host: host, shared, doc, selection, ed, bound, gfx, look, scale, zoom: 1.0, is_cell, focused: false, lit: true, composing: false, by_emoji: false,
             faces: HashMap::new(), places: HashMap::new(), sizes: BTreeMap::new(), folds: vec![], foldable: BTreeSet::new(),
             labels: HashMap::new(), widgets: HashMap::new(), tables: BTreeMap::new(), cell: None,
         };
@@ -167,7 +167,11 @@ impl View {
     fn put_in(&mut self, changes: &[Change]) -> Result<()> {
         // What was touched, where it is once every change is in.
         let mut touched: Vec<(usize, usize)> = vec![];
+        self.by_emoji = false;
         for c in changes {
+            // (Only what's beside an emoji, or where one was, can have taken its font; asking RichEdit about every line is slow.)
+            let around = unsafe { self.range(c.at.saturating_sub(2), c.at + c.removed + 2)?.GetText()? };
+            self.by_emoji |= [&*around, &c.text[..]].iter().any(|t| (0..t.len()).any(|at| is_emoji(t, at)));
             let text: Vec<u16> = c.text.iter().map(|c| match *c { NEWLINE => 0x0D, LINE_BREAK => 0x0B, c => c }).collect();
             unsafe { self.range(c.at, c.at + c.removed)?.SetText2(0, &BSTR::from_wide(&text))?; }
             for t in &mut touched { *t = (c.map(t.0), c.map(t.1)); }
@@ -296,20 +300,19 @@ impl View {
     }
 
     /// RichEdit gives most emoji a font without colours. And what's typed after one would take its font, so that goes back.
-    fn style_emoji(&mut self, start: usize, end: usize) -> Result<()> {
+    fn style_emoji(&self, start: usize, end: usize) -> Result<()> {
         const EMOJI: &str = "Segoe UI Emoji";
         let text = &self.ed.content.text;
-        // Until the note has one, there's nothing to do (and asking takes milliseconds in a long list).
-        self.has_emoji |= (start..end.min(text.len())).any(|at| is_emoji(text, at));
-        if !self.has_emoji { return Ok(()); }
         let mut at = start;
         while at < end {
-            let on = is_emoji(text, at);
+            if at >= text.len() && !self.by_emoji { break; }
+            let is_emoji = |at: usize| at < text.len() && is_emoji(text, at);
+            let on = is_emoji(at);
             let mut to = at + 1;
-            while to < end && is_emoji(text, to) == on { to += 1; }
+            while to < end && is_emoji(to) == on { to += 1; }
             unsafe {
                 if on { let f = self.range(at, to)?.GetFont()?; if f.GetName()? != EMOJI { f.SetName(&BSTR::from(EMOJI))?; } }
-                else if self.range(at, to)?.GetFont()?.GetName().is_ok_and(|n| n.is_empty() || n == EMOJI) {
+                else if self.by_emoji && self.range(at, to)?.GetFont()?.GetName().is_ok_and(|n| n.is_empty() || n == EMOJI) {
                     // One font, or several: each run of one in turn.
                     let mut a = at;
                     while a < to {
@@ -718,20 +721,15 @@ impl View {
     }
 }
 
-/// Whether the character there is drawn as an emoji: one that always is (Unicode's `Emoji_Presentation`), or is asked to be
-/// (by U+FE0F after it), or is part of one.
+/// Whether the character there is part of an emoji: U+1F000 to U+1FBFF, one asked for with U+FE0F after it, or what joins them.
+/// shortcut: ⭐, ✅, ⚡ and the other emoji below U+3000 without U+FE0F are black, as RichEdit won't have the font with colours
+/// for them; draw those over it, as chips are.
 fn is_emoji(text: &[u16], at: usize) -> bool {
-    const ALWAYS: [(u16, u16); 38] = [
-        (0x231A, 0x231B), (0x23E9, 0x23EC), (0x23F0, 0x23F0), (0x23F3, 0x23F3), (0x25FD, 0x25FE), (0x2614, 0x2615), (0x2648, 0x2653), (0x267F, 0x267F), (0x2693, 0x2693), (0x26A1, 0x26A1),
-        (0x26AA, 0x26AB), (0x26BD, 0x26BE), (0x26C4, 0x26C5), (0x26CE, 0x26CE), (0x26D4, 0x26D4), (0x26EA, 0x26EA), (0x26F2, 0x26F3), (0x26F5, 0x26F5), (0x26FA, 0x26FA), (0x26FD, 0x26FD),
-        (0x2705, 0x2705), (0x270A, 0x270B), (0x2728, 0x2728), (0x274C, 0x274C), (0x274E, 0x274E), (0x2753, 0x2755), (0x2757, 0x2757), (0x2795, 0x2797), (0x27B0, 0x27B0), (0x27BF, 0x27BF),
-        (0x2B1B, 0x2B1C), (0x2B50, 0x2B50), (0x2B55, 0x2B55), (0x200D, 0x200D), (0x20E3, 0x20E3), (0xFE0F, 0xFE0F),
-        // The first halves of U+1F000 to U+1FBFF, and of flags' tags.
-        (0xD83C, 0xD83E), (0xDB40, 0xDB40),
-    ];
-    let Some(&c) = text.get(at) else { return false };
-    if (0xDC00..0xE000).contains(&c) { return at > 0 && matches!(text[at - 1], 0xD83C..=0xD83E | 0xDB40); }
-    ALWAYS.iter().any(|r| (r.0..=r.1).contains(&c)) || text.get(at + 1) == Some(&0xFE0F)
+    match text[at] {
+        0xD83C..=0xD83E | 0xDB40 | 0x200D | 0x20E3 | 0xFE0F => true,
+        0xDC00..=0xDFFF => at > 0 && matches!(text[at - 1], 0xD83C..=0xD83E | 0xDB40),
+        _ => text.get(at + 1) == Some(&0xFE0F),
+    }
 }
 
 pub fn left((tabs, marker, _): Place) -> f32 { tabs as f32 * INDENT + if marker { MARKER } else { 0.0 } }

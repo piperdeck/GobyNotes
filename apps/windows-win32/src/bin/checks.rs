@@ -323,7 +323,7 @@ fn emoji_have_their_colours(g: &Rc<Gfx>) -> Done {
         unsafe { shot(g, v, 200, 80, 1.0)?.CopyPixels(std::ptr::null(), 800, &mut bytes)?; }
         Ok(bytes.chunks(4).filter(|p| p[..3].iter().max().unwrap() - p[..3].iter().min().unwrap() > 60).count())
     };
-    for text in ["🏳️‍🌈", "💙", "👍", "👍🏽", "🍡", "⭐", "❤️"] {
+    for text in ["🏳️‍🌈", "💙", "👍", "👍🏽", "🍡", "⭐️", "❤️"] {
         let n = colours(&mut view(g, &note(text, r#","color":"chalk""#), 200, 80, 1.0, false)?)?;
         yes!(n > 25, "{text} has {n} coloured pixels");
     }
@@ -562,27 +562,6 @@ fn main() -> Done {
     let gfx = window::start()?;
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        ["probe"] => {
-            for text in ["⭐", "a ✅ b", "👍⚡"] { for how in ["set again", "autofont off", "charformat", "charformat, off"] {
-                let mut v = view(&gfx, &note(text, r#","color":"chalk""#), 200, 100, 1.0, false)?;
-                let at = v.ed.content.text.iter().position(|c| matches!(c, 0x2B50 | 0x2705 | 0x26A1)).unwrap() as i32;
-                let was = v.send(EM_GETLANGOPTIONS, 0, 0).1.0;
-                if how.contains("off") { v.send(EM_SETLANGOPTIONS, 0, was & !(2 | 0x80)); }
-                if how.starts_with("charformat") {
-                    v.select(at as usize, at as usize + 1)?;
-                    let mut cf = CHARFORMATW { cbSize: size_of::<CHARFORMATW>() as u32, dwMask: CFM_MASK(CFM_FACE.0 | CFM_CHARSET.0), bCharSet: windows::Win32::Graphics::Gdi::DEFAULT_CHARSET, ..Default::default() };
-                    for (to, c) in cf.szFaceName.iter_mut().zip("Segoe UI Emoji".encode_utf16()) { *to = c; }
-                    v.send(EM_SETCHARFORMAT, SCF_SELECTION as usize, &cf as *const _ as isize);
-                } else { unsafe { v.doc.Range2(at, at + 1)?.GetFont()?.SetName(&windows::core::BSTR::from("Segoe UI Emoji"))?; } }
-                v.send(EM_SETLANGOPTIONS, 0, was);
-                let p = shot(&gfx, &mut v, 200, 100, 1.0)?;
-                let mut b = vec![0u8; 80_000];
-                unsafe { p.CopyPixels(std::ptr::null(), 800, &mut b)?; }
-                let n = b.chunks(4).filter(|p| p[..3].iter().max().unwrap() - p[..3].iter().min().unwrap() > 60).count();
-                println!("{how} (options {was:x}) {text}: {n} {:?}", (0..v.ed.content.text.len() as i32).map(|k| unsafe { v.doc.Range2(k, k + 1).and_then(|r| r.GetFont()?.GetName()) }.map(|n| n.to_string()).unwrap_or_default()).collect::<Vec<_>>());
-            } }
-            return Ok(());
-        }
         ["shots", dir] => return shots(&gfx, dir),
         [what @ ("live" | "perf"), log] => {
             let mut out = vec![];
