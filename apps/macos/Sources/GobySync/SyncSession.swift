@@ -309,7 +309,11 @@ import GobyRust
 
     public func devices() async throws -> [ServerAPI.Device] { try await api?.devices() ?? [] }
     public func signOut(device id: String) async throws { try await api?.signOut(device: id) }
-    public func changePassword(current: String, new: String) async throws { try await api?.changePassword(current: current, new: new) }
+    public func changePassword(current: String, new: String) async throws {
+        guard let api, let account else { return }
+        try await api.changePassword(current: current, new: new)
+        Self.savePassword(new, for: account.server, username: account.username)
+    }
 
     /// A profile's photo, once fetched; asks for it the first time.
     public func photo(of profile: ServerAPI.Profile) -> Data? {
@@ -360,6 +364,18 @@ import GobyRust
     /// Where the token was kept before the rename to Goby: moved to `keychainService` the first time it's read.
     nonisolated private static let legacyKeychainService = "Stickler Server"
 
+    /// The password that last signed `username` in to `server`, which the sign-in form fills in.
+    public static func savedPassword(for server: URL, username: String) -> String? {
+        storedToken(for: server, service: passwordService(username))
+    }
+
+    public static func savePassword(_ password: String?, for server: URL, username: String) {
+        setToken(password, for: server, service: passwordService(username))
+    }
+
+    /// Usernames are case-insensitive.
+    private static func passwordService(_ username: String) -> String { "Goby Server password (\(username.lowercased()))" }
+
     private static func query(_ server: URL, service: String = keychainService) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
          kSecAttrAccount as String: server.absoluteString]
@@ -382,10 +398,10 @@ import GobyRust
         return String(data: data, encoding: .utf8)
     }
 
-    static func setToken(_ token: String?, for server: URL) {
-        SecItemDelete(query(server) as CFDictionary)
+    static func setToken(_ token: String?, for server: URL, service: String = keychainService) {
+        SecItemDelete(query(server, service: service) as CFDictionary)
         guard let token else { return }
-        var q = query(server)
+        var q = query(server, service: service)
         q[kSecValueData as String] = Data(token.utf8)
         q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
         SecItemAdd(q as CFDictionary, nil)
