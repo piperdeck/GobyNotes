@@ -345,7 +345,6 @@ fn emoji_have_their_colours(g: &Rc<Gfx>) -> Done {
 struct Random(u64);
 impl Random { fn below(&mut self, n: usize) -> usize { self.0 ^= self.0 << 13; self.0 ^= self.0 >> 7; self.0 ^= self.0 << 17; (self.0 % n as u64) as usize } }
 
-/// Thousands of edits at random, RichEdit compared with the core after each.
 /// The middle of a character, to click at.
 fn spot(v: &View, at: usize) -> (f32, f32) { let r = v.boxes(at, at + 1)[0]; ((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0) }
 /// Just inside where a caret at `at` is.
@@ -859,6 +858,7 @@ fn anything_done_in_a_table_agrees(g: &Rc<Gfx>) -> Done {
     Ok(())
 }
 
+/// Thousands of edits at random, RichEdit compared with the core after each.
 fn anything_done_agrees(g: &Rc<Gfx>) -> Done {
     let v = &mut view(g, &trial(), 460, 640, 1.0, false)?;
     let mut random = Random(20261223);
