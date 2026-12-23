@@ -58,7 +58,7 @@ pub fn text_area(width: i32, height: i32, scale: f32) -> RECT {
 }
 
 /// The paper, the bar and the text.
-pub fn draw(view: &mut View, gfx: &Gfx, to: &ID2D1RenderTarget, scale: f32, width: i32) -> Result<()> {
+pub fn draw(view: &mut View, to: &ID2D1RenderTarget, scale: f32, width: i32) -> Result<()> {
     unsafe {
         to.BeginDraw();
         to.SetTransform(&windows_numerics::Matrix3x2::identity());
@@ -69,7 +69,6 @@ pub fn draw(view: &mut View, gfx: &Gfx, to: &ID2D1RenderTarget, scale: f32, widt
         let x = width as f32 / scale - 20.0;
         for s in [1.0, -1.0] { pen.line(&[(x - 5.0, 15.0 - 5.0 * s), (x + 5.0, 15.0 + 5.0 * s)], view.look.ink(), 1.0); }
         pen.points(false);
-        let _ = gfx;
         to.EndDraw(None, None)?;
         done
     }
@@ -117,7 +116,7 @@ impl NoteWindow {
             self.target = Some(unsafe { self.gfx.d2d.CreateHwndRenderTarget(&how, &on)? });
         }
         let to = self.target.clone().unwrap();
-        let done = draw(&mut self.view, &self.gfx, &to, self.scale, w);
+        let done = draw(&mut self.view, &to, self.scale, w);
         // The graphics card went away (a sleep, a driver's update): another is made next time.
         if done.is_err() { self.target = None; }
         done

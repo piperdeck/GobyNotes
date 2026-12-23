@@ -365,7 +365,7 @@ fn shot(gfx: &Rc<Gfx>, v: &mut View, width: i32, height: i32, scale: f32) -> Res
         let picture = gfx.wic.CreateBitmap(w, h, &GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad)?;
         let how = D2D1_RENDER_TARGET_PROPERTIES { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96.0, dpiY: 96.0, ..Default::default() };
         let to = gfx.d2d.CreateWicBitmapRenderTarget(&picture, &how)?;
-        window::draw(v, gfx, &to, scale, w as i32)?;
+        window::draw(v, &to, scale, w as i32)?;
         Ok(picture)
     }
 }
