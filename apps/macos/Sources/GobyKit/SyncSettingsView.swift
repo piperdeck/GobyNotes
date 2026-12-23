@@ -149,7 +149,6 @@ private struct ConnectSection: View {
                 let result = try await session.signIn(server: found.url, info: found.info, username: username, password: password,
                                                       invite: joining ? (inviteCode, displayName.isEmpty ? username : displayName) : nil)
                 SyncSession.savePassword(password, for: found.url, username: username)
-                password = ""
                 // An empty account has nothing to ask about: straight to uploading.
                 if result.serverIsEmpty {
                     pending = result
