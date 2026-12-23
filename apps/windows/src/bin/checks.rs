@@ -19,6 +19,8 @@ use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInst
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::Controls::EM_SCROLLCARET;
 use windows::Win32::UI::Controls::RichEdit::*;
+use windows::Win32::Graphics::Gdi::ClientToScreen;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -865,7 +867,7 @@ fn anything_done_agrees(g: &Rc<Gfx>) -> Done {
                 11 => { let p = (random.below(440) as f32, 34.0 + random.below(600) as f32); what = format!("a click at {p:?}"); click(v, p, &NONE)?; v.ask = None; }
                 0..5 => { what = texts[random.below(texts.len())].into(); v.typed(&what)?; }
                 5..7 => { let k = keys[random.below(keys.len())]; what = format!("{k:?}"); press(v, k, &NONE)?; }
-                7..9 => { let (k, m) = &chords[random.below(chords.len())]; what = format!("{k:?} ctrl {} shift {} alt {}", m.ctrl, m.shift, m.alt); press(v, *k, m)?; }
+                7..=8 => { let (k, m) = &chords[random.below(chords.len())]; what = format!("{k:?} ctrl {} shift {} alt {}", m.ctrl, m.shift, m.alt); press(v, *k, m)?; }
                 _ => { let k = random.below(v.ed.content.line_count()); what = format!("fold {k}"); if v.foldable.contains(&k) && !v.is_hidden(k) { v.toggle_fold(k, random.below(2) == 0)?; } }
             }
             agree(v)?;
@@ -987,6 +989,24 @@ fn perf(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
         drop(library);
         std::fs::remove_dir_all(&folder)?;
     }
+    let rows = (0..30).map(|r| format!("[{}]", (0..9).map(|c| format!("\"row {r}, {c}\"")).collect::<Vec<_>>().join(","))).collect::<Vec<_>>().join(",");
+    let w = window::NoteWindow::open(editor(&note("\u{FFFC}\\nafter", &format!(r#","tables":[{{"location":0,"cells":[{rows}],"frozenRows":1}}]"#))), None, gfx.clone(), Some(false), (460.0, 640.0), false)?;
+    let mut w = w.borrow_mut();
+    w.view.focus_all(true)?;
+    w.view.edit_cell(0, 10, 1)?;
+    out.push("== a table of 30 rows and 9 columns".into());
+    for what in ["letter", "the next cell"] {
+        let mut times = vec![];
+        for n in 0..120 {
+            let clock = Instant::now();
+            if what == "letter" { w.view.typed("x")?; } else { press(&mut w.view, if n % 2 == 0 { VK_TAB } else { VK_RETURN }, &NONE)?; }
+            w.paint()?;
+            if n >= 20 { times.push(clock.elapsed().as_secs_f64() * 1000.0); }
+        }
+        times.sort_by(f64::total_cmp);
+        out.push(format!("{what:<31} median {:.2} ms, 95% {:.2}, worst {:.2}", times[50], times[95], times[99]));
+    }
+    unsafe { DestroyWindow(w.handle)?; }
     Ok(())
 }
 
