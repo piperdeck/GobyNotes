@@ -5,7 +5,7 @@ setlocal
 set EXE=%~dp0..\build\release\checks.exe
 set WHAT=%1
 if "%WHAT%"=="" set WHAT=live
-set LOG=%~dp0..\build\%WHAT%.txt
+set LOG=%~dp0..\build\%WHAT%%2.txt
 if not "%WHAT%"=="home" goto start
 set EXE=%~dp0..\build\release\checks_home.exe
 set WHAT=%2
