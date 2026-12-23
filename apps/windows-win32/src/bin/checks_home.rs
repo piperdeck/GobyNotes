@@ -19,6 +19,7 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
 use windows::Win32::UI::Accessibility::*;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
@@ -212,7 +213,7 @@ fn cards_look_like_their_notes(g: &Rc<Gfx>) -> Done { cards(g, HWND::default()) 
 fn cards(g: &Rc<Gfx>, window: HWND) -> Done {
     let words = "words ".repeat(20_000);
     let f = Folder::new("cards", vec![note(1, "Mint", r#","color":"mint","styles":[{"line":0,"style":"heading","level":1}]"#), note(2, "", r#","color":"coral""#), note(3, &words, ""),
-        note(4, r"one\n\nthree", r#","color":"chalk","styles":[{"line":0,"style":"bullet"},{"line":2,"style":"bullet"}]"#)]);
+        note(4, r"one\n\nthree", r#","color":"chalk","styles":[{"line":0,"style":"bullet"},{"line":2,"style":"bullet"}]"#), note(5, "🍡🍡🍡", r#","color":"chalk""#)]);
     let h = &mut Home::new(f.1.clone(), g.clone(), window, (980.0, 640.0), 1.0, Some(false))?;
     h.grid = true;
     let clock = Instant::now();
@@ -231,6 +232,9 @@ fn cards(g: &Rc<Gfx>, window: HWND) -> Done {
     yes!(mint.0 > 10_000 && mint.1 > 80 && mint.1 < 2_000, "the heading, on mint: {mint:?}");
     yes!(coral.0 > 10_000 && coral.1 == 0, "nothing, on coral: {coral:?}");
     yes!(long.1 > 1_000, "full of text: {long:?}");
+    let r = h.place_of(&Part::Note(id(5))).unwrap();
+    let bright = (r.top as usize + 6..r.top as usize + 60).flat_map(|y| (r.left as usize + 6..r.left as usize + 80).map(move |x| (y * 980 + x) * 4)).filter(|p| { let p = &bytes[*p..][..3]; p.iter().max().unwrap() - p.iter().min().unwrap() > 60 }).count();
+    yes!(bright > 30, "emoji in colour: {bright}");
     // A bullet and its text are RichEdit's and Goby's own drawing: beside each other, line by line.
     let r = h.place_of(&Part::Note(id(4))).unwrap();
     let rows = |from: f32, to: f32| (r.top as usize + 6..r.bottom as usize - 30).filter(|y| ((r.left + from) as usize..(r.left + to) as usize).any(|x| bytes[(y * 980 + x) * 4 + 1] < 110)).collect::<Vec<_>>();
@@ -341,7 +345,7 @@ fn key(key: VIRTUAL_KEY, up: bool) -> INPUT {
     INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: key, dwFlags: KEYBD_EVENT_FLAGS(far | if up { 2 } else { 0 }), ..Default::default() } } }
 }
 /// The window's part of the screen, as it's seen, Mica and menus included.
-fn seen(g: &Gfx, handle: HWND, path: &str) -> Done {
+fn seen(g: &Gfx, handle: HWND, path: &str) -> std::result::Result<(Vec<u8>, i32, POINT), Box<dyn std::error::Error>> {
     unsafe {
         let mut r = RECT::default();
         windows::Win32::Graphics::Dwm::DwmGetWindowAttribute(handle, windows::Win32::Graphics::Dwm::DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as _, size_of::<RECT>() as u32)?;
@@ -354,8 +358,11 @@ fn seen(g: &Gfx, handle: HWND, path: &str) -> Done {
         let made = g.wic.CreateBitmapFromHBITMAP(bitmap, HPALETTE::default(), WICBitmapIgnoreAlpha);
         let _ = DeleteObject(bitmap.into()); let _ = DeleteDC(dc); ReleaseDC(None, screen);
         done?;
-        save(g, &made?, path)?;
-        Ok(())
+        let made = made?;
+        save(g, &made, path)?;
+        let mut bytes = vec![0u8; (w * h * 4) as usize];
+        made.CopyPixels(std::ptr::null(), w as u32 * 4, &mut bytes)?;
+        Ok((bytes, w, POINT { x: r.left, y: r.top }))
     }
 }
 
@@ -481,21 +488,32 @@ fn live(g: &Rc<Gfx>, log: &str, out: &mut Vec<String>) -> Done {
         let (notes, side) = { let h = it.borrow(); (h.shown.len(), 3 + h.tags.len()) };
         check("a screen reader", match reader.join().map_err(|_| "panicked")? { Ok(s) => s, Err(e) => e.to_string() }, &format!("{notes} notes, {side} in the sidebar, Sort/Show as a grid/New Note, search true, chosen true, focused true, unnamed 0"));
 
-        said.borrow_mut().push(format!("TEMP effects {:?}", windows::UI::ViewManagement::UISettings::new()?.AdvancedEffectsEnabled()));
-        for (name, off) in [("temp-before", true), ("note", false)] {
-            unsafe { if off { std::env::set_var("GOBY_TEMP", "1") } else { std::env::remove_var("GOBY_TEMP") } }
-            it.borrow_mut().field.set("café plums"); it.borrow_mut().search("café plums");
-            let (ed, bound) = goby_core::editor::ffi::Bound::open(&f.1, "7B1D0C52-3E0A-4C55-9A53-0F2C5E6D7A10".into(), window::settings())?;
-            let w = window::NoteWindow::open(ed, Some(bound), g.clone(), Some(false), (460.0, 640.0), false)?;
-            let n = w.borrow().handle;
-            unsafe { let _ = SetWindowPos(n, Some(HWND_TOPMOST), 200, 60, 0, 0, SWP_NOSIZE); }
+        // A note's window, as it's seen: each line has its text where RichEdit says it is.
+        let (ed, bound) = goby_core::editor::ffi::Bound::open(&f.1, "7B1D0C52-3E0A-4C55-9A53-0F2C5E6D7A10".into(), window::settings())?;
+        let w = window::NoteWindow::open(ed, Some(bound), g.clone(), Some(false), (460.0, 640.0), false)?;
+        let n = w.borrow().handle;
+        unsafe { let _ = SetWindowPos(n, Some(HWND_TOPMOST), 200, 60, 0, 0, SWP_NOSIZE); }
+        for name in ["note", "note-end"] {
+            if name == "note-end" { let v = &mut w.borrow_mut().view; let end = v.ed.content.text.len(); v.select(end, end)?; v.send(windows::Win32::UI::Controls::EM_SCROLLCARET, 0, 0); }
             wait(500);
-            seen(g, n, &png(name))?;
-            unsafe { DestroyWindow(n)?; let _ = SetForegroundWindow(handle); }
-            wait(300);
-            seen(g, handle, &png(&format!("{name}-search")))?;
+            let (bytes, width, corner) = seen(g, n, &png(name))?;
+            let (w, mut lines, mut lost) = (w.borrow(), 0, vec![]);
+            let (v, scale) = (&w.view, unsafe { GetDpiForWindow(n) } as f32 / 96.0);
+            let mut at = POINT::default();
+            unsafe { let _ = ClientToScreen(n, &mut at); }
+            for k in 0..v.ed.content.line_count() {
+                let start = v.ed.content.content_start(k);
+                let Some((x, y)) = v.point(start) else { continue };
+                if v.is_hidden(k) || y < 60.0 || y > 610.0 || v.ed.content.text.get(start).is_none_or(|c| matches!(c, 10 | 0xFFFC)) { continue; }
+                lines += 1;
+                let px = |v: f32, by: i32| (v * scale) as i32 + by;
+                let ink = (px(y - 9.0, at.y - corner.y)..px(y, at.y - corner.y)).any(|y| (px(x, at.x - corner.x)..px(x + 12.0, at.x - corner.x)).any(|x| bytes[((y * width + x) * 4 + 1) as usize] < 120));
+                if !ink { lost.push(k); }
+            }
+            check(&format!("the {name}'s text is where it's said to be"), format!("{}, without: {lost:?}", lines > 5), "true, without: []");
         }
-        it.borrow_mut().field.set(""); it.borrow_mut().search("");
+        unsafe { DestroyWindow(n)?; let _ = SetForegroundWindow(handle); }
+        wait(200);
         check("the grid's cards, at the screen's own scale", match cards(g, handle) { Ok(()) => "right".into(), Err(e) => e.to_string() }, "right");
 
         // The grid, by its button; then in the dark, with a menu open.
@@ -515,7 +533,7 @@ fn live(g: &Rc<Gfx>, log: &str, out: &mut Vec<String>) -> Done {
         let (window, path) = (other.0 as isize, png("menu-dark"));
         let looking = std::thread::spawn(move || -> std::result::Result<(), String> {
             std::thread::sleep(Duration::from_millis(700));
-            let done = (|| -> Done { unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok()?; } seen(&Gfx::new()?, HWND(window as _), &path) })().map_err(|e| e.to_string());
+            let done = (|| -> Done { unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok()?; } seen(&Gfx::new()?, HWND(window as _), &path).map(|_| ()) })().map_err(|e| e.to_string());
             unsafe { SendInput(&[key(VK_ESCAPE, false), key(VK_ESCAPE, true)], size_of::<INPUT>() as i32); }
             done
         });
@@ -524,7 +542,7 @@ fn live(g: &Rc<Gfx>, log: &str, out: &mut Vec<String>) -> Done {
         looking.join().map_err(|_| "panicked")??;
         dark.borrow_mut().invoke(&Part::Layout);
         wait(700);
-        seen(g, other, &png("grid-dark"))
+        seen(g, other, &png("grid-dark")).map(|_| ())
     })();
     unsafe { DestroyWindow(other)?; DestroyWindow(handle)?; }
     photo

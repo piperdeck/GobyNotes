@@ -731,13 +731,16 @@ impl Home {
         let mut view = View::new(ed, None, self.gfx.clone(), look, scale, HWND::default(), RECT { left: p(12.0) as i32, top: p(8.0) as i32, right: (w - p(8.0)) as i32, bottom: (h - p(24.0)) as i32 })?;
         view.for_show();
         unsafe {
-            let room = to.CreateCompatibleRenderTarget(None, Some(&D2D_SIZE_U { width: w as u32, height: h as u32 }), None, D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE)?;
+            // (Not `CreateCompatibleRenderTarget`, on which RichEdit draws emoji in black and white.)
+            let picture = self.gfx.wic.CreateBitmap(w as u32, h as u32, &windows::Win32::Graphics::Imaging::GUID_WICPixelFormat32bppPBGRA, windows::Win32::Graphics::Imaging::WICBitmapCacheOnLoad)?;
+            let how = D2D1_RENDER_TARGET_PROPERTIES { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96.0, dpiY: 96.0, ..Default::default() };
+            let room = self.gfx.d2d.CreateWicBitmapRenderTarget(&picture, &how)?;
             room.BeginDraw();
             room.Clear(Some(&color(look.paper, 1.0)));
             let done = view.draw(&room);
             room.EndDraw(None, None)?;
             done?;
-            room.GetBitmap()
+            to.CreateBitmapFromWicBitmap(&picture, None)
         }
     }
 

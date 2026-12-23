@@ -167,6 +167,13 @@ fn wrapped_lines_hang_under_their_text(g: &Rc<Gfx>) -> Done {
     Ok(())
 }
 
+fn a_new_width_moves_everything(g: &Rc<Gfx>) -> Done {
+    let places = |v: &View| (0..12).map(|k| v.point(v.ed.content.content_start(k)).map(|p| p.1 as i32)).collect::<Vec<_>>();
+    let mut v = view(g, &trial(), 230, 320, 2.0, false)?;
+    v.place(window::text_area(920, 1280, 2.0))?;
+    same!(places(&v), places(&view(g, &trial(), 460, 640, 2.0, false)?), "the lines, before it's drawn again");
+    Ok(())
+}
 fn empty_items_have_their_marker_and_size(g: &Rc<Gfx>) -> Done {
     let v = &mut view(g, &note(r"\n\n\t\n", r#","styles":[{"line":0,"style":"heading","level":1},{"line":1,"style":"bullet"},{"line":2,"style":"bullet"}]"#), 460, 640, 1.0, false)?;
     let y = |at| v.point(at).unwrap().1;
@@ -540,22 +547,6 @@ fn main() -> Done {
     let gfx = window::start()?;
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        ["probe"] => {
-            for how in ["none", "", "extent", "size", "activate", "again"] {
-                unsafe { std::env::set_var("GOBY_HOW", how); }
-                for drawn in [false, true] {
-                    let mut v = view(&gfx, &trial(), 230, 320, 2.0, false)?;
-                    if drawn { shot(&gfx, &mut v, 230, 320, 2.0)?; }
-                    v.place(window::text_area(920, 1280, 2.0))?;
-                    let ys = |v: &View| (0..12).map(|k| v.point(v.ed.content.content_start(k)).map_or(-1, |p| p.1 as i32)).collect::<Vec<_>>();
-                    let a = ys(&v);
-                    shot(&gfx, &mut v, 460, 640, 2.0)?;
-                    println!("{how:<9} drawn first {drawn}: {a:?} then {:?}", ys(&v));
-                }
-            }
-            println!("wanted {:?}", { let v = view(&gfx, &trial(), 460, 640, 2.0, false)?; (0..12).map(|k| v.point(v.ed.content.content_start(k)).map_or(-1, |p| p.1 as i32)).collect::<Vec<_>>() });
-            return Ok(());
-        }
         ["shots", dir] => return shots(&gfx, dir),
         [what @ ("live" | "perf"), log] => {
             let mut out = vec![];
@@ -571,7 +562,7 @@ fn main() -> Done {
     let checks: &[(&str, fn(&Rc<Gfx>) -> Done)] = &[
         ("a_librarys_note_keeps_whats_typed", a_librarys_note_keeps_whats_typed), ("typing_goes_through_the_core", typing_goes_through_the_core),
         ("undo_and_redo_are_the_cores", undo_and_redo_are_the_cores), ("formatting_is_drawn", formatting_is_drawn),
-        ("wrapped_lines_hang_under_their_text", wrapped_lines_hang_under_their_text), ("empty_items_have_their_marker_and_size", empty_items_have_their_marker_and_size),
+        ("wrapped_lines_hang_under_their_text", wrapped_lines_hang_under_their_text), ("a_new_width_moves_everything", a_new_width_moves_everything), ("empty_items_have_their_marker_and_size", empty_items_have_their_marker_and_size),
         ("folding_hides_and_the_caret_skips_it", folding_hides_and_the_caret_skips_it), ("folded_lines_keep_their_place", folded_lines_keep_their_place), ("chips_are_one_character", chips_are_one_character),
         ("a_cell_is_edited_in_place", a_cell_is_edited_in_place), ("long_cells_wrap", long_cells_wrap),
         ("text_richedit_puts_in_is_typed_once", text_richedit_puts_in_is_typed_once), ("changes_from_elsewhere_are_put_in", changes_from_elsewhere_are_put_in),

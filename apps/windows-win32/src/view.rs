@@ -297,15 +297,9 @@ impl View {
     pub fn place(&mut self, area: RECT) -> Result<()> {
         if self.shared.area.get() == area { return Ok(()); }
         self.shared.area.set(area);
-        let how = std::env::var("GOBY_HOW").unwrap_or_default();
-        unsafe {
-            if how == "none" { return Ok(()); }
-            if how != "activate" { let bits = if how == "extent" { TXTBIT_CLIENTRECTCHANGE | TXTBIT_EXTENTCHANGE | TXTBIT_VIEWINSETCHANGE } else { TXTBIT_CLIENTRECTCHANGE }; self.services.OnTxPropertyBitsChange(bits, bits)?; }
-            if how == "size" { self.send(WM_SIZE, 0, ((area.bottom - area.top) << 16 | (area.right - area.left)) as isize); }
-            if how == "activate" { self.services.OnTxInPlaceActivate(&mut { area })?; }
-            if how == "again" { self.services.OnTxInPlaceDeactivate()?; self.services.OnTxInPlaceActivate(&mut { area })?; self.services.OnTxUIActivate()?; }
-        }
-        Ok(())
+        // (With only the first, it goes on telling where things were at the old width until it's drawn.)
+        let bits = TXTBIT_CLIENTRECTCHANGE | TXTBIT_EXTENTCHANGE;
+        unsafe { self.services.OnTxPropertyBitsChange(bits, bits) }
     }
     pub fn paint_with(&mut self, look: Look) -> Result<()> {
         self.look = look;

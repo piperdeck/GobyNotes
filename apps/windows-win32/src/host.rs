@@ -68,7 +68,7 @@ pub fn send(to: &ITextServices2, message: u32, w: usize, l: isize) -> (HRESULT, 
 /// have to be the same: Goby's targets are always at 96 to the inch, whatever the screen.
 pub fn draw(it: &ITextServices2, to: &ID2D1RenderTarget, mut area: RECT) -> Result<()> {
     unsafe {
-        let dpi = if std::env::var_os("GOBY_TEMP").is_some() { 96.0 } else { screen_dpi() as f32 };
+        let dpi = screen_dpi() as f32;
         to.SetDpi(dpi, dpi);
         let done = it.TxDrawD2D(to, &mut RECTL { left: area.left, top: area.top, right: area.right, bottom: area.bottom }, &mut area, 0);
         to.SetDpi(96.0, 96.0);

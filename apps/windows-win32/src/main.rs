@@ -1,5 +1,5 @@
 //! All Notes, or one note in a window: `Goby [note id | note file | samples] [light|dark]`.
-//! `samples` puts some notes in an empty library first.
+//! `samples` has a library of its own, with some notes put in it the first time.
 #![windows_subsystem = "windows"]
 use goby_core::editor::ffi::Bound;
 use goby_core::library::NoteLibrary;
@@ -10,7 +10,7 @@ use std::sync::Arc;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     // Never the real notes, as it's a trial.
-    let folder = std::env::var_os("GOBY_NOTES_DIR").map_or_else(|| std::env::temp_dir().join("goby-richedit-trial"), PathBuf::from);
+    let folder = std::env::var_os("GOBY_NOTES_DIR").map_or_else(|| std::env::temp_dir().join(if args.iter().any(|a| a == "samples") { "goby-home-trial" } else { "goby-richedit-trial" }), PathBuf::from);
     std::fs::create_dir_all(&folder)?;
     let library = NoteLibrary::new(Arc::new(Files::new(folder)));
     library.load();

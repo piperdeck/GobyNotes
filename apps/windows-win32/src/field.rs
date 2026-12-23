@@ -36,7 +36,8 @@ impl Field {
     }
     pub fn place(&self, area: RECT) -> Result<()> {
         self.shared.area.set(area);
-        unsafe { self.services.OnTxPropertyBitsChange(TXTBIT_CLIENTRECTCHANGE, TXTBIT_CLIENTRECTCHANGE) }
+        let bits = TXTBIT_CLIENTRECTCHANGE | TXTBIT_EXTENTCHANGE;
+        unsafe { self.services.OnTxPropertyBitsChange(bits, bits) }
     }
     pub fn focus(&mut self, on: bool) {
         if self.focused == on { return; }
