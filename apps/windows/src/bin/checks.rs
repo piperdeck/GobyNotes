@@ -902,6 +902,29 @@ fn shots(gfx: &Rc<Gfx>, dir: &str) -> Done {
         let at = v.ed.tables()[0];
         v.edit_cell(at, 1, 1)?;
         save(gfx, &shot(gfx, v, 460, 790, 2.0)?, &format!(r"{dir}\{name}-end.png"))?;
+
+        // Tables: one with everything a cell can hold and cells selected, and one that's scrolled under its frozen cells.
+        let v = &mut view(gfx, &note("Costs\\n\u{FFFC}\\nand after", r#","styles":[{"line":0,"style":"heading","level":2}],"tables":[{"location":6,"cells":[["Item","Cost","Notes"],["tea \u2028(hot)","3","see"],["milk","12.50","a quote that's long enough to go over several lines of its cell"],["","",""]],"styles":[[{"style":"heading","level":2},{},{}],[{"style":"checklist","checked":true},{},{}],[{"style":"checklist","checked":false},{},{"style":"quote"}],[{},{},{}]],"frozenRows":1}]"#), 460, 400, 2.0, dark)?;
+        v.edit_cell(6, 1, 1)?;
+        v.paste(None, Some("[Goby](https://example.com) **bold**".into()), false)?;
+        v.edit_cell(6, 0, 1)?;
+        press(v, VK_A, &CTRL)?; press(v, VK_DOWN, &SHIFT)?; press(v, VK_RIGHT, &SHIFT)?;
+        save(gfx, &shot(gfx, v, 460, 400, 2.0)?, &format!(r"{dir}\{name}-table.png"))?;
+        let rows = (0..30).map(|r| format!("[{}]", (0..9).map(|c| format!("\"row {r}, {c}\"")).collect::<Vec<_>>().join(","))).collect::<Vec<_>>().join(",");
+        let v = &mut view(gfx, &note("\u{FFFC}\\nafter", &format!(r#","tables":[{{"location":0,"cells":[{rows}],"frozenRows":1,"frozenColumns":1}}]"#)), 460, 400, 2.0, dark)?;
+        v.edit_cell(0, 20, 6)?;
+        let p = cell_at(v, 18, 5)?; click(v, p, &ALT)?;
+        press(v, VK_END, &NONE)?; typed(v, "!")?;
+        save(gfx, &shot(gfx, v, 460, 400, 2.0)?, &format!(r"{dir}\{name}-frozen.png"))?;
+
+        // Several cursors, math with its list, and a Done section.
+        let v = &mut view(gfx, &note("one two\\nthree\\n\\n\u{FFFC}\\ncats := 4\\ncats * 3 =\\n", r#","widgets":[{"location":15,"kind":"math","direction":"both"}]"#), 460, 400, 2.0, dark)?;
+        let end = v.ed.content.text.len();
+        v.select(end, end)?;
+        typed(v, "ca")?;
+        save(gfx, &shot(gfx, v, 460, 400, 2.0)?, &format!(r"{dir}\{name}-math.png"))?;
+        v.set_cursors(&[(4, 7), (8, 11), (1, 1)])?;
+        save(gfx, &shot(gfx, v, 460, 400, 2.0)?, &format!(r"{dir}\{name}-cursors.png"))?;
     }
     Ok(())
 }
@@ -1027,6 +1050,49 @@ fn live(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
         done?;
     }
     check("dead keys", now(), "éà'");
+
+    // The mouse, a menu, the clipboard and the box for a link's address, in a table.
+    let click = |x: f32, y: f32, flags: &[MOUSE_EVENT_FLAGS]| -> Done {
+        let s = unsafe { GetDpiForWindow(handle) } as f32 / 96.0;
+        let mut p = POINT { x: (x * s) as i32, y: (y * s) as i32 };
+        unsafe { let _ = ClientToScreen(handle, &mut p); SetCursorPos(p.x, p.y)?; }
+        wait(40);
+        send(&flags.iter().map(|f| INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: *f, ..Default::default() } } }).collect::<Vec<_>>())
+    };
+    let both = [MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP];
+    let held = || cells(&w.borrow().view);
+    chord(&[VK_CONTROL, VK_A])?; chord(&[VK_BACK])?;
+    unicode(";table a")?; chord(&[VK_TAB])?; unicode("b")?; chord(&[VK_RETURN])?; unicode("c")?;
+    check("a table typed", held(), "a|b/c|");
+    chord(&[VK_MENU, VK_RETURN])?; unicode("d")?;
+    check("Alt+Enter adds a row", held(), "a|b/c|/d|");
+    let at = |r, c| cell_at(&w.borrow().view, r, c);
+    let (from, to) = (at(0, 0)?, at(1, 1)?);
+    click(from.0, from.1, &both)?;
+    check("a click goes into a cell", format!("{:?}", w.borrow().view.active()), "Some((0, 0))");
+    let (x, y) = at(0, 1)?;
+    click(x, y, &both[..1])?; click(from.0, from.1, &[])?; click(to.0, to.1, &both[1..])?;
+    check("a drag selects cells", format!("{:?}", w.borrow().view.chosen.map(|c| (c.anchor, c.head))), "Some(((0, 1), (1, 1)))");
+    chord(&[VK_CONTROL, VK_C])?;
+    let (x, y) = at(2, 1)?;
+    click(x, y, &both)?;
+    chord(&[VK_CONTROL, VK_V])?;
+    check("copied and pasted", held(), "a|b/c|/d|b/|");
+    let (x, y) = w.borrow().view.handle_place(0, Hit::Row(0)).ok_or("no handle")?;
+    click(x, y, &[])?;
+    // (All at once: the menu has the keys until it's gone.)
+    let mouse = |f| INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: f, ..Default::default() } } };
+    let mut menu = vec![mouse(MOUSEEVENTF_RIGHTDOWN), mouse(MOUSEEVENTF_RIGHTUP)];
+    for k in [VK_DOWN, VK_DOWN, VK_DOWN, VK_RETURN] { menu.extend([one(k, 0, 0), one(k, 0, 2)]); }
+    send(&menu)?;
+    check("a row's menu deletes it", held(), "c|/d|b/|");
+    let (x, y) = at(0, 1)?;
+    click(x, y, &both)?;
+    chord(&[VK_CONTROL, VK_K])?; unicode("goby.example")?; chord(&[VK_RETURN])?;
+    check("Ctrl+K puts a link in", format!("{:?}", w.borrow().view.ed.table(0).unwrap().cells[0][1].text.objects.first().map(|o| o.1.json["url"].to_string())), r#"Some("\"goby.example\"")"#);
+    agree(&w.borrow().view)?;
+    chord(&[VK_ESCAPE])?; chord(&[VK_DELETE])?;
+    chord(&[VK_CONTROL, VK_A])?; chord(&[VK_BACK])?; unicode("éà'")?;
 
     // What a screen reader is told (asked from another thread, as one would).
     let window = handle.0 as isize;
