@@ -8,8 +8,12 @@ val gobyVersion: String = runCatching {
     ProcessBuilder("git", "branch", "-a", "--merged", "HEAD", "--format=%(refname:short)", "--list", "android/v*", "*/android/v*")
         .directory(rootDir).start().inputStream.bufferedReader().readText().lines()
         .mapNotNull { Regex("""android/v([\d.]+)$""").find(it.trim())?.groupValues?.get(1) }
-        .maxWithOrNull(compareBy({ it.split(".").map(String::toInt).let { v -> v.getOrElse(0) { 0 } * 1_000_000 + v.getOrElse(1) { 0 } * 1_000 + v.getOrElse(2) { 0 } } }))
+        .maxByOrNull(::versionNumber)
 }.getOrNull() ?: "0.0"
+
+// 0.8.1 → 8001: Play needs each upload's versionCode higher than the last, and at least 1.
+fun versionNumber(version: String): Int =
+    version.split(".").map(String::toInt).let { v -> v.getOrElse(0) { 0 } * 1_000_000 + v.getOrElse(1) { 0 } * 1_000 + v.getOrElse(2) { 0 } }
 
 android {
     namespace = "app.gobynotes.android"
@@ -19,12 +23,23 @@ android {
         applicationId = "app.gobynotes.android"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
+        versionCode = maxOf(1, versionNumber(gobyVersion))
         versionName = gobyVersion
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // The Rust core is built for 64-bit only (specs/old/rust-core.md, decided 2026-12-13).
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
+
+    // The upload key, from ~/.gradle/gradle.properties (never the repository). Play re-signs with its own key.
+    signingConfigs {
+        create("upload") {
+            storeFile = providers.gradleProperty("gobyUploadStore").orNull?.let(::file)
+            storePassword = providers.gradleProperty("gobyUploadStorePassword").orNull
+            keyAlias = "upload"
+            keyPassword = providers.gradleProperty("gobyUploadKeyPassword").orNull
+        }
+    }
+    buildTypes { release { signingConfig = signingConfigs.getByName("upload") } }
 
     buildFeatures { compose = true }
     testOptions { unitTests.isReturnDefaultValues = true }
