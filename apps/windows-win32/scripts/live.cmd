@@ -15,11 +15,11 @@ set LOG=%~dp0..\build\home-%WHAT%.txt
 if exist "%LOG%" del "%LOG%"
 rem (Through PowerShell, since schtasks can't make one that runs on battery.)
 powershell -NoProfile -Command "$a = New-ScheduledTaskAction -Execute '%EXE%' -Argument '%WHAT% \"%LOG%\"'; $p = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive; $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries; Register-ScheduledTask -TaskName 'Goby RichEdit live' -Action $a -Principal $p -Settings $s -Force | Start-ScheduledTask" || exit /b 1
-for /l %%i in (1,1,40) do (
+for /l %%i in (1,1,60) do (
     if exist "%LOG%" goto done
     ping -n 2 127.0.0.1 >nul
 )
-echo Nothing after 40 seconds: is anyone signed in to the VM's desktop?
+echo Nothing after 60 seconds: is anyone signed in to the VM's desktop?
 :done
 schtasks /delete /tn "Goby RichEdit live" /f >nul
 type "%LOG%"
