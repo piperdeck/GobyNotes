@@ -661,7 +661,7 @@ impl NoteEditor {
 }
 
 // shortcut: `core/cxx` works these out for Qt in its own copy; one of the two goes once Windows' front end is chosen.
-fn structure(ed: &Editor) -> NoteStructure {
+pub fn structure(ed: &Editor) -> NoteStructure {
     use crate::open_note::{NumberingOptions, OpenNote, ParagraphStyle, TableCells, WidgetInput};
     let c = &ed.content;
     let folds = ed.fold_sections();

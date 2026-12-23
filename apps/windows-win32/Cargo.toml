@@ -1,0 +1,35 @@
+# A trial of Goby's Windows editor in Win32 with RichEdit, all in Rust (specs/long/2026-12-23-richedit-trial.md).
+[package]
+name = "goby-win32"
+version = "0.0.1"
+edition = "2024"
+publish = false
+
+[lib]
+name = "goby_win32"
+path = "src/lib.rs"
+
+[[bin]]
+name = "Goby"
+path = "src/main.rs"
+
+[dependencies]
+goby-core = { path = "../../core" }
+serde_json = "1"
+windows-core = "0.62.2"
+windows-numerics = "0.3.1"
+
+[dependencies.windows]
+version = "0.62.2"
+features = [
+    "Win32_Globalization", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_Dwm", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging", "Win32_Storage_Xps", "Win32_System_Com_StructuredStorage", "Win32_System_DataExchange", "Win32_System_LibraryLoader",
+    "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Registry", "Win32_System_Time", "Win32_System_Variant",
+    "Win32_UI_Accessibility", "Win32_UI_Controls_RichEdit", "Win32_UI_HiDpi", "Win32_UI_Input_Ime", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+[workspace]
+
+[profile.release]
+strip = "debuginfo"
