@@ -220,7 +220,8 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
     }
 
     // While others are in the note, changes go up about every 100 ms (specs/features/live-editing.md).
-    val saveNow by rememberUpdatedState { save() }
+    // The library's editor writes what's typed itself: a pause only sets modifiedAt, off the main thread (touch).
+    val saveNow by rememberUpdatedState { if (editor.isBound && !readOnly) library.touch(id) else save() }
     val othersHere by rememberUpdatedState(peers.isNotEmpty())
     LaunchedEffect(Unit) {
         snapshotFlow { changes.intValue }.collectLatest { if (it > 0) { delay(if (othersHere) 100 else 500); saveNow() } }
@@ -239,7 +240,8 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
         library.notes.map { it[id] }.distinctUntilChanged().collect { stored ->
             if (stored == note) return@collect
             val saved = note?.text
-            val typed = if (saved != null && stored != null && !readOnly) editor.content(note!!).text.takeIf { it != saved } else null
+            // (Only an editor that isn't the library's needs what was typed meanwhile: the library's has it already.)
+            val typed = if (saved != null && stored != null && !readOnly && !editor.isBound) editor.content(note!!).text.takeIf { it != saved } else null
             note = stored
             if (stored == null) return@collect
             editor.loadFromElsewhere(stored, typed?.let { app.gobynotes.android.format.retype(saved!!, it, stored.text) })

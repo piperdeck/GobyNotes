@@ -122,7 +122,8 @@ class NoteEditText(context: Context) : EditText(context) {
     /** The library whose note this shows ([load]): its editor is the library's, so each edit goes into the note's
      * documents as it's made, and changes from elsewhere come in from them ([loadFromElsewhere]). */
     var library: uniffi.goby_core.NoteLibrary? = null
-    private var isBound = false
+    /** Whether its editor is the library's ([load]), which writes each edit into the note as it's made. */
+    var isBound = false
         private set
     private var sentSettings: EditSettings? = null
     /** In a debug build, where the core's answers and the Kotlin parsers' differed, or the core's note and the view's

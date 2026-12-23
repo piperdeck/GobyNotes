@@ -501,6 +501,37 @@ class EditorTest {
         }
     }
 
+    /** A pause in typing in the library's editor only sets the note's `modifiedAt` (`Library.touch`, off the main
+     * thread); the note it gives back, taken in as the screen takes a change, leaves the text, the caret and the
+     * keyboard's word in progress alone. */
+    @Test fun aPauseTouchesTheNoteAndLeavesTheTyping() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            Library.init(context)
+            val library = Library.shared
+            val saved = note("Shopping\nmil", 1 to "checklist").with("modifiedAt" to kotlinx.serialization.json.JsonPrimitive("2026-01-01T00:00:00Z"))
+            library.save(saved)
+            val e = NoteEditText(context).also { it.library = library.core; it.load(saved); editors += it }
+            e.setSelection(e.text!!.length)
+            val ic = e.onCreateInputConnection(android.view.inputmethod.EditorInfo())!!
+            ic.setComposingRegion(e.text!!.length - 3, e.text!!.length)
+            ic.setComposingText("milk", 1)
+            library.touch(saved.id)
+            library.core.note(saved.id) // waits for the writer
+            val touched = library.note(saved.id)!!
+            assertEquals("Shopping\nmilk", touched.text)
+            assertTrue(touched.modifiedAt > saved.modifiedAt)
+            e.loadFromElsewhere(touched)
+            assertEquals("Shopping\nmilk", e.text.toString())
+            assertEquals(e.text!!.length, e.selectionStart)
+            ic.setComposingText("milks", 1)
+            ic.finishComposingText()
+            assertEquals("Shopping\nmilks", Note.fromJson(library.core.note(saved.id)!!).text)
+            assertEquals(listOf(1 to "checklist"), styles(e))
+            e.close()
+            library.delete(saved.id)
+        }
+    }
+
     /** Typing as a keyboard that composes words does: the word being composed stays composing as letters reach the
      * core, and what the core does differently (a trigger, a pair, a list carried on) still happens. */
     @Test fun typingThroughAComposingKeyboard() {

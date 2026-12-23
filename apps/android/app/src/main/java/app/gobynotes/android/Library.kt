@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import app.gobynotes.android.format.Note
 import app.gobynotes.android.format.TagParser
+import app.gobynotes.android.format.isoDate
 import app.gobynotes.android.format.parseDate
 import app.gobynotes.android.format.stampDisplay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -81,6 +82,13 @@ class Library(private val root: File) {
         }
         if (!fromSync) changed?.invoke(note.id)
     }
+
+    /**
+     * Sets `modifiedAt` on the note open in the library's editor, if it was edited since the last time: nothing else,
+     * since the editor writes the rest as it's made. Off the main thread, after the edits before it (the core's
+     * `touch`); the note here is brought up to date as for a change from elsewhere ([Files.changed]), and sync is told.
+     */
+    fun touch(id: String) = core.touch(id, isoDate(Instant.now()))
 
     fun delete(id: String, fromSync: Boolean = false) {
         synchronized(this) {
