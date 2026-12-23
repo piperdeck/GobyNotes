@@ -441,3 +441,44 @@ async fn typing_goes_up_as_it_happens() {
     drop(server.stdin.take());
     server.wait().unwrap();
 }
+
+/// A note's window open when it first syncs: the server's personal document takes the place of the one the note was
+/// made with, and typing afterwards is still written and goes up.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn typing_after_a_first_sync_is_kept() {
+    use goby_core::editor::ffi::{EditInput, EditSettings};
+    use goby_core::open_note::TextSpan;
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/server.mjs");
+    let mut server = Command::new("node").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("node");
+    let mut line = String::new();
+    BufReader::new(server.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    let info: Json = serde_json::from_str(&line).expect("the server's details");
+    let s = |k: &str| info[k].as_str().unwrap().to_string();
+    let (base, user, password) = (s("base"), s("username"), s("password"));
+
+    let fixture = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../format/fixtures/notes/styles.json")).unwrap();
+    let id = serde_json::from_str::<Json>(&fixture).unwrap()["id"].as_str().unwrap().to_string();
+    let mac = Arc::new(App::default());
+    *mac.settings.lock().unwrap() = "{}".into();
+    mac.save_note(fixture);
+    let settings = EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
+        widget_char: String::new(), widget_aliases: vec![], smart_checklists: false };
+    let editor = mac.library.clone().open(id.clone(), settings).unwrap();
+    editor.input(EditInput::Type { text: "A".into(), kinds: None }, vec![TextSpan { location: 0, length: 0 }]);
+
+    let mut api = Api::new(&base, None);
+    let signed = api.sign_in(&user, &password, "Mac", "Test", "0.6").await.unwrap();
+    let mac_session = Session::start(mac.clone(), mac.library.clone(), api, &user, &signed.device.id).await.unwrap();
+    let (phone, phone_session) = device(&base, &user, &password, "Pixel", json!({})).await;
+    until("the note on the phone", async || { phone_session.sync_now().await; phone.text(&id).starts_with("A") }).await;
+    for (i, c) in "fter".chars().enumerate() {
+        editor.input(EditInput::Type { text: c.to_string(), kinds: None }, vec![TextSpan { location: i as u32 + 1, length: 0 }]);
+    }
+    until("the typing on the Mac", async || mac.text(&id).starts_with("After")).await;
+    until("the typing on the phone", async || phone.text(&id).starts_with("After")).await;
+    drop(editor);
+    for s in [mac_session, phone_session] { s.stop().await; }
+    drop(server.stdin.take());
+    server.wait().unwrap();
+}
