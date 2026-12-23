@@ -1,6 +1,6 @@
 # Trying out an editor for Windows
 
-What a Windows editor has to show before it's chosen. Put each candidate through the same list, on the same note (`note.json`), so they compare. WPF's results: `specs/long/2026-12-23-wpf-trial.md`.
+What a Windows editor has to show before it's chosen. Put each candidate through the same list, on the same note (`note.json`), so they compare. Results: `specs/long/2026-12-23-wpf-trial.md` and `specs/long/2026-12-23-richedit-trial.md`, whose checks (`apps/windows-win32/src/bin/checks.rs`) have the same names, near enough.
 
 `note.json` has headings 1–6, formatting, highlights, wrapped lists three deep, a line broken with U+2028, a quote, a fold, a tag, a stamp, a link, a sum, a table, several scripts and emoji, and a key no app knows (`keptUnknown`).
 

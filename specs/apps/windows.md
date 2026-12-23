@@ -15,7 +15,7 @@ Notes are windows, as on the Mac, with All Notes as the home window. Notes **beh
 
 The front end is Qt, on the Rust core, and is shared with [Linux](linux.md): this spec covers both until Linux has work of its own, and `linux.md` keeps only what differs.
 
-**WPF is being tried in Qt's place** (Piper, 2026-12-23, over Qt's licence and upkeep): an editor on the core in `apps/windows/`, and then a decision. It's built and measured ([long/2026-12-23-wpf-trial.md](../long/2026-12-23-wpf-trial.md)); the decision is open. Until then the Qt app stays as it is, and decisions 2–5 stand. If it isn't WPF, Win32 with RichEdit in pure Rust is tried next. Linux no longer shares this front end: it gets GTK.
+**WPF is being tried in Qt's place** (Piper, 2026-12-23, over Qt's licence and upkeep): an editor on the core in `apps/windows/`, and then a decision. It's built and measured ([long/2026-12-23-wpf-trial.md](../long/2026-12-23-wpf-trial.md)), and so is the same in Win32 with RichEdit, in Rust, in `apps/windows-win32/` ([long/2026-12-23-richedit-trial.md](../long/2026-12-23-richedit-trial.md)); the decision is open. Until then the Qt app stays as it is, and decisions 2–5 stand. If it isn't WPF, Win32 with RichEdit in pure Rust is tried next. Linux no longer shares this front end: it gets GTK.
 
 ## Ground rules
 
@@ -315,3 +315,4 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 - 2026-12-21 — The VM's clone pulls from `~/Documents/GobyNotes`, where the Mac's checkout moved.
 - 2026-12-22 — The note is the core's library's (Automerge documents in `%LOCALAPPDATA%\Goby\Notes`), through `core/cxx`'s `Library`, each edit written as it's made; the scratch note is migrated at first launch. See [long/2026-12-22-automerge-library.md](../long/2026-12-22-automerge-library.md).
 - 2026-12-23 — A trial of WPF in Qt's place, waiting for Piper's decision; Linux no longer shares the front end (it will be GTK). See [long/2026-12-23-wpf-trial.md](../long/2026-12-23-wpf-trial.md).
+- 2026-12-23 — A second trial, Win32 with RichEdit in Rust (`apps/windows-win32/`), against the same checks; the decision is still open. See [long/2026-12-23-richedit-trial.md](../long/2026-12-23-richedit-trial.md).
