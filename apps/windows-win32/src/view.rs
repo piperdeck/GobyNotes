@@ -86,32 +86,20 @@ impl View {
     #[allow(clippy::too_many_arguments)]
     fn make(ed: Editor, bound: Option<Bound>, gfx: Rc<Gfx>, look: Look, scale: f32, window: HWND, area: RECT, is_cell: bool) -> Result<View> {
         let mut cf = CHARFORMATW { cbSize: size_of::<CHARFORMATW>() as u32, ..Default::default() };
- eprintln!("88");
         cf.dwMask = CFM_MASK(CFM_FACE.0 | CFM_SIZE.0 | CFM_COLOR.0 | CFM_CHARSET.0);
- eprintln!("89");
         cf.yHeight = (pt(look.size) * 20.0) as i32;
- eprintln!("90");
         cf.bCharSet = DEFAULT_CHARSET;
- eprintln!("91");
         cf.crTextColor = COLORREF(bgr(look.ink()));
- eprintln!("92");
         for (to, c) in cf.szFaceName.iter_mut().zip("Segoe UI".encode_utf16()) { *to = c; }
         let pf = PARAFORMAT { cbSize: size_of::<PARAFORMAT>() as u32, dwMask: PFM_ALL, wAlignment: PFA_LEFT, ..Default::default() };
- eprintln!("94");
         let shared = Rc::new(Shared { cf, pf, ..Default::default() });
- eprintln!("95");
         shared.window.set(window);
- eprintln!("96");
         shared.area.set(area);
- eprintln!("97");
         let (services, host) = services(shared.clone())?;
- eprintln!("98");
         let doc: ITextDocument2 = services.cast()?;
- eprintln!("99");
-        // (Before asking for the selection, which it has none of until then, and crashes.)
-        unsafe { services.OnTxInPlaceActivate(&mut { area })?; }
+        // (Both before asking for the selection: it has none until then, and crashes.)
+        unsafe { services.OnTxInPlaceActivate(&mut { area })?; services.OnTxUIActivate()?; }
         let selection = unsafe { doc.GetSelection2()? };
- eprintln!("102");
         let mut v = View {
             services, _host: host, shared, doc, selection, ed, bound, gfx, look, scale, is_cell, focused: false, lit: true, composing: false,
             faces: HashMap::new(), places: HashMap::new(), sizes: BTreeMap::new(), folds: vec![], foldable: BTreeSet::new(),
@@ -119,22 +107,14 @@ impl View {
         };
         unsafe {
             v.send(EM_SETUNDOLIMIT, 0, 0);
- eprintln!("109");
             v.send(EM_SETTYPOGRAPHYOPTIONS, TO_DISPLAYFONTCOLOR, TO_DISPLAYFONTCOLOR as isize);
- eprintln!("110");
             v.send(EM_SETEVENTMASK, 0, ENM_CHANGE as isize);
- eprintln!("111");
             let dc = GetDC(None);
- eprintln!("112");
             let dpi = GetDeviceCaps(Some(dc), LOGPIXELSY);
- eprintln!("113");
             ReleaseDC(None, dc);
- eprintln!("114");
             v.send(EM_SETZOOM, (scale * 96.0).round() as usize, dpi as isize);
- eprintln!("115");
         }
         v.reload()?;
- eprintln!("117");
         Ok(v)
     }
 
@@ -159,25 +139,15 @@ impl View {
     /// Everything again from the core.
     fn reload(&mut self) -> Result<()> {
         let was = self.selected();
- eprintln!("141");
         self.sizes.clear();
- eprintln!("142");
         self.folds.clear();
- eprintln!("143");
         self.tables.clear();
- eprintln!("144");
         self.faces.clear();
- eprintln!("145");
         self.places.clear();
- eprintln!("146");
         self.shared.ink.set(bgr(self.look.ink()));
- eprintln!("147");
         self.shared.selected.set(bgr(self.look.selected()));
- eprintln!("148");
         let had = self.text()?.len();
- eprintln!("149");
         let whole = Change { at: 0, removed: had, text: self.ed.content.text.clone(), marks: vec![], objects: vec![], lines: vec![] };
- eprintln!("150");
         self.apply(Edit { changes: vec![whole], selection: vec![was], ..Default::default() })
     }
 
@@ -186,26 +156,18 @@ impl View {
         if !edit.effects.is_empty() { unsafe { let _ = MessageBeep(MB_OK); } }
         if !edit.changes.is_empty() {
             self.shared.applying.set(true);
- eprintln!("158");
             unsafe { let _ = self.doc.Freeze(); }
             let done = self.put_in(&edit.changes);
- eprintln!("160");
             unsafe { let _ = self.doc.Unfreeze(); }
             self.shared.applying.set(false);
- eprintln!("162");
             self.shared.strayed.set(false);
- eprintln!("163");
             done?;
- eprintln!("164");
         }
         if let Some(s) = edit.selection.first() {
             self.select(s.location, s.location + s.length)?;
- eprintln!("167");
             self.send(EM_SCROLLCARET, 0, 0);
- eprintln!("168");
         }
         self.lit = true;
- eprintln!("170");
         if !self.shared.window.get().is_invalid() { unsafe { let _ = InvalidateRect(Some(self.shared.window.get()), None, false); } }
         Ok(())
     }
@@ -213,84 +175,60 @@ impl View {
     fn put_in(&mut self, changes: &[Change]) -> Result<()> {
         // What was touched, where it is once every change is in.
         let mut touched: Vec<(usize, usize)> = vec![];
- eprintln!("177");
         for c in changes {
             let text: Vec<u16> = c.text.iter().map(|c| match *c { NEWLINE => 0x0D, LINE_BREAK => 0x0B, c => c }).collect();
- eprintln!("179");
             unsafe { self.range(c.at, c.at + c.removed)?.SetText2(0, &BSTR::from_wide(&text))?; }
             for t in &mut touched { *t = (c.map(t.0), c.map(t.1)); }
             touched.push((c.at, c.at + c.text.len()));
- eprintln!("182");
             let gone = |at: usize| at >= c.at && at < c.at + c.removed;
- eprintln!("183");
             self.sizes = std::mem::take(&mut self.sizes).into_iter().filter(|(at, _)| !gone(*at)).map(|(at, s)| (c.map(at), s)).collect();
- eprintln!("184");
             for f in &mut self.folds { *f = (c.map(f.0), c.map(f.1)); }
             if let Some(cell) = &mut self.cell { if gone(cell.at) { self.cell = None; } else { cell.at = c.map(cell.at); } }
         }
         let c = &self.ed.content;
- eprintln!("188");
         let mut dirty: BTreeSet<usize> = touched.iter().flat_map(|(a, b)| c.line_of(*a)..=c.line_of(*b)).collect();
- eprintln!("189");
 
         let now = structure(&self.ed);
- eprintln!("191");
         self.foldable = now.foldable.iter().map(|at| c.line_of(*at as usize)).collect();
- eprintln!("192");
         self.labels = now.numbers.into_iter().map(|n| (c.line_of(n.location as usize), n.label)).collect();
- eprintln!("193");
         self.widgets = now.widgets.into_iter().map(|w| (w.location as usize, w)).collect();
- eprintln!("194");
         let mut folds: Vec<(usize, usize)> = vec![];
- eprintln!("195");
         for f in &now.folded {
             // One inside another's hidden lines is part of it.
             if folds.last().is_some_and(|l| (f.location as usize) < l.1) { continue; }
             let start = c.end(c.line_of(f.location as usize));
- eprintln!("199");
             let last = (f.hidden.location + f.hidden.length).saturating_sub(1) as usize;
- eprintln!("200");
             let end = c.end(c.line_of(last.max(start + 1)));
- eprintln!("201");
             if end > start { folds.push((start, end)); }
         }
         for f in self.folds.iter().filter(|f| !folds.contains(f)) { dirty.extend(c.line_of(f.0)..=c.line_of(f.1.min(c.text.len()))); }
 
         // The room for each object that's new or another size.
         let objects: Vec<(usize, String)> = c.objects.iter().map(|(at, o)| (*at, if o.list == "tables" { String::new() } else { label(o, self.widgets.get(at)) })).collect();
- eprintln!("207");
         self.tables.retain(|at, _| c.objects.get(at).is_some_and(|o| o.list == "tables"));
- eprintln!("208");
         for (at, label) in objects {
             let (w, h, ascent) = match self.ed.table(at) {
                 Some(t) => {
                     if self.tables.get(&at).is_none_or(|d| d.table != t || d.look != self.look) { self.tables.insert(at, Drawn::new(&self.gfx, self.look, t)?); }
                     let (w, h) = self.tables[&at].size();
- eprintln!("213");
                     (w + 1.0, h + 8.0, h + 8.0)
                 }
                 None => { let (_, w, h, ascent) = self.chip(at, &label)?; (w, h, ascent) }
             };
             let size = (w.ceil() as i32, h.ceil() as i32);
- eprintln!("218");
             if self.sizes.get(&at) == Some(&size) { continue; }
             let name = BSTR::from(if label.is_empty() { "Table" } else { &label });
- eprintln!("220");
             unsafe { self.range(at, at + 1)?.InsertImage(himetric(size.0), himetric(size.1), himetric(ascent.ceil() as i32), TA_BASELINE.0 as i32, &name, self.gfx.clear_picture().as_ref())?; }
             self.sizes.insert(at, size);
- eprintln!("222");
             dirty.insert(self.ed.content.line_of(at));
- eprintln!("223");
         }
 
         for k in &dirty { self.style(*k)?; }
         for f in &folds {
             let c = &self.ed.content;
- eprintln!("228");
             if !self.folds.contains(f) || dirty.range(c.line_of(f.0)..=c.line_of(f.1)).next().is_some() { unsafe { self.range(f.0, f.1)?.GetFont2()?.SetHidden(ON)?; } }
         }
         self.folds = folds;
- eprintln!("231");
         Ok(())
     }
 
@@ -322,54 +260,33 @@ impl View {
 
     fn style(&mut self, k: usize) -> Result<()> {
         let c = &self.ed.content;
- eprintln!("262");
         let place = (c.indent(k), c.lines[k].has_marker(), c.lines[k].heading() > 0 && k > 0 && !self.is_cell);
- eprintln!("263");
         let (start, end) = (c.start(k), c.end(k) + 1);
- eprintln!("264");
         let runs = self.runs(k);
- eprintln!("265");
         unsafe {
             let whole = self.range(start, end)?;
- eprintln!("267");
             if !self.places.contains_key(&place) {
                 let p = whole.GetPara2()?.GetDuplicate2()?;
- eprintln!("269");
                 p.SetIndents(0.0, pt(left(place)), 0.0)?;
- eprintln!("270");
                 p.SetSpaceBefore(if place.2 { pt(6.0) } else { 0.0 })?;
- eprintln!("271");
                 self.places.insert(place, p);
- eprintln!("272");
             }
             whole.SetPara2(&self.places[&place])?;
- eprintln!("274");
             for (a, b, face) in runs {
                 if !self.faces.contains_key(&face) {
                     let f = whole.GetFont2()?.GetDuplicate2()?;
- eprintln!("277");
                     // Only what's set here is put on the text: its font stays, which RichEdit picks for each script.
                     f.Reset(tomUndefined)?;
- eprintln!("279");
                     f.SetSize(pt(self.look.at(face.level)))?;
- eprintln!("280");
                     f.SetBold(if face.bold { ON } else { OFF })?;
- eprintln!("281");
                     f.SetItalic(if face.italic { ON } else { OFF })?;
- eprintln!("282");
                     f.SetStrikeThrough(if face.strike { ON } else { OFF })?;
- eprintln!("283");
                     f.SetHidden(if face.hidden { ON } else { OFF })?;
- eprintln!("284");
                     f.SetForeColor(bgr(if face.faint { self.look.faint() } else { self.look.ink() }) as i32)?;
- eprintln!("285");
                     f.SetBackColor(face.back.map_or(tomAutoColor.0, |c| bgr(c) as i32))?;
- eprintln!("286");
                     self.faces.insert(face, f);
- eprintln!("287");
                 }
                 self.range(a, b)?.SetFont2(&self.faces[&face])?;
- eprintln!("289");
             }
         }
         Ok(())
@@ -596,7 +513,6 @@ impl View {
         self.cell.as_mut().unwrap().view.place(area)
     }
     fn focus(&mut self, on: bool) -> Result<()> {
-        unsafe { if on { self.services.OnTxUIActivate()?; } }
         self.send(if on { WM_SETFOCUS } else { WM_KILLFOCUS }, 0, 0);
         self.focused = on;
         Ok(())
