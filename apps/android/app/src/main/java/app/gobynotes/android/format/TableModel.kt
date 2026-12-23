@@ -60,40 +60,6 @@ object TableModel {
         return t.with(*changes.toTypedArray())
     }
 
-    private val same: (Int) -> Int? = { it }
-
-    fun insertRow(t: JsonObject, at: Int) = remap(t, rows(t) + 1, columns(t), { if (it < at) it else if (it == at) null else it - 1 }, same)
-    fun insertColumn(t: JsonObject, at: Int) = remap(t, rows(t), columns(t) + 1, same) { if (it < at) it else if (it == at) null else it - 1 }
-    fun deleteRow(t: JsonObject, at: Int) = if (rows(t) <= 1) t else remap(t, rows(t) - 1, columns(t), { if (it < at) it else it + 1 }, same)
-    fun deleteColumn(t: JsonObject, at: Int) = if (columns(t) <= 1) t else remap(t, rows(t), columns(t) - 1, same) { if (it < at) it else it + 1 }
-
-    /** Swaps row `at` with the next one (`by` = 1) or the one before (`by` = -1). */
-    fun moveRow(t: JsonObject, at: Int, by: Int): JsonObject {
-        val to = at + by
-        if (to !in 0 until rows(t)) return t
-        return remap(t, rows(t), columns(t), { if (it == at) to else if (it == to) at else it }, same)
-    }
-
-    fun moveColumn(t: JsonObject, at: Int, by: Int): JsonObject {
-        val to = at + by
-        if (to !in 0 until columns(t)) return t
-        return remap(t, rows(t), columns(t), same) { if (it == at) to else if (it == to) at else it }
-    }
-
-    /** Freezes the first `count` rows (or columns), 0 to 3, always leaving one that scrolls. */
-    fun freeze(t: JsonObject, rows: Boolean, count: Int): JsonObject {
-        val f = minOf(count, 3, (if (rows) rows(t) else columns(t)) - 1).coerceAtLeast(0)
-        return t.with((if (rows) "frozenRows" else "frozenColumns") to (if (f > 0) json(f) else null))
-    }
-
-    /** A column's width or a row's height, in points; null for no limit. */
-    fun setSize(t: JsonObject, column: Boolean, index: Int, points: Double?): JsonObject {
-        val key = if (column) "columnWidths" else "rowHeights"
-        val count = if (column) columns(t) else rows(t)
-        val list = (0 until count).map { i -> if (i == index) (points?.let(::json) ?: JsonNull) else (t.array(key)?.getOrNull(i) ?: JsonNull) }
-        return t.with(key to JsonArray(list).takeIf { a -> a.any { it !is JsonNull } })
-    }
-
     /**
      * One cell as a note's content (`text`, `bold`, `italic`, `strikethrough`, `highlights`, and the links,
      * widgets and stamps in it, without `row` and `column`), so the note editor can edit it.

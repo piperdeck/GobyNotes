@@ -362,7 +362,4 @@ class ObjectRenderer(private val density: Float, private val availableWidth: () 
         }
         c.restore()
     }
-
-    /** Called when an image file arrives, so it's decoded again. */
-    fun forget(file: String) { cache.remove(file); failed.remove(file) }
 }

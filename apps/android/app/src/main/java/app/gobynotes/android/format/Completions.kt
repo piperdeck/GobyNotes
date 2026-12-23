@@ -5,8 +5,6 @@ package app.gobynotes.android.format
 
 /** What can be made by typing `:name`: a widget, a table, or a date stamp. */
 data class Macro(val name: String, val summary: String) {
-    val isStamp get() = name == "now" || name == "today"
-
     companion object {
         /** A table comes before a table of contents, so `:t` still offers it first. */
         val all = listOf(

@@ -265,12 +265,14 @@ class NoteEditText(context: Context) : EditText(context) {
         val e = text ?: return
         applying = true
         consolidate(e)
-        lines = null
-        Styler.restyle(e, renderer, density, structure(), paint)
+        headings = null
+        val styled = NoteContent.lines(e).also { lines = it }
+        val changed = Styler.restyle(e, styled, renderer, density, structure(), paint)
         applying = false
         checkCore()
         // Spans changed size: lay the text out again.
-        requestLayout(); invalidate()
+        if (changed) requestLayout()
+        invalidate()
     }
 
     /** After the text changed: the core's mirror told, the text styled again, and the change reported. */
@@ -315,22 +317,24 @@ class NoteEditText(context: Context) : EditText(context) {
     private fun checkCore() {
         if (!debuggable) return
         val e = text ?: return
-        val s = NoteContent.lines(e)
+        if (e.length > VERIFIED) return
+        val s = lines()
         if (core.text() != s.text) miss("text: ${core.text().takeLast(20)} / ${s.text.takeLast(20)}")
     }
 
     /**
      * In a debug build, whether the view holds exactly what the core's editor does: text, lines' data, formatting and
      * where objects are (as the Mac's `verifyCore`). Differences go in [coreMismatches].
-     * shortcut: skipped in notes over 20,000 characters, where it would be most of a keystroke's time; check those too
-     * if a mismatch is ever suspected only in long notes.
+     * shortcut: skipped in notes over [VERIFIED] characters (the device tests' are smaller), since debug builds are the
+     * ones used every day and it costs a long note tens of milliseconds a keystroke; raise it for a run if a mismatch is
+     * ever suspected only in long notes.
      */
     private fun verifyCore() {
         if (!debuggable) return
         val ed = editor ?: return
         val e = text ?: return
         val n = coreLength(e)
-        if (n > 20_000) return
+        if (n > VERIFIED) return
         val whole = ed.whole()
         val mine = e.substring(0, n)
         if (whole.text != mine) return miss("the core's text ${whole.text.takeLast(40)} isn't the view's ${mine.takeLast(40)}")
@@ -352,6 +356,18 @@ class NoteEditText(context: Context) : EditText(context) {
     private var lines: app.gobynotes.android.format.StyledLines? = null
     /** The text with its lines' styles, as of the last restyle. */
     private fun lines() = lines ?: NoteContent.lines(text!!).also { lines = it }
+
+    private var headings: List<Pair<Int, Int>>? = null
+    /** The headings shown and outside code, as where they start and their level, in order, as of the last restyle. */
+    private fun headings(): List<Pair<Int, Int>> = headings ?: run {
+        val s = lines()
+        val code = codeTest()
+        val folded = renderer.folded
+        paragraphs(s).mapNotNull { p ->
+            if (p.length <= 0 || code(p.location) || folded.any { p.location >= it.location && p.location < it.end }) return@mapNotNull null
+            HeadingParser.level(s, LineParser.parse(s, p)).takeIf { it > 0 }?.let { p.location to it }
+        }
+    }.also { headings = it }
 
     // MARK: The core's editor
 
@@ -744,10 +760,15 @@ class NoteEditText(context: Context) : EditText(context) {
     fun canFormat(): Boolean {
         val e = text ?: return false
         val start = selectionStart.coerceAtLeast(0); val end = selectionEnd.coerceAtLeast(start)
-        val last = if (end > start) end - 1 else end
+        val last = paragraphRange(e, if (end > start) end - 1 else end).location
         val inBlock = codeTest()
-        return paragraphs(e).map { it.location }.filter { it in paragraphRange(e, start).location..paragraphRange(e, last).location }
-            .ifEmpty { kotlin.collections.listOf(paragraphRange(e, start).location) }.any { !inBlock(it) }
+        // The selected paragraphs only, not the whole note's: the toolbar asks after every keystroke.
+        var at = paragraphRange(e, start)
+        while (true) {
+            if (!inBlock(at.location)) return true
+            if (at.location >= last || at.end <= at.location || at.end > e.length) return false
+            at = paragraphRange(e, at.end)
+        }
     }
 
     /** Whether all the selection's text outside code has `kind`. */
@@ -756,17 +777,22 @@ class NoteEditText(context: Context) : EditText(context) {
         return pieces.isNotEmpty() && pieces.all { NoteContent.covered(e, it.location, it.end, kind, match) }
     }
 
-    /** One span per run of each kind of formatting, so typing doesn't pile them up. */
+    /** One span per run of each kind of formatting, so typing doesn't pile them up. Left be when no two touch, as after
+     * nearly every keystroke: changing them would lay the text under them out again. */
     private fun consolidate(e: Editable) {
+        fun separate(spans: Array<out Any>, same: (Any, Any) -> Boolean = { _, _ -> true }): Boolean {
+            val sorted = spans.sortedBy { e.getSpanStart(it) }
+            return sorted.zipWithNext().none { (a, b) -> e.getSpanStart(b) <= e.getSpanEnd(a) && (same(a, b) || e.getSpanStart(b) < e.getSpanEnd(a)) }
+        }
         for (kind in kotlin.collections.listOf(BoldMark::class.java, ItalicMark::class.java, StrikeMark::class.java)) {
             val spans = e.getSpans(0, e.length, kind)
-            if (spans.size < 2) continue
+            if (spans.size < 2 || separate(spans)) continue
             val on = BooleanArray(e.length)
             for (s in spans) { for (i in e.getSpanStart(s) until e.getSpanEnd(s)) on[i] = true; e.removeSpan(s) }
             for ((a, b) in NoteContent.runsOf(on.size) { on[it] }) e.setSpan(kind.getDeclaredConstructor().newInstance(), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         val highlights = e.getSpans(0, e.length, HighlightMark::class.java)
-        if (highlights.size > 1) {
+        if (highlights.size > 1 && !separate(highlights) { a, b -> (a as HighlightMark).color == (b as HighlightMark).color }) {
             val colors = arrayOfNulls<String>(e.length)
             for (h in highlights) { for (i in e.getSpanStart(h) until e.getSpanEnd(h)) colors[i] = h.color; e.removeSpan(h) }
             var i = 0
@@ -1295,8 +1321,11 @@ class NoteEditText(context: Context) : EditText(context) {
             else { path.moveTo(cx - d, cy - d / 2); path.lineTo(cx, cy + d / 2); path.lineTo(cx + d, cy - d / 2) }
             canvas.drawPath(path, paint)
         }
+        // Only those on screen: a long note has hundreds.
+        val from = l.getLineStart(l.getLineForVertical(maxOf(0, shownTop - totalPaddingTop)))
+        val to = l.getLineEnd(l.getLineForVertical(shownTop + shownHeight - totalPaddingTop))
         for (start in renderer.foldable) {
-            if (renderer.folded.any { start >= it.location && start < it.end }) continue
+            if (start < from || start > to || renderer.folded.any { start >= it.location && start < it.end }) continue
             chevron(start)
         }
         canvas.restore()
@@ -1447,7 +1476,6 @@ class NoteEditText(context: Context) : EditText(context) {
     /**
      * The headings stuck to the top, outermost first: each heading whose line has scrolled up under the ones above it,
      * while some of its open section still shows. A heading whose section is ending is pushed up, with the ones inside it.
-     * shortcut: walks back from the top to the enclosing headings on every draw; cache the heading list if long notes scroll slowly.
      */
     fun stickyHeadingsNow(): List<Sticky> {
         val e = text ?: return emptyList()
@@ -1456,7 +1484,6 @@ class NoteEditText(context: Context) : EditText(context) {
         val s = lines()
         val code = codeTest()
         val folded = renderer.folded
-        fun shown(i: Int) = folded.none { i >= it.location && i < it.end }
         fun level(p: Span) = if (p.length <= 0 || code(p.location)) 0 else HeadingParser.level(s, LineParser.parse(s, p))
         val pad = totalPaddingTop.toFloat()
         val top = shownTop.toFloat()
@@ -1467,12 +1494,10 @@ class NoteEditText(context: Context) : EditText(context) {
         // The headings the top line is inside, from the outermost.
         val ancestors = ArrayList<Span>()
         var min = HeadingParser.MAX_LEVEL + 1
-        var para = first
-        while (min > 1) {
-            val lv = if (shown(para.location)) level(para) else 0
-            if (lv in 1 until min) { ancestors.add(0, para); min = lv }
-            if (para.location == 0) break
-            para = paragraphRange(s, para.location - 1)
+        for ((start, lv) in headings().asReversed()) {
+            if (start > first.location || lv >= min) continue
+            ancestors.add(0, paragraphRange(s, start)); min = lv
+            if (min == 1) break
         }
 
         class Entry(val start: Int, val level: Int, val natural: Float, val height: Float, val bottom: Float)
@@ -1576,6 +1601,9 @@ class NoteEditText(context: Context) : EditText(context) {
     }
 
     companion object {
+        /** The longest note a debug build checks against the core after every edit ([verifyCore], [checkCore]). */
+        private const val VERIFIED = 4_000
+
         /** The straight openers whose pairs close themselves, when that's on. */
         private val PAIRS = listOf("(", "[", "{", "\"", "'", "`")
 

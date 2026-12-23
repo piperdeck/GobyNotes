@@ -199,56 +199,6 @@ object Links {
     }
 }
 
-data class NoteHeading(val level: Int, val text: String, val location: Int, val anchor: String?, var slug: String)
-
-object Headings {
-    fun slug(text: String) = buildString {
-        for (ch in text.lowercase()) {
-            if (ch == ' ') append('-') else if (ch.isLetter() || ch.isDigit() || ch == '-' || ch == '_') append(ch)
-        }
-    }
-
-    fun headings(note: Note, stampText: (JsonObject) -> String): List<NoteHeading> {
-        val s = note.lines
-        val starts = Note.lineStarts(note.text)
-        val anchors = HashMap<Int, String>()
-        note.anchors.forEach { a -> val loc = starts.getOrNull(a.int("line") ?: -1); val id = a.str("id"); if (loc != null && id != null) anchors.putIfAbsent(loc, id) }
-        val texts = HashMap<Int, String>()
-        note.links.forEach { l ->
-            val title = l.str("title") ?: ""; val url = l.str("url") ?: ""
-            l.int("location")?.let { texts[it] = if (NoteLinkTarget.parse(url) == null) Links.displayTitle(title, url) else title }
-        }
-        note.stamps.forEach { st -> st.int("location")?.let { texts[it] = stampText(st) } }
-        val code = CodeParser.codeTest(s)
-        val result = ArrayList<NoteHeading>()
-        for (para in paragraphs(s)) {
-            if (code(para.location)) continue
-            val prefix = LineParser.parse(s, para)
-            val level = HeadingParser.level(s, prefix)
-            val marks = HeadingParser.marksRange(s, prefix) ?: continue
-            val text = buildString {
-                for (i in marks.end until prefix.contentEnd) append(if (s[i] == '\uFFFC') texts[i] ?: "" else s[i].toString())
-            }.trim(' ', '\t')
-            if (text.isEmpty()) continue
-            // The anchor of the first paragraph that has it: here, the one starting at this paragraph.
-            result += NoteHeading(level, text, para.location, anchors[para.location], "")
-        }
-        val seen = HashMap<String, Int>()
-        for (h in result) {
-            val base = slug(h.text)
-            val n = seen[base] ?: 0
-            seen[base] = n + 1
-            h.slug = if (n == 0) base else "$base-$n"
-        }
-        return result
-    }
-
-    fun resolve(fragment: String, headings: List<NoteHeading>): NoteHeading? =
-        headings.firstOrNull { it.anchor == fragment }
-            ?: headings.firstOrNull { it.slug == fragment.lowercase() }
-            ?: headings.firstOrNull { it.text.equals(fragment, ignoreCase = true) }
-}
-
 object NumberedLists {
     /** The default format of each of the first three levels of indentation; deeper levels take turns with them. */
     val levelDefaults = listOf("numbers", "lowerLetters", "lowerRoman")
@@ -259,20 +209,6 @@ object NumberedLists {
     /** A `format` object (a numbered item's own look) as the core's. */
     fun coreFormat(f: JsonObject) = NumberFormat(f.str("style") ?: "numbers", f.str("punctuation") ?: "period",
         f.bool("background") ?: true, f.int("backgroundColor"))
-
-    /**
-     * What typing a list's first label (`1.`, `a)`, `(i)`, `I–`…) at the start of a line asks for, as its style and
-     * punctuation, or null when `lead` isn't one (the Mac's `NumlistFormat.typedStart`).
-     */
-    fun typedStart(lead: String): Pair<String, String>? {
-        val (text, punctuation) = when {
-            lead.length == 3 && lead.startsWith("(") && lead.endsWith(")") -> lead.substring(1, 2) to "parentheses"
-            lead.length == 2 -> lead.substring(0, 1) to when (lead[1]) { '.' -> "period"; ')' -> "parenthesis"; '–', '-' -> "dash"; else -> return null }
-            else -> return null
-        }
-        val style = when (text) { "1" -> "numbers"; "a" -> "lowerLetters"; "A" -> "upperLetters"; "i" -> "lowerRoman"; "I" -> "upperRoman"; else -> return null }
-        return style to punctuation
-    }
 }
 
 /** The Mac's Markdown export (NoteDocument.markdown), ported. */
