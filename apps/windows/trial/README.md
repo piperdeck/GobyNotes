@@ -21,3 +21,20 @@ What a Windows editor has to show before it's chosen. Put each candidate through
 | 13 | Colour emoji | pictures |
 
 `scripts/build.cmd` builds and checks, `Goby.Checks perf` and `shots` measure and take pictures, `scripts/live.cmd` types on the VM's desktop for some seconds, and `scripts/try.cmd` opens the note there to try by hand.
+
+## All Notes, in Win32
+
+Written before the trial of it (`apps/windows-win32/src/home.rs`); results in `specs/long/2026-12-23-win32-all-notes-trial.md`. What's asked: how much of Windows 11's look and handling has to be made by hand, and is the result good enough?
+
+It has the sidebar (Active Notes, Archive, Trash, tags), search, sorting, list and grid, choosing one note or several, a right-click menu, star, archive, trash, put back, delete, dragging onto the sidebar, and opening and making notes.
+
+| Check | Pass |
+|---|---|
+| Correctness | After each of 2,000 random actions, what's shown is what the library says, and what's chosen is among it |
+| Speed, 2,000 notes | On screen in 0.5 s once the library is loaded; a frame of scrolling in 8 ms; a letter of a search in 50 ms |
+| Look | Mica, dark mode, the accent colour, rounded corners and Windows' own icons, beside a Windows 11 app |
+| Keyboard | Everything can be done without the mouse, and the focus shows |
+| Screen readers | Every note, tag and button is found by name, can be chosen, and tells of the focus moving |
+| Input | The search box takes dead keys, the clipboard and undo, as Windows' own does |
+
+Left out: renaming, colouring and adding tags, sorting by date stamps or by hand, images' thumbnails, sharing, export, emptying the trash, settings.
