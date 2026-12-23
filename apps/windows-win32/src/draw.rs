@@ -1,6 +1,6 @@
 //! Fonts, colours and Direct2D: what a note and its tables' cells share.
 use goby_core::editor::content::Placed;
-use goby_core::editor::ffi::WidgetDisplay;
+use goby_core::open_note::WidgetDisplay;
 use serde_json::Value as Json;
 use windows::Win32::Foundation::*;
 use windows::Win32::Globalization::*;
