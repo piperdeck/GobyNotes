@@ -15,13 +15,12 @@ use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Imaging::*;
-use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::Controls::EM_SCROLLCARET;
 use windows::Win32::UI::Controls::RichEdit::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::Interface;
 
 type Done = Result<(), Box<dyn std::error::Error>>;
 const ID: &str = "6F9619FF-8B86-D011-B42D-00C04FC964FF";
@@ -341,6 +340,7 @@ fn anything_done_agrees(g: &Rc<Gfx>) -> Done {
         let to = if random.below(3) > 0 { at } else { place(v, (at + random.below(12)).min(length)).max(at) };
         v.select(at, to)?;
         let mut what = String::new();
+        let folds = v.folds.clone();
         let done = (|| -> Done {
             match random.below(10) {
                 0..5 => { what = texts[random.below(texts.len())].into(); v.typed(&what)?; }
@@ -352,7 +352,7 @@ fn anything_done_agrees(g: &Rc<Gfx>) -> Done {
             if n % 50 == 0 { shot(g, v, 460, 640, 1.0)?; }
             Ok(())
         })();
-        if let Err(e) = done { return Err(format!("edit {n} ({what}) at {at} to {to}: {e}").into()); }
+        if let Err(e) = done { return Err(format!("edit {n} ({what}) at {at} to {to}, folds {folds:?} then {:?}: {e}", v.folds).into()); }
     }
     Ok(())
 }
@@ -506,13 +506,18 @@ fn live(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
     }
     check("dead keys", now(), "éà'");
 
-    // What a screen reader is told.
-    unsafe {
+    // What a screen reader is told (asked from another thread, as one would).
+    let window = handle.0 as isize;
+    let reader = std::thread::spawn(move || -> windows::core::Result<String> { unsafe {
+        CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
         let automation: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL)?;
-        let it = automation.ElementFromHandle(handle)?;
-        let pattern = it.GetCurrentPattern(UIA_TextPatternId).and_then(|p| p.cast::<IUIAutomationTextPattern>()?.DocumentRange()?.GetText(-1));
-        out.push(format!("      a screen reader finds the text: {pattern:?}"));
-    }
+        let it = automation.ElementFromHandle(HWND(window as _))?;
+        let kind = it.CurrentLocalizedControlType()?;
+        let text: IUIAutomationTextPattern = it.GetCurrentPatternAs(UIA_TextPatternId)?;
+        Ok(format!("{kind}, {:?}", text.DocumentRange()?.GetText(-1)?.to_string()))
+    } });
+    while !reader.is_finished() { wait(20); }
+    out.push(format!("      a screen reader finds: {:?}", reader.join().map_err(|_| "panicked")?));
 
     let mut area = RECT::default();
     unsafe {
