@@ -25,6 +25,7 @@ android {
         targetSdk = 37
         versionCode = maxOf(1, versionNumber(gobyVersion))
         versionName = gobyVersion
+        manifestPlaceholders["appLabel"] = "Goby"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // The Rust core is built for 64-bit only (specs/old/rust-core.md, decided 2026-12-13).
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
@@ -39,7 +40,14 @@ android {
             keyPassword = providers.gradleProperty("gobyUploadKeyPassword").orNull
         }
     }
-    buildTypes { release { signingConfig = signingConfigs.getByName("upload") } }
+    buildTypes {
+        release { signingConfig = signingConfigs.getByName("upload") }
+        // Goby Testing: installs next to the Play copy (signed by Google, so nothing built here can replace it); notes are shared through sync.
+        debug {
+            applicationIdSuffix = ".debug"
+            manifestPlaceholders["appLabel"] = "Goby Testing"
+        }
+    }
 
     buildFeatures { compose = true }
     testOptions { unitTests.isReturnDefaultValues = true }
