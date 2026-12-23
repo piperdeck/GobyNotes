@@ -50,8 +50,8 @@ pub struct View {
     // In this order: they're let go of from the top, and RichEdit crashes if what's its own outlives it.
     cell: Option<Cell>,
     selection: ITextSelection2,
-    faces: HashMap<Face, ITextFont2>,
-    places: HashMap<Place, ITextPara2>,
+    faces: HashMap<Face, ITextFont>,
+    places: HashMap<Place, ITextPara>,
     pub doc: ITextDocument2,
     services: ITextServices2,
     _host: ITextHost2,
@@ -264,18 +264,19 @@ impl View {
         let place = (c.indent(k), c.lines[k].has_marker(), c.lines[k].heading() > 0 && k > 0 && !self.is_cell);
         let (start, end) = (c.start(k), c.end(k) + 1);
         let runs = self.runs(k);
+        // (`SetPara2` and `SetFont2` aren't implemented in Windows' own RichEdit.)
         unsafe {
             let whole = self.range(start, end)?;
             if !self.places.contains_key(&place) {
-                let p = whole.GetPara2()?.GetDuplicate2()?;
+                let p = whole.GetPara()?.GetDuplicate()?;
                 p.SetIndents(0.0, pt(left(place)), 0.0)?;
                 p.SetSpaceBefore(if place.2 { pt(6.0) } else { 0.0 })?;
                 self.places.insert(place, p);
             }
-            whole.SetPara2(&self.places[&place])?;
+            whole.SetPara(&self.places[&place])?;
             for (a, b, face) in runs {
                 if !self.faces.contains_key(&face) {
-                    let f = whole.GetFont2()?.GetDuplicate2()?;
+                    let f = whole.GetFont()?.GetDuplicate()?;
                     // Only what's set here is put on the text: its font stays, which RichEdit picks for each script.
                     f.Reset(tomUndefined)?;
                     f.SetSize(pt(self.look.at(face.level)))?;
@@ -287,7 +288,7 @@ impl View {
                     f.SetBackColor(face.back.map_or(tomAutoColor.0, |c| bgr(c) as i32))?;
                     self.faces.insert(face, f);
                 }
-                self.range(a, b)?.SetFont2(&self.faces[&face])?;
+                self.range(a, b)?.SetFont(&self.faces[&face])?;
             }
         }
         Ok(())
