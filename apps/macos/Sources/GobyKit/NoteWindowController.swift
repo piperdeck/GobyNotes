@@ -82,7 +82,14 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         chrome.titleField.delegate = self
         chrome.titleField.onDoubleClick = { [weak self] in self?.beginEditingTitle() }
         textView.noteID = note.id
-        if let editor = try? store.library.open(id: note.id.uuidString, settings: NoteTextView.blankSettings) {
+        // Opened with the note's own smart checklists setting, given to the view before the note's text goes in: each
+        // time the editor is given settings it puts the note's checklists in line with them, and writes that into the
+        // note, so starting from off took its Done sections apart for everyone and put them back once the real setting
+        // came, each time it was opened (two devices opening it at once doubled every line that moved).
+        textView.smartChecklistsEnabled = note.smartChecklists ?? Settings.shared.smartChecklists
+        var openSettings = NoteTextView.blankSettings
+        openSettings.smartChecklists = textView.smartChecklistsEnabled
+        if let editor = try? store.library.open(id: note.id.uuidString, settings: openSettings) {
             textView.bind(to: editor)
         }
         textView.setContent(NoteDocument.attributedString(note))

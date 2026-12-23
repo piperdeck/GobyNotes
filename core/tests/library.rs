@@ -16,6 +16,8 @@ struct Host {
     puts: Mutex<u32>,
     /// Each time the library said which notes' links to redraw.
     redraw: Mutex<Vec<Vec<String>>>,
+    /// Each time the library told the app a note changed underneath it.
+    notices: Mutex<Vec<String>>,
 }
 
 impl LibraryHost for Host {
@@ -29,7 +31,7 @@ impl LibraryHost for Host {
     fn stamp_text(&self, date: String, kind: String) -> String { format!("{kind} {}", &date[..10]) }
     fn legacy_ids(&self) -> Vec<String> { self.legacy.lock().unwrap().keys().cloned().collect() }
     fn read_legacy(&self, id: String) -> Option<String> { self.legacy.lock().unwrap().get(&id).cloned() }
-    fn changed(&self, _: String, _: Option<String>) {}
+    fn changed(&self, id: String, _: Option<String>) { self.notices.lock().unwrap().push(id); }
     fn links_changed(&self, ids: Vec<String>) { self.redraw.lock().unwrap().push(ids); }
     fn backup_legacy(&self, id: String) {
         let f = self.legacy.lock().unwrap().remove(&id).unwrap();
@@ -424,4 +426,49 @@ fn the_links_table_is_quick_to_build() {
     for (i, n) in &notes { table.set(i, Some(n)); }
     println!("the links table alone: {:?}", started.elapsed());
     assert!(!reloaded.linked_from(id(1)).is_empty());
+}
+
+/// An open note's window saving its own keys as it's typed in (its frame, its `modifiedAt`), with keys typed between
+/// the saves: the app isn't told of a change underneath it, which would have its window catch up, and wait for the
+/// typing still being written, once a save.
+#[test]
+fn typing_between_an_open_notes_saves_tells_the_app_nothing() {
+    let (host, lib) = library();
+    lib.save(note(A, json!({"text": "hello", "modifiedAt": "2026-12-01T00:00:00Z"})));
+    let ed = lib.clone().open(A.into(), settings()).unwrap();
+    for i in 0..6u32 {
+        typed(&ed, 5 + i, "x");
+        let mut n: serde_json::Value = serde_json::from_str(&lib.note(A.into()).unwrap()).unwrap();
+        n["modifiedAt"] = format!("2026-12-01T00:00:0{i}Z").into();
+        n["frame"] = json!({"x": i, "y": 0, "width": 300, "height": 200});
+        lib.save(n.to_string());
+    }
+    typed(&ed, 11, "!");
+    let now = lib.note(A.into()).unwrap();
+    assert!(now.contains("helloxxxxxx!"), "{now}");
+    assert_eq!(*host.notices.lock().unwrap(), Vec::<String>::new());
+}
+
+/// As above, with whole notes as the apps have them.
+#[test]
+fn typing_between_saves_of_whole_notes_tells_the_app_nothing() {
+    for name in ["text", "checklist", "styles", "window", "objects", "table", "unknown"] {
+        let (host, lib) = library();
+        let file = std::fs::read_to_string(format!("{}/../format/fixtures/notes/{name}.json", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let mut n: serde_json::Value = serde_json::from_str(&file).unwrap();
+        n.as_object_mut().unwrap().remove("trashedAt");
+        n.as_object_mut().unwrap().remove("archivedAt");
+        let id = n["id"].as_str().unwrap().to_string();
+        lib.save(n.to_string());
+        let ed = lib.clone().open(id.clone(), settings()).unwrap();
+        for i in 0..4u32 {
+            typed(&ed, i, "x");
+            let mut n: serde_json::Value = serde_json::from_str(&lib.note(id.clone()).unwrap()).unwrap();
+            n["modifiedAt"] = format!("2026-12-01T00:00:0{i}Z").into();
+            lib.save(n.to_string());
+        }
+        typed(&ed, 4, "!");
+        lib.note(id.clone());
+        assert_eq!(*host.notices.lock().unwrap(), Vec::<String>::new(), "{name}");
+    }
 }

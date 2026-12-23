@@ -17,6 +17,8 @@ use goby_core::session::{SyncEvent, TextRange, Session, SyncStatus};
 #[derive(Default)]
 struct Disk {
     storage: Mutex<BTreeMap<String, Vec<u8>>>,
+    /// Each note the library told the app changed underneath it.
+    notices: Mutex<Vec<String>>,
 }
 
 impl LibraryHost for Disk {
@@ -34,7 +36,7 @@ impl LibraryHost for Disk {
     fn legacy_ids(&self) -> Vec<String> { vec![] }
     fn read_legacy(&self, _: String) -> Option<String> { None }
     fn backup_legacy(&self, _: String) {}
-    fn changed(&self, _: String, _: Option<String>) {}
+    fn changed(&self, id: String, _: Option<String>) { self.notices.lock().unwrap().push(id); }
     fn links_changed(&self, _: Vec<String>) {}
 }
 
@@ -529,6 +531,53 @@ async fn edits_reach_a_device_signed_in_again() {
     until("the phone's edit on the Mac", async || mac2.text(&id) == "From the phone.").await;
     drop(editor);
     for s in [second, phone_session] { s.stop().await; }
+    drop(server.stdin.take());
+    server.wait().unwrap();
+}
+
+/// Typing in an open note while signed in, with the window saving its own keys between the keys: the typing device is
+/// never told its note changed underneath it (each notice has the window catch up, waiting for the typing being written).
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn typing_and_saving_tells_the_typing_device_nothing() {
+    use goby_core::editor::ffi::{EditInput, EditSettings};
+    use goby_core::open_note::TextSpan;
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/server.mjs");
+    let mut server = Command::new("node").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("node");
+    let mut line = String::new();
+    BufReader::new(server.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    let info: Json = serde_json::from_str(&line).expect("the server's details");
+    let s = |k: &str| info[k].as_str().unwrap().to_string();
+    let (base, user, password) = (s("base"), s("username"), s("password"));
+
+    let (mac, mac_session) = device(&base, &user, &password, "Mac", json!({})).await;
+    let (other, other_session) = device(&base, &user, &password, "Other Mac", json!({})).await;
+    let fixture = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../format/fixtures/notes/styles.json")).unwrap();
+    let id = serde_json::from_str::<Json>(&fixture).unwrap()["id"].as_str().unwrap().to_string();
+    mac.save_note(fixture);
+    mac_session.engine().note_changed(&id).await.unwrap();
+    until("the note on the other Mac", async || { other_session.sync_now().await; other.note(id.clone()).is_some() }).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    mac.disk.notices.lock().unwrap().clear();
+
+    let settings = EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
+        widget_char: String::new(), widget_aliases: vec![], smart_checklists: false };
+    let editor = mac.library.clone().open(id.clone(), settings).unwrap();
+    for i in 0..60u32 {
+        editor.input(EditInput::Type { text: "k".into(), kinds: None }, vec![TextSpan { location: i, length: 0 }]);
+        if i % 10 == 9 {
+            let mut n: Json = serde_json::from_str(&mac.note(id.clone()).unwrap()).unwrap();
+            n["modifiedAt"] = format!("2026-12-01T00:00:{i:02}Z").into();
+            n["frame"] = json!({"x": i, "y": 0, "width": 300, "height": 200});
+            mac.save_note(n.to_string());
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    until("the typing on the other Mac", async || other.text(&id).starts_with(&"k".repeat(60))).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(*mac.disk.notices.lock().unwrap(), Vec::<String>::new());
+    drop(editor);
+    for s in [mac_session, other_session] { s.stop().await; }
     drop(server.stdin.take());
     server.wait().unwrap();
 }

@@ -339,6 +339,38 @@ enum LiveEditTests {
         expect(saved.modifiedAt == incoming.modifiedAt && controller.note.modifiedAt == incoming.modifiedAt,
                "modified \(saved.modifiedAt), window \(controller.note.modifiedAt), sent \(incoming.modifiedAt)")
     }
+
+    /// Opening a note whose checklists are in order (Done sections, smart checklists on) writes nothing into its documents:
+    /// opened with blank settings, its Done sections were taken apart and put back, and two devices opening it at once
+    /// doubled every line that moved.
+    static func openingANoteWritesNothing() throws {
+        let app = AppTests()
+        defer { app.cleanUp() }
+        let notes = app.makeNotes()
+        notes.store.load()
+        let file = FormatConformanceTests.directory.appendingPathComponent("checklist.json")
+        var note = try NoteStore.decoder.decode(Note.self, from: Data(contentsOf: file))
+        note.trashedAt = nil
+        note.archivedAt = nil
+        // The note leaves it to the setting, which is on.
+        note.smartChecklists = nil
+        let was = Settings.shared.smartChecklists
+        Settings.shared.smartChecklists = true
+        defer { Settings.shared.smartChecklists = was }
+        notes.store.save(note)
+        let shared = notes.store.fileURL(for: note.id).appendingPathComponent("shared")
+        let chunks = { (FileManager.default.enumerator(atPath: shared.path)?.allObjects.count) ?? 0 }
+        let before = (chunks(), notes.store.library.note(id: note.id.uuidString))
+        expect(notes.open(note.id))
+        app.wait(1)
+        expect(chunks() == before.0, "\(chunks() - before.0) chunks written on opening")
+        let after = notes.store.library.note(id: note.id.uuidString)
+        if after != before.1, let a = try? JSONSerialization.jsonObject(with: Data((before.1 ?? "").utf8)) as? [String: Any],
+           let b = try? JSONSerialization.jsonObject(with: Data((after ?? "").utf8)) as? [String: Any] {
+            let keys = Set(a.keys).union(b.keys).filter { !((a[$0] as AnyObject?)?.isEqual(b[$0]) ?? (b[$0] == nil)) }
+            fail("\(currentCheck): opening changed \(keys.sorted()): \(keys.sorted().map { "\($0): \(String(describing: a[$0]).prefix(200)) -> \(String(describing: b[$0]).prefix(200))" })")
+        }
+    }
 }
 
 @MainActor
@@ -358,6 +390,7 @@ let liveEditChecks: [(String, () throws -> Void)] = [
     ("LiveEditTests.othersCursorsDraw", { LiveEditTests.othersCursorsDraw() }),
     ("LiveEditTests.othersCaretsSitOnTheirCharacter", { LiveEditTests.othersCaretsSitOnTheirCharacter() }),
     ("LiveEditTests.aChangeFromElsewhereIsNotStampedHere", { try LiveEditTests.aChangeFromElsewhereIsNotStampedHere() }),
+    ("LiveEditTests.openingANoteWritesNothing", { try LiveEditTests.openingANoteWritesNothing() }),
 ]
 
 private extension String {
