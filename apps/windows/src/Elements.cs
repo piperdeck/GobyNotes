@@ -29,6 +29,7 @@ sealed class DrawnRun(double width, double height, double baseline, TextRunPrope
 /// wrapped lines are indented by (`InheritWordWrapIndentation`). On a heading it's no wider than nothing, and as tall as
 /// the heading, so that an empty one keeps its size.
 sealed class IndentElement(NoteView view, int tabs, int line) : VisualLineElement(1, tabs) {
+    readonly int _tabs = tabs;
     public override bool IsWhitespace(int visualColumn) => true;
     public override bool HandlesLineBorders => true;
     public override int GetVisualColumn(int relativeTextOffset) => VisualColumn + VisualLength;
@@ -42,7 +43,7 @@ sealed class IndentElement(NoteView view, int tabs, int line) : VisualLineElemen
         var look = view.LineAt(line);
         var size = view.Look.Size(look.Level);
         var font = new FormattedText("x", CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, view.Look.Face(look.Level, null), size, view.Look.Ink, 1);
-        var width = tabs * Look.Indent + (look.HasMarker ? Look.Marker : 0);
+        var width = _tabs * Look.Indent + (look.HasMarker ? Look.Marker : 0);
         var above = look.Level > 0 && !view.InCell && line > 0 ? 6 : 0;
         return new DrawnRun(width, font.Height + above, font.Baseline + above, TextRunProperties, true, (dc, box) => {
             if (!look.HasMarker) return;

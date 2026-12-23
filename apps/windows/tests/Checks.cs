@@ -72,7 +72,7 @@ static class Checks {
         Same(v.Document.LineCount, whole.Lines.Length, "lines");
         for (var k = 0; k < whole.Lines.Length; k++) Same(v.LineAt(k), LineLook.Of(whole.Lines[k]), $"line {k}");
         var kinds = new SortedSet<string>?[whole.Text.Length];
-        foreach (var m in whole.Marks) for (var k = m.Location; k < m.Location + m.Length; k++) (kinds[k] ??= []).Add(m.Kind);
+        foreach (var m in whole.Marks) for (var k = m.Location; k < m.Location + m.Length; k++) (kinds[k] ??= new()).Add(m.Kind);
         var objects = whole.Objects.ToDictionary(o => (int)o.Location);
         for (var k = 0; k < kinds.Length; k++) {
             Same(string.Join(",", (v.CharAt(k)?.Kinds ?? []).Order(StringComparer.Ordinal)), string.Join(",", (kinds[k]?.ToArray() ?? []).Order(StringComparer.Ordinal)), $"kinds at {k}");
