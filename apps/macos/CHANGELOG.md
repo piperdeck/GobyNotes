@@ -9,6 +9,8 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 ## Unreleased
 
+## 0.9 - 2026-12-23
+
 ### Bugs
 
 - When you dictate or correct a word, another device's cursor at the end of that line no longer jumps to the start of the next line.

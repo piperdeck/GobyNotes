@@ -4,6 +4,8 @@ Goby Server (called Stickler Server until 2026-12-21) shares its version line wi
 
 ## Unreleased
 
+## 0.9 - 2026-12-23
+
 ### Changes
 
 - A new sync protocol (protocol 3), Goby's own, run by the same code as the apps. Goby 0.8 and earlier can't sync with this server and are told to update: update the server and every device together.
