@@ -4,6 +4,10 @@ Goby for Android (called Stickler until 2026-12-21) shares its version line with
 
 ## Unreleased
 
+### Bugs
+
+- Opening a note with a Done section no longer rewrites its checklists, which could double their lines when two devices opened the note at about the same time.
+
 ## 0.9 - 2026-12-23
 
 ### Bugs

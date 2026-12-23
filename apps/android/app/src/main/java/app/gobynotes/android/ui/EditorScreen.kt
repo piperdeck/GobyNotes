@@ -184,6 +184,9 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
         NoteEditText(context).apply {
             highlightColor = { Palette.highlight(it, dark) }
             this.library = library.core
+            // Before the editor opens: opened with smart checklists off, it would take the note's Done sections apart,
+            // and setting them on afterwards would put them back, writing both (doubling lines when two devices open it).
+            smartChecklists = current.json.bool("smartChecklists") ?: settings.smartChecklists
             load(current)
             onChanged = { changes.intValue++ }
             onSelection = { selection.intValue++ }
