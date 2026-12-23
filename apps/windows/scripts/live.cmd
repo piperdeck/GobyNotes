@@ -1,6 +1,6 @@
 @echo off
 rem Runs the live checks (or "perf") on the VM's desktop, in the signed-in session, since one started over SSH has none.
-rem   scripts\live.cmd [perf | ime | home [perf]]   "home": All Notes' own.
+rem   scripts\live.cmd [perf | ime | home [perf | ime]]   "home": All Notes' own.
 setlocal
 set EXE=%~dp0..\build\release\checks.exe
 set WHAT=%1

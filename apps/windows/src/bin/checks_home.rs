@@ -366,7 +366,10 @@ fn seen(g: &Gfx, handle: HWND, path: &str) -> std::result::Result<(Vec<u8>, i32,
     }
 }
 
-fn live(g: &Rc<Gfx>, log: &str, out: &mut Vec<String>) -> Done {
+#[path = "../checks_ime.rs"]
+mod ime;
+
+fn live(g: &Rc<Gfx>, log: &str, ime: bool, out: &mut Vec<String>) -> Done {
     let f = Folder::new("live", samples::notes(40));
     let it = Home::open(f.1.clone(), g.clone(), Some(false), (980.0, 640.0))?;
     let handle = it.borrow().handle;
@@ -381,6 +384,25 @@ fn live(g: &Rc<Gfx>, log: &str, out: &mut Vec<String>) -> Done {
     let png = |name: &str| format!("{}-{name}.png", log.trim_end_matches(".txt"));
     let result = (|| -> Done {
         seen(g, handle, &png("list-light"))?;
+
+        if ime {
+            chord(&[VK_CONTROL, VK_F])?;
+            for (name, method, typed, whole) in [("Japanese", ime::JAPANESE, "NIHONGO", "日本語"), ("Pinyin", ime::PINYIN, "NIHAO", "你好"), ("Bopomofo", ime::BOPOMOFO, "SU3CL3", "你好")] {
+                ime::in_language(method, handle, &mut || {
+                    // The first time, Windows is still loading it.
+                    for first in [true, false] {
+                        for k in typed.bytes() { chord(&[VIRTUAL_KEY(k as u16)])?; }
+                        wait(if first { 1200 } else { 300 });
+                        if first { for _ in 0..4 { chord(&[VK_ESCAPE])?; wait(200); } chord(&[VK_CONTROL, VK_F])?; chord(&[VK_CONTROL, VK_A])?; chord(&[VK_BACK])?; }
+                    }
+                    if name != "Bopomofo" { chord(&[VK_SPACE])?; wait(300); }
+                    if name != "Pinyin" { chord(&[VK_RETURN])?; wait(300); }
+                    check(&format!("{name} in the search box"), it.borrow().query.clone(), whole);
+                    chord(&[VK_CONTROL, VK_A])?; chord(&[VK_BACK])
+                }, wait)?;
+            }
+            return Ok(());
+        }
 
         // The search box.
         chord(&[VK_CONTROL, VK_F])?;
@@ -553,9 +575,9 @@ fn main() -> Done {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["shots", dir] => return shots(&g, dir),
-        [what @ ("live" | "perf"), log] => {
+        [what @ ("live" | "ime" | "perf"), log] => {
             let mut out = vec![];
-            if let Err(e) = if what == "live" { live(&g, log, &mut out) } else { perf(&g, &mut out) } { out.push(format!("FAIL  {e}")); }
+            if let Err(e) = if what == "perf" { perf(&g, &mut out) } else { live(&g, log, what == "ime", &mut out) } { out.push(format!("FAIL  {e}")); }
             let failed = out.iter().filter(|l| l.starts_with("FAIL")).count();
             out.push(if failed == 0 { "All passed.".into() } else { format!("{failed} failed.") });
             std::fs::write(format!("{log}.tmp"), out.join("\r\n"))?;

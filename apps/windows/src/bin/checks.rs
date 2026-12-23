@@ -25,6 +25,10 @@ use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+#[path = "../checks_ime.rs"]
+mod ime;
+use ime::*;
+
 type Done = Result<(), Box<dyn std::error::Error>>;
 const ID: &str = "6F9619FF-8B86-D011-B42D-00C04FC964FF";
 const NONE: Mods = Mods { ctrl: false, shift: false, alt: false };
@@ -1030,39 +1034,7 @@ fn perf(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
 
 fn wait(ms: u64) { let until = Instant::now() + Duration::from_millis(ms); while Instant::now() < until { window::settle(); std::thread::sleep(Duration::from_millis(5)); } }
 
-/// A language, and its input method's class and profile.
-type Method = (u16, u128, u128);
-const JAPANESE: Method = (0x411, 0x03b5835f_f03c_411b_9ce2_aa23e1171e36, 0xA76C93D9_5523_4E90_AAFA_4DB112F9AC76);
-const PINYIN: Method = (0x804, 0x81d4e9c9_1d3b_41bc_9e6c_4b40bf79e35e, 0xFA550B04_5AD7_411f_A5AC_CA038EC515D7);
-const BOPOMOFO: Method = (0x404, 0xB115690A_EA02_48D5_A231_E3578D2FDF80, 0xB2F9C502_1742_11D4_9790_0080C882687E);
-
-/// With an input method on, for this program only. Its language has to be among the account's.
-fn in_language((language, class, profile): Method, window: HWND, f: &mut dyn FnMut() -> Done) -> Done {
-    use windows::Win32::UI::{Input::Ime::*, TextServices::*};
-    use windows::core::GUID;
-    unsafe {
-        let all: ITfInputProcessorProfileMgr = CoCreateInstance(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_ALL)?;
-        let how = TF_IPPMF_FORPROCESS | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE;
-        let mut was = TF_INPUTPROCESSORPROFILE::default();
-        all.GetActiveProfile(&GUID_TFCAT_TIP_KEYBOARD, &mut was)?;
-        all.ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, language, &GUID::from_u128(class), &GUID::from_u128(profile), HKL::default(), how)?;
-        wait(1200);
-        let mut is = TF_INPUTPROCESSORPROFILE::default();
-        all.GetActiveProfile(&GUID_TFCAT_TIP_KEYBOARD, &mut is)?;
-        let done = if is.clsid != GUID::from_u128(class) { Err(format!("Windows didn't turn on the input method for {language:x}").into()) } else {
-            let c = ImmGetContext(window);
-            let _ = ImmSetOpenStatus(c, true);
-            let _ = ImmReleaseContext(window, c);
-            wait(300);
-            f()
-        };
-        let _ = all.ActivateProfile(was.dwProfileType, was.langid, &was.clsid, &was.guidProfile, was.hkl, how);
-        wait(300);
-        done
-    }
-}
-
-fn live(gfx: &Rc<Gfx>, ime: bool, out: &mut Vec<String>) -> Done {
+fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
     let w = window::NoteWindow::open(editor(&note("", "")), None, gfx.clone(), Some(false), (460.0, 640.0), false)?;
     let handle = w.borrow().handle;
     unsafe { let _ = SetWindowPos(handle, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE); let _ = SetForegroundWindow(handle); }
@@ -1117,43 +1089,82 @@ fn live(gfx: &Rc<Gfx>, ime: bool, out: &mut Vec<String>) -> Done {
     };
     let clear = || -> Done { chord(&[VK_ESCAPE])?; chord(&[VK_CONTROL, VK_A])?; chord(&[VK_BACK])?; chord(&[VK_BACK]) };
     const S: VIRTUAL_KEY = VK_SHIFT;
-    if ime {
+    let click = |x: f32, y: f32, flags: &[MOUSE_EVENT_FLAGS]| -> Done {
+        let s = unsafe { GetDpiForWindow(handle) } as f32 / 96.0;
+        let mut p = POINT { x: (x * s) as i32, y: (y * s) as i32 };
+        unsafe { let _ = ClientToScreen(handle, &mut p); SetCursorPos(p.x, p.y)?; }
+        wait(40);
+        send(&flags.iter().map(|f| INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: *f, ..Default::default() } } }).collect::<Vec<_>>())
+    };
+    let both = [MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP];
+    if let Some(log) = ime {
         let shown = || String::from_utf16_lossy(&w.borrow().view.text().unwrap_or_default());
         let keys = |t: &str| -> Done { for k in t.bytes() { chord(&[VIRTUAL_KEY(k as u16)])?; } wait(250); Ok(()) };
         let key = |k: VIRTUAL_KEY| -> Done { chord(&[k])?; wait(250); Ok(()) };
         for (name, method, typed, reading, whole) in [("Japanese", JAPANESE, "NIHONGO", "にほんご", "日本語"), ("Pinyin", PINYIN, "NIHAO", "ni'hao", "你好"), ("Bopomofo", BOPOMOFO, "SU3CL3", "你好", "你好")] {
             in_language(method, handle, &mut || {
-                let choose = || -> Done { key(VK_SPACE)?; if name != "Pinyin" { key(VK_RETURN)?; } Ok(()) };
+                // (Bopomofo has chosen by itself, and Pinyin's space takes the first.)
+                let choose = || -> Done { if name != "Bopomofo" { key(VK_SPACE)?; } if name != "Pinyin" { key(VK_RETURN)?; } Ok(()) };
+                let now = || String::from_utf16_lossy(&w.borrow().view.ed.content.text);
+                // Put in without the keyboard, which is the input method's.
+                let put = |t: &str| -> Done { for c in t.chars() { w.borrow_mut().view.typed(&c.to_string())?; } Ok(()) };
+                // The first time, Windows is still loading it.
+                clear()?; keys(typed)?; wait(1000); for _ in 0..4 { key(VK_ESCAPE)?; }
                 let mut is = |what: &str, got: String, wanted: &str| check(&format!("{name}: {what}"), got, wanted);
                 clear()?; keys(typed)?;
                 is("composing, on screen", shown(), reading); is("composing, in the core", now(), "");
-                wait(1500);
+                if name == "Bopomofo" { key(VK_DOWN)?; } else { key(VK_SPACE)?; if name == "Japanese" { key(VK_SPACE)?; } }
+                wait(500);
+                if name != "Pinyin" { save(gfx, &on_screen(&gfx.wic, handle, (1400, 1100))?, &log.replace(".txt", &format!("-{name}.png")))?; }
+                for _ in 0..5 { key(VK_ESCAPE)?; }
+                clear()?; keys(typed)?;
+                if name == "Pinyin" { save(gfx, &on_screen(&gfx.wic, handle, (1400, 1100))?, &log.replace(".txt", "-Pinyin.png"))?; }
                 choose()?;
                 is("chosen, on screen", shown(), whole); is("chosen, in the core", now(), whole);
                 chord(&[VK_CONTROL, VK_Z])?; wait(100);
                 is("undone", now(), "");
                 chord(&[VK_CONTROL, VK_Y])?; wait(100);
                 is("done again", now(), whole);
-                goby_win32::view::dbg("== second".into());
-                clear()?; keys(typed)?; goby_win32::view::dbg(format!("== core {:?}", now())); for _ in 0..4 { key(VK_ESCAPE)?; }
+                clear()?; keys(typed)?; for _ in 0..4 { key(VK_ESCAPE)?; }
                 is("cancelled, on screen", shown(), ""); is("cancelled, in the core", now(), "");
-                clear()?; unicode("ab")?; key(VK_LEFT)?; keys(typed)?; choose()?;
+                clear()?; put("ab")?; key(VK_LEFT)?; keys(typed)?; choose()?;
                 is("inside a word", now(), &format!("a{whole}b"));
-                clear()?; unicode("ab")?; chord(&[S, VK_LEFT])?; keys(typed)?; choose()?;
+                clear()?; put("ab")?; chord(&[S, VK_LEFT])?; keys(typed)?; choose()?;
                 is("over a selection", now(), &format!("a{whole}"));
-                clear()?; unicode("- a")?; keys(typed)?; choose()?; key(VK_RETURN)?; keys(typed)?; choose()?;
+                clear()?; put("- a")?; keys(typed)?; choose()?; key(VK_RETURN)?; keys(typed)?; choose()?;
                 is("in a list, then Return", now(), &format!("a{whole}\n{whole}"));
-                clear()?; clear()?; unicode("a b")?; w.borrow_mut().view.set_cursors(&[(1, 1), (3, 3)])?; keys(typed)?; choose()?;
+                clear()?; clear()?; put("a b")?; w.borrow_mut().view.set_cursors(&[(1, 1), (3, 3)])?; keys(typed)?; choose()?;
                 is("at two cursors", now(), &format!("a{whole} b{whole}"));
-                clear()?; unicode(";table a")?; keys(typed)?; choose()?; key(VK_TAB)?; keys(typed)?; choose()?;
+                clear()?; put(";table a")?; keys(typed)?; choose()?; key(VK_TAB)?; keys(typed)?; choose()?;
                 is("in cells", cells(&w.borrow().view), &format!("a{whole}|{whole}"));
                 agree(&w.borrow().view)?;
                 chord(&[VK_ESCAPE])?; chord(&[VK_DELETE])?;
                 clear()?; chord(&[VK_CONTROL, VK_K])?; keys(typed)?; choose()?; key(VK_RETURN)?;
                 is("in a link's address", w.borrow().view.ed.content.objects.values().map(|o| o.json["url"].to_string()).collect(), &format!("\"{whole}\""));
+                // Interrupted halfway: what's there is kept, once, and what comes next goes where it should.
+                let half = if name == "Pinyin" { "nihao" } else { reading };
+                let halves = |t: String| t.replace('\'', "");
+                clear()?; put("one two")?; keys(typed)?;
+                let (x, y) = beside(&w.borrow().view, 1);
+                click(x, y, &both)?; wait(300);
+                is("a click elsewhere", halves(now()), &format!("one two{half}"));
+                agree(&w.borrow().view)?;
+                is("the caret is where the click was", caret(&w.borrow().view).to_string(), "1");
+                for _ in 0..4 { key(VK_ESCAPE)?; }
+                clear()?; put("a")?; keys(typed)?;
+                send(&[one(VIRTUAL_KEY(0), '!' as u16, 4), one(VIRTUAL_KEY(0), '!' as u16, 6)])?; wait(300);
+                is("another program's text", halves(now()).replace('！', "!"), &format!("a{half}!"));
+                for _ in 0..4 { key(VK_ESCAPE)?; }
+                agree(&w.borrow().view)?;
+                clear()?; put("a")?; keys(typed)?;
+                unsafe { let _ = SetFocus(None); } wait(300);
+                is("the window left", halves(now()), &format!("a{half}"));
+                unsafe { let _ = SetFocus(Some(handle)); } wait(300);
+                agree(&w.borrow().view)?;
+                for _ in 0..4 { key(VK_ESCAPE)?; }
                 clear()?;
                 agree(&w.borrow().view)
-            })?;
+            }, wait)?;
         }
         unsafe { DestroyWindow(handle)?; }
         return Ok(());
@@ -1215,14 +1226,6 @@ fn live(gfx: &Rc<Gfx>, ime: bool, out: &mut Vec<String>) -> Done {
     clear()?;
 
     // The mouse, a menu, the clipboard and the box for a link's address, in a table.
-    let click = |x: f32, y: f32, flags: &[MOUSE_EVENT_FLAGS]| -> Done {
-        let s = unsafe { GetDpiForWindow(handle) } as f32 / 96.0;
-        let mut p = POINT { x: (x * s) as i32, y: (y * s) as i32 };
-        unsafe { let _ = ClientToScreen(handle, &mut p); SetCursorPos(p.x, p.y)?; }
-        wait(40);
-        send(&flags.iter().map(|f| INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: *f, ..Default::default() } } }).collect::<Vec<_>>())
-    };
-    let both = [MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP];
     let held = || cells(&w.borrow().view);
     // (Backspace again, since it's still a bullet.)
     chord(&[VK_CONTROL, VK_A])?; chord(&[VK_BACK])?; chord(&[VK_BACK])?;
@@ -1300,7 +1303,7 @@ fn main() -> Done {
             let crashed = log.to_string();
             std::panic::set_hook(Box::new(move |e| { let _ = std::fs::write(&crashed, format!("FAIL  {e}")); }));
             let mut out = vec![];
-            if let Err(e) = if what == "perf" { perf(&gfx, &mut out) } else { live(&gfx, what == "ime", &mut out) } { out.push(format!("FAIL  {e}")); }
+            if let Err(e) = if what == "perf" { perf(&gfx, &mut out) } else { live(&gfx, (what == "ime").then_some(log), &mut out) } { out.push(format!("FAIL  {e}")); }
             let failed = out.iter().filter(|l| l.starts_with("FAIL")).count();
             out.push(if failed == 0 { "All passed.".into() } else { format!("{failed} failed.") });
             std::fs::write(format!("{log}.tmp"), out.join("\r\n"))?;
