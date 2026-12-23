@@ -409,7 +409,7 @@ fn shots(gfx: &Rc<Gfx>, dir: &str) -> Done {
 fn perf(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
     let words = ["note", "paper", "list", "window", "hello", "thing", "about", "where", "first", "second", "colour", "garden", "kettle", "morning", "letter"];
     let mut random = Random(1);
-    for (prose, emoji) in [(true, false), (false, false), (false, true)] {
+    for (prose, emoji) in [(true, false), (false, true), (false, false)] {
         let (mut text, mut styles, mut folded, mut widget) = (String::new(), vec![], vec![], String::new());
         let mut line = 0;
         while text.encode_utf16().count() < 44_000 {
