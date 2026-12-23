@@ -4,7 +4,7 @@
 //!   checks_home shots DIR  pictures, on a plain colour where Mica would be
 //!   checks_home live LOG   real keys, the mouse and a screen reader's view (needs a desktop: takes both for some
 //!                          seconds), with pictures of the screen beside LOG
-use goby_core::library::NoteLibrary;
+use goby_core::library::{LibraryHost, NoteLibrary};
 use goby_win32::{draw::*, files::Files, home::*, samples, view::Mods, window};
 
 use std::path::PathBuf;
