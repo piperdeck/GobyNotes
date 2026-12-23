@@ -504,13 +504,7 @@ extern "system" fn procedure(handle: HWND, message: u32, w: WPARAM, l: LPARAM) -
 pub fn settle() {
     unsafe {
         let mut m = MSG::default();
-        while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
-            let log = |t: String| { use std::io::Write; if let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open(std::env::temp_dir().join("goby-debug.txt")) { let _ = writeln!(f, "{t}"); } };
-            let keys = (0x100..=0x109).contains(&m.message);
-            if keys { log(format!("got {:x} {:x} {:x}", m.message, m.wParam.0, m.lParam.0)); }
-            let _ = TranslateMessage(&m);
-            if keys { let mut n = MSG::default(); for (what, h, how) in [("any", None, PM_NOREMOVE), ("window", Some(m.hwnd), PM_NOREMOVE), ("filtered", Some(m.hwnd), PM_NOREMOVE | PM_QS_POSTMESSAGE | PM_QS_INPUT)] { let is = PeekMessageW(&mut n, h, WM_CHAR, WM_DEADCHAR, how).as_bool(); log(format!("   {what} {is} {:x} {:x}", n.message, n.wParam.0)); } }
-            DispatchMessageW(&m); }
+        while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() { let _ = TranslateMessage(&m); DispatchMessageW(&m); }
     }
 }
 pub fn run() {
