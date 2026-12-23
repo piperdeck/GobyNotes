@@ -540,6 +540,22 @@ fn main() -> Done {
     let gfx = window::start()?;
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["probe"] => {
+            for how in ["none", "", "extent", "size", "activate", "again"] {
+                unsafe { std::env::set_var("GOBY_HOW", how); }
+                for drawn in [false, true] {
+                    let mut v = view(&gfx, &trial(), 230, 320, 2.0, false)?;
+                    if drawn { shot(&gfx, &mut v, 230, 320, 2.0)?; }
+                    v.place(window::text_area(920, 1280, 2.0))?;
+                    let ys = |v: &View| (0..12).map(|k| v.point(v.ed.content.content_start(k)).map_or(-1, |p| p.1 as i32)).collect::<Vec<_>>();
+                    let a = ys(&v);
+                    shot(&gfx, &mut v, 460, 640, 2.0)?;
+                    println!("{how:<9} drawn first {drawn}: {a:?} then {:?}", ys(&v));
+                }
+            }
+            println!("wanted {:?}", { let v = view(&gfx, &trial(), 460, 640, 2.0, false)?; (0..12).map(|k| v.point(v.ed.content.content_start(k)).map_or(-1, |p| p.1 as i32)).collect::<Vec<_>>() });
+            return Ok(());
+        }
         ["shots", dir] => return shots(&gfx, dir),
         [what @ ("live" | "perf"), log] => {
             let mut out = vec![];
