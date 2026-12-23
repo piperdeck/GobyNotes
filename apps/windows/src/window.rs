@@ -22,6 +22,7 @@ use windows::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows::Win32::UI::HiDpi::*;
+use windows::Win32::UI::Input::Ime::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
@@ -440,6 +441,23 @@ impl NoteWindow {
     }
 }
 
+thread_local! { /// The window an input method is composing a word in.
+    static COMPOSING: std::cell::Cell<HWND> = Default::default(); }
+/// Before a window handles a message that would act on the text or leave it (a click, say): a word still being composed
+/// is finished, where it is. Not while the window's borrowed, since the word comes in messages of its own.
+pub(crate) fn finish_word(handle: HWND, message: u32) {
+    match message {
+        WM_IME_STARTCOMPOSITION => COMPOSING.set(handle),
+        WM_IME_ENDCOMPOSITION => COMPOSING.set(HWND::default()),
+        WM_CHAR | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_KILLFOCUS | WM_CLOSE if COMPOSING.get() == handle => unsafe {
+            let c = ImmGetContext(handle);
+            let _ = ImmNotifyIME(c, NI_COMPOSITIONSTR, CPS_COMPLETE, 0);
+            let _ = ImmReleaseContext(handle, c);
+        },
+        _ => {}
+    }
+}
+
 /// The accent that was waiting for a letter when `key` came instead, to be typed before what the key does, as in
 /// Windows' own boxes. (Windows sends it as a character after the key.)
 pub(crate) fn waiting(handle: HWND, key: VIRTUAL_KEY, m: &Mods) -> Option<u16> {
@@ -477,6 +495,7 @@ fn answer(it: &RefCell<NoteWindow>, ask: Ask) -> Result<()> {
 extern "system" fn procedure(handle: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         if message == FOCUS_ME { let _ = SetFocus(Some(handle)); return LRESULT(0); }
+        finish_word(handle, message);
         let it = GetWindowLongPtrW(handle, GWLP_USERDATA) as *const RefCell<NoteWindow>;
         // Busy: this came from inside another message (RichEdit capturing the mouse), and isn't one the view needs.
         let (mut done, mut ask) = (None, None);

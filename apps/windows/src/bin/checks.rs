@@ -1107,7 +1107,7 @@ fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
                 let choose = || -> Done { if name != "Bopomofo" { key(VK_SPACE)?; } if name != "Pinyin" { key(VK_RETURN)?; } Ok(()) };
                 let now = || String::from_utf16_lossy(&w.borrow().view.ed.content.text);
                 // Put in without the keyboard, which is the input method's.
-                let put = |t: &str| -> Done { for c in t.chars() { w.borrow_mut().view.typed(&c.to_string())?; } Ok(()) };
+                let put = |t: &str| -> Done { wait(250); for c in t.chars() { w.borrow_mut().view.typed(&c.to_string())?; } Ok(()) };
                 // The first time, Windows is still loading it.
                 clear()?; keys(typed)?; wait(1000); for _ in 0..4 { key(VK_ESCAPE)?; }
                 let mut is = |what: &str, got: String, wanted: &str| check(&format!("{name}: {what}"), got, wanted);
@@ -1162,6 +1162,9 @@ fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
                 unsafe { let _ = SetFocus(Some(handle)); } wait(300);
                 agree(&w.borrow().view)?;
                 for _ in 0..4 { key(VK_ESCAPE)?; }
+                clear()?; chord(&[VK_CONTROL, VK_K])?; keys(typed)?;
+                click(x, y + 200.0, &both)?; wait(300);
+                is("a link's address left by a click", now(), "");
                 clear()?;
                 agree(&w.borrow().view)
             }, wait)?;

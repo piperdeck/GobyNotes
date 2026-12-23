@@ -977,6 +977,7 @@ thread_local! { static TOLD: Cell<u64> = const { Cell::new(0) }; }
 extern "system" fn procedure(handle: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         if message == FOCUS_ME { let _ = SetFocus(Some(handle)); return LRESULT(0); }
+        window::finish_word(handle, message);
         let it = GetWindowLongPtrW(handle, GWLP_USERDATA) as *const RefCell<Home>;
         if it.is_null() { return DefWindowProcW(handle, message, w, l); }
         let it: &'static RefCell<Home> = &*it;
