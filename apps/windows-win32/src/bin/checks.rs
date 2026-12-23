@@ -409,9 +409,7 @@ fn shots(gfx: &Rc<Gfx>, dir: &str) -> Done {
 fn perf(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
     let words = ["note", "paper", "list", "window", "hello", "thing", "about", "where", "first", "second", "colour", "garden", "kettle", "morning", "letter"];
     let mut random = Random(1);
-    let idle = std::env::args().nth(2).is_some_and(|a| a.contains("idle"));
-    if idle { wait(22_000); }
-    for (prose, emoji) in [(false, false); 2] {
+    for (prose, emoji) in [(true, false), (false, true), (false, false)] {
         let (mut text, mut styles, mut folded, mut widget) = (String::new(), vec![], vec![], String::new());
         let mut line = 0;
         while text.encode_utf16().count() < 44_000 {
@@ -461,7 +459,6 @@ fn perf(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
                 out.push(format!("{name:<7} {what:<23} median {:.2} ms, 95% {:.2}, worst {:.2}", times[50], times[95], times[99]));
             }
         }
-        out.push(format!("priority {:x}, in front {}", unsafe { windows::Win32::System::Threading::GetPriorityClass(windows::Win32::System::Threading::GetCurrentProcess()) }, unsafe { GetForegroundWindow() } == w.borrow().handle));
         unsafe { DestroyWindow(w.borrow().handle)?; }
         library.ids();
         drop(library);
