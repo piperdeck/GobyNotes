@@ -85,33 +85,34 @@ impl View {
 
     #[allow(clippy::too_many_arguments)]
     fn make(ed: Editor, bound: Option<Bound>, gfx: Rc<Gfx>, look: Look, scale: f32, window: HWND, area: RECT, is_cell: bool) -> Result<View> {
-        let mut cf = CHARFORMATW { cbSize: size_of::<CHARFORMATW>() as u32, ..Default::default() }; eprintln!("make 1");
+        let mut cf = CHARFORMATW { cbSize: size_of::<CHARFORMATW>() as u32, ..Default::default() };
         cf.dwMask = CFM_MASK(CFM_FACE.0 | CFM_SIZE.0 | CFM_COLOR.0 | CFM_CHARSET.0);
         cf.yHeight = (pt(look.size) * 20.0) as i32;
         cf.bCharSet = DEFAULT_CHARSET;
         cf.crTextColor = COLORREF(bgr(look.ink()));
         for (to, c) in cf.szFaceName.iter_mut().zip("Segoe UI".encode_utf16()) { *to = c; }
-        let pf = PARAFORMAT { cbSize: size_of::<PARAFORMAT>() as u32, dwMask: PFM_ALL, wAlignment: PFA_LEFT, ..Default::default() }; eprintln!("make 2");
-        let shared = Rc::new(Shared { cf, pf, ..Default::default() }); eprintln!("make 3");
-        shared.window.set(window); eprintln!("make 4");
-        shared.area.set(area); eprintln!("make 5");
-        let (services, host) = services(shared.clone())?; eprintln!("make 6");
-        let doc: ITextDocument2 = services.cast()?; eprintln!("make 7");
-        let selection = unsafe { doc.GetSelection2()? }; eprintln!("make 8");
+        let pf = PARAFORMAT { cbSize: size_of::<PARAFORMAT>() as u32, dwMask: PFM_ALL, wAlignment: PFA_LEFT, ..Default::default() };
+        let shared = Rc::new(Shared { cf, pf, ..Default::default() });
+        shared.window.set(window);
+        shared.area.set(area);
+        let (services, host) = services(shared.clone())?;
+        let doc: ITextDocument2 = services.cast()?;
+        // (Before asking for the selection, which it has none of until then, and crashes.)
+        unsafe { services.OnTxInPlaceActivate(&mut { area })?; }
+        let selection = unsafe { doc.GetSelection2()? };
         let mut v = View {
             services, _host: host, shared, doc, selection, ed, bound, gfx, look, scale, is_cell, focused: false, lit: true, composing: false,
             faces: HashMap::new(), places: HashMap::new(), sizes: BTreeMap::new(), folds: vec![], foldable: BTreeSet::new(),
             labels: HashMap::new(), widgets: HashMap::new(), tables: BTreeMap::new(), cell: None,
         };
         unsafe {
-            v.services.OnTxInPlaceActivate(&mut { area })?; eprintln!("make 9");
-            v.send(EM_SETUNDOLIMIT, 0, 0); eprintln!("make 10");
-            v.send(EM_SETTYPOGRAPHYOPTIONS, TO_DISPLAYFONTCOLOR, TO_DISPLAYFONTCOLOR as isize); eprintln!("make 11");
-            v.send(EM_SETEVENTMASK, 0, ENM_CHANGE as isize); eprintln!("make 12");
+            v.send(EM_SETUNDOLIMIT, 0, 0);
+            v.send(EM_SETTYPOGRAPHYOPTIONS, TO_DISPLAYFONTCOLOR, TO_DISPLAYFONTCOLOR as isize);
+            v.send(EM_SETEVENTMASK, 0, ENM_CHANGE as isize);
             let dc = GetDC(None);
             let dpi = GetDeviceCaps(Some(dc), LOGPIXELSY);
             ReleaseDC(None, dc);
-            v.send(EM_SETZOOM, (scale * 96.0).round() as usize, dpi as isize); eprintln!("make 13");
+            v.send(EM_SETZOOM, (scale * 96.0).round() as usize, dpi as isize);
         }
         v.reload()?;
         Ok(v)
@@ -184,7 +185,7 @@ impl View {
             for f in &mut self.folds { *f = (c.map(f.0), c.map(f.1)); }
             if let Some(cell) = &mut self.cell { if gone(cell.at) { self.cell = None; } else { cell.at = c.map(cell.at); } }
         }
-        eprintln!("text in"); let c = &self.ed.content;
+        let c = &self.ed.content;
         let mut dirty: BTreeSet<usize> = touched.iter().flat_map(|(a, b)| c.line_of(*a)..=c.line_of(*b)).collect();
 
         let now = structure(&self.ed);
@@ -222,7 +223,7 @@ impl View {
             dirty.insert(self.ed.content.line_of(at));
         }
 
-        eprintln!("objects in"); for k in &dirty { self.style(*k)?; }
+        for k in &dirty { self.style(*k)?; }
         for f in &folds {
             let c = &self.ed.content;
             if !self.folds.contains(f) || dirty.range(c.line_of(f.0)..=c.line_of(f.1)).next().is_some() { unsafe { self.range(f.0, f.1)?.GetFont2()?.SetHidden(ON)?; } }
