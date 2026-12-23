@@ -6,6 +6,7 @@ Goby for Android (called Stickler until 2026-12-21) shares its version line with
 
 ### Bugs
 
+- A change made on one device could, rarely, fail to reach the others until the note changed again.
 - Typing in a note no longer stops being saved after the note's first sync while it's open.
 - Typing in a long note is fast again: each key used to take a noticeable moment in a note of a few thousand words, and now doesn't.
 - Typing no longer freezes for a second or two when the note changes on another device at the same time.
@@ -16,6 +17,7 @@ Goby for Android (called Stickler until 2026-12-21) shares its version line with
 
 ### Tweaks
 
+- Syncing uses a new protocol, so this version syncs only with Goby Server 0.9 or later, and earlier versions can't sync with that server: update the server and every device together.
 - Settings ▸ Sync remembers the server address, username and password you last signed in with, so signing in again needs no typing. The password is kept encrypted on the device.
 - Notes are now kept with their full history, synced or not, and each edit is saved the moment it's made. Your notes move over by themselves the first time you open this version; the old note files are kept, unchanged, in the Notes folder's `json-backup` folder. An older version of Goby won't see your notes after this.
 
