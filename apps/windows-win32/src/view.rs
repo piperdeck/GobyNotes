@@ -47,11 +47,15 @@ type Place = (usize, bool, bool);
 struct Cell { at: usize, row: usize, column: usize, view: Box<View> }
 
 pub struct View {
+    // In this order: they're let go of from the top, and RichEdit crashes if what's its own outlives it.
+    cell: Option<Cell>,
+    selection: ITextSelection2,
+    faces: HashMap<Face, ITextFont2>,
+    places: HashMap<Place, ITextPara2>,
+    pub doc: ITextDocument2,
     services: ITextServices2,
     _host: ITextHost2,
     pub shared: Rc<Shared>,
-    pub doc: ITextDocument2,
-    selection: ITextSelection2,
     pub ed: Editor,
     bound: Option<Bound>,
     gfx: Rc<Gfx>,
@@ -62,8 +66,6 @@ pub struct View {
     /// The caret's in the on half of its blink.
     pub lit: bool,
     composing: bool,
-    faces: HashMap<Face, ITextFont2>,
-    places: HashMap<Place, ITextPara2>,
     /// The size of the picture on each object.
     sizes: BTreeMap<usize, (i32, i32)>,
     /// What each fold hides: from the end of its line to the end of the last line in it.
@@ -72,7 +74,6 @@ pub struct View {
     labels: HashMap<usize, String>,
     widgets: HashMap<usize, WidgetDisplay>,
     tables: BTreeMap<usize, Drawn>,
-    cell: Option<Cell>,
 }
 
 fn px(v: f32, scale: f32) -> i32 { (v * scale).round() as i32 }
