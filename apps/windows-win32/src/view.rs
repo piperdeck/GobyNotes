@@ -69,6 +69,8 @@ pub struct View {
     /// The caret's in the on half of its blink.
     pub lit: bool,
     composing: bool,
+    /// Or had one.
+    has_emoji: bool,
     /// The size of the picture on each object.
     sizes: BTreeMap<usize, (i32, i32)>,
     /// What each fold hides: from the end of its line to the end of the last line in it.
@@ -98,7 +100,7 @@ impl View {
         unsafe { services.OnTxInPlaceActivate(&mut { area })?; services.OnTxUIActivate()?; }
         let selection = unsafe { doc.GetSelection2()? };
         let mut v = View {
-            services, _host: host, shared, doc, selection, ed, bound, gfx, look, scale, zoom: 1.0, is_cell, focused: false, lit: true, composing: false,
+            services, _host: host, shared, doc, selection, ed, bound, gfx, look, scale, zoom: 1.0, is_cell, focused: false, lit: true, composing: false, has_emoji: false,
             faces: HashMap::new(), places: HashMap::new(), sizes: BTreeMap::new(), folds: vec![], foldable: BTreeSet::new(),
             labels: HashMap::new(), widgets: HashMap::new(), tables: BTreeMap::new(), cell: None,
         };
@@ -294,16 +296,19 @@ impl View {
     }
 
     /// RichEdit gives most emoji a font without colours. And what's typed after one would take its font, so that goes back.
-    fn style_emoji(&self, start: usize, end: usize) -> Result<()> {
+    fn style_emoji(&mut self, start: usize, end: usize) -> Result<()> {
         const EMOJI: &str = "Segoe UI Emoji";
         let text = &self.ed.content.text;
+        // Until the note has one, there's nothing to do (and asking takes milliseconds in a long list).
+        self.has_emoji |= (start..end.min(text.len())).any(|at| is_emoji(text, at));
+        if !self.has_emoji { return Ok(()); }
         let mut at = start;
         while at < end {
             let on = is_emoji(text, at);
             let mut to = at + 1;
             while to < end && is_emoji(text, to) == on { to += 1; }
             unsafe {
-                if on { self.range(at, to)?.GetFont()?.SetName(&BSTR::from(EMOJI))?; }
+                if on { let f = self.range(at, to)?.GetFont()?; if f.GetName()? != EMOJI { f.SetName(&BSTR::from(EMOJI))?; } }
                 else if self.range(at, to)?.GetFont()?.GetName().is_ok_and(|n| n.is_empty() || n == EMOJI) {
                     // One font, or several: each run of one in turn.
                     let mut a = at;

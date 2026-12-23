@@ -409,7 +409,7 @@ fn shots(gfx: &Rc<Gfx>, dir: &str) -> Done {
 fn perf(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
     let words = ["note", "paper", "list", "window", "hello", "thing", "about", "where", "first", "second", "colour", "garden", "kettle", "morning", "letter"];
     let mut random = Random(1);
-    for prose in [true, false] {
+    for (prose, emoji) in [(true, false), (false, false), (false, true)] {
         let (mut text, mut styles, mut folded, mut widget) = (String::new(), vec![], vec![], String::new());
         let mut line = 0;
         while text.encode_utf16().count() < 44_000 {
@@ -421,6 +421,8 @@ fn perf(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
             }
             text.push_str(&(0..if prose { 60 } else { 9 }).map(|_| words[random.below(words.len())]).collect::<Vec<_>>().join(" "));
             if line % 7 == 0 { text.push_str(" 12"); }
+            // (Which makes for more to do on each line after.)
+            if emoji && line == 3 { text.push('👍'); }
             line += 1;
         }
         let file = note(&text.replace('\n', "\\n").replace('\t', "\\t"), &format!(r#","styles":[{}],"collapsed":[{}]{widget}"#, styles.join(","), folded.join(",")));
@@ -434,7 +436,7 @@ fn perf(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
         let w = window::NoteWindow::open(ed, Some(bound), gfx.clone(), Some(false), (460.0, 640.0), false)?;
         window::settle();
         w.borrow_mut().paint()?;
-        out.push(format!("== {}: {} characters, {line} lines, opened in {} ms", if prose { "prose" } else { "lists, headings, folds and a sum" }, text.encode_utf16().count(), clock.elapsed().as_millis()));
+        out.push(format!("== {}: {} characters, {line} lines, opened in {} ms", if prose { "prose" } else { "lists, headings, folds and a sum" }.to_string() + if emoji { ", with an emoji" } else { "" }, text.encode_utf16().count(), clock.elapsed().as_millis()));
         for (name, at) in [("top", 0), ("middle", 22_000), ("end", 44_000)] {
             {
                 let v = &mut w.borrow_mut().view;
@@ -560,6 +562,18 @@ fn main() -> Done {
     let gfx = window::start()?;
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["probe"] => {
+            for text in ["⭐", "✅", "⚡", "⭐\u{FE0F}", "a ⭐", "⭐👍", "❤️", "☎"] { for how in [0x2000, 0x2001] {
+                let mut v = view(&gfx, &note(text, r#","color":"chalk""#), 200, 100, 1.0, false)?;
+                v.send(EM_SETTYPOGRAPHYOPTIONS, how, how as isize);
+                let p = shot(&gfx, &mut v, 200, 100, 1.0)?;
+                let mut b = vec![0u8; 80_000];
+                unsafe { p.CopyPixels(std::ptr::null(), 800, &mut b)?; }
+                let n = b.chunks(4).filter(|p| p[..3].iter().max().unwrap() - p[..3].iter().min().unwrap() > 60).count();
+                println!("{how:x} {text}: {n} {:?}", (0..v.ed.content.text.len() as i32).map(|k| unsafe { v.doc.Range2(k, k + 1).and_then(|r| r.GetFont()?.GetName()) }.map(|n| n.to_string()).unwrap_or_default()).collect::<Vec<_>>());
+            } }
+            return Ok(());
+        }
         ["shots", dir] => return shots(&gfx, dir),
         [what @ ("live" | "perf"), log] => {
             let mut out = vec![];
