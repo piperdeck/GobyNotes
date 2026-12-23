@@ -18,7 +18,7 @@
 3. **The note window's bar and menus** (decisions 10–13), then the rest of All Notes.
 4. **Settings, sync**, and what's left of the first tester build (decision 22).
 
-**Still to check:** composing Japanese and Chinese (the VM needs their language packs), and a real PC (typing speed, Mica, x64). **Known faults:** ⭐, ✅, ⚡ and other emoji below U+3000 are black; in a long note or a big table, some presses take over 8 ms (the median is 3–5); high contrast, Windows' text size and moving between screens of different scales aren't handled.
+**Still to check:** a real PC (typing speed, Mica, x64). **Known faults:** ⭐, ✅, ⚡ and other emoji below U+3000 are black; in a long note or a big table, some presses take over 8 ms (the median is 3–5); high contrast, Windows' text size and moving between screens of different scales aren't handled.
 
 ## The Qt app (2026-12-16, being replaced)
 
@@ -337,3 +337,4 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 - 2026-12-23 — All Notes tried in Win32 too (`Goby samples` opens it), which also found and fixed faults in the RichEdit trial's editor; still open. See [long/2026-12-23-win32-all-notes-trial.md](../long/2026-12-23-win32-all-notes-trial.md).
 - 2026-12-23 — **Decided: Win32 with RichEdit, in Rust, replaces Qt** (Piper). The trial's app is now `apps/windows/`; the WPF code is deleted. Decisions 2–5 and "Technology" changed, and code colouring (17) is open again. The Qt app stays until the new one does what it does.
 - 2026-12-23 — The Win32 editor does what the Qt editor does; next is the real library and installing it. Also put right: decisions 2–4 had been written over steps 2–4 of "Next", and still said Qt in their own place. See [long/2026-12-23-win32-editor-matches-qt.md](../long/2026-12-23-win32-editor-matches-qt.md).
+- 2026-12-23 — Accents on their own, and typing in Japanese and Chinese, checked with real keys and Windows' input methods; two faults fixed (an accent followed by Return, Tab, Backspace or Escape, and a click halfway through a word). See [long/2026-12-23-win32-editor-matches-qt.md](../long/2026-12-23-win32-editor-matches-qt.md), "Accents, Japanese and Chinese".
