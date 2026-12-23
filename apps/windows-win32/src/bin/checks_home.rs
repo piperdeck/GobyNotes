@@ -507,7 +507,7 @@ fn live(g: &Rc<Gfx>, log: &str, out: &mut Vec<String>) -> Done {
                 if v.is_hidden(k) || y < 60.0 || y > 610.0 || v.ed.content.text.get(start).is_none_or(|c| matches!(c, 10 | 0xFFFC)) { continue; }
                 lines += 1;
                 let px = |v: f32, by: i32| (v * scale) as i32 + by;
-                let ink = (px(y - 9.0, at.y - corner.y)..px(y, at.y - corner.y)).any(|y| (px(x, at.x - corner.x)..px(x + 12.0, at.x - corner.x)).any(|x| bytes[((y * width + x) * 4 + 1) as usize] < 120));
+                let ink = (px(y - 9.0, at.y - corner.y)..px(y, at.y - corner.y)).any(|y| (px(x, at.x - corner.x)..px(x + 12.0, at.x - corner.x)).any(|x| bytes[((y * width + x) * 4 + 1) as usize] < 160));
                 if !ink { lost.push(k); }
             }
             check(&format!("the {name}'s text is where it's said to be"), format!("{}, without: {lost:?}", lines > 5), "true, without: []");

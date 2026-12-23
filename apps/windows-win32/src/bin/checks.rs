@@ -547,6 +547,20 @@ fn main() -> Done {
     let gfx = window::start()?;
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["probe"] => {
+            for text in ["🍡🍡🍡", "a 🍡 and 👩‍👩‍👧", "👩‍👩‍👧 🏳️‍🌈", "👍"] { for scale in [0.72, 1.0, 1.44, 2.0] { for focus in [false, true] { for show in [false, true] {
+                let mut v = view(&gfx, &note(text, r#","color":"chalk""#), 200, 100, scale, false)?;
+                v.focus_all(focus)?;
+                if show { v.for_show(); }
+                let p = shot(&gfx, &mut v, 200, 100, scale)?;
+                let (w, h) = ((200.0 * scale) as u32, (100.0 * scale) as u32);
+                let mut b = vec![0u8; (w * h * 4) as usize];
+                unsafe { p.CopyPixels(std::ptr::null(), w * 4, &mut b)?; }
+                let n = b.chunks(4).filter(|p| p[..3].iter().max().unwrap() - p[..3].iter().min().unwrap() > 60).count();
+                println!("{text} scale {scale} focus {focus} show {show}: {n}");
+            } } } }
+            return Ok(());
+        }
         ["shots", dir] => return shots(&gfx, dir),
         [what @ ("live" | "perf"), log] => {
             let mut out = vec![];
