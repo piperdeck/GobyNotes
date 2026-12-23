@@ -407,6 +407,7 @@ mod ffi {
 
 use ffi::*;
 
+#[allow(dead_code)] // Some of it is only the Win32 app's.
 mod files;
 
 pub struct Library {
