@@ -42,6 +42,8 @@ Typing, median and 95th percentile of 100 presses, 8 ms allowed:
 
 So the usual press is within the limit, and in some runs more than one in twenty isn't.
 
+**Slower that evening, unexplained:** after the language packs were installed, the last of the three long notes (lists, without an emoji) took 5–12 ms, with 95% within 13–27 ms. The other notes were about as before. It isn't the code: the commit from before the input-method work was as slow, run in turn with the new one. Measure again after the VM restarts, and on a real PC.
+
 **Not checked:** x64, a real PC, high contrast, and Narrator itself.
 
 ## Accents, Japanese and Chinese
