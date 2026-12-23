@@ -27,9 +27,14 @@ Branch `android/various/improvements`. Typing in "Goby TODO" (18,400 characters,
 
 What the core took over and nothing called any more: the Kotlin Markdown paste (`Paste.convert`, highlights, stamps, widget lines, `parseStamp`), `WidgetText`, `Headings` and `NoteHeading`, `NumberedLists.typedStart`, `TableModel`'s row and column edits, `TagParser`'s span finding, `Styler.numberLabel`, and smaller helpers, with the tests that only covered them.
 
+## Then, the same day
+
+- **A typing pause sets `modifiedAt` off the main thread.** The core's `NoteLibrary.touch` sets it on the note open in a library editor, on the writer thread after the edits waiting there, when the content changed since the last touch (or the opening), and writes nothing else, so it can't undo a change that came in meanwhile and nothing has to be paused for it. The app hears of it as of a change and takes it in as one (a catch-up that finds nothing new); sync is told as of an edit. Explicit saves (menus, leaving) are as before.
+- **The Styler styles only what changed.** Spans that depend on more than their paragraph (code blocks, quotes, math's answers, folds; `Display.whole`) are worked out for the whole note; the rest for the paragraphs the edit touched (`NoteText.restyled`) and those whose numbered label changed, and for every paragraph when the code blocks or folds changed. A debug build checks every restyle of a note up to 4,000 characters against styling every paragraph; `EditorTest.stylingOnlyWhatChangedMatchesStylingItAll` aims at the edits that change other paragraphs. 10.5 ms a keystroke at 19,000 characters, 14 ms at 44,000 (emulator).
+- **Images are decoded off the main thread.** A line is measured from the image file's header (turned upright by its EXIF orientation), the picture decoded on a thread of its own, and its span set again when it's ready. Before its first layout, the editor measures blocks at the screen's width less its padding (it had used the whole screen's, drawing images too large until something measured them again).
+- **The Mac checks' "couldn't save"** was checks removing their library folders while the core's writer was still writing (on `main` too); they now wait (`removeLibrary`).
+
 ## Left
 
-- The Styler still looks at the whole note each keystroke (~12 ms at 19,000 characters on the emulator): restyling only the paragraphs an edit touched, plus those whose code, folds or numbering it changed, would make a keystroke's work independent of the note's length.
-- The save stays on the main thread (~30 ms): in the background it would race changes from elsewhere it mustn't undo, unless the library checks the note it's saving over.
-- Images are decoded on the main thread the first time they're measured.
+- What's left of a keystroke is Android's own layout of the edited line and a few whole-note calls into the core (numbering, folds, quotes, widgets), each well under a millisecond at 44,000 characters on the emulator.
 - Deprecated Material calls (`ListItem`, `Slider`, `LocalLifecycleOwner`) are left as they are.
