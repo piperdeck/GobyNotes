@@ -87,7 +87,7 @@ private fun Connect() {
     var code by remember { mutableStateOf("") }
     var displayName by remember { mutableStateOf("") }
     var username by remember { mutableStateOf(Sync.lastUsername) }
-    var password by remember { mutableStateOf(Sync.lastPassword) }
+    var password by remember { mutableStateOf("") }
     // The password is a temporary one from the admin: the person chooses their own to go on.
     var choosingPassword by remember { mutableStateOf(false) }
     var newPassword by remember { mutableStateOf("") }
@@ -124,7 +124,12 @@ private fun Connect() {
         }
         val server = found
         if (server == null) item {
-            Button({ attempt { found = Sync.lookUp(address) } }, enabled = !busy && address.isNotBlank(), modifier = field) { Text("Look Up") }
+            Button({ attempt {
+                val s = Sync.lookUp(address)
+                // Replaced even when none is saved, so one server's password is never offered to another.
+                password = Sync.savedPassword(s.address, username) ?: ""
+                found = s
+            } }, enabled = !busy && address.isNotBlank(), modifier = field) { Text("Look Up") }
         } else {
             item { ListItem(headlineContent = { Text(server.info.name) }, supportingContent = { Text(server.address) }) }
             if (!choosingPassword) item {

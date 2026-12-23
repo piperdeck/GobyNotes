@@ -92,7 +92,15 @@ object Sync {
     /** What the last sign-in used, to fill the form in with. Signing out keeps them. */
     val lastAddress get() = prefs.getString("lastAddress", null) ?: ""
     val lastUsername get() = prefs.getString("lastUsername", null) ?: ""
-    val lastPassword get() = passwords.token ?: ""
+
+    /** The password that last signed `username` in to `server`: never one of another server's or person's. */
+    fun savedPassword(server: String, username: String): String? =
+        if (server == lastAddress && username.trim().equals(lastUsername, ignoreCase = true)) passwords.token else null
+
+    private fun remember(server: String, username: String, password: String) {
+        prefs.edit().putString("lastAddress", server).putString("lastUsername", username).apply()
+        passwords.token = password
+    }
 
     val deviceName: String
         get() = Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL
@@ -162,8 +170,7 @@ object Sync {
             runCatching { server.signOut("current") }
             throw e
         }
-        prefs.edit().putString("lastAddress", found.address).putString("lastUsername", username).apply()
-        passwords.token = password
+        remember(found.address, username, password)
         return Pending(Account(found.address, found.info.name, signed.user.profile.username, signed.device.id, signed.device.name), server, plan)
     }
 
@@ -267,8 +274,9 @@ object Sync {
 
     suspend fun changePassword(current: String, new: String) {
         val server = server ?: return
+        val account = account.value ?: return
         server.changePassword(current, new)
-        passwords.token = new
+        remember(account.server, account.username, new)
     }
 
     suspend fun renameDevice(name: String) {
