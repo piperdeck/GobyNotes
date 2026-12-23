@@ -249,6 +249,17 @@ static partial class Checks {
         Agree(v);
     }
 
+    [Check] static void LongCellsWrap() {
+        var words = string.Join(" ", Enumerable.Repeat("words", 30));
+        var v = Open(Note("\uFFFC", $$""","tables":[{"location":0,"cells":[["{{words}}","b"]]}]"""));
+        v.TextArea.TextView.EnsureVisualLines();
+        var table = v.TableAt(0);
+        True(table.ActualHeight > 80 && table.ActualWidth < 300, $"drawn {table.ActualWidth:0} by {table.ActualHeight:0}");
+        table.Edit(0, 0);
+        Settle();
+        True(table.ActualHeight > 80 && table.ActualWidth < 300, $"edited {table.ActualWidth:0} by {table.ActualHeight:0}");
+    }
+
     [Check] static void InputMethodsTypeOnce() {
         var v = Open(Note("ab"));
         v.CaretOffset = 1;
@@ -380,8 +391,8 @@ static partial class Checks {
             Save(w, Path.Combine(dir, dark ? "dark.png" : "light.png"));
             // The rest of it, with a cell being edited.
             var at = v.Document.Text.IndexOf('\uFFFC', v.Document.Text.IndexOf("Table", StringComparison.Ordinal));
-            v.ScrollToEnd();
-            Settle();
+            // (Lines not yet seen have guessed heights, so the first time comes up short.)
+            for (var n = 0; n < 3; n++) { v.ScrollToEnd(); Settle(); }
             v.TableAt(at).Edit(1, 1);
             Settle();
             Save(w, Path.Combine(dir, dark ? "dark-end.png" : "light-end.png"));

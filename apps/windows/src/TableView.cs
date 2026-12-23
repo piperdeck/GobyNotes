@@ -48,9 +48,9 @@ sealed class TableView : Border {
         if (Child is not Grid grid || grid.RowDefinitions.Count != rows || grid.ColumnDefinitions.Count != columns) {
             Child = grid = new Grid();
             for (var r = 0; r < rows; r++) grid.RowDefinitions.Add(new() { Height = GridLength.Auto });
-            for (var c = 0; c < columns; c++) grid.ColumnDefinitions.Add(new() { Width = GridLength.Auto, MaxWidth = _shown.Widths.ElementAtOrDefault(c) ?? 200 });
+            for (var c = 0; c < columns; c++) grid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
             for (var r = 0; r < rows; r++) for (var c = 0; c < columns; c++) {
-                var cell = new Border { Padding = new Thickness(7, 4, 7, 4), MinWidth = 40, BorderThickness = new Thickness(c == 0 ? 1 : 0, r == 0 ? 1 : 0, 1, 1), Background = System.Windows.Media.Brushes.Transparent, Cursor = Cursors.IBeam };
+                var cell = new Border { Padding = new Thickness(7, 4, 7, 4), MinWidth = 40, MaxWidth = _shown.Widths.ElementAtOrDefault(c) ?? 200, BorderThickness = new Thickness(c == 0 ? 1 : 0, r == 0 ? 1 : 0, 1, 1), Background = System.Windows.Media.Brushes.Transparent, Cursor = Cursors.IBeam };
                 var (row, column) = (r, c);
                 cell.MouseLeftButtonDown += (_, args) => { if (_editing != (row, column)) { Edit(row, column); args.Handled = true; } };
                 Grid.SetRow(cell, r);
