@@ -421,8 +421,8 @@ struct TagTests {
 
     func storeListsTagsOfOtherNotes() {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("goby-tags-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let store = NoteStore(directory: dir)
+        defer { removeLibrary(dir) }
+        let store = noteStore(dir)
         let a = Note(taggedVersion1: Note(text: "#one #two")), b = Note(taggedVersion1: Note(text: "#two"))
         var c = Note(taggedVersion1: Note(text: "#three"))
         c.archivedAt = Date()

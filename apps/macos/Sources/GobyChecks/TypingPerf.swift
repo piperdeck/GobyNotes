@@ -30,7 +30,7 @@ enum TypingPerf {
         NSApp.setActivationPolicy(.regular)
         let storeDir = FileManager.default.temporaryDirectory.appendingPathComponent("goby-typing-perf-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: storeDir) }
-        let store = NoteStore(directory: storeDir)
+        let store = noteStore(storeDir)
         store.load()
         // In the library first, as every note a window opens is, so its edits go into the note's documents.
         let note = longNote()

@@ -808,8 +808,8 @@ struct ModelTests {
 
     func storeRoundTrip() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("goby-tests-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let store = NoteStore(directory: dir)
+        defer { removeLibrary(dir) }
+        let store = noteStore(dir)
         store.load()
         expect(store.isFirstLaunch)
         var note = Note(version1: Note(text: "hello", bold: [Span(0, 2)], fontSize: 18, frame: CGRect(x: 10, y: 20, width: 200, height: 150)))
@@ -818,7 +818,7 @@ struct ModelTests {
         let archived = Note(version1: Note(text: "old", archivedAt: Date()))
         store.save(archived)
 
-        let reloaded = NoteStore(directory: dir)
+        let reloaded = noteStore(dir)
         reloaded.load()
         expect(!reloaded.isFirstLaunch)
         expect(reloaded.openNotes.count == 1)
@@ -826,7 +826,7 @@ struct ModelTests {
         let loaded = try require(reloaded.note(note.id))
         expect(loaded.bold == [Span(0, 2)] && loaded.fontSize == 18 && loaded.frame?.width == 200)
         reloaded.delete(archived.id)
-        let again = NoteStore(directory: dir)
+        let again = noteStore(dir)
         again.load()
         expect(again.archivedNotes.isEmpty)
     }

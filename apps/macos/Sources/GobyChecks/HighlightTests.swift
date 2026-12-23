@@ -251,8 +251,8 @@ struct HighlightTests {
 
     func titleBarHasAHighlighter() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("goby-highlight-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let notes = NotesController(store: NoteStore(directory: directory))
+        defer { removeLibrary(directory) }
+        let notes = NotesController(store: noteStore(directory))
         notes.store.load()
         let controller = notes.newNote()
         defer { controller.window?.close() }
@@ -267,7 +267,7 @@ struct HighlightTests {
         expect(titles.prefix(2) == ["Highlight", "Highlight Color"])
         // Saved with the note.
         controller.saveNote(nil)
-        let fresh = NoteStore(directory: directory)
+        let fresh = noteStore(directory)
         fresh.load()
         expect(fresh.note(controller.note.id)?.highlights == [Highlight(0, 5)])
     }

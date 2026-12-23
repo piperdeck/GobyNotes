@@ -47,7 +47,7 @@ struct ExportTests {
     func writesEveryNoteIntoAFolder() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("goby-export-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { removeLibrary(directory) }
         try "old".write(to: directory.appendingPathComponent("Todo.txt"), atomically: true, encoding: .utf8)
         let written = try require(waitFor { done in
             NoteExport.write([Note(version1: Note(text: "Todo\n[ ] call")), Note(version1: Note(text: "Todo\n[x] done"))], to: directory, ext: "txt") { done(try? $0.get()) }
@@ -144,7 +144,7 @@ struct ExportTests {
 
     func stylesheetIsMadeWithTheDefaultsOnce() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("goby-css-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { removeLibrary(directory) }
         let url = directory.appendingPathComponent("nested/goby-pdf.css")
         expect(ExportStyles.userCSS(at: url) == ExportStyles.defaultUserCSS)
         expect(FileManager.default.fileExists(atPath: url.path))
@@ -215,7 +215,7 @@ struct ExportTests {
     func exportedFilesAreHTMLAndPDF() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("goby-export-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { removeLibrary(directory) }
         let notes = [Note(version1: Note(text: "One\n• a")), Note(version1: Note(text: "Two"))]
         let pdfs = try require(waitFor { done in NoteExport.write(notes, to: directory, ext: "pdf") { done(try? $0.get()) } })
         expect(pdfs.map(\.lastPathComponent) == ["One.pdf", "Two.pdf"])
@@ -227,15 +227,15 @@ struct ExportTests {
 
     func saveShowsAToastAndTheMoreMenuExports() {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("goby-export-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let notes = NotesController(store: NoteStore(directory: directory))
+        defer { removeLibrary(directory) }
+        let notes = NotesController(store: noteStore(directory))
         notes.store.load()
         let controller = notes.newNote()
         controller.textView.insertText("Hello", replacementRange: NSRange(location: NSNotFound, length: 0))
         controller.saveNote(nil)
         expect(controller.chrome.toast?.label.stringValue == "Goby saves your notes automatically!")
         // It also writes the pending edit straight away.
-        let fresh = NoteStore(directory: directory)
+        let fresh = noteStore(directory)
         fresh.load()
         expect(fresh.note(controller.note.id)?.text == "Hello")
         let titles = controller.moreMenu(hidden: []).items.map(\.title)
@@ -245,8 +245,8 @@ struct ExportTests {
 
     func deletingTheNoteIsForGood() {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("goby-delete-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let notes = NotesController(store: NoteStore(directory: directory))
+        defer { removeLibrary(directory) }
+        let notes = NotesController(store: noteStore(directory))
         notes.store.load()
         let controller = notes.newNote()
         controller.textView.insertText("Doomed", replacementRange: NSRange(location: NSNotFound, length: 0))
@@ -264,7 +264,7 @@ struct ExportTests {
         expect(notes.store.note(id) == nil)
         expect(!FileManager.default.fileExists(atPath: notes.store.fileURL(for: id).path))
         expect(controller.window?.isVisible != true)
-        let fresh = NoteStore(directory: directory)
+        let fresh = noteStore(directory)
         fresh.load()
         expect(fresh.note(id) == nil)
     }

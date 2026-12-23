@@ -73,8 +73,8 @@ struct FormatTests {
 
     func titleBarHasAStrikethroughButton() {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("goby-strike-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let notes = NotesController(store: NoteStore(directory: directory))
+        defer { removeLibrary(directory) }
+        let notes = NotesController(store: noteStore(directory))
         notes.store.load()
         let controller = notes.newNote()
         defer { controller.window?.close() }
