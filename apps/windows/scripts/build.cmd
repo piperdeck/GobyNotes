@@ -20,6 +20,8 @@ copy /y "%CORE%\target\release\goby_core.dll" "%OUT%\" >nul || exit /b 1
 pushd "%CORE%"
 "%HERE%\build\tools\bin\uniffi-bindgen-cs.exe" --library --no-format --out-dir "%OUT%" "%OUT%\goby_core.dll" || (popd & exit /b 1)
 popd
+rem vcvarsall's, which .NET would build into a folder named after.
+set Platform=
 dotnet build -c Release -v quiet "%HERE%\tests\Goby.Checks.csproj" || exit /b 1
 "%HERE%\build\bin\Goby.Checks\Release\net10.0-windows\Goby.Checks.exe" || exit /b 1
 if not "%1"=="app" cargo test -q --manifest-path "%CORE%\Cargo.toml" || exit /b 1
