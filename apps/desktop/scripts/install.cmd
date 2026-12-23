@@ -11,6 +11,8 @@ rem A program started over SSH has no desktop, so quitting and starting go throu
 rem signed-in session. Quitting asks the window to close (no /f), so it saves first.
 schtasks /create /tn "Goby quit" /tr "taskkill /im goby.exe" /sc once /st 00:00 /it /f >nul 2>&1 || exit /b 1
 schtasks /create /tn "Goby" /tr "\"%APP%\goby.exe\"" /sc once /st 00:00 /it /f >nul 2>&1 || exit /b 1
+rem schtasks makes tasks that only start on mains power, and Goby's would be stopped after 72 hours: neither, here.
+powershell -NoProfile -Command "foreach ($t in 'Goby quit', 'Goby') { Set-ScheduledTask -TaskName $t -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0) | Out-Null }" || exit /b 1
 schtasks /run /tn "Goby quit" >nul
 for /l %%i in (1,1,20) do (
     tasklist /fi "imagename eq goby.exe" | find /i "goby.exe" >nul || goto quit
