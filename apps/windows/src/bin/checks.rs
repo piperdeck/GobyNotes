@@ -589,7 +589,7 @@ fn cells(v: &View) -> String {
     v.ed.table(at).unwrap().cells.iter().map(|r| r.iter().map(|c| String::from_utf16_lossy(&c.text.text)).collect::<Vec<_>>().join("|")).collect::<Vec<_>>().join("/")
 }
 fn table(rows: &str) -> String { format!(r#","tables":[{{"location":0,"cells":{rows}}}]"#) }
-fn cell_at(v: &View, row: usize, column: usize) -> Result<(f32, f32), String> { middle(v.cell_rect(v.ed.tables()[0], row, column)) }
+fn cell_at(v: &View, row: usize, column: usize) -> Result<(f32, f32), String> { middle(v.cell_rect(*v.ed.tables().first().ok_or("no table")?, row, column)) }
 fn drag(v: &mut View, from: (f32, f32), to: (f32, f32)) -> Done {
     v.down(from.0, from.1, 1, &NONE)?;
     v.moved((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0, &NONE)?;
@@ -1088,7 +1088,10 @@ fn live(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
     let both = [MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP];
     let held = || cells(&w.borrow().view);
     chord(&[VK_CONTROL, VK_A])?; chord(&[VK_BACK])?;
-    unicode(";table a")?; chord(&[VK_TAB])?; unicode("b")?; chord(&[VK_RETURN])?; unicode("c")?;
+    check("emptied", now(), "");
+    unicode(";table a")?;
+    check("a table named", now(), "\u{FFFC}");
+    chord(&[VK_TAB])?; unicode("b")?; chord(&[VK_RETURN])?; unicode("c")?;
     check("a table typed", held(), "a|b/c|");
     chord(&[VK_MENU, VK_RETURN])?; unicode("d")?;
     check("Alt+Enter adds a row", held(), "a|b/c|/d|");
