@@ -290,6 +290,35 @@ impl View {
                 self.range(a, b)?.SetFont(&self.faces[&face])?;
             }
         }
+        self.style_emoji(start, end)
+    }
+
+    /// RichEdit gives most emoji a font without colours. And what's typed after one would take its font, so that goes back.
+    fn style_emoji(&self, start: usize, end: usize) -> Result<()> {
+        const EMOJI: &str = "Segoe UI Emoji";
+        let text = &self.ed.content.text;
+        let mut at = start;
+        while at < end {
+            let on = is_emoji(text, at);
+            let mut to = at + 1;
+            while to < end && is_emoji(text, to) == on { to += 1; }
+            unsafe {
+                if on { self.range(at, to)?.GetFont()?.SetName(&BSTR::from(EMOJI))?; }
+                else if self.range(at, to)?.GetFont()?.GetName().is_ok_and(|n| n.is_empty() || n == EMOJI) {
+                    // One font, or several: each run of one in turn.
+                    let mut a = at;
+                    while a < to {
+                        let r = self.range(a, a)?;
+                        r.MoveEnd(tomCharFormat.0, 1)?;
+                        let b = (r.GetEnd()? as usize).clamp(a + 1, to);
+                        let r = self.range(a, b)?;
+                        if r.GetFont()?.GetName()? == EMOJI { r.GetFont()?.SetName(&BSTR::from("Segoe UI"))?; }
+                        a = b;
+                    }
+                }
+            }
+            at = to;
+        }
         Ok(())
     }
 
@@ -682,6 +711,22 @@ impl View {
         if let Some(c) = &mut self.cell { c.view.lit = lit; c.view.draw(to)?; }
         Ok(())
     }
+}
+
+/// Whether the character there is drawn as an emoji: one that always is (Unicode's `Emoji_Presentation`), or is asked to be
+/// (by U+FE0F after it), or is part of one.
+fn is_emoji(text: &[u16], at: usize) -> bool {
+    const ALWAYS: [(u16, u16); 38] = [
+        (0x231A, 0x231B), (0x23E9, 0x23EC), (0x23F0, 0x23F0), (0x23F3, 0x23F3), (0x25FD, 0x25FE), (0x2614, 0x2615), (0x2648, 0x2653), (0x267F, 0x267F), (0x2693, 0x2693), (0x26A1, 0x26A1),
+        (0x26AA, 0x26AB), (0x26BD, 0x26BE), (0x26C4, 0x26C5), (0x26CE, 0x26CE), (0x26D4, 0x26D4), (0x26EA, 0x26EA), (0x26F2, 0x26F3), (0x26F5, 0x26F5), (0x26FA, 0x26FA), (0x26FD, 0x26FD),
+        (0x2705, 0x2705), (0x270A, 0x270B), (0x2728, 0x2728), (0x274C, 0x274C), (0x274E, 0x274E), (0x2753, 0x2755), (0x2757, 0x2757), (0x2795, 0x2797), (0x27B0, 0x27B0), (0x27BF, 0x27BF),
+        (0x2B1B, 0x2B1C), (0x2B50, 0x2B50), (0x2B55, 0x2B55), (0x200D, 0x200D), (0x20E3, 0x20E3), (0xFE0F, 0xFE0F),
+        // The first halves of U+1F000 to U+1FBFF, and of flags' tags.
+        (0xD83C, 0xD83E), (0xDB40, 0xDB40),
+    ];
+    let Some(&c) = text.get(at) else { return false };
+    if (0xDC00..0xE000).contains(&c) { return at > 0 && matches!(text[at - 1], 0xD83C..=0xD83E | 0xDB40); }
+    ALWAYS.iter().any(|r| (r.0..=r.1).contains(&c)) || text.get(at + 1) == Some(&0xFE0F)
 }
 
 pub fn left((tabs, marker, _): Place) -> f32 { tabs as f32 * INDENT + if marker { MARKER } else { 0.0 } }

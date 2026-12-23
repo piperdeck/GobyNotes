@@ -317,14 +317,27 @@ fn the_trial_note_opens_whole(g: &Rc<Gfx>) -> Done {
 }
 
 fn emoji_have_their_colours(g: &Rc<Gfx>) -> Done {
-    // Blue: what no yellow paper, ink or selection has.
-    let v = &mut view(g, &note("🏳️‍🌈💙", ""), 200, 80, 1.0, false)?;
-    let picture = shot(g, v, 200, 80, 1.0)?;
-    let mut bytes = vec![0u8; 200 * 80 * 4];
-    unsafe { picture.CopyPixels(std::ptr::null(), 800, &mut bytes)?; }
-    let blue = bytes.chunks(4).filter(|p| p[0] as i32 > p[2] as i32 + 60).count();
-    yes!(blue > 40, "{blue} blue pixels");
-    Ok(())
+    // One at a time: RichEdit treats joined ones and plain ones differently.
+    let colours = |v: &mut View| -> Result<usize, Box<dyn std::error::Error>> {
+        let mut bytes = vec![0u8; 200 * 80 * 4];
+        unsafe { shot(g, v, 200, 80, 1.0)?.CopyPixels(std::ptr::null(), 800, &mut bytes)?; }
+        Ok(bytes.chunks(4).filter(|p| p[..3].iter().max().unwrap() - p[..3].iter().min().unwrap() > 60).count())
+    };
+    for text in ["🏳️‍🌈", "💙", "👍", "👍🏽", "🍡", "⭐", "❤️"] {
+        let n = colours(&mut view(g, &note(text, r#","color":"chalk""#), 200, 80, 1.0, false)?)?;
+        yes!(n > 25, "{text} has {n} coloured pixels");
+    }
+    // Typed, with words after it, whose font isn't the emoji's; nor is what's typed where one was.
+    let v = &mut view(g, &note("", r#","color":"chalk""#), 200, 80, 1.0, false)?;
+    typed(v, "a👍b1日")?;
+    yes!(colours(v)? > 25, "typed in colour");
+    let font = |v: &View, at: i32| unsafe { v.doc.Range2(at, at + 1).and_then(|r| r.GetFont()?.GetName()) }.map(|n| n.to_string()).unwrap_or_default();
+    same!((font(v, 0), font(v, 1), font(v, 3), font(v, 4)), ("Segoe UI".into(), "Segoe UI Emoji".into(), "Segoe UI".into(), "Segoe UI".into()), "fonts");
+    yes!(font(v, 5) != "Segoe UI Emoji", "日 in {}", font(v, 5));
+    v.select(0, v.ed.content.text.len())?;
+    typed(v, "👍")?; press(v, VK_BACK, &NONE)?; typed(v, "c")?;
+    same!((text(v), font(v, 0)), ("c".to_string(), "Segoe UI".to_string()), "where one was");
+    agree(v)
 }
 
 struct Random(u64);
@@ -547,20 +560,6 @@ fn main() -> Done {
     let gfx = window::start()?;
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        ["probe"] => {
-            for how in ["as it is", "advanced", "font", "both"] { for text in ["👍", "🍡🍡", "👩‍👩‍👧", "❤️ ☎ ©"] {
-                let mut v = view(&gfx, &note(text, r#","color":"chalk""#), 200, 100, 1.0, false)?;
-                if how == "advanced" || how == "both" { v.send(EM_SETTYPOGRAPHYOPTIONS, 0x2001, 0x2001); }
-                if how == "font" || how == "both" { unsafe { v.doc.Range2(0, v.ed.content.text.len() as i32)?.GetFont()?.SetName(&windows::core::BSTR::from("Segoe UI Emoji"))?; } }
-                let name = unsafe { v.doc.Range2(0, 1)?.GetFont()?.GetName()? };
-                let p = shot(&gfx, &mut v, 200, 100, 1.0)?;
-                let mut b = vec![0u8; 80_000];
-                unsafe { p.CopyPixels(std::ptr::null(), 800, &mut b)?; }
-                let n = b.chunks(4).filter(|p| p[..3].iter().max().unwrap() - p[..3].iter().min().unwrap() > 60).count();
-                println!("{how:<9} {text}: {n} ({name}), text the same {}", v.text()? == v.ed.content.text);
-            } }
-            return Ok(());
-        }
         ["shots", dir] => return shots(&gfx, dir),
         [what @ ("live" | "perf"), log] => {
             let mut out = vec![];
