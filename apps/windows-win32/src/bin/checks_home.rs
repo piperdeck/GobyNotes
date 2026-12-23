@@ -239,12 +239,12 @@ fn anything_done_agrees_with_the_library(g: &Rc<Gfx>) -> Done {
     let mut random = Random(7);
     let keys = [VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_HOME, VK_END, VK_PRIOR, VK_NEXT, VK_DELETE, VK_SPACE, VK_TAB, VK_RETURN, VK_ESCAPE, VK_A];
     for step in 0..2_000 {
-        let m = [NONE, NONE, NONE, CTRL, SHIFT, Mods { ctrl: true, shift: true, alt: false }][random.below(6)];
+        let m = &[NONE, NONE, NONE, CTRL, SHIFT, Mods { ctrl: true, shift: true, alt: false }][random.below(6)];
         let (x, y) = (random.below(980) as f32, random.below(640) as f32);
         let what = match random.below(12) {
-            0..=3 => { let k = keys[random.below(keys.len())]; h.key(k, &m); format!("{k:?}") }
-            4 | 5 => { h.press(x, y, &m); h.released(x, y); format!("a click at {x}, {y}") }
-            6 => { h.press(x, y, &m); h.moved(x + 9.0, y); let (x, y) = (random.below(208) as f32, random.below(130) as f32); h.moved(x, y); h.released(x, y); "a drag".into() }
+            0..=3 => { let k = keys[random.below(keys.len())]; h.key(k, m); format!("{k:?}") }
+            4 | 5 => { h.press(x, y, m); h.released(x, y); format!("a click at {x}, {y}") }
+            6 => { h.press(x, y, m); h.moved(x + 9.0, y); let (x, y) = (random.below(208) as f32, random.below(130) as f32); h.moved(x, y); h.released(x, y); "a drag".into() }
             7 => { let q = ["", "", "a", "#ho", "the 9:40", "京都", "zzz"][random.below(7)]; h.search(q); format!("searching {q:?}") }
             8 => { h.scroll_to(random.below(5_000) as f32); "scrolling".into() }
             9 => { let c = h.commands(); if !c.is_empty() { h.command(c[random.below(c.len())].0); } "a command".into() }
