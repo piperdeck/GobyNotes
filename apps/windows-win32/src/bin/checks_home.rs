@@ -201,17 +201,19 @@ fn picture(g: &Gfx, h: &mut Home, w: f32, high: f32) -> std::result::Result<(IWI
         let made = g.wic.CreateBitmap(pw, ph, &GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad)?;
         let how = D2D1_RENDER_TARGET_PROPERTIES { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96.0, dpiY: 96.0, ..Default::default() };
         let to = g.d2d.CreateWicBitmapRenderTarget(&made, &how)?;
-        h.draw(&to, true)?;
+        while !h.draw(&to, true)? {}
         let mut bytes = vec![0u8; (pw * ph * 4) as usize];
         made.CopyPixels(std::ptr::null(), pw * 4, &mut bytes)?;
         Ok((made, bytes))
     }
 }
-fn cards_look_like_their_notes(g: &Rc<Gfx>) -> Done {
+fn cards_look_like_their_notes(g: &Rc<Gfx>) -> Done { cards(g, HWND::default()) }
+/// `window`: any, for the screen's own scale (over SSH it's always 100%).
+fn cards(g: &Rc<Gfx>, window: HWND) -> Done {
     let words = "words ".repeat(20_000);
     let f = Folder::new("cards", vec![note(1, "Mint", r#","color":"mint","styles":[{"line":0,"style":"heading","level":1}]"#), note(2, "", r#","color":"coral""#), note(3, &words, ""),
         note(4, r"one\n\nthree", r#","color":"chalk","styles":[{"line":0,"style":"bullet"},{"line":2,"style":"bullet"}]"#)]);
-    let h = &mut home(&f, g, false)?;
+    let h = &mut Home::new(f.1.clone(), g.clone(), window, (980.0, 640.0), 1.0, Some(false))?;
     h.grid = true;
     let clock = Instant::now();
     let (_, bytes) = picture(g, h, 980.0, 640.0)?;
@@ -367,7 +369,8 @@ fn live(g: &Rc<Gfx>, log: &str, out: &mut Vec<String>) -> Done {
     // Only ever into this check's own windows.
     let send = |all: &[INPUT]| -> Done { yes!(mine(), "another program's window is in front"); yes!(unsafe { SendInput(all, size_of::<INPUT>() as i32) } == all.len() as u32, "Windows took no input"); Ok(()) };
     let chord = |keys: &[VIRTUAL_KEY]| -> Done { send(&keys.iter().map(|k| key(*k, false)).chain(keys.iter().rev().map(|k| key(*k, true))).collect::<Vec<_>>())?; wait(60); Ok(()) };
-    let mut check = |what: &str, got: String, wanted: &str| out.push(if got == wanted { format!("ok    {what}: {got}") } else { format!("FAIL  {what}: {got}, wanted {wanted}") });
+    let said = std::cell::RefCell::new(out);
+    let check = |what: &str, got: String, wanted: &str| said.borrow_mut().push(if got == wanted { format!("ok    {what}: {got}") } else { format!("FAIL  {what}: {got}, wanted {wanted}") });
     let png = |name: &str| format!("{}-{name}.png", log.trim_end_matches(".txt"));
     let result = (|| -> Done {
         seen(g, handle, &png("list-light"))?;
@@ -477,6 +480,9 @@ fn live(g: &Rc<Gfx>, log: &str, out: &mut Vec<String>) -> Done {
         while !reader.is_finished() { wait(20); }
         let (notes, side) = { let h = it.borrow(); (h.shown.len(), 3 + h.tags.len()) };
         check("a screen reader", match reader.join().map_err(|_| "panicked")? { Ok(s) => s, Err(e) => e.to_string() }, &format!("{notes} notes, {side} in the sidebar, Sort/Show as a grid/New Note, search true, chosen true, focused true, unnamed 0"));
+
+        said.borrow_mut().push(format!("TEMP with no window: {:?}", cards(g, HWND::default()).map_err(|e| e.to_string().chars().take(90).collect::<String>())));
+        check("the grid's cards, at the screen's own scale", match cards(g, handle) { Ok(()) => "right".into(), Err(e) => e.to_string() }, "right");
 
         // The grid, by its button; then in the dark, with a menu open.
         it.borrow_mut().invoke(&Part::Layout);

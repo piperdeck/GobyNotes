@@ -728,11 +728,12 @@ impl Home {
         let p = |v: f32| (v * self.scale).round();
         let (w, h) = (p(CARD.0), p(CARD.1));
         let look = window::look(&ed, self.theme.dark);
-        let mut view = View::new(ed, None, self.gfx.clone(), look, scale, HWND::default(), RECT { left: p(12.0) as i32, top: p(8.0) as i32, right: (w - p(8.0)) as i32, bottom: (h - p(24.0)) as i32 })?;
+        // (With the window, though it's not in it: without one, RichEdit lays text out for the screen's scale, but draws it
+        // for 100%.)
+        let mut view = View::new(ed, None, self.gfx.clone(), look, scale, self.handle, RECT { left: p(12.0) as i32, top: p(8.0) as i32, right: (w - p(8.0)) as i32, bottom: (h - p(24.0)) as i32 })?;
         view.for_show();
         unsafe {
-            // (Both sizes, or it's given a DPI of its own, which RichEdit goes by.)
-            let room = to.CreateCompatibleRenderTarget(Some(&D2D_SIZE_F { width: w, height: h }), Some(&D2D_SIZE_U { width: w as u32, height: h as u32 }), None, D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE)?;
+            let room = to.CreateCompatibleRenderTarget(None, Some(&D2D_SIZE_U { width: w as u32, height: h as u32 }), None, D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE)?;
             room.BeginDraw();
             room.Clear(Some(&color(look.paper, 1.0)));
             let done = view.draw(&room);
