@@ -7,7 +7,6 @@ use goby_core::editor::{Cell as Held, CellRange, Table};
 use serde_json::Value as Json;
 use std::cell::Cell;
 use std::ffi::c_void;
-use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_ALIASED;
 use windows::Win32::Graphics::DirectWrite::*;

@@ -6,7 +6,7 @@
 use goby_core::editor::ffi::Bound;
 use goby_core::editor::{Editor, Input, content::Content};
 use goby_core::library::NoteLibrary;
-use goby_win32::{draw::*, files::Files, view::*, window};
+use goby_win32::{table::Hit, draw::*, files::Files, view::*, window};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -251,11 +251,11 @@ fn a_cell_is_edited_in_place(g: &Rc<Gfx>) -> Done {
     same!((cell(v, 0, 1).as_str(), text(v).as_str()), ("twos!", "above\n\u{FFFC}\nbelow"), "in the note's table, not its text");
     press(v, VK_Z, &CTRL)?;
     same!((cell(v, 0, 1), text(v.editing().ok_or("still editing")?)), ("two".to_string(), "two".to_string()), "undone in both");
-    press(v, VK_TAB, &NONE)?;
+    press(v, VK_RETURN, &NONE)?; press(v, VK_LEFT, &CTRL)?;
     typed(v, "4")?;
-    same!(cell(v, 1, 0), "34", "Tab goes on to the next cell");
+    same!(cell(v, 1, 0), "4", "typing replaces what a cell held");
     press(v, VK_ESCAPE, &NONE)?;
-    yes!(v.editing().is_none(), "Escape goes back to the note");
+    yes!(v.editing().is_none() && ranges(v) == [(6, 1)], "Escape goes back to the note, the table selected");
     v.select(0, 0)?;
     typed(v, "x")?;
     same!(v.ed.tables(), vec![7], "the table moves with the text");
@@ -581,6 +581,267 @@ fn math_is_edited_and_answered(g: &Rc<Gfx>) -> Done {
     agree(v)
 }
 
+/// The first table's cells: | between columns, / between rows.
+fn cells(v: &View) -> String {
+    let Some(at) = v.ed.tables().first().copied() else { return "none".into() };
+    v.ed.table(at).unwrap().cells.iter().map(|r| r.iter().map(|c| String::from_utf16_lossy(&c.text.text)).collect::<Vec<_>>().join("|")).collect::<Vec<_>>().join("/")
+}
+fn table(rows: &str) -> String { format!(r#","tables":[{{"location":0,"cells":{rows}}}]"#) }
+fn cell_at(v: &View, row: usize, column: usize) -> Result<(f32, f32), String> { middle(v.cell_rect(v.ed.tables()[0], row, column)) }
+fn drag(v: &mut View, from: (f32, f32), to: (f32, f32)) -> Done {
+    v.down(from.0, from.1, 1, &NONE)?;
+    v.moved((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0, &NONE)?;
+    v.moved(to.0, to.1, &NONE)?;
+    v.up(to.0, to.1, &NONE)?;
+    Ok(())
+}
+const ALT_SHIFT: Mods = Mods { alt: true, shift: true, ctrl: false };
+
+fn tables_are_typed_in(g: &Rc<Gfx>) -> Done {
+    let v = &mut view(g, &note("", ""), 460, 640, 1.0, false)?;
+    typed(v, ";table ")?;
+    // Tab adds a column, and Return a row, under the column Tab started from.
+    typed(v, "Item")?; press(v, VK_TAB, &NONE)?; typed(v, "Cost")?; press(v, VK_RETURN, &NONE)?;
+    same!((cells(v).as_str(), v.active()), ("Item|Cost/|", Some((1, 0))), "a row and a column");
+    // A cell takes the note's typing: triggers for its styles, formatting.
+    typed(v, "-[tea (hot)")?;
+    press(v, VK_RETURN, &CTRL)?;
+    press(v, VK_TAB, &NONE)?; typed(v, "3")?; press(v, VK_A, &CTRL)?; press(v, VK_B, &CTRL)?;
+    same!(cells(v), "Item|Cost/tea (hot)|3", "typed");
+    let t = |v: &View| v.ed.table(v.ed.tables()[0]).unwrap();
+    yes!(t(v).cells[1][0].style.as_ref().is_some_and(|s| s["checked"] == true), "ticked");
+    yes!(t(v).cells[1][1].text.marks.iter().any(|m| m.0 == "bold"), "bold");
+    agree(v)?;
+    shot(g, v, 460, 640, 1.0)?;
+    // Undo takes back a cell's whole edit, then the one before.
+    press(v, VK_Z, &CTRL)?; same!(cells(v), "Item|Cost/tea (hot)|", "undone");
+    press(v, VK_Z, &CTRL)?; same!(cells(v), "Item|Cost/|", "undone again");
+    press(v, VK_Y, &CTRL)?; same!(cells(v), "Item|Cost/tea (hot)|", "redone");
+    agree(v)
+}
+
+fn tables_are_moved_through_and_left(g: &Rc<Gfx>) -> Done {
+    let v = &mut view(g, &note("above\\n\u{FFFC}\\nbelow", r#","tables":[{"location":6,"cells":[["ab","cd"],["ef","gh"]]}]"#), 460, 640, 1.0, false)?;
+    v.select(5, 5)?;
+    press(v, VK_RIGHT, &NONE)?; same!(v.active(), Some((0, 0)), "in from above");
+    // Through the cells as one text, wrapping between rows, and out of the last.
+    for _ in 0..3 { press(v, VK_RIGHT, &NONE)?; }
+    same!(v.active(), Some((0, 1)), "on to the next");
+    for _ in 0..3 { press(v, VK_RIGHT, &NONE)?; }
+    same!(v.active(), Some((1, 0)), "and the next row");
+    press(v, VK_UP, &NONE)?; same!(v.active(), Some((0, 0)), "up");
+    press(v, VK_DOWN, &CTRL)?; press(v, VK_DOWN, &CTRL)?;
+    same!((v.active(), ranges(v)), (None, vec![(8, 0)]), "out below");
+    press(v, VK_UP, &NONE)?; same!(v.active(), Some((1, 0)), "in from below");
+    press(v, VK_UP, &ALT_SHIFT)?;
+    same!((cells(v).as_str(), v.active()), ("ef|gh/ab|cd", Some((0, 0))), "the row moved");
+    press(v, VK_RETURN, &ALT_SHIFT)?;
+    typed(v, "x")?;
+    same!(cells(v), "ef|x|gh/ab||cd", "a column added");
+    // Shift and an arrow go on from a cell's text into cells.
+    press(v, VK_A, &CTRL)?; press(v, VK_DOWN, &SHIFT)?;
+    yes!(v.chosen.is_some(), "cells selected");
+    press(v, VK_B, &CTRL)?;
+    press(v, VK_DELETE, &BOTH)?;
+    same!(cells(v), "ef|gh/ab|cd", "the column deleted");
+    agree(v)?;
+    press(v, VK_ESCAPE, &NONE)?;
+    same!(ranges(v), [(6, 1)], "the table selected");
+    press(v, VK_BACK, &NONE)?;
+    same!(v.ed.tables().len(), 0, "and deleted");
+    agree(v)?;
+    v.undo()?;
+    same!(cells(v), "ef|gh/ab|cd", "and back");
+    // Up out of a table that's first makes a line above it.
+    let v = &mut view(g, &note("\u{FFFC}", &table(r#"[["a"]]"#)), 460, 640, 1.0, false)?;
+    v.edit_cell(0, 0, 0)?;
+    press(v, VK_UP, &NONE)?;
+    same!((text(v).as_str(), ranges(v)), ("\n\u{FFFC}", vec![(0, 0)]), "a line made above");
+    agree(v)
+}
+
+fn tables_are_selected_copied_and_dragged(g: &Rc<Gfx>) -> Done {
+    let v = &mut view(g, &note("\u{FFFC}\\n", r#","tables":[{"location":0,"cells":[["a","b","c"],["d","e","f"],["g","h","i"]],"styles":[[{},{},{}],[{"style":"checklist","checked":false},{},{}],[{},{},{}]]}]"#), 460, 640, 1.0, false)?;
+    // A click goes into a cell, its text selected; a drag selects cells.
+    let p = cell_at(v, 0, 1)?; click(v, p, &NONE)?;
+    same!((v.active(), v.editing().ok_or("not editing")?.ends()), (Some((0, 1)), (0, 1)), "clicked");
+    let (from, to) = (cell_at(v, 1, 1)?, cell_at(v, 0, 2)?);
+    drag(v, from, to)?;
+    let c = v.copied().ok_or("nothing selected")?;
+    same!(c.markdown, "b\tc\ne\tf", "copied");
+    let own = serde_json::Value::Object(c.note).to_string();
+    // Put in at the last cell, adding a row and a column.
+    let p = cell_at(v, 2, 2)?; click(v, p, &NONE)?;
+    v.paste(Some(&own), Some(c.markdown), false)?;
+    same!(cells(v), "a|b|c|/d|e|f|/g|h|b|c/||e|f", "pasted");
+    press(v, VK_DELETE, &NONE)?;
+    same!(cells(v), "a|b|c|/d|e|f|/g|h||/|||", "emptied");
+    agree(v)?;
+    v.leave_table()?;
+    same!(cells(v), "a|b|c/d|e|f/g|h|", "its empty edges dropped");
+    // A checkbox ticks with a click, without going into its cell.
+    let r = v.cell_rect(0, 1, 0).ok_or("no cell")?;
+    click(v, (r.left + 16.0, r.top + 13.0), &NONE)?;
+    yes!(v.active().is_none() && v.ed.table(0).unwrap().cells[1][0].style.as_ref().unwrap()["checked"] == true, "ticked");
+    // A column dragged by its handle, and its edge to make it wider.
+    let place = |v: &View, h: Hit| v.handle_place(0, h).ok_or("no handle");
+    let (from, to) = (place(v, Hit::Column(0))?, place(v, Hit::Column(2))?);
+    drag(v, from, to)?;
+    same!(cells(v), "b|c|a/e|f|d/h||g", "a column moved");
+    v.undo()?;
+    let (from, to) = (place(v, Hit::Row(2))?, place(v, Hit::Row(0))?);
+    drag(v, from, to)?;
+    same!(cells(v), "g|h|/a|b|c/d|e|f", "a row moved");
+    v.undo()?;
+    let from = place(v, Hit::ColumnEdge(1))?;
+    drag(v, from, (from.0 + 60.0, from.1))?;
+    yes!(v.ed.table(0).unwrap().widths[1].as_f64().is_some(), "a width set");
+    let (x, y) = place(v, Hit::ColumnEdge(1))?;
+    v.down(x, y, 2, &NONE)?; v.up(x, y, &NONE)?;
+    yes!(v.ed.table(0).unwrap().widths[1].as_f64().is_none(), "and automatic again");
+    // Its menu.
+    let (x, y) = place(v, Hit::Row(1))?;
+    v.right_down(x, y)?;
+    let (menu, only) = v.table_menu(false);
+    let names: Vec<_> = menu.iter().flatten().map(|m| m.0).collect();
+    same!((only, names), (true, vec!["Insert Row Above", "Insert Row Below", "Delete Row", "Freeze Up to This Row", "Maximum Height…", "Reset Maximum Height", "Delete Table"]), "a row's menu");
+    v.table_act(menu[4].clone().unwrap().1)?;
+    same!(v.ed.table(0).unwrap().frozen_rows, 2, "frozen");
+    v.table_act(menu[1].clone().unwrap().1)?;
+    same!((cells(v).as_str(), v.active()), ("a|b|c/d|e|f/||/g|h|", Some((2, 0))), "a row put in, and gone into");
+    agree(v)
+}
+
+fn wide_and_long_tables_scroll(g: &Rc<Gfx>) -> Done {
+    let row = |r: usize| format!("[{}]", (0..12).map(|c| format!("\"r{r} c{c}\"")).collect::<Vec<_>>().join(","));
+    let rows = (0..40).map(row).collect::<Vec<_>>().join(",");
+    let v = &mut view(g, &note("\u{FFFC}\\nafter", &format!(r#","tables":[{{"location":0,"cells":[{rows}],"frozenRows":1,"frozenColumns":1}}]"#)), 460, 640, 1.0, false)?;
+    same!((v.ed.table(0).unwrap().frozen_rows, v.ed.table(0).unwrap().frozen_columns), (1, 1), "frozen");
+    v.edit_cell(0, 30, 10)?;
+    let r = |v: &View, a, b| v.cell_rect(0, a, b).unwrap();
+    let cell = r(v, 30, 10);
+    yes!(cell.right <= 460.0 && cell.bottom <= 640.0 && cell.top > 34.0, "in sight: {cell:?}");
+    yes!(r(v, 0, 10).top >= 34.0 && r(v, 0, 10).top < 60.0, "the first row stays at the top: {:?}", r(v, 0, 10));
+    yes!(r(v, 30, 0).left < 60.0, "and the first column at the left");
+    yes!(r(v, 1, 1).right < r(v, 1, 0).right, "the rest goes under them");
+    shot(g, v, 460, 640, 1.0)?;
+    v.scroll_table(cell.left, cell.top + 5.0, -5000.0);
+    yes!(r(v, 1, 1).left >= r(v, 1, 0).right, "scrolled back");
+    // Narrower, it still fits.
+    v.place(window::text_area(300, 640, 1.0))?;
+    yes!(v.boxes(0, 1).iter().all(|b| b.right <= 300.0), "as wide as there's room for");
+    agree(v)
+}
+
+fn several_cursors_in_a_table(g: &Rc<Gfx>) -> Done {
+    let v = &mut view(g, &note("\u{FFFC}\\nafter", &table(r#"[["one","two"],["three","four"]]"#)), 460, 640, 1.0, false)?;
+    let places = |v: &View| { let mut all: Vec<_> = v.spots().iter().map(|s| (s.0, s.1, s.2.0.min(s.2.1), s.2.0.abs_diff(s.2.1))).collect(); all.sort(); all };
+    // Alt+click in another cell selects its text, and again puts a caret there.
+    let p = cell_at(v, 0, 0)?; click(v, p, &NONE)?;
+    press(v, VK_END, &NONE)?;
+    let p = cell_at(v, 1, 1)?; click(v, p, &ALT)?;
+    same!(places(v), [(0, 0, 3, 0), (1, 1, 0, 4)], "another cell's text");
+    press(v, VK_END, &NONE)?;
+    typed(v, "(x")?;
+    same!(cells(v), "one(x)|two/three|four(x)", "typed in both");
+    same!(places(v), [(0, 0, 5, 0), (1, 1, 6, 0)], "the cursors go along");
+    agree(v)?;
+    // One undo takes the typing back and puts the cursors back; redo does it again.
+    press(v, VK_Z, &CTRL)?;
+    same!((cells(v).as_str(), places(v)), ("one|two/three|four", vec![(0, 0, 3, 0), (1, 1, 4, 0)]), "undone");
+    press(v, VK_Y, &CTRL)?; same!(cells(v), "one(x)|two/three|four(x)", "redone");
+    press(v, VK_Z, &CTRL)?;
+    // The arrows go from cell to cell, none leaving the table; Tab takes every cursor along.
+    press(v, VK_RIGHT, &NONE)?;
+    same!(places(v), [(0, 1, 0, 0), (1, 1, 4, 0)], "→");
+    press(v, VK_TAB, &SHIFT)?;
+    same!(places(v), [(0, 0, 0, 3), (1, 0, 0, 5)], "Shift+Tab");
+    let c = v.copied().ok_or("nothing copied")?;
+    same!(c.plain, "one\nthree", "copied, one a line");
+    press(v, VK_TAB, &NONE)?;
+    v.paste(Some(&serde_json::Value::Object(c.note).to_string()), Some(c.plain), false)?;
+    same!(cells(v), "one|one/three|three", "pasted, one each");
+    press(v, VK_B, &CTRL)?;
+    shot(g, v, 460, 640, 1.0)?;
+    press(v, VK_ESCAPE, &NONE)?;
+    same!(v.spots().len(), 1, "Escape leaves one");
+    typed(v, "!")?;
+    same!(cells(v).matches('!').count(), 1, "typed in one");
+    agree(v)?;
+    // Several in the cell being edited, and gone with a plain click.
+    let r = { let (r, c) = v.active().ok_or("not editing")?; v.cell_rect(0, r, c).unwrap() };
+    click(v, (r.left + 8.0, r.top + 13.0), &ALT)?;
+    same!(v.spots().len(), 2, "two in one cell");
+    typed(v, "-")?;
+    same!(cells(v).matches('-').count(), 2, "typed at both");
+    let p = cell_at(v, 0, 0)?; click(v, p, &NONE)?;
+    same!(v.spots().len(), 1, "a plain click");
+    agree(v)
+}
+
+fn changes_from_elsewhere_in_a_table(g: &Rc<Gfx>) -> Done {
+    let v = &mut view(g, &note("\u{FFFC}\\nafter", &table(r#"[["one","two"],["three","four"]]"#)), 460, 640, 1.0, false)?;
+    v.edit_cell(0, 1, 1)?;
+    typed(v, "!")?;
+    // A row put in above the cell being edited, which is gone on with.
+    let file = |v: &View| serde_json::Value::Object(v.ed.content.to_note()).to_string();
+    let mut other = view(g, &file(v), 460, 640, 1.0, false)?;
+    other.edit_cell(0, 0, 0)?;
+    typed(&mut other, "x")?;
+    other.table_act(goby_win32::cells::TableAct::InsertRow(1))?;
+    typed(&mut other, "new")?;
+    yes!(v.receive(&file(&other))?, "received");
+    same!((cells(v).as_str(), v.active()), ("onex|two/new|/three|four!", Some((2, 1))), "the same cell");
+    typed(v, "?")?;
+    same!(cells(v), "onex|two/new|/three|four!?", "gone on with");
+    agree(v)?;
+    // The table deleted: back in the note's text.
+    yes!(v.receive(&note("after", ""))?, "received");
+    same!((text(v).as_str(), v.active()), ("after", None), "gone");
+    typed(v, "y")?;
+    same!(text(v), "yafter", "typed in the note");
+    agree(v)
+}
+
+/// Keys and clicks at random in a table: the note's always holds what the cell shows.
+fn anything_done_in_a_table_agrees(g: &Rc<Gfx>) -> Done {
+    let mut random = Random(11);
+    for round in 0..4 {
+        let v = &mut view(g, &note("above\\n\u{FFFC}\\nbelow", r#","tables":[{"location":6,"cells":[["one","two","x"],["three",""," y"],["a b","c","d"]],"styles":[[{},{},{}],[{"style":"checklist","checked":false},{},{}],[{},{},{}]],"frozenRows":1}]"#), 360, 400, 1.0, false)?;
+        v.edit_cell(6, 1, 1)?;
+        let mut did = vec![];
+        for _ in 0..150 {
+            let keys = [VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_TAB, VK_RETURN, VK_BACK, VK_DELETE, VK_HOME, VK_END, VK_ESCAPE, VK_A, VK_B, VK_Z, VK_Y];
+            let p = (random.below(340) as f32, 34.0 + random.below(200) as f32);
+            match random.below(10) {
+                0..2 => { let t = ["a", "b c", "(", "é👍", "12"][random.below(5)]; did.push(format!("{t:?}")); v.typed(t)?; }
+                2..7 => {
+                    let k = keys[random.below(keys.len())];
+                    let m = if matches!(k, VK_A | VK_B | VK_Z | VK_Y) { CTRL } else { [NONE, NONE, SHIFT, CTRL, ALT_SHIFT][random.below(5)].clone() };
+                    did.push(format!("{k:?} {}{}{}", m.ctrl as u8, m.shift as u8, m.alt as u8));
+                    v.key(k, &m)?;
+                }
+                7 => { did.push(format!("click {p:?}")); click(v, p, &NONE)?; }
+                8 => { did.push(format!("Alt+click {p:?}")); click(v, p, &ALT)?; }
+                _ => { let to = (random.below(340) as f32, 34.0 + random.below(200) as f32); did.push(format!("drag {p:?} {to:?}")); drag(v, p, to)?; }
+            }
+            v.ask = None;
+            let last = || format!("round {round}, after {}", did[did.len().saturating_sub(6)..].join(", "));
+            agree(v).map_err(|e| format!("{}: {e}", last()))?;
+            if let (Some((r, c)), Some(at)) = (v.active(), v.ed.tables().first().copied()) {
+                let held = v.ed.cell_editor(at, r, c).ok_or_else(|| format!("{}: the cell's gone", last()))?.content.text;
+                let shown = text(v.editing().unwrap());
+                same!(shown, String::from_utf16_lossy(&held), "{}", last());
+                let n = shown.encode_utf16().count();
+                yes!(v.spots().iter().all(|s| (s.0, s.1) != (r, c) || s.2.0.max(s.2.1) <= n), "{}: a cursor past the end", last());
+            }
+            if v.ed.tables().is_empty() { break; }
+        }
+        shot(g, v, 360, 400, 1.0)?;
+    }
+    Ok(())
+}
+
 fn anything_done_agrees(g: &Rc<Gfx>) -> Done {
     let v = &mut view(g, &trial(), 460, 640, 1.0, false)?;
     let mut random = Random(20261223);
@@ -827,6 +1088,13 @@ fn main() -> Done {
         ("smart_checklists_put_checked_items_away", smart_checklists_put_checked_items_away),
         ("circles_and_chevrons_are_clicked", circles_and_chevrons_are_clicked),
         ("math_is_edited_and_answered", math_is_edited_and_answered),
+        ("tables_are_typed_in", tables_are_typed_in),
+        ("tables_are_moved_through_and_left", tables_are_moved_through_and_left),
+        ("tables_are_selected_copied_and_dragged", tables_are_selected_copied_and_dragged),
+        ("wide_and_long_tables_scroll", wide_and_long_tables_scroll),
+        ("several_cursors_in_a_table", several_cursors_in_a_table),
+        ("changes_from_elsewhere_in_a_table", changes_from_elsewhere_in_a_table),
+        ("anything_done_in_a_table_agrees", anything_done_in_a_table_agrees),
         ("anything_done_agrees", anything_done_agrees),
     ];
     let mut failed = 0;
