@@ -1049,6 +1049,7 @@ fn live(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
     let unicode = |t: &str| -> Done { for c in t.encode_utf16() { send(&[one(VIRTUAL_KEY(0), c, 4), one(VIRTUAL_KEY(0), c, 6)])?; } Ok(()) };
     let mut check = |what: &str, got: String, wanted: &str| out.push(if got == wanted { format!("ok    {what}: {got:?}") } else { format!("FAIL  {what}: {got:?}, wanted {wanted:?}") });
     let now = || text(&w.borrow().view);
+    let mut out2: Vec<String> = vec![];
 
     for k in [&[VK_OEM_MINUS][..], &[VK_SPACE], &[VK_SHIFT, VK_M], &[VK_I], &[VK_RETURN], &[VK_TAB], &[VK_A]] { chord(k)?; }
     check("typing, Return and Tab", now(), "Mi\n\ta");
@@ -1068,24 +1069,111 @@ fn live(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
     check("text another program types", now(), "Mi\n\ta日本👍");
     agree(&w.borrow().view)?;
 
-    // US-International, whose ' " ` ~ ^ are dead keys. Only for this window, and unloaded again.
-    unsafe {
-        let was = GetKeyboardLayout(0);
-        let mut had = vec![HKL::default(); GetKeyboardLayoutList(None) as usize];
-        GetKeyboardLayoutList(Some(&mut had));
-        let dead = LoadKeyboardLayoutW(windows::core::w!("00020409"), KLF_ACTIVATE)?;
-        wait(200);
-        let done = (|| -> Done {
-            chord(&[VK_CONTROL, VK_A])?; chord(&[VK_BACK])?;
-            for k in [VK_OEM_7, VK_E, VK_OEM_3, VK_A, VK_OEM_7, VK_SPACE] { chord(&[k])?; }
+    // Accents, on keyboards that have them as dead keys. Each only for this window, and unloaded again.
+    let on_keyboard = |name: windows::core::PCWSTR, f: &mut dyn FnMut() -> Done| -> Done {
+        unsafe {
+            let was = GetKeyboardLayout(0);
+            let mut had = vec![HKL::default(); GetKeyboardLayoutList(None) as usize];
+            GetKeyboardLayoutList(Some(&mut had));
+            let new = LoadKeyboardLayoutW(name, KLF_ACTIVATE)?;
+            wait(200);
+            let done = f();
+            let _ = ActivateKeyboardLayout(was, ACTIVATE_KEYBOARD_LAYOUT_FLAGS(0));
+            if !had.contains(&new) { let _ = UnloadKeyboardLayout(new); }
+            done
+        }
+    };
+    let clear = || -> Done { chord(&[VK_ESCAPE])?; chord(&[VK_CONTROL, VK_A])?; chord(&[VK_BACK])?; chord(&[VK_BACK]) };
+    const S: VIRTUAL_KEY = VK_SHIFT;
+    type Keys<'a> = &'a [&'a [VIRTUAL_KEY]];
+    let quote: &[VIRTUAL_KEY] = &[VK_OEM_7];
+    let us: &[(&str, Keys, &str)] = &[
+        ("letters with accents", &[quote, &[VK_E], &[VK_OEM_3], &[VK_A], &[S, VK_6], &[VK_O], &[S, VK_OEM_3], &[VK_N], &[S, VK_OEM_7], &[VK_U]], "éàôñü"),
+        ("' alone", &[&[VK_A], quote, &[VK_SPACE], &[VK_X]], "a'x"),
+        ("` alone", &[&[VK_A], &[VK_OEM_3], &[VK_SPACE], &[VK_X]], "a`x"),
+        ("~ alone", &[&[VK_A], &[S, VK_OEM_3], &[VK_SPACE], &[VK_X]], "a~x"),
+        ("^ alone", &[&[VK_A], &[S, VK_6], &[VK_SPACE], &[VK_X]], "a^x"),
+        ("\" alone", &[&[VK_A], &[S, VK_OEM_7], &[VK_SPACE], &[VK_X]], "a\"x"),
+        ("' at the start", &[quote, &[VK_SPACE]], "'"),
+        ("~ and ^ twice", &[&[S, VK_OEM_3], &[S, VK_OEM_3], &[S, VK_6], &[S, VK_6]], "~~^^"),
+        ("an accent its letter can't have", &[quote, &[VK_X]], "'x"),
+        ("one, then another", &[&[S, VK_6], &[VK_OEM_3], &[VK_X]], "^`x"),
+        ("an accent, then Backspace", &[&[VK_A], &[VK_B], &[S, VK_6], &[VK_BACK]], "ab"),
+        ("an accent, then Return", &[&[VK_A], &[S, VK_6], &[VK_RETURN], &[VK_B]], "a^\nb"),
+        ("an accent, then Tab", &[&[VK_A], &[S, VK_6], &[VK_TAB], &[VK_B]], "a^\tb"),
+        ("an accent over what's selected", &[&[VK_A], &[VK_B], &[S, VK_LEFT], &[S, VK_6], &[VK_SPACE]], "a^"),
+        ("an accent, undone", &[&[VK_A], &[VK_SPACE], &[S, VK_6], &[VK_SPACE], &[VK_CONTROL, VK_Z]], ""),
+    ];
+    let spanish: &[(&str, Keys, &str)] = &[
+        ("´ ¨ ` and ^ alone (Spanish)", &[&[VK_OEM_7], &[VK_SPACE], &[S, VK_OEM_7], &[VK_SPACE], &[VK_OEM_1], &[VK_SPACE], &[S, VK_OEM_1], &[VK_SPACE], &[VK_X]], "´¨`^x"),
+        ("ñ and ~ from AltGr (Spanish)", &[&[VK_CONTROL, VK_MENU, VK_4], &[VK_N], &[VK_CONTROL, VK_MENU, VK_4], &[VK_SPACE]], "ñ~"),
+    ];
+    let french: &[(&str, Keys, &str)] = &[("^ ¨ and ê (French)", &[&[VK_OEM_6], &[VK_SPACE], &[S, VK_OEM_6], &[VK_SPACE], &[VK_OEM_6], &[VK_E]], "^¨ê")];
+    let german: &[(&str, Keys, &str)] = &[("^ ´ ` and é (German)", &[&[VK_OEM_5], &[VK_SPACE], &[VK_OEM_6], &[VK_SPACE], &[S, VK_OEM_6], &[VK_SPACE], &[VK_OEM_6], &[VK_E]], "^´`é")];
+    use windows::core::w as wide;
+    for (keyboard, cases) in [(wide!("00020409"), us), (wide!("0000040a"), spanish), (wide!("0000040c"), french), (wide!("00000407"), german)] {
+        on_keyboard(keyboard, &mut || {
+            for (what, keys, wanted) in cases {
+                clear()?;
+                for k in *keys { chord(k)?; }
+                check(what, now(), wanted);
+                agree(&w.borrow().view)?;
+            }
             Ok(())
-        })();
-        let _ = ActivateKeyboardLayout(was, ACTIVATE_KEYBOARD_LAYOUT_FLAGS(0));
-        if !had.contains(&dead) { let _ = UnloadKeyboardLayout(dead); }
-        done?;
+        })?;
     }
-    check("dead keys", now(), "éà'");
+    // At every cursor, and in a cell.
+    on_keyboard(wide!("00020409"), &mut || {
+        clear()?; unicode("a b")?;
+        w.borrow_mut().view.set_cursors(&[(1, 1), (3, 3)])?;
+        for k in [&[S, VK_6][..], &[VK_SPACE], quote, &[VK_E]] { chord(k)?; }
+        check("accents at two cursors", now(), "a^é b^é");
+        clear()?; unicode(";table a")?;
+        for k in [&[S, VK_6][..], &[VK_SPACE], quote, &[VK_E], &[S, VK_6], &[VK_TAB]] { chord(k)?; }
+        check("accents in a cell", cells(&w.borrow().view), "a^é^|");
+        agree(&w.borrow().view)?;
+        chord(&[VK_ESCAPE])?; chord(&[VK_DELETE])?;
+        Ok(())
+    })?;
+    clear()?;
 
+    // Input methods, for this program only: nobody's settings change.
+    for (what, language, class, profile, keys) in [
+        ("Japanese", 0x411u16, 0x03b5835f_f03c_411b_9ce2_aa23e1171e36u128, 0xA76C93D9_5523_4E90_AAFA_4DB112F9AC76u128, "NIHONGO"),
+        ("Chinese (Pinyin)", 0x804, 0x81d4e9c9_1d3b_41bc_9e6c_4b40bf79e35e, 0xFA550B04_5AD7_411f_A5AC_CA038EC515D7, "NIHAO"),
+        ("Chinese (Bopomofo)", 0x404, 0xB115690A_EA02_48D5_A231_E3578D2FDF80, 0xB2F9C502_1742_11D4_9790_0080C882687E, "SU3CL3"),
+    ] {
+        use windows::Win32::UI::{TextServices::*, Input::Ime::*};
+        use windows::core::GUID;
+        let done = (|| -> Done { unsafe {
+            let all: ITfInputProcessorProfileMgr = windows::Win32::System::Com::CoCreateInstance(&CLSID_TF_InputProcessorProfiles, None, windows::Win32::System::Com::CLSCTX_INPROC_SERVER)?;
+            let mut was = TF_INPUTPROCESSORPROFILE::default();
+            all.GetActiveProfile(&GUID_TFCAT_TIP_KEYBOARD, &mut was)?;
+            all.ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, language, &GUID::from_u128(class), &GUID::from_u128(profile), HKL::default(), TF_IPPMF_FORPROCESS | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE)?;
+            wait(1000);
+            let done = (|| -> Done {
+                let c = ImmGetContext(handle);
+                out2.push(format!("{what}: context {:?}, opened {:?}", c, ImmSetOpenStatus(c, true)));
+                let _ = ImmReleaseContext(handle, c);
+                wait(300);
+                for k in keys.bytes() { chord(&[VIRTUAL_KEY(k as u16)])?; }
+                wait(300);
+                out2.push(format!("  typed: {:?}, the core has {:?}", String::from_utf16_lossy(&w.borrow().view.text()?), now()));
+                chord(&[VK_SPACE])?; wait(500);
+                out2.push(format!("  space: {:?}", String::from_utf16_lossy(&w.borrow().view.text()?)));
+                chord(&[VK_RETURN])?; wait(300);
+                out2.push(format!("  return: the core has {:?}", now()));
+                Ok(())
+            })();
+            let _ = all.ActivateProfile(was.dwProfileType, was.langid, &was.clsid, &was.guidProfile, was.hkl, TF_IPPMF_FORPROCESS | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE);
+            wait(300);
+            done
+        } })();
+        if let Err(e) = done { out2.push(format!("{what}: {e}")); }
+        clear()?;
+    }
+
+    for l in out2 { check("note", l.clone(), &l); }
     // The mouse, a menu, the clipboard and the box for a link's address, in a table.
     let click = |x: f32, y: f32, flags: &[MOUSE_EVENT_FLAGS]| -> Done {
         let s = unsafe { GetDpiForWindow(handle) } as f32 / 96.0;
