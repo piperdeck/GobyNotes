@@ -8,4 +8,6 @@ rem clang is for `ring`'s ARM64 assembly.
 set PATH=%USERPROFILE%\.cargo\bin;%PATH%;C:\Program Files\LLVM\bin
 set CARGO_TARGET_DIR=%~dp0..\build
 cargo build -q --release --locked --manifest-path "%~dp0..\Cargo.toml" || exit /b 1
-if not "%1"=="app" "%~dp0..\build\release\checks.exe" || exit /b 1
+if "%1"=="app" exit /b 0
+"%~dp0..\build\release\checks.exe" || exit /b 1
+"%~dp0..\build\release\checks_home.exe" || exit /b 1

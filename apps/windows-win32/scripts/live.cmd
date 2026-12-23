@@ -1,11 +1,13 @@
 @echo off
 rem Runs the live checks (or "perf") on the VM's desktop, in the signed-in session, since one started over SSH has none.
-rem   scripts\live.cmd [perf]
+rem   scripts\live.cmd [perf | home]   "home": All Notes' live checks.
 setlocal
 set EXE=%~dp0..\build\release\checks.exe
 set WHAT=%1
 if "%WHAT%"=="" set WHAT=live
 set LOG=%~dp0..\build\%WHAT%.txt
+if "%WHAT%"=="home" set EXE=%~dp0..\build\release\checks_home.exe
+if "%WHAT%"=="home" set WHAT=live
 if exist "%LOG%" del "%LOG%"
 rem (Through PowerShell, since schtasks can't make one that runs on battery.)
 powershell -NoProfile -Command "$a = New-ScheduledTaskAction -Execute '%EXE%' -Argument '%WHAT% \"%LOG%\"'; $p = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive; $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries; Register-ScheduledTask -TaskName 'Goby RichEdit live' -Action $a -Principal $p -Settings $s -Force | Start-ScheduledTask" || exit /b 1
