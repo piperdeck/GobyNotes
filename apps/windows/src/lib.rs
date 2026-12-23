@@ -2,6 +2,7 @@
 #![cfg(windows)]
 #[path = "../../../core/cxx/src/files.rs"]
 pub mod files;
+pub mod app;
 mod access;
 pub mod cells;
 pub mod clip;

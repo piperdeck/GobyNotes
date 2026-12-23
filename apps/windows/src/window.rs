@@ -72,6 +72,12 @@ pub fn start() -> Result<Rc<Gfx>> {
     Ok(Rc::new(Gfx::new()?))
 }
 
+/// The app's icon, at the size for a window or (`small`) the one for the taskbar's corner. The checks have none.
+pub fn icon(small: bool) -> HICON {
+    let (w, h) = if small { (SM_CXSMICON, SM_CYSMICON) } else { (SM_CXICON, SM_CYICON) };
+    unsafe { GetModuleHandleW(None).and_then(|m| LoadImageW(Some(m.into()), PCWSTR(1 as _), IMAGE_ICON, GetSystemMetrics(w), GetSystemMetrics(h), LR_SHARED)).map_or(HICON::default(), |i| HICON(i.0)) }
+}
+
 pub fn is_dark() -> bool {
     let (mut light, mut size) = (1u32, 4u32);
     unsafe { let _ = RegGetValueW(HKEY_CURRENT_USER, w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"), w!("AppsUseLightTheme"), RRF_RT_REG_DWORD, None, Some(&mut light as *mut _ as _), Some(&mut size)); }
@@ -113,7 +119,7 @@ pub struct NoteWindow { pub view: View, pub handle: HWND, gfx: Rc<Gfx>, scale: f
     question: Question,
     /// The last double-click, to tell a triple-click by: when and where.
     double: Option<(u32, i32, i32)>,
-    fixed_theme: bool, ends_app: bool,
+    fixed_theme: bool,
     /// Done as it closes.
     pub closing: Option<Box<dyn FnOnce()>> }
 
@@ -121,17 +127,17 @@ pub fn held(key: VIRTUAL_KEY) -> bool { unsafe { GetKeyState(key.0 as i32) < 0 }
 
 impl NoteWindow {
     /// `dark`: always, or never (none: as Windows is).
-    pub fn open(ed: Editor, bound: Option<Bound>, gfx: Rc<Gfx>, dark: Option<bool>, size: (f32, f32), ends_app: bool) -> Result<&'static RefCell<NoteWindow>> {
+    pub fn open(ed: Editor, bound: Option<Bound>, gfx: Rc<Gfx>, dark: Option<bool>, size: (f32, f32)) -> Result<&'static RefCell<NoteWindow>> {
         unsafe {
             let module = GetModuleHandleW(None)?;
-            let class = WNDCLASSW { lpfnWndProc: Some(procedure), hInstance: module.into(), lpszClassName: w!("GobyNote"), style: CS_DBLCLKS, ..Default::default() };
+            let class = WNDCLASSW { lpfnWndProc: Some(procedure), hInstance: module.into(), lpszClassName: w!("GobyNote"), style: CS_DBLCLKS, hIcon: icon(false), ..Default::default() };
             RegisterClassW(&class);
             let handle = CreateWindowExW(WINDOW_EX_STYLE(0), w!("GobyNote"), w!("Goby"), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 460, 640, None, None, Some(module.into()), None)?;
             let scale = GetDpiForWindow(handle) as f32 / 96.0;
             let look = look(&ed, dark.unwrap_or_else(is_dark));
             let view = View::new(ed, bound, gfx.clone(), look, scale, handle, text_area(460, 640, scale))?;
             // shortcut: never freed; the window lives as long as the app, or a check.
-            let it: &'static RefCell<NoteWindow> = Box::leak(Box::new(RefCell::new(NoteWindow { view, handle, gfx, scale, target: None, high: None, access: None, link: None, question: Question::Link, double: None, fixed_theme: dark.is_some(), ends_app, closing: None })));
+            let it: &'static RefCell<NoteWindow> = Box::leak(Box::new(RefCell::new(NoteWindow { view, handle, gfx, scale, target: None, high: None, access: None, link: None, question: Question::Link, double: None, fixed_theme: dark.is_some(), closing: None })));
             SetWindowLongPtrW(handle, GWLP_USERDATA, it as *const _ as isize);
             it.borrow().frame();
             SetWindowPos(handle, None, 0, 0, (size.0 * scale) as i32, (size.1 * scale) as i32, SWP_NOMOVE | SWP_NOZORDER | SWP_FRAMECHANGED)?;
@@ -435,7 +441,7 @@ impl NoteWindow {
                 if self.access.is_none() { self.access = Some(self.view.automation()?); }
                 Some(unsafe { UiaReturnRawElementProvider(self.handle, w, l, self.access.as_ref()) })
             }
-            WM_DESTROY => { if let Some(f) = self.closing.take() { f(); } if self.ends_app { unsafe { PostQuitMessage(0) } } DONE }
+            WM_DESTROY => { if let Some(f) = self.closing.take() { f(); } DONE }
             _ => None,
         })
     }

@@ -339,6 +339,81 @@ fn perf(g: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
 
 // MARK: On the desktop
 
+/// Storage that won't take a file for a while loses nothing: not what's written then, nor the older chunks it replaces.
+fn what_cant_be_saved_is_kept(_: &Rc<Gfx>) -> Done {
+    let f = Folder::new("unsaved", vec![]);
+    let files = Files::new(f.0.clone());
+    let dir = f.0.join("docs/N/shared");
+    files.put("docs/N/shared/snapshot/0".into(), b"old".to_vec());
+    // A folder where the new file's written first is in its way.
+    let way = dir.join("snapshot/.1.tmp");
+    std::fs::create_dir_all(&way)?;
+    files.put("docs/N/shared/snapshot/1".into(), b"new".to_vec());
+    files.remove("docs/N/shared/snapshot/0".into());
+    files.put("docs/N/device".into(), b"{}".to_vec());
+    yes!(files.unsaved() && std::fs::read(dir.join("snapshot/0"))? == b"old" && !dir.join("snapshot/1").exists(), "the old chunk stays until the new one's there");
+    let there: Vec<_> = files.load_prefix("docs/N/".into()).into_iter().map(|s| (s.key, s.data)).collect();
+    same!(there, [("docs/N/device".to_string(), b"{}".to_vec()), ("docs/N/shared/snapshot/1".into(), b"new".to_vec())], "read as it will be");
+    same!((files.load("docs/N/shared/snapshot/1".into()), files.load("docs/N/shared/snapshot/0".into())), (Some(b"new".to_vec()), None), "one at a time too");
+    std::fs::remove_dir(&way)?;
+    files.retry();
+    yes!(!files.unsaved() && std::fs::read(dir.join("snapshot/1"))? == b"new" && !dir.join("snapshot/0").exists() && f.0.join("docs/N/device").exists(), "saved once it can be, in order");
+    // A note whose saving failed as its chunks became a snapshot is whole again.
+    let library = NoteLibrary::new(Arc::new(Files::new(f.0.clone())));
+    std::fs::remove_dir_all(f.0.join("docs"))?;
+    library.load();
+    for n in 0..200 { library.save(note(1, &format!("words {n}"), "")); }
+    library.ids();
+    let again = NoteLibrary::new(Arc::new(Files::new(f.0.clone())));
+    same!(again.load().len(), 0, "unreadable notes");
+    yes!(again.note(id(1)).unwrap().contains("words 199"), "the last words");
+    Ok(())
+}
+
+/// Goby.exe itself, on a folder of its own: a second copy hands over to the first, and what's typed is there afterwards,
+/// whether it's quit or killed.
+fn one_copy_runs_and_saves(_: &Rc<Gfx>) -> Done {
+    let f = Folder::new("app", few());
+    f.1.ids();
+    let exe = std::env::current_exe()?.with_file_name("Goby.exe");
+    let start = |what: &str| std::process::Command::new(&exe).arg(what).env("GOBY_NOTES_DIR", &f.0).spawn();
+    let windows = |process: u32| { let (mut out, mut last) = (vec![], None); while let Ok(w) = unsafe { FindWindowExW(None, last, w!("GobyNote"), None) } { let mut p = 0; unsafe { GetWindowThreadProcessId(w, Some(&mut p)); } if p == process { out.push(w); } last = Some(w); } out };
+    let until = |what: &str, ok: &mut dyn FnMut() -> bool| -> Done { let end = Instant::now() + Duration::from_secs(10); while !ok() { yes!(Instant::now() < end, "never: {what}"); std::thread::sleep(Duration::from_millis(50)); } Ok(()) };
+    let kept = |id: &str| { let l = NoteLibrary::new(Arc::new(Files::new(f.0.clone()))); l.load(); (l.ids().len(), l.note(id.into()).unwrap_or_default()) };
+    let mut one = start(&id(4))?;
+    let done = (|| -> Done {
+        until("a note's window", &mut || windows(one.id()).len() == 1)?;
+        let mut two = start("new")?;
+        until("the second copy ends", &mut || two.try_wait().is_ok_and(|e| e.is_some()))?;
+        yes!(two.wait()?.success(), "the second copy failed");
+        until("the new note's window is the first copy's", &mut || windows(one.id()).len() == 2)?;
+        start(&id(4))?.wait()?;
+        std::thread::sleep(Duration::from_millis(300));
+        same!(windows(one.id()).len(), 2, "windows, with the same note asked for again");
+        for w in windows(one.id()) { for c in "zq ".encode_utf16() { unsafe { PostMessageW(Some(w), WM_CHAR, WPARAM(c as usize), LPARAM(1))?; } } }
+        std::thread::sleep(Duration::from_millis(700));
+        Ok(())
+    })();
+    one.kill()?; one.wait()?;
+    done?;
+    let (count, text) = kept(&id(4));
+    same!(count, 7, "notes, with the new one");
+    yes!(text.contains("zq "), "typed, then killed: {text}");
+    // And quit as the menu by the clock does.
+    let mut one = start(&id(1))?;
+    let name = HSTRING::from(goby_win32::app::name(&f.0)?);
+    let done = (|| -> Done {
+        until("a note's window", &mut || windows(one.id()).len() == 1)?;
+        for c in "bye ".encode_utf16() { unsafe { PostMessageW(Some(windows(one.id())[0]), WM_CHAR, WPARAM(c as usize), LPARAM(1))?; } }
+        unsafe { PostMessageW(Some(FindWindowW(w!("GobyApp"), &name)?), WM_CLOSE, WPARAM(0), LPARAM(0))?; }
+        until("it quits", &mut || one.try_wait().is_ok_and(|e| e.is_some()))
+    })();
+    let _ = one.kill();
+    done?;
+    yes!(kept(&id(1)).1.contains("bye "), "typed, then quit");
+    Ok(())
+}
+
 fn wait(ms: u64) { let until = Instant::now() + Duration::from_millis(ms); while Instant::now() < until { window::settle(); std::thread::sleep(Duration::from_millis(5)); } }
 fn key(key: VIRTUAL_KEY, up: bool) -> INPUT {
     let far = if matches!(key.0, 0x21..=0x2E | 0x5B) { 1 } else { 0 };
@@ -512,7 +587,7 @@ fn live(g: &Rc<Gfx>, log: &str, ime: bool, out: &mut Vec<String>) -> Done {
 
         // A note's window, as it's seen: each line has its text where RichEdit says it is.
         let (ed, bound) = goby_core::editor::ffi::Bound::open(&f.1, "7B1D0C52-3E0A-4C55-9A53-0F2C5E6D7A10".into(), window::settings())?;
-        let w = window::NoteWindow::open(ed, Some(bound), g.clone(), Some(false), (460.0, 640.0), false)?;
+        let w = window::NoteWindow::open(ed, Some(bound), g.clone(), Some(false), (460.0, 640.0))?;
         let n = w.borrow().handle;
         unsafe { let _ = SetWindowPos(n, Some(HWND_TOPMOST), 200, 60, 0, 0, SWP_NOSIZE); }
         for name in ["note", "note-end"] {
@@ -589,7 +664,7 @@ fn main() -> Done {
     let checks: &[(&str, fn(&Rc<Gfx>) -> Done)] = &[
         ("starred_come_first_then_the_newest", starred_come_first_then_the_newest), ("tags_and_search_narrow", tags_and_search_narrow), ("the_search_box_edits", the_search_box_edits),
         ("notes_are_chosen_as_in_explorer", notes_are_chosen_as_in_explorer), ("everything_has_the_keyboard", everything_has_the_keyboard), ("notes_change_state_and_keep_it", notes_change_state_and_keep_it),
-        ("a_new_note_is_made_and_opened", a_new_note_is_made_and_opened), ("cards_look_like_their_notes", cards_look_like_their_notes), ("anything_done_agrees_with_the_library", anything_done_agrees_with_the_library),
+        ("a_new_note_is_made_and_opened", a_new_note_is_made_and_opened), ("cards_look_like_their_notes", cards_look_like_their_notes), ("anything_done_agrees_with_the_library", anything_done_agrees_with_the_library), ("what_cant_be_saved_is_kept", what_cant_be_saved_is_kept), ("one_copy_runs_and_saves", one_copy_runs_and_saves),
     ];
     let mut failed = 0;
     let only = args.first().map_or("", |a| a);

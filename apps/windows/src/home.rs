@@ -140,6 +140,8 @@ pub struct Home {
     cards: HashMap<String, (String, ID2D1Bitmap)>,
     opened: HashMap<String, HWND>,
     pub ask: Option<Ask>,
+    /// Closing it only hides it, as the app goes on.
+    pub stays: bool,
 }
 
 fn inside(r: &D2D_RECT_F, (x, y): (f32, f32)) -> bool { x >= r.left && x < r.right && y >= r.top && y < r.bottom }
@@ -154,7 +156,7 @@ impl Home {
         let mut h = Home {
             library, gfx, handle, scale, size, theme, fixed_theme: dark.is_some(), target: None, field, field_element: None, items, shown: vec![], stars: 0, tags: vec![], place: Place::Active, tag: None,
             query: String::new(), grid: false, sort: Sort::Changed, scroll: 0.0, chosen: BTreeSet::new(), lead: None, anchor: None, focus: Part::List, by_keyboard: false, active: false,
-            hover: None, pointer: (-1.0, -1.0), press: None, cards: HashMap::new(), opened: HashMap::new(), ask: None,
+            hover: None, pointer: (-1.0, -1.0), press: None, cards: HashMap::new(), opened: HashMap::new(), ask: None, stays: false,
         };
         h.resize(size)?;
         h.show();
@@ -853,6 +855,7 @@ impl Home {
             WM_SETCURSOR if l.0 & 0xFFFF == HTCLIENT as isize => { unsafe { SetCursor(LoadCursorW(None, if self.hover == Some(Part::Search) { IDC_IBEAM } else { IDC_ARROW }).ok()); } Some(LRESULT(1)) }
             WM_SETTINGCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED => { self.dress(if self.fixed_theme { self.theme.dark } else { window::is_dark() })?; None }
             // shortcut: moved to a screen with another scale, it keeps its own until it's opened again; so do notes.
+            WM_CLOSE if self.stays => { unsafe { let _ = ShowWindow(self.handle, SW_HIDE); } DONE }
             WM_DESTROY => { unsafe { PostQuitMessage(0); } DONE }
             _ => None,
         })
@@ -898,9 +901,16 @@ impl Home {
     }
 
     pub fn open(library: Arc<NoteLibrary>, gfx: Rc<Gfx>, dark: Option<bool>, size: (f32, f32)) -> Result<&'static RefCell<Home>> {
+        let it = Home::hidden(library, gfx, dark, size)?;
+        bring(it);
+        Ok(it)
+    }
+    /// The windows of the notes that are open.
+    pub fn open_notes(&self) -> Vec<HWND> { self.opened.values().copied().filter(|h| unsafe { IsWindow(Some(*h)).as_bool() }).collect() }
+    pub fn hidden(library: Arc<NoteLibrary>, gfx: Rc<Gfx>, dark: Option<bool>, size: (f32, f32)) -> Result<&'static RefCell<Home>> {
         unsafe {
             let module = GetModuleHandleW(None)?;
-            let class = WNDCLASSW { lpfnWndProc: Some(procedure), hInstance: module.into(), lpszClassName: w!("GobyHome"), style: CS_DBLCLKS, ..Default::default() };
+            let class = WNDCLASSW { lpfnWndProc: Some(procedure), hInstance: module.into(), lpszClassName: w!("GobyHome"), style: CS_DBLCLKS, hIcon: window::icon(false), ..Default::default() };
             RegisterClassW(&class);
             let handle = CreateWindowExW(WINDOW_EX_STYLE(0), w!("GobyHome"), w!("Goby"), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 400, 300, None, None, Some(module.into()), None)?;
             let scale = GetDpiForWindow(handle) as f32 / 96.0;
@@ -911,10 +921,24 @@ impl Home {
             SetWindowLongPtrW(handle, GWLP_USERDATA, it as *const _ as isize);
             SetWindowPos(handle, None, 0, 0, (size.0 * scale) as i32, (size.1 * scale) as i32, SWP_NOMOVE | SWP_NOZORDER | SWP_FRAMECHANGED)?;
             SetTimer(Some(handle), TICK, 1000, None);
-            let _ = ShowWindow(handle, SW_SHOW);
             Ok(it)
         }
     }
+}
+
+/// In front, whether it was hidden, minimised or behind.
+pub fn bring(home: &RefCell<Home>) {
+    let handle = home.borrow().handle;
+    unsafe { let _ = ShowWindow(handle, if IsIconic(handle).as_bool() { SW_RESTORE } else { SW_SHOW }); let _ = SetForegroundWindow(handle); }
+}
+pub fn open_note(home: &'static RefCell<Home>, id: String) {
+    // (It may have come from a file.)
+    home.borrow_mut().reload(&[id.clone()]);
+    answer(home, Ask::Open(vec![id]));
+}
+pub fn new_note(home: &'static RefCell<Home>) {
+    let ask = { let mut h = home.borrow_mut(); h.make(); h.ask.take() };
+    if let Some(ask) = ask { answer(home, ask); }
 }
 
 /// What was asked for, with the window free to take messages.
@@ -954,9 +978,9 @@ fn answer(home: &'static RefCell<Home>, ask: Ask) {
         }
         Ask::Open(ids) => for id in ids {
             let (library, gfx, dark, already) = { let h = home.borrow(); (h.library.clone(), h.gfx.clone(), h.fixed_theme.then_some(h.theme.dark), h.opened.get(&id).copied()) };
-            if let Some(w) = already && unsafe { IsWindow(Some(w)).as_bool() } { unsafe { let _ = SetForegroundWindow(w); } continue; }
+            if let Some(w) = already && unsafe { IsWindow(Some(w)).as_bool() } { unsafe { if IsIconic(w).as_bool() { let _ = ShowWindow(w, SW_RESTORE); } let _ = SetForegroundWindow(w); } continue; }
             let made = Bound::open(&library, id.clone(), window::settings()).map_err(|e| e.to_string())
-                .and_then(|(ed, bound)| NoteWindow::open(ed, Some(bound), gfx, dark, NEW_NOTE_SIZE, false).map_err(|e| e.to_string()));
+                .and_then(|(ed, bound)| NoteWindow::open(ed, Some(bound), gfx, dark, NEW_NOTE_SIZE).map_err(|e| e.to_string()));
             match made {
                 Ok(w) => {
                     let (note, id_too) = (w.borrow().handle, id.clone());
@@ -966,7 +990,7 @@ fn answer(home: &'static RefCell<Home>, ask: Ask) {
                     h.opened.insert(id, note);
                     h.redraw();
                 }
-                Err(e) => eprintln!("Goby: note {id} didn't open: {e}"),
+                Err(e) => crate::app::tell(&format!("This note didn't open.\n\n{e}")),
             }
         }
     }

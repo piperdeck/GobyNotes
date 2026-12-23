@@ -978,7 +978,7 @@ fn perf(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
         library.save(file);
         let clock = Instant::now();
         let (ed, bound) = Bound::open(&library, ID.into(), window::settings())?;
-        let w = window::NoteWindow::open(ed, Some(bound), gfx.clone(), Some(false), (460.0, 640.0), false)?;
+        let w = window::NoteWindow::open(ed, Some(bound), gfx.clone(), Some(false), (460.0, 640.0))?;
         window::settle();
         w.borrow_mut().paint()?;
         out.push(format!("== {}: {} characters, {line} lines, opened in {} ms", if prose { "prose" } else { "lists, headings, folds and a sum" }.to_string() + if emoji { ", with an emoji" } else { "" }, text.encode_utf16().count(), clock.elapsed().as_millis()));
@@ -1010,7 +1010,7 @@ fn perf(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
         std::fs::remove_dir_all(&folder)?;
     }
     let rows = (0..30).map(|r| format!("[{}]", (0..9).map(|c| format!("\"row {r}, {c}\"")).collect::<Vec<_>>().join(","))).collect::<Vec<_>>().join(",");
-    let w = window::NoteWindow::open(editor(&note("\u{FFFC}\\nafter", &format!(r#","tables":[{{"location":0,"cells":[{rows}],"frozenRows":1}}]"#))), None, gfx.clone(), Some(false), (460.0, 640.0), false)?;
+    let w = window::NoteWindow::open(editor(&note("\u{FFFC}\\nafter", &format!(r#","tables":[{{"location":0,"cells":[{rows}],"frozenRows":1}}]"#))), None, gfx.clone(), Some(false), (460.0, 640.0))?;
     let mut w = w.borrow_mut();
     w.view.focus_all(true)?;
     w.view.edit_cell(0, 10, 1)?;
@@ -1035,7 +1035,7 @@ fn perf(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
 fn wait(ms: u64) { let until = Instant::now() + Duration::from_millis(ms); while Instant::now() < until { window::settle(); std::thread::sleep(Duration::from_millis(5)); } }
 
 fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
-    let w = window::NoteWindow::open(editor(&note("", "")), None, gfx.clone(), Some(false), (460.0, 640.0), false)?;
+    let w = window::NoteWindow::open(editor(&note("", "")), None, gfx.clone(), Some(false), (460.0, 640.0))?;
     let handle = w.borrow().handle;
     unsafe { let _ = SetWindowPos(handle, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE); let _ = SetForegroundWindow(handle); }
     wait(400);

@@ -1,0 +1,194 @@
+//! Goby as a program: one running copy for each notes folder, its icon by the clock, and what outlives its windows.
+use crate::files::Files;
+use crate::home::{self, Home};
+use crate::window;
+use goby_core::library::NoteLibrary;
+use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use windows::Win32::Foundation::*;
+use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::*;
+
+const CLASS: PCWSTR = w!("GobyApp");
+/// The icon was clicked; and something was asked for (by another copy, or at the start).
+const TRAY: u32 = WM_APP + 1;
+const ASKED: u32 = WM_APP + 2;
+const KEEP: usize = 0x4B1;
+const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
+
+pub struct App {
+    handle: HWND,
+    library: Arc<NoteLibrary>,
+    files: Arc<Files>,
+    home: &'static RefCell<Home>,
+    asked: RefCell<Vec<String>>,
+    /// A question of its own is showing; and whether it's been said that something isn't saved.
+    asking: Cell<bool>,
+    told: Cell<bool>,
+    taskbar_made: u32,
+}
+
+/// Where the notes are: `GOBY_NOTES_DIR`, or the app's own folder.
+/// shortcut: a copy of the notes, so the ones the Qt app has are never touched; `Goby` once this app takes its place.
+pub fn notes_folder() -> std::io::Result<PathBuf> {
+    if let Some(given) = std::env::var_os("GOBY_NOTES_DIR") { return Ok(given.into()); }
+    let local = std::env::var_os("LOCALAPPDATA").ok_or_else(|| std::io::Error::other("LOCALAPPDATA isn't set"))?;
+    Ok(PathBuf::from(local).join("Goby-test").join("Notes"))
+}
+
+/// What the copy for a folder (which is there) goes by.
+pub fn name(folder: &Path) -> std::io::Result<String> { Ok(folder.canonicalize()?.to_string_lossy().to_lowercase()) }
+
+/// Says something that can't wait to be noticed.
+pub fn tell(text: &str) { unsafe { MessageBoxW(None, &HSTRING::from(text), w!("Goby"), MB_OK | MB_ICONWARNING | MB_SETFOREGROUND); } }
+
+/// Whether this is the folder's only copy. If not, the one that's running is asked for `what` instead: two would each
+/// write over what the other did.
+pub fn first(name: &str, what: &str) -> Result<bool> {
+    let lock = HSTRING::from(format!("Local\\Goby {}", name.replace('\\', "/")));
+    let title = HSTRING::from(name);
+    let text: Vec<u16> = what.encode_utf16().collect();
+    // The other may still be reading its notes, or be on its way out.
+    for _ in 0..150 {
+        unsafe {
+            let held = CreateMutexW(None, false, &lock)?;
+            // (Never closed: it's held until the program ends, with everything written.)
+            if GetLastError() != ERROR_ALREADY_EXISTS { return Ok(true); }
+            CloseHandle(held)?;
+            if let Ok(other) = FindWindowW(CLASS, &title) {
+                let mut process = 0;
+                GetWindowThreadProcessId(other, Some(&mut process));
+                let _ = AllowSetForegroundWindow(process);
+                let data = COPYDATASTRUCT { dwData: ASKED as usize, cbData: (text.len() * 2) as u32, lpData: text.as_ptr() as _ };
+                if SendMessageTimeoutW(other, WM_COPYDATA, WPARAM(0), LPARAM(&data as *const _ as isize), SMTO_ABORTIFHUNG, 5000, None).0 != 0 { return Ok(false); }
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    Err(Error::new(E_FAIL, "Goby is already running, but isn't answering."))
+}
+
+thread_local! { static APP: Cell<Option<&'static App>> = const { Cell::new(None) }; }
+
+impl App {
+    pub fn start(name: &str, library: Arc<NoteLibrary>, files: Arc<Files>, home: &'static RefCell<Home>) -> Result<&'static App> {
+        unsafe {
+            let module = GetModuleHandleW(None)?;
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(procedure), hInstance: module.into(), lpszClassName: CLASS, ..Default::default() });
+            // Never shown, but not a message-only window, which isn't told that Windows is shutting down.
+            let handle = CreateWindowExW(WINDOW_EX_STYLE(0), CLASS, &HSTRING::from(name), WS_OVERLAPPED, 0, 0, 0, 0, None, None, Some(module.into()), None)?;
+            home.borrow_mut().stays = true;
+            let app: &'static App = Box::leak(Box::new(App { handle, library, files, home, asked: RefCell::default(), asking: Cell::new(false), told: Cell::new(false), taskbar_made: RegisterWindowMessageW(w!("TaskbarCreated")) }));
+            APP.set(Some(app));
+            app.show_icon();
+            SetTimer(Some(handle), KEEP, 2000, None);
+            Ok(app)
+        }
+    }
+
+    fn icon(&self) -> NOTIFYICONDATAW {
+        let mut tip = [0; 128];
+        for (to, from) in tip.iter_mut().zip("Goby".encode_utf16()) { *to = from; }
+        NOTIFYICONDATAW {
+            cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: self.handle, uID: 1, uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP, uCallbackMessage: TRAY,
+            hIcon: window::icon(true), szTip: tip, Anonymous: NOTIFYICONDATAW_0 { uVersion: NOTIFYICON_VERSION_4 }, ..Default::default()
+        }
+    }
+    fn show_icon(&self) { let i = self.icon(); unsafe { if Shell_NotifyIconW(NIM_ADD, &i).as_bool() { let _ = Shell_NotifyIconW(NIM_SETVERSION, &i); } } }
+
+    /// Opens what's asked for: a note by its ID, a note file, `new`, or nothing for All Notes.
+    pub fn ask(&self, what: &str) {
+        self.asked.borrow_mut().push(what.into());
+        unsafe { let _ = PostMessageW(Some(self.handle), ASKED, WPARAM(0), LPARAM(0)); }
+    }
+    fn open(&self, what: &str) {
+        match what {
+            "" => home::bring(self.home),
+            "new" => home::new_note(self.home),
+            file if Path::new(file).is_file() => {
+                let read = std::fs::read_to_string(file).ok().and_then(|n| Some((serde_json::from_str::<serde_json::Value>(&n).ok()?["id"].as_str()?.to_uppercase(), n)));
+                let Some((id, note)) = read else { return tell(&format!("{file} isn't a note.")) };
+                if self.library.note(id.clone()).is_none() && !self.library.save(note) { return tell(&format!("{file} isn't a note.")); }
+                home::open_note(self.home, id);
+            }
+            id if self.library.note(id.into()).is_some() => home::open_note(self.home, id.to_uppercase()),
+            _ => home::bring(self.home),
+        }
+    }
+
+    fn menu(&self, x: i32, y: i32) -> Result<()> {
+        unsafe {
+            let menu = CreatePopupMenu()?;
+            for (n, name) in [(1, w!("All Notes")), (2, w!("New Note"))] { AppendMenuW(menu, MF_STRING, n, name)?; }
+            AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
+            AppendMenuW(menu, MF_STRING, 3, w!("Quit Goby"))?;
+            // (In front, or a click elsewhere doesn't close it.)
+            let _ = SetForegroundWindow(self.handle);
+            let picked = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, None, self.handle, None).0;
+            let _ = DestroyMenu(menu);
+            match picked { 1 => self.open(""), 2 => self.open("new"), 3 => self.quit(), _ => {} }
+            Ok(())
+        }
+    }
+
+    /// Everything open is closed and written.
+    fn finish(&self) {
+        let open = self.home.borrow().open_notes();
+        for w in open { unsafe { SendMessageW(w, WM_CLOSE, None, None); } }
+        self.library.ids();
+        self.files.retry();
+    }
+    fn quit(&self) {
+        if self.asking.replace(true) { return; }
+        self.finish();
+        let leave = !self.files.unsaved() || unsafe {
+            MessageBoxW(None, w!("Goby couldn't save your latest changes. The disk may be full, or another program may be using your notes.\n\nQuit anyway, and lose them?"), w!("Goby"), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND)
+        } == IDYES;
+        self.asking.set(false);
+        if leave { unsafe { let _ = Shell_NotifyIconW(NIM_DELETE, &self.icon()); let _ = DestroyWindow(self.handle); } }
+    }
+
+    /// Tries again to save what couldn't be, and says so once if it still can't.
+    fn keep(&self) {
+        if !self.files.unsaved() { self.told.set(false); return; }
+        self.files.retry();
+        if !self.files.unsaved() || self.told.get() || self.asking.replace(true) { return; }
+        self.told.set(true);
+        tell("Goby can't save your notes right now. The disk may be full, or another program may be using them.\n\nGoby keeps trying. Don't quit it until this is put right.");
+        self.asking.set(false);
+    }
+}
+
+extern "system" fn procedure(handle: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        let Some(app) = APP.get() else { return DefWindowProcW(handle, message, w, l) };
+        match message {
+            WM_COPYDATA => {
+                let data = &*(l.0 as *const COPYDATASTRUCT);
+                if data.dwData != ASKED as usize || data.cbData > 0x10000 { return LRESULT(0); }
+                let bytes = if data.cbData == 0 { &[] } else { std::slice::from_raw_parts(data.lpData as *const u8, data.cbData as usize) };
+                app.ask(&String::from_utf16_lossy(&bytes.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect::<Vec<_>>()));
+                return LRESULT(1);
+            }
+            ASKED => { let all = app.asked.take(); for what in all { app.open(&what); } }
+            TRAY => match l.0 as u32 & 0xFFFF {
+                NIN_SELECT | NIN_KEYSELECT => app.open(""),
+                WM_CONTEXTMENU => if let Err(e) = app.menu(w.0 as i16 as i32, (w.0 >> 16) as i16 as i32) { eprintln!("Goby: the menu: {e}"); },
+                _ => {}
+            },
+            WM_TIMER if w.0 == KEEP => app.keep(),
+            WM_CLOSE => app.quit(),
+            // Windows ends the program once this returns.
+            WM_ENDSESSION if w.0 != 0 => app.finish(),
+            WM_DESTROY => PostQuitMessage(0),
+            _ if message == app.taskbar_made => app.show_icon(),
+            _ => return DefWindowProcW(handle, message, w, l),
+        }
+        LRESULT(0)
+    }
+}
