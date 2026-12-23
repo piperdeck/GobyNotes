@@ -460,6 +460,8 @@ fn typing_between_saves_of_whole_notes_tells_the_app_nothing() {
         n.as_object_mut().unwrap().remove("archivedAt");
         let id = n["id"].as_str().unwrap().to_string();
         lib.save(n.to_string());
+        // (The old checklist becomes a widget as it's saved, which the app is told of.)
+        host.notices.lock().unwrap().clear();
         let ed = lib.clone().open(id.clone(), settings()).unwrap();
         for i in 0..4u32 {
             typed(&ed, i, "x");

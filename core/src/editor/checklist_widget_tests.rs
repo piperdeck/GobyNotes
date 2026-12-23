@@ -402,3 +402,36 @@ fn a_notes_text_has_its_lists_in_it() {
     let empty = Note_::plain("|").types(";checklist ").ed.content.to_note();
     assert!(!crate::display::summary(&empty, &cx).is_blank);
 }
+
+/// A note with smart checklists' Done sections, as an older Goby would have saved it.
+fn old_note(lines: &str) -> crate::note::Note {
+    let (c, _) = note(&format!("{lines}|"));
+    let mut ed = Editor::new(c, Settings { smart_checklists: true, ..Settings::default() });
+    ed.conform(&[]);
+    ed.content.to_note()
+}
+
+#[test]
+fn old_done_sections_become_widgets() {
+    let shows = |lines: &str| {
+        let old = old_note(lines);
+        assert!(old.contains_key("checklist"), "it has a Done section");
+        let to = converted(&old).expect("it's converted");
+        // The changes to the text are the ones that make it.
+        let mut text: Vec<u16> = old["text"].as_str().unwrap().encode_utf16().collect();
+        for c in &to.changes { text.splice(c.at..c.at + c.removed, c.text.iter().copied()); }
+        assert_eq!(String::from_utf16(&text).unwrap(), to.note["text"].as_str().unwrap());
+        assert!(converted(&to.note).is_none() && !to.note.contains_key("checklist"));
+        let s = Note_ { ed: Editor::new(Content::from_note(to.note), Settings::default()), list: None, sel: Span::new(usize::MAX / 2, 0) };
+        s.shown()
+    };
+    assert_eq!(shows("top\n{c}a\n{x}b\n{c}c\nend"), "top\n│{c}a\n│{c}c\n│{x}b\nend");
+    // What's checked under an unchecked item goes back under it, and copies go.
+    assert_eq!(shows("{c}p\n{x}\tq\n{c}\tr\n\t\tnote\n{x}s\n\nend"), "│{c}p\n│{c}\tr\n│\t\tnote\n│{x}\tq\n│{x}s\n\nend");
+    // An indented one's widget is as deep; two in a note, everything checked, and one that ends it.
+    assert_eq!(shows("x\n{c}\ta\n{x}\tb\ny\n{x}c"), "x\n\t│{c}a\n\t│{x}b\ny\n│{x}c\n");
+    // One with something a widget can't hold is ordinary lines.
+    assert_eq!(shows("{c}a\n{q}\tquote\n{x}b\nend"), "{c}a\n{q}\tquote\n{x}b\nend");
+    // Without a Done section, a checklist stays as it is.
+    assert!(converted(&note("{c}a\n{c}b|").0.to_note()).is_none());
+}

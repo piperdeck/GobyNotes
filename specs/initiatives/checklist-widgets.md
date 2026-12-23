@@ -118,6 +118,7 @@ Branch `cross-platform/smart-checklists/changes` in this worktree. Regular commi
 ## Where it's got to
 
 - 2026-12-23 — Design approved by Piper. The Mac spike (step 2) worked: a `NoteTextView` nests in another (typing, Return, input methods, clicks, checkboxes, arrow keys and the note's own undo), given a `host`, whose undo it uses, and no sticky headings, Reader Layout or room past the end of its own. `NestedSpike.swift` is its checks, until `ChecklistView` has its own. Not tried yet: a window on screen, dragging text between the two, VoiceOver.
+- 2026-12-23 — Steps 3 to 5 are done: the format and protocol 4; the core's editor for a list (`core/src/editor/checklist_widget.rs`, with its bridge in `ffi.rs`); and the conversion (`converted` in `smart_checklists.rs`, `sync::convert`, `NoteLibrary::convert_held`). On a copy of Piper's library, 13 notes' Done sections became 25 widgets with every item's text and check kept, in 5 s, once (3.4 s of it one note with a long history). A keystroke in a list costs about 7 µs an item, so 1.4 ms in a list of 200, over the 1 ms budget. Not done: `:math` doesn't look inside a list, as it doesn't in a table.
 
 ## Changes
 

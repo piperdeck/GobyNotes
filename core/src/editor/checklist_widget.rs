@@ -484,6 +484,24 @@ pub(crate) fn opened_note(note: &Note) -> Option<Note> {
     opened(&Content::from_note(note.clone())).map(|c| c.to_note())
 }
 
+/// A widget holding these lines, as deep as the first of them. None: there's something a widget can't hold.
+pub(super) fn holding(text: &Fragment, lines: &[LineData]) -> Option<Note> {
+    let mut c = Content::plain("");
+    c.apply(&Change { at: 0, removed: 0, text: text.text.clone(), marks: text.marks.clone(), objects: text.objects.clone(), lines: lines.to_vec() });
+    let mut list = rows(&c);
+    let base = list[0].indent();
+    for r in &mut list {
+        let fits = r.data.style.is_none() || matches!(r.data.name(), "checklist" | "bullet");
+        if !fits || r.indent() < base || r.text.objects.iter().any(|(_, o)| !matches!(o.list.as_str(), "links" | "tags" | "stamps")) { return None; }
+        r.data = r.data.style_only();
+        r.set_indent(r.indent() - base);
+        if r.is_out() { return None; }
+    }
+    let mut json = empty().as_object().cloned().unwrap();
+    json.insert("content".into(), Json::Object(content_of(&Content::plain(""), &list).to_widget_content()));
+    Some(json)
+}
+
 /// Each line of a widget's list, from its JSON, and whether it's in Done: for sums and counts.
 pub(crate) fn list_lines(widget: &Note) -> Vec<(Vec<u16>, bool)> {
     let all = rows(&content_in(&Placed { list: "widgets".into(), json: widget.clone() }));

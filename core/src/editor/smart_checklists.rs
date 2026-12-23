@@ -6,9 +6,10 @@
 //! edit, `tidy` puts the groups in order, as part of the edit's own undo step; before that, `change` notices any
 //! change that would cut into a Done section, and `input` takes the whole edit back.
 
-use super::content::{Change, Fragment, LineData, NEWLINE, OBJECT, Placed, TAB};
+use super::content::{Change, Content, Fragment, LineData, NEWLINE, OBJECT, Placed, TAB};
 use super::indentation::MAX_INDENT;
 use super::{Edit, Editor, Input, Run};
+use crate::note::Note;
 use crate::parse::Span;
 use serde_json::{Value as Json, json};
 use std::collections::{HashMap, HashSet};
@@ -807,6 +808,8 @@ impl Work {
     /// Checked items go back under the items their copies stood for, or to the end of the group.
     fn dissolve(&mut self) {
         for n in std::mem::take(&mut self.done) { self.merge_back(n, None); }
+        // A copy anywhere but a Done section is just an item.
+        for n in self.all(&self.active) { if self.rows[n].is_copy() { self.uncopy(n, false); } }
         for n in self.all(&self.active) { self.rows[n].set_id(None); }
     }
 
@@ -840,4 +843,64 @@ impl Work {
         order.extend(self.all(&self.done));
         (order.into_iter().map(|n| self.rows[n].clone()).collect(), Some(at))
     }
+}
+
+// MARK: Converting to checklist widgets
+
+/// A note whose Done sections have been made checklist widgets, and how: the changes to its text, in order, and where
+/// the Done headers that are now widgets were in it.
+pub(crate) struct Converted {
+    pub note: Note,
+    pub changes: Vec<Change>,
+    pub headers: Vec<usize>,
+}
+
+/// `note` with each checklist that has a Done section made a checklist widget, in the header's own U+FFFC, so that
+/// devices converting a note each on their own make the same changes. A checklist holding something a widget can't
+/// becomes ordinary lines. None when there's nothing to convert.
+pub(crate) fn converted(note: &Note) -> Option<Converted> {
+    if note.get("checklist").and_then(Json::as_array).is_none_or(Vec::is_empty) { return None; }
+    let mut ed = Editor::new(Content::from_note(note.clone()), Default::default());
+    let (mut changes, mut headers) = (Vec::new(), Vec::new());
+    for g in ed.groups().into_iter().rev() {
+        if g.header.is_none() && (g.first..=g.last).all(|k| ed.copy_at(k).is_none()) { continue; }
+        let c = &mut ed.content;
+        let mut old: Vec<Row> = (g.first..=g.last).map(|k| Row {
+            text: c.fragment(Span::new(c.start(k), c.next(k) - c.start(k))), data: c.lines[k].clone(), origin: Some(k), kids: Vec::new(),
+        }).collect();
+        if g.last + 1 == c.line_count() { old.last_mut().unwrap().text.append(newline()); }
+        let mut work = Work::new(old, g, 0);
+        work.dissolve();
+        let (rows, _) = work.assemble();
+        let mut list = Fragment::default();
+        for r in &rows { list.append(r.text.clone()); }
+        list.truncate(list.text.len().saturating_sub(1));
+        let data: Vec<LineData> = rows.into_iter().map(|r| r.data).collect();
+        let widget = g.header.filter(|_| !data.is_empty()).and_then(|header| Some((header, super::checklist_widget::holding(&list, &data)?)));
+        let mut apply = |c: &mut Content, change: Change| { c.apply(&change); changes.push(change); };
+        let cut = |at: usize, end: usize, line: LineData| Change { at, removed: end - at, text: Vec::new(), marks: Vec::new(), objects: Vec::new(), lines: vec![line] };
+        if let Some((header, mut json)) = widget {
+            // Keys a newer Goby gave the header stay.
+            for (k, v) in &c.objects[&c.content_start(header)].json { json.entry(k).or_insert_with(|| v.clone()); }
+            headers.push(c.content_start(header));
+            let kept = c.lines[header].clone();
+            if g.last > header { apply(c, cut(c.end(header), c.end(g.last), kept.clone())); }
+            if g.first < header { apply(c, cut(c.start(g.first), c.start(header), kept)); }
+            let at = c.content_start(g.first);
+            c.objects.insert(at, Placed { list: "widgets".into(), json });
+        } else if data.is_empty() {
+            // A header alone.
+            let line = c.lines.get(g.last + 1).cloned().unwrap_or_default();
+            apply(c, cut(c.start(g.first), c.next(g.last), line));
+        } else {
+            let at = c.start(g.first);
+            apply(c, Change { at, removed: c.end(g.last) - at, text: list.text, marks: list.marks, objects: list.objects, lines: data });
+        }
+    }
+    if changes.is_empty() && headers.is_empty() { return None; }
+    ed.content.set_smart_checklists(None);
+    let mut out = note.clone();
+    let made = ed.content.to_note();
+    for k in super::content::owned_keys() { match made.get(k) { Some(v) => { out.insert(k.into(), v.clone()); } None => { out.remove(k); } } }
+    Some(Converted { note: crate::note::canonical(out), changes, headers })
 }

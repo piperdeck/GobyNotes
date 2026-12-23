@@ -172,6 +172,10 @@ impl NoteLibrary {
             }
         }
         unreadable.extend(self.migrate(&mut notes));
+        let roles = self.synced_roles();
+        for (id, held) in &mut notes {
+            if let Err(e) = self.convert_held(id, held, roles.get(id).map(String::as_str)) { eprintln!("Goby: note {id}'s Done sections not converted: {e}"); }
+        }
         let mut links = crate::links::Links::default();
         for (id, held) in &notes { links.set(id, Some(&held.note)); }
         *self.links.write().unwrap() = links;
@@ -505,9 +509,43 @@ impl NoteLibrary {
         };
         drop(notes);
         match result {
-            Ok(()) => { self.after_change(&id, before); true }
+            Ok(()) => { self.after_change(&id, before); self.convert(&id); true }
             Err(e) => { eprintln!("Goby: note {id} not saved: {e}"); false }
         }
+    }
+
+    /// Makes a note's Done sections, from before checklist widgets, widgets (`editor::converted`). Not for a viewer, who
+    /// can't change the note. Whether it had any.
+    fn convert_held(&self, id: &str, held: &mut Held, role: Option<&str>) -> Result<bool> {
+        if role == Some("viewer") { return Ok(false); }
+        let Some(to) = crate::editor::converted(&held.note) else { return Ok(false) };
+        let splices: Vec<sync::Splice> = to.changes.iter().map(|c| sync::Splice { at: c.at, removed: c.removed, text: &c.text }).collect();
+        let device = held.device.clone();
+        let docs = self.docs(id, held)?;
+        sync::convert(&to.note, &splices, &to.headers, &mut docs.shared.doc, &mut docs.personal.doc, role != Some("editor"))?;
+        held.note = read(&docs.shared.doc, &docs.personal.doc, &device, id)?;
+        self.store_all(id, held, &device);
+        Ok(true)
+    }
+
+    /// `convert_held` for a note that's just arrived, telling the app. Whether it changed.
+    pub(crate) fn convert(&self, id: &str) -> bool {
+        self.flush();
+        let id = key(id);
+        let mut notes = self.notes.write().unwrap();
+        let before = self.before(&notes, &id);
+        let role = self.roles.read().unwrap().get(&id).cloned();
+        let Some(held) = notes.get_mut(&id) else { return false };
+        match self.convert_held(&id, held, role.as_deref()) {
+            Ok(true) => {}
+            Ok(false) => return false,
+            Err(e) => { eprintln!("Goby: note {id}'s Done sections not converted: {e}"); return false; }
+        }
+        let json = Json::Object(held.note.clone()).to_string();
+        drop(notes);
+        self.after_change(&id, before);
+        self.host.changed(id, Some(json));
+        true
     }
 
     // The links table
@@ -828,6 +866,13 @@ impl NoteLibrary {
             }
         }
         kept
+    }
+
+    /// Each synced note's role for this person, from sync's state: loading is before sync says (`set_role`).
+    fn synced_roles(&self) -> BTreeMap<String, String> {
+        let state = self.host.load("sync/state.json".into()).and_then(|b| serde_json::from_slice::<Json>(&b).ok()).unwrap_or_default();
+        state.get("entries").and_then(Json::as_object).into_iter().flatten()
+            .filter_map(|(id, e)| Some((key(id), e.get("role")?.as_str()?.to_string()))).collect()
     }
 
     /// Each synced note's documents' IDs, shared and personal, from sync's state: before step 7.5 they were kept under
@@ -1174,4 +1219,80 @@ mod tests {
         assert!(styles.as_array().unwrap().iter().any(|s| s["line"] == 3 && s["priority"] == 1), "{styles}");
     }
 
+
+    /// A library holding a note from before checklist widgets, as storage has it: `shared` and `personal` as they were
+    /// on each device.
+    fn holding(id: &str, shared: &Automerge, personal: &Automerge, role: &str) -> Arc<NoteLibrary> {
+        let host = Host::default();
+        host.put(format!("docs/{id}/shared/snapshot/0"), shared.save());
+        host.put(format!("docs/{id}/personal/snapshot/0"), personal.save());
+        host.put("sync/state.json".into(), serde_json::json!({"entries": {id: {"role": role}}}).to_string().into_bytes());
+        let lib = NoteLibrary::new(Arc::new(host));
+        lib.load();
+        lib
+    }
+
+    fn widget(lib: &NoteLibrary, id: &str) -> Json {
+        let n: Json = serde_json::from_str(&lib.note(id.into()).unwrap()).unwrap();
+        assert_eq!(n["text"], "top\n\u{FFFC}\nend");
+        assert_eq!((&n["checklist"], &n["collapsed"]), (&Json::Null, &serde_json::json!([1])));
+        assert_eq!(n["widgets"].as_array().unwrap().len(), 1);
+        n["widgets"][0]["content"].clone()
+    }
+
+    /// Two devices with an old note, each making its Done section a widget before hearing from the other: they make the
+    /// same change, so nothing's there twice, and what each does next merges.
+    #[test]
+    fn devices_convert_a_note_alike() {
+        use crate::editor::ffi::EditInput;
+        use crate::open_note::TextSpan;
+        const A: &str = "0D0B8E1A-6A54-4B5E-9A39-2A1F6D7C9E09";
+        let note = serde_json::json!({"id": A, "formatVersion": 2, "tags": [{"location": 5, "name": "x"}], "text": "top\na\u{FFFC}\n\u{FFFC}\nb\nend",
+            "styles": [{"line": 1, "style": "checklist", "checked": false}, {"line": 3, "style": "checklist", "checked": true}],
+            "checklist": [{"location": 7, "kind": "done"}], "collapsed": [2], "smartChecklists": true});
+        let (mut s, mut p) = (sync::new_shared_document(), sync::new_personal_document());
+        sync::save(note.as_object().unwrap(), &mut s, &mut p, true, "", 5).unwrap();
+        let (shared, personal) = (s.document().clone(), p.document().clone());
+        let (one, two) = (holding(A, &shared, &personal, "owner"), holding(A, &shared, &personal, "owner"));
+        let list = widget(&one, A);
+        assert_eq!((list["text"].as_str(), &list["tags"]), (Some("a\u{FFFC}\nb"), &serde_json::json!([{"location": 1, "name": "x"}])));
+        assert_eq!(one.heads(A), two.heads(A), "the same change");
+        // A viewer can't change the note.
+        assert!(holding(A, &shared, &personal, "viewer").note(A.into()).unwrap().contains("checklist"));
+
+        // Each checks or types something, then hears of the other's.
+        let base = one.heads(A).unwrap();
+        let caret = |at| vec![TextSpan { location: at, length: 0 }];
+        one.clone().open(A.into(), settings()).unwrap().input(EditInput::ToggleChecklistItem { at: 4, line: 1 }, caret(0));
+        let ed = two.clone().open(A.into(), settings()).unwrap();
+        ed.input_at_checklist(ed.checklist_editor(4).unwrap(), EditInput::Type { text: "!".into(), kinds: None }, caret(2));
+        let (from_one, from_two) = (one.changes_since(A, &base).unwrap(), two.changes_since(A, &base).unwrap());
+        one.take_in(A, from_two.0, from_two.1, "", |n| n).unwrap();
+        two.take_in(A, from_one.0, from_one.1, "", |n| n).unwrap();
+        let list = widget(&one, A);
+        assert_eq!(list, widget(&two, A));
+        assert_eq!((list["text"].as_str(), &list["styles"][1]["checked"]), (Some("a\u{FFFC}!\nb"), &serde_json::json!(false)));
+    }
+
+    /// Converted from documents that differ, the note still has one widget, and none of the old lines.
+    #[test]
+    fn a_note_converted_from_two_places_has_one_widget() {
+        const A: &str = "0D0B8E1A-6A54-4B5E-9A39-2A1F6D7C9E0A";
+        let note = |item: &str| serde_json::json!({"id": A, "formatVersion": 2, "tags": [], "text": format!("top\n{item}\n\u{FFFC}\nb\nend"),
+            "styles": [{"line": 1, "style": "checklist", "checked": false}, {"line": 3, "style": "checklist", "checked": true}],
+            "checklist": [{"location": 5 + item.len(), "kind": "done"}], "collapsed": [2]}).as_object().unwrap().clone();
+        let (mut s, mut p) = (sync::new_shared_document(), sync::new_personal_document());
+        sync::save(&note("a"), &mut s, &mut p, true, "", 5).unwrap();
+        let (shared, personal) = (s.document().clone(), p.document().clone());
+        let mut edited = shared.fork();
+        let mut same = personal.clone();
+        sync::save_at(&note("apple"), &mut edited, &mut same, None, true, "", 6).unwrap();
+        let (one, two) = (holding(A, &shared, &personal, "owner"), holding(A, &edited, &same, "owner"));
+        let all = vec![];
+        let (from_one, from_two) = (one.changes_since(A, &(all.clone(), all.clone())).unwrap(), two.changes_since(A, &(all.clone(), all)).unwrap());
+        one.take_in(A, from_two.0, from_two.1, "", |n| n).unwrap();
+        two.take_in(A, from_one.0, from_one.1, "", |n| n).unwrap();
+        assert_eq!(widget(&one, A), widget(&two, A));
+        assert!(["a\nb", "apple\nb"].contains(&widget(&one, A)["text"].as_str().unwrap()));
+    }
 }

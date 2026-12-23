@@ -160,3 +160,92 @@ fn typing_into_the_documents() {
     println!("A note of {len} characters: each input takes {alone:?} in the editor alone, {bound:?} with an editor of the \
               library's, and {written:?} counting its writing into the documents");
 }
+
+/// Every Done section in a copy of a library (`GOBY_LIBRARY`, a copy of `Notes`, with its `docs`) becomes a checklist
+/// widget with every item's text and check as they were. Prints counts only.
+/// `GOBY_LIBRARY=<folder> cargo test --release --test real_notes convert -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn real_notes_convert_to_widgets() {
+    use goby_core::engine::Stored;
+    use goby_core::library::{LibraryHost, NoteLibrary};
+    use serde_json::Value;
+    use std::collections::BTreeMap;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    struct Host { store: Mutex<BTreeMap<String, Vec<u8>>> }
+    impl LibraryHost for Host {
+        fn load(&self, key: String) -> Option<Vec<u8>> { self.store.lock().unwrap().get(&key).cloned() }
+        fn load_prefix(&self, prefix: String) -> Vec<Stored> {
+            self.store.lock().unwrap().iter().filter(|(k, _)| k.starts_with(&prefix)).map(|(k, v)| Stored { key: k.clone(), data: v.clone() }).collect()
+        }
+        fn keys(&self, prefix: String) -> Vec<String> { self.store.lock().unwrap().keys().filter(|k| k.starts_with(&prefix)).cloned().collect() }
+        fn put(&self, key: String, data: Vec<u8>) { self.store.lock().unwrap().insert(key, data); }
+        fn remove(&self, key: String) { self.store.lock().unwrap().remove(&key); }
+        fn stamp_text(&self, date: String, _: String) -> String { date }
+        fn legacy_ids(&self) -> Vec<String> { vec![] }
+        fn read_legacy(&self, _: String) -> Option<String> { None }
+        fn backup_legacy(&self, _: String) {}
+        fn changed(&self, _: String, _: Option<String>) {}
+        fn links_changed(&self, _: Vec<String>) {}
+    }
+
+    /// Each checklist item's text and check, but for copies; and how many characters there are that aren't tabs or line breaks.
+    fn items(n: &Value, out: &mut Vec<(String, bool)>, characters: &mut usize) {
+        let marks: Vec<(u64, &str)> = n["checklist"].as_array().into_iter().flatten().map(|m| (m["location"].as_u64().unwrap(), m["kind"].as_str().unwrap())).collect();
+        let mut at = 0;
+        for (k, line) in n["text"].as_str().unwrap().split('\n').enumerate() {
+            let next = at + line.encode_utf16().count() as u64 + 1;
+            let mark = marks.iter().any(|m| (at..next).contains(&m.0));
+            let style = n["styles"].as_array().into_iter().flatten().find(|s| s["line"] == k);
+            if !mark {
+                *characters += line.trim_start_matches('\t').chars().count();
+                if style.is_some_and(|s| s["style"] == "checklist") { out.push((line.trim_start_matches('\t').into(), style.unwrap()["checked"] == true)); }
+            }
+            at = next;
+        }
+        for w in n["widgets"].as_array().into_iter().flatten().filter(|w| w["kind"] == "checklist") {
+            *characters -= 1;
+            items(&w["content"], out, characters);
+        }
+    }
+
+    let root = std::path::PathBuf::from(std::env::var("GOBY_LIBRARY").expect("GOBY_LIBRARY"));
+    let host = Arc::new(Host::default());
+    let mut dirs = vec![root.clone()];
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(d).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() { dirs.push(p); continue; }
+            host.store.lock().unwrap().insert(p.strip_prefix(&root).unwrap().to_string_lossy().into(), std::fs::read(&p).unwrap());
+        }
+    }
+    let before: BTreeMap<String, Value> = host.store.lock().unwrap().iter().filter_map(|(k, v)| {
+        let id = k.strip_prefix("docs/")?.strip_suffix("/read")?;
+        Some((id.to_string(), serde_json::from_slice::<Value>(v).ok()?["note"].clone()))
+    }).collect();
+    let started = std::time::Instant::now();
+    let lib = NoteLibrary::new(host.clone());
+    let unreadable = lib.load().len();
+    let took = started.elapsed();
+    let (mut converted, mut widgets, mut left, mut wrong) = (0, 0, 0, 0);
+    for (id, old) in &before {
+        let Some(new) = lib.note(id.clone()).map(|n| serde_json::from_str::<Value>(&n).unwrap()) else { continue };
+        let of = |n: &Value| { let (mut i, mut c) = (vec![], 0); items(n, &mut i, &mut c); i.sort(); (i, c) };
+        if old["checklist"].is_array() {
+            converted += 1;
+            widgets += new["widgets"].as_array().into_iter().flatten().filter(|w| w["kind"] == "checklist").count();
+            left += new["checklist"].is_array() as usize;
+            if of(old) != of(&new) { wrong += 1; println!("a note differs: {} items before, {} after", of(old).0.len(), of(&new).0.len()); }
+        } else if old["text"] != new["text"] { wrong += 1; println!("a note without Done sections changed"); }
+    }
+    println!("{} notes loaded in {took:?} ({unreadable} unreadable): {converted} had Done sections, now {widgets} widgets; {left} left as they were; {wrong} wrong", before.len());
+    assert_eq!((left, wrong), (0, 0));
+    // Once is enough.
+    let started = std::time::Instant::now();
+    let again = NoteLibrary::new(host);
+    again.load();
+    println!("loaded again in {:?}", started.elapsed());
+    for id in before.keys() { assert_eq!(again.note(id.clone()), lib.note(id.clone())); }
+}

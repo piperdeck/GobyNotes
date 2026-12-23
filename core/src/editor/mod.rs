@@ -32,6 +32,7 @@ mod smart_checklists;
 mod tables;
 pub use tables::{Cell, CellCursor, CellCursors, CellRange, Table, TableOp};
 pub use smart_checklists::DoneSection;
+pub(crate) use smart_checklists::converted;
 pub use paste::Copied;
 mod received;
 mod recorded;

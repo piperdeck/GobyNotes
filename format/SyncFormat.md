@@ -89,6 +89,8 @@ objects   Map    "<list>/<key>" → Map: its links, tags and stamps, placed by m
 props     Map    every other key of the content → its JSON value
 ```
 
+**Converting Done sections:** every device makes a note's old Done sections checklist widgets by itself (`NoteFormat.md`, "Text", ChecklistMark), so the same change can be made more than once. The widget keeps the Done header's U+FFFC and its random key (`checklist/3f2a9c1b77d04e15` becomes `widgets/3f2a9c1b77d04e15`), and the lines around it are deleted, so two conversions merge into one widget. The change also has no message, the time of the latest change before it, counted keys (`0000000000000000`, …) for the objects in the list, and an actor taken from its own hash, so that devices whose documents are the same make the same change exactly. When their documents differ, one device's list stays, and what the other had that it didn't is lost: sync every device before updating.
+
 All three are made with the widget. A `content` that isn't such a map is read as a plain value, and written as one by the next save.
 
 **Tags** are always objects: a mapping 2 document is a note with `tags` (empty if it has none).

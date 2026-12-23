@@ -447,7 +447,8 @@ impl Engine {
             })?;
             self.0.documents.lock().unwrap().insert(entry.personal_document.clone(), (id.to_string(), Part::Personal));
             live.seen.insert(id.to_string(), lib.heads(id).unwrap_or_default());
-            return Ok(());
+            // From before checklist widgets: made to have them, which goes back up.
+            return if lib.convert(id) { self.exchange(live, id) } else { Ok(()) };
         };
         let mut seen = seen;
         // Until it's adopted, the two personal documents have separate histories, and aren't exchanged.
@@ -493,7 +494,7 @@ impl Engine {
             (shared_heads, personal_heads)
         };
         live.seen.insert(id.to_string(), now);
-        Ok(())
+        if lib.convert(id) { self.exchange(live, id) } else { Ok(()) }
     }
 
     // Changes coming down

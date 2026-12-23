@@ -58,7 +58,7 @@ A note file is UTF-8 JSON in exactly the form Apple's `JSONEncoder` writes with 
 | `styles` | `[LineStyle]` | when not empty | Each styled line's text style (see "Lines") |
 | `collapsed` | `[line, …]` | when not empty | Folded lines |
 | `anchors` | `[{line, id}]` | when not empty | Lines (headings) that links point to: `id` is used in `goby://note/<UUID>#<id>` |
-| `checklist` | `[ChecklistMark]` | when not empty | Smart checklists (see below) |
+| `checklist` | `[ChecklistMark]` | when not empty | Old: smart checklists' Done sections, from before checklist widgets (see below) |
 | `fontSize` | number | always | Points. The default is 14 |
 | `frame` | `[[x, y], [width, height]]` | when set | The Mac's window frame, in screen coordinates. Apps without windows keep it as it is |
 | `pinned` | bool | always | Floats above other apps' windows |
@@ -71,7 +71,7 @@ A note file is UTF-8 JSON in exactly the form Apple's `JSONEncoder` writes with 
 | `trashedAt` | date | when in the trash | Deleted for good 30 days later |
 | `closed` | `true` | when active with no window | An active note listed in All Notes but not on screen |
 | `starred` | `true` | when starred | Only active notes are starred; the flag is dropped on loading an archived or trashed note |
-| `smartChecklists` | bool | when set | Smart checklists on or off for this note; missing: the app's setting |
+| `smartChecklists` | bool | when set | Old: smart checklists on or off for this note. Read by nothing; dropped when a note's Done sections are converted |
 
 Old keys, read but never written: `floating` is the old name for `pinned`, read when `pinned` is missing.
 
@@ -117,6 +117,8 @@ Links, images, widgets, tables, stamps and tags, and smart checklists' Done head
 
 **ChecklistMark**: `{location, kind, id?, text?}`. `kind` is `done` (a Done section's header: a U+FFFC on a line of its own) or `copy` (a U+FFFC standing in for an item's text, with that item's `id` and its `text` as last seen). An item with a copy is its line's `styles` entry with that `id`.
 
+ChecklistMarks are from before checklist widgets, and are only read, to convert them: a library makes each checklist with a Done section a checklist widget, once, when it loads the note or the note arrives (never for someone who can only view it). The widget takes the Done header's place, every item goes in its list with its check (one from Done after those that weren't, or back under the item its copy stood for), and the copies and `id`s go. A checklist holding something a widget can't becomes ordinary lines. A checklist with no Done section stays as it is.
+
 ## Text
 
 `text` is what the note shows, with lines separated by `\n`. A U+2028 (⇧⏎) breaks a line without ending it, so it stays one item, heading or quote. Markdown characters for line styles aren't in it: no `# ` marks, list markers or quote marks (`specs/features/formatting.md`, "Markdown characters"). Code is the exception: its backticks and fences are text.
@@ -138,7 +140,7 @@ A **line** is a paragraph of `text`: what's between two `\n`s, counted from 0. A
 | --- | --- | --- |
 | `heading` | `level`: 1–6 | A heading |
 | `bullet` | | A bullet item |
-| `checklist` | `checked`: bool; `id`: a smart checklist item's id, when it has a copy in a Done section | A checklist item |
+| `checklist` | `checked`: bool; `id` (old): a smart checklist item's id, when it has a copy in a Done section | A checklist item |
 | `quote` | | A quote line |
 | `numbered` | `start` and `format`, as a `numlist` widget's options (below), both optional | A numbered item |
 

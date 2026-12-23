@@ -244,6 +244,52 @@ fn save_edit_in(after: &Note, before: &[u16], splices: &[Splice], folds: bool, s
     Ok((commit_hash(ts, message, time), commit_hash(tp, message, time)))
 }
 
+/// Writes a note whose Done sections became checklist widgets (`editor::converted`) into its documents: the changes to
+/// the text as themselves, and each Done header's object, at `headers` in the text before, made a widget under the same
+/// key.
+///
+/// Every device with the note converts it by itself, so from the same documents each makes the very same change, down
+/// to its hash: no random keys, no person or time of its own, and an actor worked out from what the change holds. From
+/// documents that differ, the changes merge without a line there twice, though only one of the lists stays.
+pub fn convert(after: &Note, splices: &[Splice], headers: &[usize], shared: &mut automerge::Automerge, personal: &mut automerge::Automerge,
+               owner: bool) -> Result<()> {
+    use automerge::transaction::CommitOptions;
+    let time = |doc: &automerge::Automerge| doc.get_heads().iter().filter_map(|h| doc.get_change_by_hash(h)).map(|c| c.timestamp()).max().unwrap_or(0);
+    let made = |actors: (ActorId, ActorId)| -> Result<(automerge::Automerge, automerge::Automerge)> {
+        let (mut s, mut p) = (shared.fork().with_actor(actors.0), personal.fork().with_actor(actors.1));
+        let times = (time(&s), time(&p));
+        let (mut ts, mut tp) = (s.transaction(), p.transaction());
+        let (text, objects) = (root(&ts, "text", ObjType::Text)?, root(&ts, "objects", ObjType::Map)?);
+        for o in placed(&ts, &text, &objects)? {
+            let Some(at) = o.mark.filter(|m| o.list == "checklist" && headers.contains(&(m - 1))) else { continue };
+            let key = o.key.replacen("checklist/", "widgets/", 1);
+            ts.put_object(&objects, key.as_str(), ObjType::Map)?;
+            ts.mark(&text, Mark::new(key, true, at, at + 1), ExpandMark::None)?;
+            ts.unmark(&text, &o.key, at, at + 1, ExpandMark::None)?;
+            ts.delete(&objects, o.key.as_str())?;
+        }
+        let mut before: Vec<u16> = document_text(&ts)?.encode_utf16().collect();
+        for sp in splices { splice(&mut ts, &mut before, *sp)?; }
+        COUNTED_KEYS.set(Some(0));
+        let applied = apply(after, &mut ts, &mut tp, owner);
+        COUNTED_KEYS.set(None);
+        applied?;
+        for (tx, time) in [(ts, times.0), (tp, times.1)] {
+            if tx.pending_ops() == 0 { tx.rollback(); } else { tx.commit_with(CommitOptions::default().with_time(time)); }
+        }
+        Ok((s, p))
+    };
+    // Made once to see what it holds, then as the actor that gives.
+    let first = made((ActorId::from([0u8; 16]), ActorId::from([0u8; 16])))?;
+    let actor = |doc: &automerge::Automerge, was: &automerge::Automerge| {
+        doc.get_changes(&was.get_heads()).first().map_or_else(ActorId::random, |c| ActorId::from(&c.hash().0[..16]))
+    };
+    let (mut s, mut p) = made((actor(&first.0, shared), actor(&first.1, personal)))?;
+    shared.merge(&mut s)?;
+    personal.merge(&mut p)?;
+    Ok(())
+}
+
 /// A shared document's text, as a note's (`\n` for each block after the first).
 pub fn document_text<D: ReadDoc>(doc: &D) -> Result<String> { Ok(lines(doc, &root(doc, "text", ObjType::Text)?)?.text) }
 
@@ -629,7 +675,9 @@ fn objects<D: Transactable>(doc: &mut D, note: &Note, text: &ObjId, objects: &Ob
             }
         }
     }
-    for o in gone.into_iter().chain(pool.into_values().flatten()) {
+    gone.extend(pool.into_values().flatten());
+    gone.sort_by(|a, b| a.key.cmp(&b.key));
+    for o in gone {
         doc.delete(objects, o.key.as_str())?;
         if let Some(m) = o.mark { doc.unmark(text, &o.key, m, m + 1, ExpandMark::None)?; }
     }
@@ -688,8 +736,14 @@ fn read_content<D: ReadDoc>(doc: &D, c: &Content) -> Result<Note> {
     Ok(note)
 }
 
+thread_local! {
+    /// While converting a note, how many keys have been given out: they're counted, not random (`convert`).
+    static COUNTED_KEYS: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
 /// 16 random lowercase hex digits.
 pub(crate) fn new_key() -> String {
+    if let Some(n) = COUNTED_KEYS.get() { COUNTED_KEYS.set(Some(n + 1)); return format!("{n:016x}"); }
     ActorId::random().to_string()[..16].to_string()
 }
 
