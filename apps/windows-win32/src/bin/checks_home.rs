@@ -1,6 +1,6 @@
 //! The All Notes trial's checks (apps/windows/trial/README.md, "All Notes, in Win32").
 //!   checks_home [NAME]     the checks, or the ones with NAME in their name
-//!   checks_home perf       the speed with 2,000 notes
+//!   checks_home perf LOG   the speed with 2,000 notes, in a window (needs a desktop)
 //!   checks_home shots DIR  pictures, on a plain colour where Mica would be
 //!   checks_home live LOG   real keys, the mouse and a screen reader's view (needs a desktop: takes both for some
 //!                          seconds), with pictures of the screen beside LOG
@@ -102,7 +102,7 @@ fn the_search_box_edits(g: &Rc<Gfx>) -> Done {
     same!(h.focus, Part::Search, "the focus");
     for c in "fogs".encode_utf16() { h.field.send(WM_CHAR, c as usize, 0); }
     h.field.send(WM_KEYDOWN, VK_LEFT.0 as usize, 0); h.field.send(WM_KEYDOWN, VK_LEFT.0 as usize, 0);
-    h.field.send(WM_CHAR, 8, 0);
+    h.field.send(WM_KEYDOWN, VK_BACK.0 as usize, 0);
     h.field.send(WM_CHAR, 'i' as usize, 0);
     same!(h.field.text(), "figs", "typed, and put right in the middle");
     h.field.send(WM_UNDO, 0, 0);
@@ -209,7 +209,8 @@ fn picture(g: &Gfx, h: &mut Home, w: f32, high: f32) -> std::result::Result<(IWI
 }
 fn cards_look_like_their_notes(g: &Rc<Gfx>) -> Done {
     let words = "words ".repeat(20_000);
-    let f = Folder::new("cards", vec![note(1, "Mint", r#","color":"mint","styles":[{"line":0,"style":"heading","level":1}]"#), note(2, "", r#","color":"coral""#), note(3, &words, "")]);
+    let f = Folder::new("cards", vec![note(1, "Mint", r#","color":"mint","styles":[{"line":0,"style":"heading","level":1}]"#), note(2, "", r#","color":"coral""#), note(3, &words, ""),
+        note(4, r"one\n\nthree", r#","color":"chalk","styles":[{"line":0,"style":"bullet"},{"line":2,"style":"bullet"}]"#)]);
     let h = &mut home(&f, g, false)?;
     h.grid = true;
     let clock = Instant::now();
@@ -228,6 +229,12 @@ fn cards_look_like_their_notes(g: &Rc<Gfx>) -> Done {
     yes!(mint.0 > 10_000 && mint.1 > 80 && mint.1 < 2_000, "the heading, on mint: {mint:?}");
     yes!(coral.0 > 10_000 && coral.1 == 0, "nothing, on coral: {coral:?}");
     yes!(long.1 > 1_000, "full of text: {long:?}");
+    // A bullet and its text are RichEdit's and Goby's own drawing: beside each other, line by line.
+    let r = h.place_of(&Part::Note(id(4))).unwrap();
+    let rows = |from: f32, to: f32| (r.top as usize + 6..r.bottom as usize - 30).filter(|y| ((r.left + from) as usize..(r.left + to) as usize).any(|x| bytes[(y * 980 + x) * 4 + 1] < 110)).collect::<Vec<_>>();
+    let (dots, text) = (rows(12.0, 27.0), rows(31.0, 90.0));
+    let (last, gap) = (*dots.last().ok_or("no bullets")?, dots.last().unwrap() - dots[0]);
+    yes!(gap > 20 && text.iter().any(|y| y.abs_diff(last) < 3), "the last bullet, at {last}, has its text beside it: {text:?}");
     Ok(())
 }
 struct Random(u64);
@@ -279,51 +286,48 @@ fn shots(g: &Rc<Gfx>, dir: &str) -> Done {
             h.grid = grid;
             let (a, b) = (h.shown[1].clone(), h.shown[2].clone());
             h.choose(&a, false, false); h.choose(&b, false, true);
-            save(g, &picture(g, &mut h, 980.0, 640.0)?.0, &format!(r"{dir}\home-{}-{}.png", if grid { "grid" } else { "list" }, if dark { "dark" } else { "light" }))?;
+            save(g, &picture(g, &mut h, 980.0, 640.0)?.0, &format!(r"{dir}\drawn-{}-{}.png", if grid { "grid" } else { "list" }, if dark { "dark" } else { "light" }))?;
         }
     }
     Ok(())
 }
 
-fn perf(g: &Rc<Gfx>) -> Done {
+/// In a window, as that's what draws with the graphics card.
+fn perf(g: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
     let ms = |c: Instant| c.elapsed().as_secs_f64() * 1000.0;
-    let mut slow = vec![];
     let f = Folder::new("perf", samples::notes(2_000));
     f.1.ids();
     let library = NoteLibrary::new(Arc::new(Files::new(f.0.clone())));
     let clock = Instant::now();
     library.load();
-    println!("2,000 notes: the core loads them in {:.0} ms", ms(clock));
+    out.push(format!("2,000 notes: the core loads them in {:.0} ms", ms(clock)));
     let clock = Instant::now();
-    // As big as a window with a good few notes in it, at the VM's own scale.
-    let mut h = Home::new(library, g.clone(), HWND::default(), (1200.0, 800.0), 2.0, Some(false))?;
-    let how = D2D1_RENDER_TARGET_PROPERTIES { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96.0, dpiY: 96.0, ..Default::default() };
-    let to = unsafe { let p = g.wic.CreateBitmap(2400, 1600, &GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad)?; g.d2d.CreateWicBitmapRenderTarget(&p, &how)? };
-    h.draw(&to, true)?;
+    let it = Home::open(library, g.clone(), Some(false), (1200.0, 800.0))?;
+    let h = &mut *it.borrow_mut();
+    h.paint()?;
     let shown = ms(clock);
-    println!("on screen {shown:.0} ms later (500 allowed)");
-    if shown > 500.0 { slow.push("opening"); }
+    out.push(format!("{}on screen {shown:.0} ms later (500 allowed)", if shown > 500.0 { "FAIL  " } else { "" }));
     let mut tell = |what: &str, mut t: Vec<f64>, most: f64| {
         t.sort_by(f64::total_cmp);
         let n = t.len();
-        println!("{what:<44} median {:.1} ms, 95% {:.1}, worst {:.1} ({most} allowed)", t[n / 2], t[n * 95 / 100], t[n - 1]);
-        if t[n / 2] > most { slow.push("a median"); }
+        out.push(format!("{}{what:<40} median {:.1} ms, 95% {:.1}, worst {:.1} ({most} allowed)", if t[n / 2] > most { "FAIL  " } else { "" }, t[n / 2], t[n * 95 / 100], t[n - 1]));
     };
-    // (Drawn by the processor into a picture, so slower than a window's graphics card would.)
     let mut t = vec![];
-    for n in 0..200 { let c = Instant::now(); h.scroll_to(n as f32 * 96.0); h.draw(&to, true)?; t.push(ms(c)); }
+    for n in 0..300 { let c = Instant::now(); h.scroll_to(n as f32 * 96.0); h.paint()?; t.push(ms(c)); }
     tell("scrolling the list, a notch at a time", t, 8.0);
     let mut t = vec![];
-    for n in 0..40 { for k in 1..="the 9:40".len() { let c = Instant::now(); h.search(&["the 9:40", "#garden "][n % 2][..k]); t.push(ms(c)); } }
-    tell("a letter of a search", t, 50.0);
+    for n in 0..40 { for k in 1..="the 9:40".len() { let c = Instant::now(); h.search(&["the 9:40", "#garden "][n % 2][..k]); h.paint()?; t.push(ms(c)); } }
+    tell("a letter of a search, drawn", t, 50.0);
     h.search("");
-    h.grid = true; h.scroll_to(0.0);
-    let c = Instant::now(); h.draw(&to, true)?; let first = ms(c);
-    println!("the grid's first {} cards: {first:.0} ms, {:.1} each", h.visible().len(), first / h.visible().len() as f64);
+    h.invoke(&Part::Layout);
     let mut t = vec![];
-    for _ in 0..60 { let c = Instant::now(); h.draw(&to, true)?; t.push(ms(c)); }
-    tell("a frame of the grid, its cards made", t, 8.0);
-    println!("{}", if slow.is_empty() { "All passed.".into() } else { format!("FAIL: too slow: {slow:?}") });
+    for n in 0..300 { let c = Instant::now(); h.scroll_to(n as f32 * 48.0); h.paint()?; t.push(ms(c)); }
+    tell("scrolling the grid, its cards being made", t, 8.0);
+    for _ in 0..30 { h.paint()?; }
+    let at = h.scroll;
+    let mut t = vec![];
+    for n in 0..100 { let c = Instant::now(); h.scroll_to(at - (n % 2) as f32 * 20.0); h.paint()?; t.push(ms(c)); }
+    tell("scrolling the grid, its cards made", t, 8.0);
     Ok(())
 }
 
@@ -370,8 +374,8 @@ fn live(g: &Rc<Gfx>, log: &str, out: &mut Vec<String>) -> Done {
 
         // The search box.
         chord(&[VK_CONTROL, VK_F])?;
-        for k in [VK_K, VK_E, VK_T, VK_T] { chord(&[k])?; }
-        check("typing in the search box", format!("{:?}, {} shown", it.borrow().query, it.borrow().shown.len()), "\"kett\", 3 shown");
+        for k in [VK_K, VK_E, VK_X, VK_BACK, VK_T, VK_T] { chord(&[k])?; }
+        check("typing in the search box", format!("{:?}, {} shown", it.borrow().query, it.borrow().shown.len()), "\"kett\", 4 shown");
         chord(&[VK_CONTROL, VK_A])?; chord(&[VK_CONTROL, VK_X])?;
         check("Ctrl+A and Ctrl+X in it", format!("{:?}", it.borrow().query), "\"\"");
         chord(&[VK_CONTROL, VK_V])?;
@@ -511,10 +515,9 @@ fn main() -> Done {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["shots", dir] => return shots(&g, dir),
-        ["perf"] => return perf(&g),
-        ["live", log] => {
+        [what @ ("live" | "perf"), log] => {
             let mut out = vec![];
-            if let Err(e) = live(&g, log, &mut out) { out.push(format!("FAIL  {e}")); }
+            if let Err(e) = if what == "live" { live(&g, log, &mut out) } else { perf(&g, &mut out) } { out.push(format!("FAIL  {e}")); }
             let failed = out.iter().filter(|l| l.starts_with("FAIL")).count();
             out.push(if failed == 0 { "All passed.".into() } else { format!("{failed} failed.") });
             std::fs::write(format!("{log}.tmp"), out.join("\r\n"))?;

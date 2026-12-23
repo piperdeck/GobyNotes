@@ -731,7 +731,8 @@ impl Home {
         let mut view = View::new(ed, None, self.gfx.clone(), look, scale, HWND::default(), RECT { left: p(12.0) as i32, top: p(8.0) as i32, right: (w - p(8.0)) as i32, bottom: (h - p(24.0)) as i32 })?;
         view.for_show();
         unsafe {
-            let room = to.CreateCompatibleRenderTarget(None, Some(&D2D_SIZE_U { width: w as u32, height: h as u32 }), None, D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE)?;
+            // (Both sizes, or it's given a DPI of its own, which RichEdit goes by.)
+            let room = to.CreateCompatibleRenderTarget(Some(&D2D_SIZE_F { width: w, height: h }), Some(&D2D_SIZE_U { width: w as u32, height: h as u32 }), None, D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE)?;
             room.BeginDraw();
             room.Clear(Some(&color(look.paper, 1.0)));
             let done = view.draw(&room);
