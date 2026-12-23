@@ -20,11 +20,11 @@ struct SyncSettingsView: View {
 /// Finding a server and signing in (spec, "Connecting").
 private struct ConnectSection: View {
     @ObservedObject var session: SyncSession
-    @State private var address = ""
+    @AppStorage("syncFormAddress") private var address = ""
     @State private var looking = false
     @State private var found: (url: URL, info: ServerAPI.Info)?
     @State private var problem: String?
-    @State private var username = ""
+    @AppStorage("syncFormUsername") private var username = ""
     @State private var password = ""
     /// The password is a temporary one from the admin: the person chooses their own to go on.
     @State private var choosingPassword = false
@@ -123,7 +123,12 @@ private struct ConnectSection: View {
         found = nil
         Task {
             defer { looking = false }
-            do { found = try await session.lookUp(address) } catch { problem = error.localizedDescription }
+            do {
+                let server = try await session.lookUp(address)
+                // Replaced even when none is saved, so one server's password is never offered to another.
+                password = SyncSession.savedPassword(for: server.0, username: username) ?? ""
+                found = server
+            } catch { problem = error.localizedDescription }
         }
     }
 
@@ -143,6 +148,7 @@ private struct ConnectSection: View {
                 }
                 let result = try await session.signIn(server: found.url, info: found.info, username: username, password: password,
                                                       invite: joining ? (inviteCode, displayName.isEmpty ? username : displayName) : nil)
+                SyncSession.savePassword(password, for: found.url, username: username)
                 password = ""
                 // An empty account has nothing to ask about: straight to uploading.
                 if result.serverIsEmpty {
