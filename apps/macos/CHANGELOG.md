@@ -31,6 +31,7 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 ### Tweaks
 
+- Settings ▸ Sync remembers the server address, your username and your password (kept in the Keychain), so you don't have to type them again to sign back in.
 - Pinned notes float above Goby's other windows too, except the ones you've used since coming back to Goby, which stack with them as usual until you leave Goby.
 - Notes are now kept with their full history, synced or not, and each edit is saved the moment it's made. Your notes move over by themselves the first time you open this version; the old note files are kept, unchanged, in the Notes folder's `json-backup` folder. An older version of Goby won't see your notes after this.
 

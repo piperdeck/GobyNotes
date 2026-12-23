@@ -21,7 +21,7 @@ Notes sync between a person's devices through **Goby Server**, a server they (or
 
 1. In the sync settings, choose Goby Server, and pick a server found on the local network or type its address (`notes.example.com`, `notes.example.com:8443`, `https://…/goby`, an IP address; `https://` is assumed).
 2. Goby looks for it and shows its name, or says plainly why it can't: no server there, a server that needs a newer Goby, an untrusted certificate, one that refuses unencrypted connections, or an address that can't be reached.
-3. Sign in with a username and password, or join with an invite code. The password is never stored: signing in gives the device a token, kept in the platform's secure storage. The device sends its name and platform. If the password is a temporary one from the admin (a new account, or a reset), the sign-in form asks for a new one, typed twice, and then signs in with it.
+3. Sign in with a username and password, or join with an invite code. Signing in gives the device a token, kept in the platform's secure storage; staying signed in never needs the password. An app may remember what was typed in the form for the next sign-in, the password only in the platform's secure storage and only for the server and username it signed in with (the Mac does). The device sends its name and platform. If the password is a temporary one from the admin (a new account, or a reset), the sign-in form asks for a new one, typed twice, and then signs in with it.
 4. Before the first sync, Goby says what will happen ("Upload 31 notes from this Mac and download 12 from the server?"), offers to replace this device's notes with the server's instead, and backs up the local library first.
 5. Every note and image either side doesn't have goes across. Notes are matched by id; one on both sides is merged, never duplicated.
 
@@ -78,3 +78,4 @@ The encryption would live in the Rust core ([initiatives/rust-core.md](../initia
 - 2026-12-16 — Signing in with an admin's temporary password asks for a new one in the sign-in form, on the Mac and Android; it used to fail with nowhere to type one (`cross-platform/sync/bugs-2`).
 - 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).
 - 2026-12-22 — Sync works from the library's own documents (every note's are Automerge, synced or not), so there's one copy on disk; a note made signed out keeps its history and its personal values when it first syncs. See [long/2026-12-22-automerge-library.md](../long/2026-12-22-automerge-library.md).
+- 2026-12-23 — An app may remember the sign-in form's fields, the password in the platform's secure storage; it was never stored before. The Mac does (`macos/sync/improvements`).
