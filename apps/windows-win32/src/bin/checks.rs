@@ -17,6 +17,7 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
 use windows::Win32::UI::Accessibility::*;
+use windows::Win32::UI::Controls::EM_SCROLLCARET;
 use windows::Win32::UI::Controls::RichEdit::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
