@@ -292,6 +292,9 @@ impl NoteWindow {
             WM_KEYDOWN | WM_SYSKEYDOWN => {
                 let m = mods();
                 let key = VIRTUAL_KEY(w.0 as u16);
+                if let Some(accent) = waiting(self.handle, key, &m) {
+                    match &self.link { Some(link) => { link.send(WM_CHAR, accent as usize, 0); } None => self.view.typed(&String::from_utf16_lossy(&[accent]))? }
+                }
                 if let Some(link) = &self.link {
                     match key { VK_RETURN => self.end_link(true)?, VK_ESCAPE => self.end_link(false)?, _ if m.alt => return Ok(None), _ => { link.send(message, w.0, l.0); } }
                     self.redraw();
@@ -437,6 +440,15 @@ impl NoteWindow {
     }
 }
 
+/// The accent that was waiting for a letter when `key` came instead, to be typed before what the key does, as in
+/// Windows' own boxes. (Windows sends it as a character after the key.)
+pub(crate) fn waiting(handle: HWND, key: VIRTUAL_KEY, m: &Mods) -> Option<u16> {
+    if !matches!(key, VK_BACK | VK_RETURN | VK_TAB | VK_ESCAPE) && (!m.ctrl || m.alt) { return None; }
+    let mut next = MSG::default();
+    let mut look = |how| unsafe { PeekMessageW(&mut next, Some(handle), WM_CHAR, WM_CHAR, how | PM_QS_POSTMESSAGE).as_bool() }.then_some(next.wParam.0 as u16);
+    look(PM_NOREMOVE).filter(|c| *c > 0x20 && *c != 0x7F)?;
+    look(PM_REMOVE)
+}
 pub(crate) fn mods() -> Mods { Mods { ctrl: held(VK_CONTROL), shift: held(VK_SHIFT), alt: held(VK_MENU) } }
 
 fn answer(it: &RefCell<NoteWindow>, ask: Ask) -> Result<()> {

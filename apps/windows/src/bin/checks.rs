@@ -1069,7 +1069,7 @@ fn live(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
     check("text another program types", now(), "Mi\n\ta日本👍");
     agree(&w.borrow().view)?;
 
-    // Accents, on keyboards that have them as dead keys. Each only for this window, and unloaded again.
+    // Accents, on keyboards that have them as dead keys. (' and ` get their pair where there's room for one.) Each only for this window, and unloaded again.
     let on_keyboard = |name: windows::core::PCWSTR, f: &mut dyn FnMut() -> Done| -> Done {
         unsafe {
             let was = GetKeyboardLayout(0);
@@ -1094,22 +1094,23 @@ fn live(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
         ("~ alone", &[&[VK_A], &[S, VK_OEM_3], &[VK_SPACE], &[VK_X]], "a~x"),
         ("^ alone", &[&[VK_A], &[S, VK_6], &[VK_SPACE], &[VK_X]], "a^x"),
         ("\" alone", &[&[VK_A], &[S, VK_OEM_7], &[VK_SPACE], &[VK_X]], "a\"x"),
-        ("' at the start", &[quote, &[VK_SPACE]], "'"),
+        ("' at the start", &[quote, &[VK_SPACE]], "''"),
         ("~ and ^ twice", &[&[S, VK_OEM_3], &[S, VK_OEM_3], &[S, VK_6], &[S, VK_6]], "~~^^"),
-        ("an accent its letter can't have", &[quote, &[VK_X]], "'x"),
-        ("one, then another", &[&[S, VK_6], &[VK_OEM_3], &[VK_X]], "^`x"),
+        ("an accent its letter can't have", &[quote, &[VK_X]], "'x'"),
+        ("one, then another", &[&[S, VK_6], &[VK_OEM_3], &[VK_X]], "^`x`"),
         ("an accent, then Backspace", &[&[VK_A], &[VK_B], &[S, VK_6], &[VK_BACK]], "ab"),
         ("an accent, then Return", &[&[VK_A], &[S, VK_6], &[VK_RETURN], &[VK_B]], "a^\nb"),
         ("an accent, then Tab", &[&[VK_A], &[S, VK_6], &[VK_TAB], &[VK_B]], "a^\tb"),
+        ("an accent, then Ctrl+Z", &[&[VK_A], &[S, VK_6], &[VK_CONTROL, VK_Z]], ""),
         ("an accent over what's selected", &[&[VK_A], &[VK_B], &[S, VK_LEFT], &[S, VK_6], &[VK_SPACE]], "a^"),
         ("an accent, undone", &[&[VK_A], &[VK_SPACE], &[S, VK_6], &[VK_SPACE], &[VK_CONTROL, VK_Z]], ""),
     ];
     let spanish: &[(&str, Keys, &str)] = &[
-        ("´ ¨ ` and ^ alone (Spanish)", &[&[VK_OEM_7], &[VK_SPACE], &[S, VK_OEM_7], &[VK_SPACE], &[VK_OEM_1], &[VK_SPACE], &[S, VK_OEM_1], &[VK_SPACE], &[VK_X]], "´¨`^x"),
+        ("´ ¨ ` and ^ alone (Spanish)", &[&[VK_OEM_7], &[VK_SPACE], &[S, VK_OEM_7], &[VK_SPACE], &[VK_OEM_1], &[VK_SPACE], &[S, VK_OEM_1], &[VK_SPACE], &[VK_X]], "´¨`^x`"),
         ("ñ and ~ from AltGr (Spanish)", &[&[VK_CONTROL, VK_MENU, VK_4], &[VK_N], &[VK_CONTROL, VK_MENU, VK_4], &[VK_SPACE]], "ñ~"),
     ];
     let french: &[(&str, Keys, &str)] = &[("^ ¨ and ê (French)", &[&[VK_OEM_6], &[VK_SPACE], &[S, VK_OEM_6], &[VK_SPACE], &[VK_OEM_6], &[VK_E]], "^¨ê")];
-    let german: &[(&str, Keys, &str)] = &[("^ ´ ` and é (German)", &[&[VK_OEM_5], &[VK_SPACE], &[VK_OEM_6], &[VK_SPACE], &[S, VK_OEM_6], &[VK_SPACE], &[VK_OEM_6], &[VK_E]], "^´`é")];
+    let german: &[(&str, Keys, &str)] = &[("^ ´ ` and é (German)", &[&[VK_OEM_5], &[VK_SPACE], &[VK_OEM_6], &[VK_SPACE], &[S, VK_OEM_6], &[VK_SPACE], &[VK_OEM_6], &[VK_E]], "^´`é`")];
     use windows::core::w as wide;
     for (keyboard, cases) in [(wide!("00020409"), us), (wide!("0000040a"), spanish), (wide!("0000040c"), french), (wide!("00000407"), german)] {
         on_keyboard(keyboard, &mut || {
@@ -1128,6 +1129,9 @@ fn live(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
         w.borrow_mut().view.set_cursors(&[(1, 1), (3, 3)])?;
         for k in [&[S, VK_6][..], &[VK_SPACE], quote, &[VK_E]] { chord(k)?; }
         check("accents at two cursors", now(), "a^é b^é");
+        clear()?;
+        for k in [&[VK_CONTROL, VK_K][..], quote, &[VK_E], &[VK_OEM_3], &[VK_BACK], &[S, VK_6], &[VK_RETURN]] { chord(k)?; }
+        check("accents in a link's address", w.borrow().view.ed.content.objects.values().map(|o| o.json["url"].to_string()).collect(), "\"é^\"");
         clear()?; unicode(";table a")?;
         for k in [&[S, VK_6][..], &[VK_SPACE], quote, &[VK_E], &[S, VK_6], &[VK_TAB]] { chord(k)?; }
         check("accents in a cell", cells(&w.borrow().view), "a^é^|");
@@ -1163,6 +1167,20 @@ fn live(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
                 out2.push(format!("  space: {:?}", String::from_utf16_lossy(&w.borrow().view.text()?)));
                 chord(&[VK_RETURN])?; wait(300);
                 out2.push(format!("  return: the core has {:?}", now()));
+                let mut is = TF_INPUTPROCESSORPROFILE::default();
+                all.GetActiveProfile(&GUID_TFCAT_TIP_KEYBOARD, &mut is)?;
+                out2.push(format!("  active: {:?} type {} language {:x} flags {:x}; layout {:?}", is.clsid, is.dwProfileType, is.langid, is.dwFlags, GetKeyboardLayout(0)));
+                let plain = CreateWindowExW(WS_EX_TOPMOST, windows::core::w!("EDIT"), windows::core::w!(""), WS_OVERLAPPEDWINDOW | WS_VISIBLE, 100, 100, 400, 200, None, None, None, None)?;
+                let _ = SetForegroundWindow(plain); wait(400);
+                let c = ImmGetContext(plain); let _ = ImmSetOpenStatus(c, true);
+                wait(300);
+                if GetForegroundWindow() == plain { for k in keys.bytes() { SendInput(&[one(VIRTUAL_KEY(k as u16), 0, 0), one(VIRTUAL_KEY(k as u16), 0, 2)], size_of::<INPUT>() as i32); wait(40); } }
+                wait(300);
+                let mut b = [0u16; 64]; let n = GetWindowTextW(plain, &mut b) as usize;
+                out2.push(format!("  a plain text box: {:?}, open {:?}, composing {} bytes", String::from_utf16_lossy(&b[..n]), ImmGetOpenStatus(c), ImmGetCompositionStringW(c, GCS_COMPSTR, None, 0)));
+                let _ = ImmReleaseContext(plain, c);
+                DestroyWindow(plain)?;
+                let _ = SetForegroundWindow(handle); wait(300);
                 Ok(())
             })();
             let _ = all.ActivateProfile(was.dwProfileType, was.langid, &was.clsid, &was.guidProfile, was.hkl, TF_IPPMF_FORPROCESS | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE);

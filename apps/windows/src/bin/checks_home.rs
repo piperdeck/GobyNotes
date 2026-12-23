@@ -398,12 +398,12 @@ fn live(g: &Rc<Gfx>, log: &str, out: &mut Vec<String>) -> Done {
             GetKeyboardLayoutList(Some(&mut had));
             let dead = LoadKeyboardLayoutW(w!("00020409"), KLF_ACTIVATE)?;
             wait(200);
-            let done = (|| -> Done { for k in [VK_C, VK_A, VK_F, VK_OEM_7, VK_E] { chord(&[k])?; } Ok(()) })();
+            let done = (|| -> Done { for k in [VK_C, VK_A, VK_F, VK_OEM_7, VK_E, VK_OEM_3, VK_BACK, VK_OEM_3, VK_SPACE] { chord(&[k])?; } Ok(()) })();
             let _ = ActivateKeyboardLayout(was, ACTIVATE_KEYBOARD_LAYOUT_FLAGS(0));
             if !had.contains(&dead) { let _ = UnloadKeyboardLayout(dead); }
             done?;
         }
-        check("dead keys", format!("{:?}", it.borrow().query), "\"café\"");
+        check("dead keys", format!("{:?}", it.borrow().query), "\"café`\"");
         chord(&[VK_ESCAPE])?;
 
         // The menu, by keyboard: its second row stars.
