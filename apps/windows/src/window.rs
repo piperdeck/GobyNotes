@@ -445,7 +445,7 @@ impl NoteWindow {
 pub(crate) fn waiting(handle: HWND, key: VIRTUAL_KEY, m: &Mods) -> Option<u16> {
     if !matches!(key, VK_BACK | VK_RETURN | VK_TAB | VK_ESCAPE) && (!m.ctrl || m.alt) { return None; }
     let mut next = MSG::default();
-    let mut look = |how| unsafe { PeekMessageW(&mut next, Some(handle), WM_CHAR, WM_CHAR, how | PM_QS_POSTMESSAGE).as_bool() }.then_some(next.wParam.0 as u16);
+    let mut look = |how| unsafe { PeekMessageW(&mut next, Some(handle), WM_CHAR, WM_CHAR, how | PM_QS_POSTMESSAGE | PM_QS_INPUT).as_bool() }.then_some(next.wParam.0 as u16);
     look(PM_NOREMOVE).filter(|c| *c > 0x20 && *c != 0x7F)?;
     look(PM_REMOVE)
 }

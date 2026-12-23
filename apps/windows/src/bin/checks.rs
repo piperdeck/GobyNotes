@@ -1049,7 +1049,6 @@ fn live(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
     let unicode = |t: &str| -> Done { for c in t.encode_utf16() { send(&[one(VIRTUAL_KEY(0), c, 4), one(VIRTUAL_KEY(0), c, 6)])?; } Ok(()) };
     let mut check = |what: &str, got: String, wanted: &str| out.push(if got == wanted { format!("ok    {what}: {got:?}") } else { format!("FAIL  {what}: {got:?}, wanted {wanted:?}") });
     let now = || text(&w.borrow().view);
-    let mut out2: Vec<String> = vec![];
 
     for k in [&[VK_OEM_MINUS][..], &[VK_SPACE], &[VK_SHIFT, VK_M], &[VK_I], &[VK_RETURN], &[VK_TAB], &[VK_A]] { chord(k)?; }
     check("typing, Return and Tab", now(), "Mi\n\ta");
@@ -1141,57 +1140,6 @@ fn live(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
     })?;
     clear()?;
 
-    // Input methods, for this program only: nobody's settings change.
-    for (what, language, class, profile, keys) in [
-        ("Japanese", 0x411u16, 0x03b5835f_f03c_411b_9ce2_aa23e1171e36u128, 0xA76C93D9_5523_4E90_AAFA_4DB112F9AC76u128, "NIHONGO"),
-        ("Chinese (Pinyin)", 0x804, 0x81d4e9c9_1d3b_41bc_9e6c_4b40bf79e35e, 0xFA550B04_5AD7_411f_A5AC_CA038EC515D7, "NIHAO"),
-        ("Chinese (Bopomofo)", 0x404, 0xB115690A_EA02_48D5_A231_E3578D2FDF80, 0xB2F9C502_1742_11D4_9790_0080C882687E, "SU3CL3"),
-    ] {
-        use windows::Win32::UI::{TextServices::*, Input::Ime::*};
-        use windows::core::GUID;
-        let done = (|| -> Done { unsafe {
-            let all: ITfInputProcessorProfileMgr = windows::Win32::System::Com::CoCreateInstance(&CLSID_TF_InputProcessorProfiles, None, windows::Win32::System::Com::CLSCTX_INPROC_SERVER)?;
-            let mut was = TF_INPUTPROCESSORPROFILE::default();
-            all.GetActiveProfile(&GUID_TFCAT_TIP_KEYBOARD, &mut was)?;
-            all.ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, language, &GUID::from_u128(class), &GUID::from_u128(profile), HKL::default(), TF_IPPMF_FORPROCESS | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE)?;
-            wait(1000);
-            let done = (|| -> Done {
-                let c = ImmGetContext(handle);
-                out2.push(format!("{what}: context {:?}, opened {:?}", c, ImmSetOpenStatus(c, true)));
-                let _ = ImmReleaseContext(handle, c);
-                wait(300);
-                for k in keys.bytes() { chord(&[VIRTUAL_KEY(k as u16)])?; }
-                wait(300);
-                out2.push(format!("  typed: {:?}, the core has {:?}", String::from_utf16_lossy(&w.borrow().view.text()?), now()));
-                chord(&[VK_SPACE])?; wait(500);
-                out2.push(format!("  space: {:?}", String::from_utf16_lossy(&w.borrow().view.text()?)));
-                chord(&[VK_RETURN])?; wait(300);
-                out2.push(format!("  return: the core has {:?}", now()));
-                let mut is = TF_INPUTPROCESSORPROFILE::default();
-                all.GetActiveProfile(&GUID_TFCAT_TIP_KEYBOARD, &mut is)?;
-                out2.push(format!("  active: {:?} type {} language {:x} flags {:x}; layout {:?}", is.clsid, is.dwProfileType, is.langid, is.dwFlags, GetKeyboardLayout(0)));
-                let plain = CreateWindowExW(WS_EX_TOPMOST, windows::core::w!("EDIT"), windows::core::w!(""), WS_OVERLAPPEDWINDOW | WS_VISIBLE, 100, 100, 400, 200, None, None, None, None)?;
-                let _ = SetForegroundWindow(plain); wait(400);
-                let c = ImmGetContext(plain); let _ = ImmSetOpenStatus(c, true);
-                wait(300);
-                if GetForegroundWindow() == plain { for k in keys.bytes() { SendInput(&[one(VIRTUAL_KEY(k as u16), 0, 0), one(VIRTUAL_KEY(k as u16), 0, 2)], size_of::<INPUT>() as i32); wait(40); } }
-                wait(300);
-                let mut b = [0u16; 64]; let n = GetWindowTextW(plain, &mut b) as usize;
-                out2.push(format!("  a plain text box: {:?}, open {:?}, composing {} bytes", String::from_utf16_lossy(&b[..n]), ImmGetOpenStatus(c), ImmGetCompositionStringW(c, GCS_COMPSTR, None, 0)));
-                let _ = ImmReleaseContext(plain, c);
-                DestroyWindow(plain)?;
-                let _ = SetForegroundWindow(handle); wait(300);
-                Ok(())
-            })();
-            let _ = all.ActivateProfile(was.dwProfileType, was.langid, &was.clsid, &was.guidProfile, was.hkl, TF_IPPMF_FORPROCESS | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE);
-            wait(300);
-            done
-        } })();
-        if let Err(e) = done { out2.push(format!("{what}: {e}")); }
-        clear()?;
-    }
-
-    for l in out2 { check("note", l.clone(), &l); }
     // The mouse, a menu, the clipboard and the box for a link's address, in a table.
     let click = |x: f32, y: f32, flags: &[MOUSE_EVENT_FLAGS]| -> Done {
         let s = unsafe { GetDpiForWindow(handle) } as f32 / 96.0;
