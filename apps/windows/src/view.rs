@@ -126,12 +126,10 @@ impl View {
             labels: HashMap::new(), widgets: HashMap::new(), tables: BTreeMap::new(), cell: None,
             extra: vec![], goals: vec![], press: Press::None, done: vec![], hovered: None, answers: BTreeMap::new(), terms: vec![], answer_chosen: None, list: List::default(), ask: None, say: None,
         };
-        unsafe {
-            v.send(EM_SETUNDOLIMIT, 0, 0);
-            v.send(EM_SETTYPOGRAPHYOPTIONS, TO_DISPLAYFONTCOLOR, TO_DISPLAYFONTCOLOR as isize);
-            v.send(EM_SETEVENTMASK, 0, ENM_CHANGE as isize);
-            v.zoom = crate::host::zoom(&v.services, scale);
-        }
+        v.send(EM_SETUNDOLIMIT, 0, 0);
+        v.send(EM_SETTYPOGRAPHYOPTIONS, TO_DISPLAYFONTCOLOR, TO_DISPLAYFONTCOLOR as isize);
+        v.send(EM_SETEVENTMASK, 0, ENM_CHANGE as isize);
+        v.zoom = crate::host::zoom(&v.services, scale);
         v.reload()?;
         Ok(v)
     }
@@ -730,7 +728,7 @@ impl View {
         Some(y as f32 / self.scale)
     }
     /// The boxes a run of text takes up, one a line, where it's on screen.
-    pub(crate) fn boxes(&self, from: usize, to: usize) -> Vec<D2D_RECT_F> {
+    pub fn boxes(&self, from: usize, to: usize) -> Vec<D2D_RECT_F> {
         let b = self.bounds();
         let (first, last) = (self.character(b.left, b.top + 1.0), self.character(b.right, b.bottom - 1.0) + 1);
         let mut out: Vec<D2D_RECT_F> = vec![];
@@ -785,11 +783,11 @@ impl View {
     }
 
     /// The button going down in a table: into the cell there, or out of the one being edited.
-    pub(crate) fn table_down(&mut self, x: f32, y: f32, clicks: u32, m: &Mods) -> Result<bool> {
+    pub(crate) fn table_down(&mut self, x: f32, y: f32, then: impl FnOnce(&mut View) -> Result<()>) -> Result<bool> {
         let hit = self.tables.iter().find_map(|(at, d)| { let (l, t) = self.corner(*at)?; Some((*at, d.hit(x - l, y - t)?)) });
         let Some((at, (row, column))) = hit else { if self.cell.is_some() { self.leave_cell()?; } return Ok(false) };
         if self.cell.as_ref().is_none_or(|c| (c.at, c.row, c.column) != (at, row, column)) { self.edit_cell(at, row, column)?; }
-        self.in_cell(|v| v.down(x, y, clicks, m))?;
+        self.in_cell(then)?;
         Ok(true)
     }
     /// Does something in the cell being edited, and puts what it changed in the note.
@@ -910,7 +908,7 @@ impl View {
         // Over everything else, a cell's too.
         if self.is_cell { return Ok(()); }
         pen.points(true);
-        let done = self.cell.as_ref().map_or(self, |c| &c.view).draw_list(&pen, self.bounds());
+        let done = self.cell.as_ref().map_or(&*self, |c| &*c.view).draw_list(&pen, self.bounds());
         pen.points(false);
         done
     }

@@ -110,7 +110,7 @@ impl View {
         self.close_list();
         self.answer_chosen = None;
         self.press = Press::None;
-        if self.table_down(x, y, clicks, m)? { return Ok(()); }
+        if self.table_down(x, y, |v| v.down(x, y, clicks, m))? { return Ok(()); }
         let at = self.character(x, y);
         if m.alt { return self.add_cursor(at, clicks); }
         let k = self.ed.content.line_of(at);
@@ -139,7 +139,7 @@ impl View {
     /// The right button: the caret goes where it's clicked, unless that's in what's selected.
     pub fn right_down(&mut self, x: f32, y: f32) -> Result<()> {
         self.close_list();
-        if self.table_down(x, y, 1, &Mods::default())? { return self.up(x, y, &Mods::default()); }
+        if self.table_down(x, y, |v| v.right_down(x, y))? { return Ok(()); }
         let at = self.character(x, y);
         if self.spans().iter().any(|s| at >= s.location && at <= s.location + s.length) || self.answer_chosen.is_some() { return Ok(()); }
         let at = self.settled(at, at, false);

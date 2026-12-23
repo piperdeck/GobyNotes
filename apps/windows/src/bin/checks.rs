@@ -344,6 +344,243 @@ struct Random(u64);
 impl Random { fn below(&mut self, n: usize) -> usize { self.0 ^= self.0 << 13; self.0 ^= self.0 >> 7; self.0 ^= self.0 << 17; (self.0 % n as u64) as usize } }
 
 /// Thousands of edits at random, RichEdit compared with the core after each.
+/// The middle of a character, to click at.
+fn spot(v: &View, at: usize) -> (f32, f32) { let r = v.boxes(at, at + 1)[0]; ((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0) }
+/// Just inside where a caret at `at` is.
+fn beside(v: &View, at: usize) -> (f32, f32) { let (x, y) = v.point(at).unwrap(); (x + 0.5, y - 4.0) }
+fn click(v: &mut View, (x, y): (f32, f32), m: &Mods) -> Done { v.down(x, y, 1, m)?; v.up(x, y, m)?; Ok(()) }
+fn middle(r: Option<D2D_RECT_F>) -> Result<(f32, f32), String> { r.map(|r| ((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0)).ok_or("not there".into()) }
+fn ranges(v: &View) -> Vec<(usize, usize)> { let mut all: Vec<_> = v.spans().iter().map(|s| (s.location, s.length)).collect(); all.sort(); all }
+fn rows(v: &View) -> Vec<&str> { v.list.rows.iter().map(|r| r.0.as_str()).collect() }
+fn has(v: &View, kind: &str, at: usize) -> bool { v.ed.content.kinds_at(at).iter().any(|k| k == kind) }
+
+fn several_cursors(g: &Rc<Gfx>) -> Done {
+    let v = &mut view(g, &note(r"one two\nthree\nfour", ""), 460, 640, 1.0, false)?;
+    let add = |v: &mut View, at: usize| { let p = beside(v, at); click(v, p, &ALT) };
+    let p = beside(v, 3); click(v, p, &NONE)?;
+    add(v, 13)?; add(v, 18)?;
+    same!(ranges(v), [(3, 0), (13, 0), (18, 0)], "Alt+click adds");
+    typed(v, "ab")?;
+    same!(text(v), "oneab two\nthreeab\nfourab", "typed at each");
+    agree(v)?;
+    press(v, VK_LEFT, &SHIFT)?; press(v, VK_LEFT, &SHIFT)?;
+    same!(ranges(v), [(3, 2), (15, 2), (22, 2)], "each extended");
+    press(v, VK_B, &CTRL)?;
+    yes!(has(v, "bold", 3) && has(v, "bold", 15) && has(v, "bold", 22) && !has(v, "bold", 5), "each bold");
+    same!(v.copied().ok_or("nothing")?.markdown, "**ab**\n**ab**\n**ab**", "copied, one a line");
+    v.undo()?; v.undo()?;
+    same!((text(v).as_str(), ranges(v)), ("one two\nthree\nfour", vec![(3, 0), (13, 0), (18, 0)]), "undone together");
+    agree(v)?;
+    // Down and up again, each keeps to its column.
+    press(v, VK_UP, &NONE)?; press(v, VK_DOWN, &NONE)?;
+    same!(ranges(v).len(), 3, "up and down");
+    v.set_cursors(&[(18, 18), (3, 3), (13, 13)])?;
+    add(v, 13)?;
+    same!(ranges(v), [(3, 0), (18, 0)], "a click on one takes it away");
+    press(v, VK_ESCAPE, &NONE)?;
+    same!(ranges(v), [(18, 0)], "Escape leaves the main one");
+    let ((x, y), to) = (beside(v, 8), beside(v, 11));
+    v.down(x, y, 1, &ALT)?; v.moved(to.0, to.1, &ALT)?; v.up(to.0, to.1, &ALT)?;
+    same!(ranges(v), [(8, 3), (18, 0)], "dragged");
+    let (x, y) = beside(v, 5);
+    v.down(x, y, 1, &ALT)?; v.up(x, y, &ALT)?; v.down(x, y, 2, &ALT)?; v.up(x, y, &ALT)?;
+    same!(ranges(v), [(4, 3), (8, 3), (18, 0)], "a double-click adds the word");
+    same!(v.copied().ok_or("nothing")?.markdown, "two\nthr", "copied");
+    v.act(Input::DeleteSelection)?;
+    same!(text(v), "one \nee\nfour", "cut");
+    agree(v)?;
+    v.paste(None, Some("two\nthr".into()), false)?;
+    same!(text(v), "one two\nthree\nfour", "pasted back, a line each");
+    let p = beside(v, 1); click(v, p, &NONE)?;
+    same!(ranges(v), [(1, 0)], "a plain click goes back to one");
+    let (x, y) = beside(v, 9);
+    v.down(x, y, 3, &ALT)?; v.up(x, y, &ALT)?;
+    same!(ranges(v), [(1, 0), (8, 6)], "a triple-click adds the paragraph");
+    // Selections show, and what's folded away loses its cursor.
+    shot(g, v, 460, 640, 1.0)?;
+    Ok(())
+}
+
+fn typed_names_make_widgets_and_stamps(g: &Rc<Gfx>) -> Done {
+    let v = &mut view(g, &note(r"3\n4\n", ""), 460, 640, 1.0, false)?;
+    v.select(4, 4)?;
+    typed(v, ";su")?;
+    same!(rows(v), [";sum"], "offered");
+    shot(g, v, 460, 640, 1.0)?;
+    typed(v, "m ")?;
+    same!((v.label(4), rows(v).len()), ("Sum 7 ↑".to_string(), 0), "made");
+    typed(v, "Due ;today ")?;
+    yes!(!v.label(10).is_empty(), "a stamp");
+    agree(v)?;
+    // A table is gone into; and a rule reaches across.
+    let v = &mut view(g, &note("", ""), 460, 640, 1.0, false)?;
+    typed(v, ";table ")?;
+    yes!(v.editing().is_some(), "typing in the new table");
+    let v = &mut view(g, &note("", ""), 460, 640, 1.0, false)?;
+    typed(v, "---")?; press(v, VK_RETURN, &NONE)?;
+    same!(text(v), "\u{FFFC}\n", "a rule");
+    let wide = |v: &View| v.boxes(0, 1).first().map_or(0.0, |r| r.right - r.left);
+    let was = wide(v);
+    v.place(window::text_area(700, 640, 1.0))?;
+    yes!(wide(v) > was + 200.0, "as wide as the note: {was} then {}", wide(v));
+    agree(v)
+}
+
+fn tags_are_chosen_from_the_list(g: &Rc<Gfx>) -> Done {
+    let v = &mut view(g, &note("", ""), 460, 640, 1.0, false)?;
+    typed(v, "a #pl")?;
+    same!(rows(v), ["Create “pl”"], "a new one");
+    press(v, VK_RETURN, &NONE)?;
+    same!((v.label(2).as_str(), caret(v)), ("#pl", 3), "made");
+    typed(v, " #p")?;
+    same!(rows(v), ["Create “p”", "#pl"], "offered");
+    press(v, VK_DOWN, &NONE)?; press(v, VK_DOWN, &NONE)?; press(v, VK_UP, &NONE)?;
+    same!(v.list.at, 1, "↑ and ↓ go round it");
+    press(v, VK_ESCAPE, &NONE)?;
+    same!(rows(v).len(), 0, "Escape puts it away");
+    typed(v, "l")?;
+    same!(rows(v), ["#pl"], "until something else is typed");
+    press(v, VK_LEFT, &NONE)?;
+    same!(rows(v).len(), 0, "and so does moving away");
+    press(v, VK_RIGHT, &NONE)?; press(v, VK_BACK, &NONE)?;
+    // Chosen with a click.
+    let (x, _, h) = v.shared.caret.get();
+    let y = v.shared.caret.get().1 + h + 4 + 4 + 24 + 12;
+    click(v, (x as f32 + 20.0, y as f32), &NONE)?;
+    same!(v.label(4), "#pl", "clicked");
+    agree(v)
+}
+
+fn copying_gives_markdown_and_pasting_makes_structure(g: &Rc<Gfx>) -> Done {
+    let v = &mut view(g, &note("", ""), 460, 640, 1.0, false)?;
+    v.paste(None, Some("# Trip\r\n- [x] book cabin\r\n- call sam".into()), false)?;
+    same!(text(v), "Trip\nbook cabin\ncall sam", "pasted");
+    same!([0, 1, 2].map(|k| v.ed.content.lines[k].name().to_string()), ["heading", "checklist", "bullet"], "styles");
+    agree(v)?;
+    press(v, VK_A, &CTRL)?;
+    let c = v.copied().ok_or("nothing copied")?;
+    same!((c.markdown.as_str(), c.plain.as_str()), ("# Trip\n- [x] book cabin\n- call sam", "Trip\nbook cabin\ncall sam"), "copied");
+    let end = v.ed.content.text.len();
+    v.select(end, end)?;
+    v.paste(None, Some("\n- not a bullet".into()), true)?;
+    yes!(text(v).ends_with("\n- not a bullet"), "Plain Paste is exactly the text");
+    agree(v)?;
+    // Goby's own keeps everything.
+    let v = &mut view(g, &note("a \u{FFFC}", r#","bold":[[0,1]],"tags":[{"location":2,"name":"trial","mystery":1}]"#), 460, 640, 1.0, false)?;
+    press(v, VK_A, &CTRL)?;
+    let own = serde_json::Value::Object(v.copied().ok_or("nothing copied")?.note).to_string();
+    v.select(3, 3)?;
+    v.paste(Some(&own), Some("not this".into()), false)?;
+    same!((text(v).as_str(), v.ed.content.objects[&5].json["mystery"].as_i64(), has(v, "bold", 3)), ("a \u{FFFC}a \u{FFFC}", Some(1), true), "Goby's own");
+    agree(v)
+}
+
+fn smart_checklists_put_checked_items_away(g: &Rc<Gfx>) -> Done {
+    let open = |v: &mut View, k: usize| v.toggle_fold(k, false);
+    let v = &mut view(g, &note(r"a\nb\nc\nafter", r#","smartChecklists":true,"styles":[{"line":0,"style":"checklist","checked":false},{"line":1,"style":"checklist","checked":false},{"line":2,"style":"checklist","checked":false}]"#), 460, 640, 1.0, false)?;
+    v.select(5, 5)?;
+    let (x, y) = v.point(0).ok_or("no place")?;
+    click(v, (x - 14.0, y - 4.0), &NONE)?;
+    let done = "b\nc\n\u{FFFC}\na\nafter";
+    same!((text(v).as_str(), caret(v), v.label(4).as_str()), (done, 3, "Done  1"), "a circle clicked, the caret staying in its line");
+    yes!(v.is_hidden(3), "put away");
+    agree(v)?;
+    open(v, 2)?;
+    v.select(5, 5)?;
+    press(v, VK_RIGHT, &NONE)?; same!(caret(v), 8, "→ goes past its items");
+    press(v, VK_LEFT, &NONE)?; same!(caret(v), 5, "← goes back to its header");
+    let p = spot(v, 6); click(v, p, &NONE)?;
+    same!(caret(v), 5, "a click on one leaves the caret be");
+    typed(v, "z")?;
+    same!(text(v), done, "nothing's typed there");
+    let p = spot(v, 6); v.moved(p.0, p.1, &NONE)?;
+    shot(g, v, 460, 640, 1.0)?;
+    let p = middle(v.cross(3))?; click(v, p, &NONE)?;
+    same!(text(v), "b\nc\nafter", "its ✕ deletes it");
+    v.undo()?;
+    same!(text(v), done, "undone");
+    let p = middle(v.dots(2))?; click(v, p, &NONE)?;
+    same!(v.ask.take(), Some(window::Ask::Done(4)), "its ⋯ is a menu");
+    v.act(Input::UncheckDone { at: 4 })?;
+    same!(text(v), "b\nc\na\nafter", "all unchecked");
+    v.undo()?;
+    v.set_smart_checklists(Some(false))?;
+    same!((text(v).as_str(), v.ed.content.smart_checklists()), ("b\nc\na\nafter", Some(false)), "turned off for the note");
+    agree(v)
+}
+
+fn circles_and_chevrons_are_clicked(g: &Rc<Gfx>) -> Done {
+    let v = &mut view(g, &note(r"a\n\tb\nc", r#","styles":[{"line":0,"style":"checklist","checked":false},{"line":1,"style":"checklist","checked":false}]"#), 460, 640, 1.0, false)?;
+    let checked = |v: &View| [0, 1].map(|k| v.ed.content.lines[k].style.as_ref().unwrap()["checked"] == true);
+    let circle = |v: &View, k: usize| { let (x, y) = v.point(v.ed.content.content_start(k)).unwrap(); (x - 14.0, y - 4.0) };
+    let p = circle(v, 0); click(v, p, &SHIFT)?;
+    same!(checked(v), [true, true], "Shift: with what's under it");
+    let p = circle(v, 1); click(v, p, &NONE)?;
+    same!(checked(v), [true, false], "a plain click");
+    let (_, y) = circle(v, 0);
+    click(v, (6.0, y), &NONE)?;
+    yes!(v.is_hidden(1), "the chevron folds");
+    let p = middle(v.dots(0))?; click(v, p, &NONE)?;
+    yes!(!v.is_hidden(1), "the ⋯ unfolds");
+    // Below everything, nothing's clicked but the end of the text.
+    click(v, (6.0, 600.0), &NONE)?;
+    yes!(!v.is_hidden(1), "nothing folds from below");
+    agree(v)
+}
+
+fn math_is_edited_and_answered(g: &Rc<Gfx>) -> Done {
+    const MATH: &str = r#","widgets":[{"location":0,"kind":"math","direction":"both"}]"#;
+    let v = &mut view(g, &note("\u{FFFC}\\n", MATH), 460, 640, 1.0, false)?;
+    v.select(2, 2)?;
+    typed(v, "a, b :=")?;
+    same!((&text(v)[4..], ranges(v)), ("a, b := □, □", vec![(10, 1)]), "a box for each value");
+    typed(v, "3")?; press(v, VK_TAB, &NONE)?; typed(v, "4")?; press(v, VK_RETURN, &NONE)?;
+    typed(v, "a * b =")?;
+    same!(&text(v)[4..], "a, b := 3, 4\na * b =", "typed");
+    let last = v.ed.content.text.len() - 1;
+    same!(v.answers.get(&last).map(|a| a.text.as_str()), Some("12"), "answered");
+    agree(v)?;
+    shot(g, v, 460, 640, 1.0)?;
+    let p = middle(v.answer_box(last))?; click(v, p, &NONE)?;
+    same!(v.copied().map(|c| c.plain), Some("12".to_string()), "an answer's copied");
+    press(v, VK_BACK, &NONE)?;
+    yes!(text(v).ends_with("a * b ="), "Backspace only lets go of it");
+    let p = spot(v, 10); click(v, p, &NONE)?;
+    same!(ranges(v), [(10, 1)], "a number clicked is selected");
+    std::thread::sleep(Duration::from_millis(unsafe { GetDoubleClickTime() } as u64 + 50));
+    click(v, p, &NONE)?;
+    yes!(ranges(v)[0].1 == 0, "and clicked again, has the caret in it");
+    // Its name selected where it's set, a cursor at every use.
+    std::thread::sleep(Duration::from_millis(unsafe { GetDoubleClickTime() } as u64 + 50));
+    let (x, y) = spot(v, 2);
+    v.down(x, y, 2, &NONE)?; v.up(x, y, &NONE)?;
+    same!(ranges(v), [(2, 1), (15, 1)], "every use");
+    typed(v, "cats")?;
+    same!(&text(v)[4..], "cats, b := 3, 4\ncats * b =", "renamed");
+    agree(v)?;
+
+    let v = &mut view(g, &note("\u{FFFC}\\ncarrots := 4\\n", MATH), 460, 640, 1.0, false)?;
+    let end = v.ed.content.text.len();
+    v.select(end, end)?;
+    typed(v, "ca")?;
+    same!(rows(v), ["carrots   = 4"], "a variable");
+    press(v, VK_RETURN, &NONE)?;
+    typed(v, " @root")?;
+    same!(rows(v), ["sqrt(□)   Square root"], "an operation");
+    press(v, VK_RETURN, &NONE)?;
+    yes!(text(v).ends_with("\ncarrots × sqrt(□) ="), "put in: {}", text(v));
+    typed(v, "9")?;
+    press(v, VK_LEFT, &SHIFT)?;
+    press(v, VK_OEM_PERIOD, &CTRL)?;
+    same!(rows(v).len(), 21, "every operation");
+    typed(v, "squa")?;
+    same!(rows(v).len(), 2, "narrowed");
+    press(v, VK_RETURN, &NONE)?;
+    yes!(text(v).ends_with("\ncarrots × sqrt(9^2) ="), "put around it: {}", text(v));
+    same!(v.answers.get(&(v.ed.content.text.len() - 1)).map(|a| a.text.as_str()), Some("36"), "answered");
+    agree(v)
+}
+
 fn anything_done_agrees(g: &Rc<Gfx>) -> Done {
     let v = &mut view(g, &trial(), 460, 640, 1.0, false)?;
     let mut random = Random(20261223);
@@ -362,7 +599,9 @@ fn anything_done_agrees(g: &Rc<Gfx>) -> Done {
         let mut what = String::new();
         let folds = v.folds.clone();
         let done = (|| -> Done {
-            match random.below(10) {
+            match random.below(12) {
+                10 => { what = "another cursor".into(); let p = (random.below(440) as f32, 34.0 + random.below(600) as f32); click(v, p, &ALT)?; let t = texts[random.below(texts.len())]; what += t; v.typed(t)?; press(v, VK_LEFT, &SHIFT)?; press(v, VK_BACK, &NONE)?; }
+                11 => { let p = (random.below(440) as f32, 34.0 + random.below(600) as f32); what = format!("a click at {p:?}"); click(v, p, &NONE)?; v.ask = None; }
                 0..5 => { what = texts[random.below(texts.len())].into(); v.typed(&what)?; }
                 5..7 => { let k = keys[random.below(keys.len())]; what = format!("{k:?}"); press(v, k, &NONE)?; }
                 7..9 => { let (k, m) = &chords[random.below(chords.len())]; what = format!("{k:?} ctrl {} shift {} alt {}", m.ctrl, m.shift, m.alt); press(v, *k, m)?; }
@@ -581,7 +820,14 @@ fn main() -> Done {
         ("folding_hides_and_the_caret_skips_it", folding_hides_and_the_caret_skips_it), ("folded_lines_keep_their_place", folded_lines_keep_their_place), ("chips_are_one_character", chips_are_one_character),
         ("a_cell_is_edited_in_place", a_cell_is_edited_in_place), ("long_cells_wrap", long_cells_wrap),
         ("text_richedit_puts_in_is_typed_once", text_richedit_puts_in_is_typed_once), ("changes_from_elsewhere_are_put_in", changes_from_elsewhere_are_put_in),
-        ("the_trial_note_opens_whole", the_trial_note_opens_whole), ("emoji_have_their_colours", emoji_have_their_colours), ("anything_done_agrees", anything_done_agrees),
+        ("the_trial_note_opens_whole", the_trial_note_opens_whole), ("emoji_have_their_colours", emoji_have_their_colours), ("several_cursors", several_cursors),
+        ("typed_names_make_widgets_and_stamps", typed_names_make_widgets_and_stamps),
+        ("tags_are_chosen_from_the_list", tags_are_chosen_from_the_list),
+        ("copying_gives_markdown_and_pasting_makes_structure", copying_gives_markdown_and_pasting_makes_structure),
+        ("smart_checklists_put_checked_items_away", smart_checklists_put_checked_items_away),
+        ("circles_and_chevrons_are_clicked", circles_and_chevrons_are_clicked),
+        ("math_is_edited_and_answered", math_is_edited_and_answered),
+        ("anything_done_agrees", anything_done_agrees),
     ];
     let mut failed = 0;
     let only = args.first().map_or("", |a| a);

@@ -429,7 +429,7 @@ extern "system" fn procedure(handle: HWND, message: u32, w: WPARAM, l: LPARAM) -
         if message == FOCUS_ME { let _ = SetFocus(Some(handle)); return LRESULT(0); }
         let it = GetWindowLongPtrW(handle, GWLP_USERDATA) as *const RefCell<NoteWindow>;
         // Busy: this came from inside another message (RichEdit capturing the mouse), and isn't one the view needs.
-        let (mut done, mut ask, mut say) = (None, None, None);
+        let (mut done, mut ask) = (None, None);
         if !it.is_null() && let Ok(mut it) = (*it).try_borrow_mut() {
             match it.message(message, w, l) {
                 Ok(out) => done = out,
@@ -437,8 +437,8 @@ extern "system" fn procedure(handle: HWND, message: u32, w: WPARAM, l: LPARAM) -
             }
             let v = &mut it.view;
             let inner = v.editing().map(|c| (c.ask.take(), c.say.take())).unwrap_or_default();
-            (ask, say) = (v.ask.take().or(inner.0), v.say.take().or(inner.1));
-            if say.is_some() && it.access.is_none() { say = None; }
+            ask = v.ask.take().or(inner.0);
+            let say = v.say.take().or(inner.1);
             if let (Some(text), Some(from)) = (&say, &it.access) {
                 // (Nobody's listening if nothing ever asked for the window's elements.)
                 let _ = UiaRaiseNotificationEvent(from, NotificationKind_Other, NotificationProcessing_MostRecent, &BSTR::from(text), &BSTR::from("Goby"));
