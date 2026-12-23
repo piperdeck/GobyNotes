@@ -2,6 +2,7 @@
 //!   checks [NAME]     the checks, or the ones with NAME in their name
 //!   checks perf LOG   a keystroke's time in long notes, in a window (needs a desktop)
 //!   checks live LOG   real key presses, dead keys and snapping (needs a desktop: takes the keyboard for some seconds)
+//!   checks ime LOG    typing in Japanese and Chinese (needs a desktop, and those languages among the account's)
 //!   checks shots DIR  pictures of trial/note.json, light and dark
 use goby_core::editor::ffi::Bound;
 use goby_core::editor::{Editor, Input, content::Content};
@@ -1029,7 +1030,39 @@ fn perf(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
 
 fn wait(ms: u64) { let until = Instant::now() + Duration::from_millis(ms); while Instant::now() < until { window::settle(); std::thread::sleep(Duration::from_millis(5)); } }
 
-fn live(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
+/// A language, and its input method's class and profile.
+type Method = (u16, u128, u128);
+const JAPANESE: Method = (0x411, 0x03b5835f_f03c_411b_9ce2_aa23e1171e36, 0xA76C93D9_5523_4E90_AAFA_4DB112F9AC76);
+const PINYIN: Method = (0x804, 0x81d4e9c9_1d3b_41bc_9e6c_4b40bf79e35e, 0xFA550B04_5AD7_411f_A5AC_CA038EC515D7);
+const BOPOMOFO: Method = (0x404, 0xB115690A_EA02_48D5_A231_E3578D2FDF80, 0xB2F9C502_1742_11D4_9790_0080C882687E);
+
+/// With an input method on, for this program only. Its language has to be among the account's.
+fn in_language((language, class, profile): Method, window: HWND, f: &mut dyn FnMut() -> Done) -> Done {
+    use windows::Win32::UI::{Input::Ime::*, TextServices::*};
+    use windows::core::GUID;
+    unsafe {
+        let all: ITfInputProcessorProfileMgr = CoCreateInstance(&CLSID_TF_InputProcessorProfiles, None, CLSCTX_ALL)?;
+        let how = TF_IPPMF_FORPROCESS | TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE;
+        let mut was = TF_INPUTPROCESSORPROFILE::default();
+        all.GetActiveProfile(&GUID_TFCAT_TIP_KEYBOARD, &mut was)?;
+        all.ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, language, &GUID::from_u128(class), &GUID::from_u128(profile), HKL::default(), how)?;
+        wait(1200);
+        let mut is = TF_INPUTPROCESSORPROFILE::default();
+        all.GetActiveProfile(&GUID_TFCAT_TIP_KEYBOARD, &mut is)?;
+        let done = if is.clsid != GUID::from_u128(class) { Err(format!("Windows didn't turn on the input method for {language:x}").into()) } else {
+            let c = ImmGetContext(window);
+            let _ = ImmSetOpenStatus(c, true);
+            let _ = ImmReleaseContext(window, c);
+            wait(300);
+            f()
+        };
+        let _ = all.ActivateProfile(was.dwProfileType, was.langid, &was.clsid, &was.guidProfile, was.hkl, how);
+        wait(300);
+        done
+    }
+}
+
+fn live(gfx: &Rc<Gfx>, ime: bool, out: &mut Vec<String>) -> Done {
     let w = window::NoteWindow::open(editor(&note("", "")), None, gfx.clone(), Some(false), (460.0, 640.0), false)?;
     let handle = w.borrow().handle;
     unsafe { let _ = SetWindowPos(handle, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE); let _ = SetForegroundWindow(handle); }
@@ -1084,6 +1117,46 @@ fn live(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
     };
     let clear = || -> Done { chord(&[VK_ESCAPE])?; chord(&[VK_CONTROL, VK_A])?; chord(&[VK_BACK])?; chord(&[VK_BACK]) };
     const S: VIRTUAL_KEY = VK_SHIFT;
+    if ime {
+        let shown = || String::from_utf16_lossy(&w.borrow().view.text().unwrap_or_default());
+        let keys = |t: &str| -> Done { for k in t.bytes() { chord(&[VIRTUAL_KEY(k as u16)])?; } wait(250); Ok(()) };
+        let key = |k: VIRTUAL_KEY| -> Done { chord(&[k])?; wait(250); Ok(()) };
+        for (name, method, typed, reading, whole) in [("Japanese", JAPANESE, "NIHONGO", "にほんご", "日本語"), ("Pinyin", PINYIN, "NIHAO", "ni'hao", "你好"), ("Bopomofo", BOPOMOFO, "SU3CL3", "你好", "你好")] {
+            in_language(method, handle, &mut || {
+                let choose = || -> Done { key(VK_SPACE)?; if name != "Pinyin" { key(VK_RETURN)?; } Ok(()) };
+                let mut is = |what: &str, got: String, wanted: &str| check(&format!("{name}: {what}"), got, wanted);
+                clear()?; keys(typed)?;
+                is("composing, on screen", shown(), reading); is("composing, in the core", now(), "");
+                wait(1500);
+                choose()?;
+                is("chosen, on screen", shown(), whole); is("chosen, in the core", now(), whole);
+                chord(&[VK_CONTROL, VK_Z])?; wait(100);
+                is("undone", now(), "");
+                chord(&[VK_CONTROL, VK_Y])?; wait(100);
+                is("done again", now(), whole);
+                clear()?; keys(typed)?; for _ in 0..4 { key(VK_ESCAPE)?; }
+                is("cancelled, on screen", shown(), ""); is("cancelled, in the core", now(), "");
+                clear()?; unicode("ab")?; key(VK_LEFT)?; keys(typed)?; choose()?;
+                is("inside a word", now(), &format!("a{whole}b"));
+                clear()?; unicode("ab")?; chord(&[S, VK_LEFT])?; keys(typed)?; choose()?;
+                is("over a selection", now(), &format!("a{whole}"));
+                clear()?; unicode("- a")?; keys(typed)?; choose()?; key(VK_RETURN)?; keys(typed)?; choose()?;
+                is("in a list, then Return", now(), &format!("a{whole}\n{whole}"));
+                clear()?; clear()?; unicode("a b")?; w.borrow_mut().view.set_cursors(&[(1, 1), (3, 3)])?; keys(typed)?; choose()?;
+                is("at two cursors", now(), &format!("a{whole} b{whole}"));
+                clear()?; unicode(";table a")?; keys(typed)?; choose()?; key(VK_TAB)?; keys(typed)?; choose()?;
+                is("in cells", cells(&w.borrow().view), &format!("a{whole}|{whole}"));
+                agree(&w.borrow().view)?;
+                chord(&[VK_ESCAPE])?; chord(&[VK_DELETE])?;
+                clear()?; chord(&[VK_CONTROL, VK_K])?; keys(typed)?; choose()?; key(VK_RETURN)?;
+                is("in a link's address", w.borrow().view.ed.content.objects.values().map(|o| o.json["url"].to_string()).collect(), &format!("\"{whole}\""));
+                clear()?;
+                agree(&w.borrow().view)
+            })?;
+        }
+        unsafe { DestroyWindow(handle)?; }
+        return Ok(());
+    }
     type Keys<'a> = &'a [&'a [VIRTUAL_KEY]];
     let quote: &[VIRTUAL_KEY] = &[VK_OEM_7];
     let us: &[(&str, Keys, &str)] = &[
@@ -1221,12 +1294,12 @@ fn main() -> Done {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["shots", dir] => return shots(&gfx, dir),
-        [what @ ("live" | "perf"), log] => {
+        [what @ ("live" | "ime" | "perf"), log] => {
             // (A crash would leave nothing to read.)
             let crashed = log.to_string();
             std::panic::set_hook(Box::new(move |e| { let _ = std::fs::write(&crashed, format!("FAIL  {e}")); }));
             let mut out = vec![];
-            if let Err(e) = if what == "live" { live } else { perf }(&gfx, &mut out) { out.push(format!("FAIL  {e}")); }
+            if let Err(e) = if what == "perf" { perf(&gfx, &mut out) } else { live(&gfx, what == "ime", &mut out) } { out.push(format!("FAIL  {e}")); }
             let failed = out.iter().filter(|l| l.starts_with("FAIL")).count();
             out.push(if failed == 0 { "All passed.".into() } else { format!("{failed} failed.") });
             std::fs::write(format!("{log}.tmp"), out.join("\r\n"))?;
