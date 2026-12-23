@@ -8,12 +8,17 @@ call "%~dp0build.cmd" arm64 || exit /b 1
 set APP=%LOCALAPPDATA%\Programs\Goby
 set QT=C:\Qt\6.12.1\msvc2022_arm64
 rem A program started over SSH has no desktop, so quitting and starting go through scheduled tasks that run in the
-rem signed-in session. Quitting asks the window to close (no /f), so it saves first.
-schtasks /create /tn "Goby quit" /tr "taskkill /im goby.exe" /sc once /st 00:00 /it /f >nul 2>&1 || exit /b 1
+rem signed-in session. Quitting asks the window to close (not killed), so it saves first.
+rem Only the copy installed here: another program called goby.exe (another build) is left alone.
+if not exist "%APP%" mkdir "%APP%"
+copy /y "%~dp0quit.ps1" "%APP%\" >nul || exit /b 1
+schtasks /create /tn "Goby quit" /tr "powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File \"%APP%\quit.ps1\"" /sc once /st 00:00 /it /f >nul 2>&1 || exit /b 1
 schtasks /create /tn "Goby" /tr "\"%APP%\goby.exe\"" /sc once /st 00:00 /it /f >nul 2>&1 || exit /b 1
+rem schtasks makes tasks that only start on mains power, and Goby's would be stopped after 72 hours: neither, here.
+powershell -NoProfile -Command "foreach ($t in 'Goby quit', 'Goby') { Set-ScheduledTask -TaskName $t -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0) | Out-Null }" || exit /b 1
 schtasks /run /tn "Goby quit" >nul
 for /l %%i in (1,1,20) do (
-    tasklist /fi "imagename eq goby.exe" | find /i "goby.exe" >nul || goto quit
+    powershell -NoProfile -Command "if (Get-Process goby -ErrorAction SilentlyContinue | Where-Object Path -eq '%APP%\goby.exe') { exit 1 }" && goto quit
     rem A second's wait that works without a console (timeout needs one).
     ping -n 2 127.0.0.1 >nul
 )
