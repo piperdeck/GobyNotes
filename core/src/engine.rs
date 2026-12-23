@@ -478,18 +478,20 @@ impl Engine {
             if !s.is_empty() && entry.role != "viewer" { shared.with_document(|d: &mut Automerge| d.apply_changes(s))?; }
             if !p.is_empty() && personal_too { personal.with_document(|d: &mut Automerge| d.apply_changes(p))?; }
         }
-        // Others' down: what the handles have after `seen` that the library didn't just send.
-        if !hold_in {
+        // Others' down: what the handles have after `seen` that the library didn't just send. Each handle's changes and
+        // heads are read at once: changes arriving in between (the connection takes them in on its own task) would be
+        // counted as the library's without its having them, and every later change would wait on them.
+        let now = if hold_in { (sent_up_to.0, if personal_too { sent_up_to.1 } else { seen.1 }) } else {
             let theirs = |c: Vec<automerge::Change>| c.into_iter().filter(|c| !sent.contains(&c.hash())).collect::<Vec<_>>();
-            let s = theirs(shared.with_document(|d: &mut Automerge| d.get_changes(&seen.0)));
-            let p = if personal_too { theirs(personal.with_document(|d: &mut Automerge| d.get_changes(&seen.1))) } else { vec![] };
-                if !s.is_empty() || !p.is_empty() { lib.take_in(id, s, p, &entry.personal_document, |n| n)?; }
-        }
-        // What both sides have now. With incoming let through, the library has all the handles have, so it's the
-        // handles' heads; with it held back, the handles have all the library had when its changes were sent.
-        let handle_heads = heads(shared, personal);
-        let now = if hold_in { (sent_up_to.0, if personal_too { sent_up_to.1 } else { seen.1 }) }
-            else { (handle_heads.0, if personal_too { handle_heads.1 } else { seen.1 }) };
+            let (s, shared_heads) = shared.with_document(|d: &mut Automerge| (d.get_changes(&seen.0), d.get_heads()));
+            let (p, personal_heads) = if personal_too {
+                personal.with_document(|d: &mut Automerge| (d.get_changes(&seen.1), d.get_heads()))
+            } else { (vec![], seen.1.clone()) };
+            let (s, p) = (theirs(s), theirs(p));
+            if !s.is_empty() || !p.is_empty() { lib.take_in(id, s, p, &entry.personal_document, |n| n)?; }
+            // The library has all the handles had: what both sides have now.
+            (shared_heads, personal_heads)
+        };
         live.seen.insert(id.to_string(), now);
         Ok(())
     }
