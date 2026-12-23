@@ -224,6 +224,23 @@ pub struct EditResult {
     pub cells: Vec<CellCaret>,
 }
 
+/// A folded line: where it starts, and what it hides.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FoldedLine {
+    pub location: u32,
+    pub hidden: TextSpan,
+}
+
+/// What's drawn beside the text and isn't in it (`NoteEditor::structure`): where the lines that can fold start, the
+/// folded ones, numbered items' labels, and the widgets worked out.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct NoteStructure {
+    pub foldable: Vec<u32>,
+    pub folded: Vec<FoldedLine>,
+    pub numbers: Vec<crate::open_note::NumberedItem>,
+    pub widgets: Vec<crate::open_note::WidgetDisplay>,
+}
+
 /// A cursor in a table's cell: a caret or a selection in its text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct CellCaret {
@@ -547,6 +564,9 @@ impl NoteEditor {
         Json::Object(self.ed().imported_rich(object(&note).unwrap_or_default(), first_line).to_note()).to_string()
     }
 
+    /// What a view draws beside the text, after each change. (Swift and Kotlin ask an `OpenNote` of their own.)
+    pub fn structure(&self) -> NoteStructure { structure(&self.ed()) }
+
     /// Where the note's tables are.
     pub fn tables(&self) -> Vec<u32> { self.ed().tables().into_iter().map(|at| at as u32).collect() }
     pub fn table(&self, at: u32) -> Option<TableInfo> {
@@ -638,6 +658,52 @@ impl NoteEditor {
     fn change_table(&self, at: u32, op: TableOp, selection: Vec<TextSpan>) -> EditResult {
         self.ed().input(Input::Table { at: at as usize, op }, &spans(&selection)).into()
     }
+}
+
+// shortcut: `core/cxx` works these out for Qt in its own copy; one of the two goes once Windows' front end is chosen.
+fn structure(ed: &Editor) -> NoteStructure {
+    use crate::open_note::{NumberingOptions, OpenNote, ParagraphStyle, TableCells, WidgetInput};
+    let c = &ed.content;
+    let folds = ed.fold_sections();
+    let mut out = NoteStructure {
+        foldable: ed.foldable_lines().into_iter().map(|k| c.start(k) as u32).collect(),
+        folded: folds.iter().map(|f| FoldedLine { location: c.start(f.line) as u32, hidden: f.hidden.into() }).collect(),
+        numbers: Vec::new(), widgets: Vec::new(),
+    };
+    let numbered = c.lines.iter().any(|l| l.name() == "numbered");
+    let widgets: Vec<WidgetInput> = c.objects.iter().filter(|(_, o)| o.list == "widgets")
+        .map(|(at, o)| WidgetInput { location: *at as u32, json: Json::Object(o.json.clone()).to_string() }).collect();
+    if !numbered && widgets.is_empty() { return out; }
+    let string = |o: &serde_json::Map<String, Json>, key: &str, or: &str| o.get(key).and_then(Json::as_str).unwrap_or(or).to_string();
+    let format = |f: &serde_json::Map<String, Json>| NumberFormat {
+        style: string(f, "style", "numbers"), punctuation: string(f, "punctuation", "period"),
+        background: f.get("background").and_then(Json::as_bool).unwrap_or(true),
+        background_color: f.get("backgroundColor").and_then(Json::as_i64).map(|v| v as i32),
+    };
+    let styles = (0..c.line_count()).filter_map(|k| {
+        let style = c.lines[k].style.as_ref()?;
+        let numbering = style.get("start").and_then(Json::as_str).map(|start| NumberingOptions {
+            start: start.into(), format: style.get("format").and_then(Json::as_object).map(format),
+        });
+        let ends_lists = c.objects.get(&c.content_start(k)).is_some_and(|o| o.list == "widgets" && o.json.get("kind").and_then(Json::as_str) == Some("end"));
+        Some(ParagraphStyle { location: c.start(k) as u32, style: c.lines[k].name().into(), level: c.lines[k].heading() as u32, done: false, numbering, ends_lists })
+    }).collect();
+    let text: Vec<u16> = c.text.iter().map(|ch| if *ch == 0x2028 { 0x20 } else { *ch }).collect();
+    let note = OpenNote::new(String::from_utf16_lossy(&text), styles);
+    if numbered { out.numbers = note.numbering(ed.settings.numbered_formats.iter().map(format).collect(), Vec::new()); }
+    if !widgets.is_empty() {
+        let tables = ed.tables().into_iter().filter_map(|at| Some((at, ed.table(at)?))).map(|(at, t)| TableCells {
+            location: at as u32,
+            cells: t.cells.iter().map(|r| r.iter().map(|c| String::from_utf16_lossy(&c.text.text)).collect()).collect(),
+            headings: t.cells.iter().enumerate().flat_map(|(r, row)| row.iter().enumerate()
+                .filter(|(_, c)| c.style.as_ref().and_then(|s| s.get("style")).and_then(Json::as_str) == Some("heading"))
+                .map(move |(c, _)| crate::table_paste::CellSpot { row: r as u32, column: c as u32 })).collect(),
+        }).collect();
+        let hidden = folds.iter().map(|f| f.hidden.into()).collect();
+        // shortcut: objects' text (for tables of contents) isn't passed yet, as in `core/cxx`.
+        out.widgets = note.widgets(widgets, tables, hidden, Vec::new()).displays;
+    }
+    out
 }
 
 fn whole(c: &Content) -> TextChange {
@@ -800,6 +866,20 @@ mod tests {
         ed.redo();
         assert!(ed.file().contains("\"text\" : \"zero one\\n\""));
         assert!(ed.receive("{".into(), vec![], None, vec![]).is_err());
+    }
+
+    #[test]
+    fn a_views_structure_comes_with_the_editor() {
+        let file = r#"{"id": "6F9619FF-8B86-D011-B42D-00C04FC964FF", "formatVersion": 2, "text": "A\n\ta\nB\n5 \uFFFC", "collapsed": [0],
+            "styles": [{"line": 0, "style": "numbered"}, {"line": 1, "style": "bullet"}, {"line": 2, "style": "numbered"}],
+            "widgets": [{"location": 9, "kind": "sum", "direction": "up"}]}"#;
+        let settings = EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
+            widget_char: String::new(), widget_aliases: vec![], smart_checklists: false };
+        let s = NoteEditor::new(file.into(), settings).unwrap().structure();
+        assert_eq!(s.foldable, [0]);
+        assert_eq!(s.folded, [FoldedLine { location: 0, hidden: TextSpan { location: 2, length: 3 } }]);
+        assert_eq!(s.numbers.iter().map(|n| (n.location, n.label.as_str())).collect::<Vec<_>>(), [(0, "1."), (5, "2.")]);
+        assert_eq!((s.widgets[0].location, s.widgets[0].kind.as_str()), (9, "sum"));
     }
 
     #[test]
