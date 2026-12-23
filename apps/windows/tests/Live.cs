@@ -8,7 +8,7 @@ using System.Windows.Threading;
 using Goby;
 
 static class Live {
-    [StructLayout(LayoutKind.Sequential)] struct Input { public uint Type; public ushort Vk, Scan; public uint Flags, Time; public nint Extra; public long Pad; }
+    [StructLayout(LayoutKind.Explicit, Size = 40)] struct Input { [FieldOffset(0)] public uint Type; [FieldOffset(8)] public ushort Vk; [FieldOffset(12)] public uint Flags; }
     [StructLayout(LayoutKind.Sequential)] struct Box { public int Left, Top, Right, Bottom; }
     [DllImport("user32")] static extern uint SendInput(uint n, Input[] inputs, int size);
     [DllImport("user32")] static extern nint GetForegroundWindow();
