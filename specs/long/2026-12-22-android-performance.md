@@ -34,6 +34,10 @@ What the core took over and nothing called any more: the Kotlin Markdown paste (
 - **Images are decoded off the main thread.** A line is measured from the image file's header (turned upright by its EXIF orientation), the picture decoded on a thread of its own, and its span set again when it's ready. Before its first layout, the editor measures blocks at the screen's width less its padding (it had used the whole screen's, drawing images too large until something measured them again).
 - **The Mac checks' "couldn't save"** was checks removing their library folders while the core's writer was still writing (on `main` too); they now wait (`removeLibrary`).
 
+## The freezes left (same day)
+
+Typing in Goby TODO on the Pixel still froze for 1.2–2.3 s at a time while the Mac had the note open. An editor's edit to documents that had moved on since its text (a change from elsewhere, or the pause's touch) was written into a fork of them at the editor's version and merged back, and a fork copies the documents' history: 561 ms on a Mac for Goby TODO's 7,300 changes. The note's screen waited for it as it caught up with the change. `save_edit_at` now makes the edit in place at the editor's version (`transaction_at`), which merges the same way (2.3 ms). `save_at`, the rare full save from an older copy, still forks: in place, a mark's edge could settle differently from the two-fork merge `merges/` holds. Sync's `flush_edits` no longer saves the whole note on Android's main thread for the library's editor. Left: catching up still asks the core for the text's edits since the editor's version (`text_edits`, an Automerge diff, 33 ms on a Mac for that note).
+
 ## Left
 
 - What's left of a keystroke is Android's own layout of the edited line and a few whole-note calls into the core (numbering, folds, quotes, widgets), each well under a millisecond at 44,000 characters on the emulator.

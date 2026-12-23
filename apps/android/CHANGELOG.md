@@ -4,6 +4,15 @@ Goby for Android (called Stickler until 2026-12-21) shares its version line with
 
 ## Unreleased
 
+### Bugs
+
+- Typing in a long note is fast again: each key used to take a noticeable moment in a note of a few thousand words, and now doesn't.
+- Typing no longer freezes for a second or two when the note changes on another device at the same time.
+- Pausing while you type no longer makes the note stall for a moment as it's saved.
+- All Notes scrolls smoothly: cards' images no longer load again, or make the cards jump, as they come back into view.
+- Opening a long note is quicker, and its images load without holding it up.
+- Images in a note are no longer drawn a little too large when it opens.
+
 ### Tweaks
 
 - Notes are now kept with their full history, synced or not, and each edit is saved the moment it's made. Your notes move over by themselves the first time you open this version; the old note files are kept, unchanged, in the Notes folder's `json-backup` folder. An older version of Goby won't see your notes after this.

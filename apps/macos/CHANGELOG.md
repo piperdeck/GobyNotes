@@ -11,6 +11,8 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 ### Bugs
 
+- Saving a long note while it's open (as Goby does while you type) is much quicker, and typing in it while it changes on another device no longer stalls.
+
 - Saving a note with link chips no longer re-encodes their icons, so it doesn't send them to the server again each time.
 - A new empty list item no longer hides the bullet or checkbox of the item below it until you type.
 - An empty item's bullet, checkbox or number no longer moves a point when you start typing in it, and the lines below a new empty item move down straight away.
