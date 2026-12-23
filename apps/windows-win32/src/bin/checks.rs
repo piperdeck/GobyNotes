@@ -40,7 +40,7 @@ fn view(gfx: &Rc<Gfx>, file: &str, width: i32, height: i32, scale: f32, dark: bo
     v.focus_all(true)?;
     Ok(v)
 }
-macro_rules! same { ($got:expr, $wanted:expr, $($what:tt)+) => { let (got, wanted) = (&$got, &$wanted); if got != wanted { return Err(format!("{}: got {got:?}, wanted {wanted:?}", format!($($what)+)).into()); } } }
+macro_rules! same { ($got:expr, $wanted:expr, $($what:tt)+) => { match (&$got, &$wanted) { (got, wanted) => if got != wanted { return Err(format!("{}: got {got:?}, wanted {wanted:?}", format!($($what)+)).into()); } } } }
 macro_rules! yes { ($ok:expr, $($what:tt)+) => { if !$ok { return Err(format!($($what)+).into()); } } }
 
 fn text(v: &View) -> String { String::from_utf16_lossy(&v.text().unwrap()) }
