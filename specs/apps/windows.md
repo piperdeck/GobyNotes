@@ -18,7 +18,7 @@
 3. **The note window's bar and menus** (decisions 10–13), then the rest of All Notes.
 4. **Settings, sync**, and what's left of the first tester build (decision 22).
 
-**Still to check:** composing Japanese by hand, and a real PC (typing speed, Mica, x64). **Known faults:** ⭐, ✅, ⚡ and other emoji below U+3000 are black; in a long note or a big table, some presses take over 8 ms (the median is 3–5); high contrast, Windows' text size and moving between screens of different scales aren't handled.
+**Still to check:** composing Japanese and Chinese (the VM needs their language packs), and a real PC (typing speed, Mica, x64). **Known faults:** ⭐, ✅, ⚡ and other emoji below U+3000 are black; in a long note or a big table, some presses take over 8 ms (the median is 3–5); high contrast, Windows' text size and moving between screens of different scales aren't handled.
 
 ## The Qt app (2026-12-16, being replaced)
 

@@ -1099,7 +1099,7 @@ fn live(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
         ("one, then another", &[&[S, VK_6], &[VK_OEM_3], &[VK_X]], "^`x`"),
         ("an accent, then Backspace", &[&[VK_A], &[VK_B], &[S, VK_6], &[VK_BACK]], "ab"),
         ("an accent, then Return", &[&[VK_A], &[S, VK_6], &[VK_RETURN], &[VK_B]], "a^\nb"),
-        ("an accent, then Tab", &[&[VK_A], &[S, VK_6], &[VK_TAB], &[VK_B]], "a^\tb"),
+        ("an accent, then Tab", &[&[VK_A], &[S, VK_6], &[VK_TAB], &[VK_B]], "\ta^b"),
         ("an accent, then Ctrl+Z", &[&[VK_A], &[S, VK_6], &[VK_CONTROL, VK_Z]], ""),
         ("an accent over what's selected", &[&[VK_A], &[VK_B], &[S, VK_LEFT], &[S, VK_6], &[VK_SPACE]], "a^"),
         ("an accent, undone", &[&[VK_A], &[VK_SPACE], &[S, VK_6], &[VK_SPACE], &[VK_CONTROL, VK_Z]], ""),

@@ -42,7 +42,13 @@ Typing, median and 95th percentile of 100 presses, 8 ms allowed:
 
 So the usual press is within the limit, and in some runs more than one in twenty isn't.
 
-**Not checked:** composing Japanese by hand, x64, a real PC, high contrast, and Narrator itself.
+**Not checked:** composing Japanese or Chinese, x64, a real PC, high contrast, and Narrator itself.
+
+## Accents, Japanese and Chinese
+
+- **Accents** (dead keys) are checked with real key presses on the US-International, Spanish, French and German keyboards: with a letter, alone, twice, before a letter that can't have one, at several cursors, in a cell, in a link's address and in All Notes' search.
+- **Fixed:** an accent still waiting for its letter when Return, Tab, Backspace or Escape came was typed after what the key did (`ab`, `^`, Backspace gave `a^`; in a table it went into the next cell). Windows sends that accent as a character after the key, so `window::waiting` takes it first. `PeekMessageW` must be called without `PM_QS_` flags for this: with them it doesn't find the character.
+- **Japanese and Chinese aren't checked.** The VM has neither language pack. Their input methods' programs are there, but Windows won't activate them, and a plain Windows text box gets only Latin letters too.
 
 ## Left as they are
 
