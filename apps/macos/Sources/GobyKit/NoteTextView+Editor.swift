@@ -227,6 +227,7 @@ extension NoteTextView {
         // An empty last line's look comes from the typing attributes, so they follow its style.
         if !result.changes.isEmpty, ownedStorage.lastParagraphStart == ns.length { typingAttributes = typingAttributes }
         if result.effects.contains(.beep) { NSSound.beep() }
+        if !result.changes.isEmpty { onCoreEdit?() }
     }
 
     /// The table a change leaves where it is, and what it makes of it, when that's all the change does.
@@ -446,6 +447,7 @@ extension NoteTextView {
         linesToRecord = []
         lines.forEach(recordLine)
         verifyCore()
+        onCoreEdit?()
     }
 
     /// A line's own data was changed outside the text's edits (folded, given an anchor): it's no undo step.

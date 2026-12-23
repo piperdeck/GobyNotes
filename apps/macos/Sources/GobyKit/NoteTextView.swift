@@ -36,7 +36,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     }
     private(set) lazy var noteUndo = NoteUndoManager(self)
     /// (None while AppKit is asked about an edit: it would register its own undo of it, whatever `allowsUndo` is.)
-    public override var undoManager: UndoManager? { isAskingAppKit ? nil : noteUndo }
+    public override var undoManager: UndoManager? { isAskingAppKit ? nil : host?.undoManager ?? noteUndo }
+    /// The note this is a checklist widget's items in, when it is: undo is the note's, and so is what surrounds the text.
+    weak var host: NoteTextView?
+    /// After each edit that's gone into the core.
+    var onCoreEdit: (() -> Void)?
     var isAskingAppKit = false
     /// The settings the core was last given.
     var sentSettings: EditSettings?
@@ -558,7 +562,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// `scrollPastEnd`, or, in a window shorter than that, half the window's height, so the
     /// caret is left at the middle. None outside a scroll view.
     var scrollPastEndSpace: CGFloat {
-        guard let visible = enclosingScrollView?.contentView.bounds.height, visible > 0 else { return 0 }
+        guard host == nil, let visible = enclosingScrollView?.contentView.bounds.height, visible > 0 else { return 0 }
         return visible < Self.scrollPastEnd ? (visible / 2).rounded() : Self.scrollPastEnd
     }
 

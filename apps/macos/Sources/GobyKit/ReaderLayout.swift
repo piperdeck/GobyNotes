@@ -82,7 +82,7 @@ final class ReaderContentsView: NSScrollView {
 
     /// Shows, hides, fills and places the list for the note as it is now.
     @objc func update() {
-        guard let textView, let scroll = textView.enclosingScrollView,
+        guard let textView, textView.host == nil, let scroll = textView.enclosingScrollView,
               let container = textView.textContainer as? ReaderTextContainer else { isHidden = true; return }
         if superview !== scroll {
             scroll.addSubview(self)

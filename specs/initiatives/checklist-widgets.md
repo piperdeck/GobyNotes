@@ -117,7 +117,7 @@ Branch `cross-platform/smart-checklists/changes` in this worktree. Regular commi
 
 ## Where it's got to
 
-- 2026-12-23 — Design approved by Piper. Next: the Mac spike (step 2).
+- 2026-12-23 — Design approved by Piper. The Mac spike (step 2) worked: a `NoteTextView` nests in another (typing, Return, input methods, clicks, checkboxes, arrow keys and the note's own undo), given a `host`, whose undo it uses, and no sticky headings, Reader Layout or room past the end of its own. `NestedSpike.swift` is its checks, until `ChecklistView` has its own. Not tried yet: a window on screen, dragging text between the two, VoiceOver.
 
 ## Changes
 
