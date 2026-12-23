@@ -53,7 +53,10 @@ extension NoteTextView {
 
     /// The paragraphs that are collapsed and have something under them, by start offset.
     var collapsedParagraphs: [Int] {
-        foldSections.map(\.paragraph.location)
+        (foldSections.map(\.paragraph.location) + checklistAttachments.compactMap { index, _ in
+            let para = ns.paragraphRange(for: NSRange(location: index, length: 0))
+            return isCollapsed(para) ? para.location : nil
+        }).sorted()
     }
 
     func isCollapsed(_ para: NSRange) -> Bool {
@@ -124,7 +127,7 @@ extension NoteTextView {
         ownedStorage.enumerateAttribute(.stCollapsed, in: all, options: []) { value, range, _ in
             guard value != nil else { return }
             for para in ns.paragraphs(in: range) {
-                if para.location != lastStart, hiddenRange(ofParagraph: para) == nil {
+                if para.location != lastStart, hiddenRange(ofParagraph: para) == nil, !isChecklistLine(para) {
                     stale.append(para)
                 }
                 lastStart = para.location
@@ -501,9 +504,10 @@ extension NoteTextView {
         return paragraphs
     }
 
-    func drawChevron(_ para: NSRange, in rect: NSRect) {
+    func drawChevron(_ para: NSRange, in rect: NSRect) { Self.drawChevron(collapsed: isCollapsed(para), in: rect) }
+
+    static func drawChevron(collapsed: Bool, in rect: NSRect) {
         do {
-            let collapsed = isCollapsed(para)
             let path = NSBezierPath()
             let r = rect.insetBy(dx: rect.width * 0.14, dy: rect.height * 0.14)
             if collapsed {

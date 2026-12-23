@@ -102,6 +102,38 @@ enum TypingPerf {
             ok = ok && fine
             print(String(format: "%@ in a table's cell: %.2f ms per keystroke (budget %.1f)", fine ? "✓" : "✗", ms, budget))
         }
+        // In a checklist widget of 200 items, whose every edit is one to the widget as a whole.
+        view.setSelectedRange(NSRange(location: 0, length: 0))
+        window.makeFirstResponder(view)
+        view.perform(.type(text: "\n", kinds: []))
+        let items = (0..<200).map { "- [ ] Item \($0), of an ordinary length" }.joined(separator: "\n")
+        let auto = view.autoChecklistWidgets
+        view.autoChecklistWidgets = true
+        view.perform(.paste(text: items, plain: false), at: [NSRange(location: 0, length: 0)])
+        view.autoChecklistWidgets = auto
+        if let list = view.checklistViews.values.first(where: { $0.at == 0 }) {
+            list.focus([NSRange(location: 4, length: 0)])
+            settle(window)
+            let start = list.list.string.utf16.count
+            var total: TimeInterval = 0
+            for i in 0..<keystrokes {
+                autoreleasepool {
+                    let t = Date()
+                    key(i % 2 == 0 ? "a" : "e", in: window)
+                    window.displayIfNeeded()
+                    view.layoutManager!.ensureLayout(for: view.textContainer!)
+                    total += Date().timeIntervalSince(t)
+                    settle(window)
+                }
+            }
+            let ms = total * 1000 / Double(keystrokes)
+            let fine = ms <= budget && list.list.string.utf16.count - start == keystrokes
+            ok = ok && fine
+            print(String(format: "%@ in a checklist widget of 200 items: %.2f ms per keystroke (budget %.1f)", fine ? "✓" : "✗", ms, budget))
+        } else {
+            ok = false
+            print("✗ no checklist widget was made")
+        }
         controller.close()
         return ok
     }
@@ -138,7 +170,6 @@ enum TypingPerf {
         view.setContent(all)
         var note = view.savedContent
         note.frame = CGRect(x: 200, y: 120, width: 640, height: 760)
-        note.smartChecklists = true
         return note
     }
 

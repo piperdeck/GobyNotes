@@ -658,7 +658,8 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                                           forCharacterRange charRange: NSRange, color: NSColor) {
         if charRange.length == 1, let storage = textStorage, charRange.location < storage.length,
            storage.attribute(.attachment, at: charRange.location, effectiveRange: nil) is ImageAttachment
-            || storage.attribute(.attachment, at: charRange.location, effectiveRange: nil) is TableAttachment {
+            || storage.attribute(.attachment, at: charRange.location, effectiveRange: nil) is TableAttachment
+            || (storage.attribute(.attachment, at: charRange.location, effectiveRange: nil) as? WidgetAttachment)?.block.kind == .checklist {
             return
         }
         super.fillBackgroundRectArray(rectArray, count: rectCount, forCharacterRange: charRange, color: color)

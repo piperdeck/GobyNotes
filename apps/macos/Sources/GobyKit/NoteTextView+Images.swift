@@ -515,7 +515,8 @@ extension NoteTextView {
     /// Pastes the images on `pboard`, if it holds images rather than text.
     @discardableResult
     func pasteImages(from pboard: NSPasteboard) -> Bool {
-        guard isEditable else { return false }
+        // (A checklist widget holds none.)
+        guard isEditable, host == nil else { return false }
         let items = ImagePasteboard.images(from: pboard)
         guard !items.isEmpty else { return false }
         insertImageItems(items, actionName: items.count == 1 ? "Paste Image" : "Paste Images")
@@ -600,6 +601,8 @@ extension NoteTextView {
     /// images from another app. Nil for anything else (which NSTextView handles as usual).
     func dropTarget(for info: NSDraggingInfo) -> DropTarget? {
         guard isEditable else { return nil }
+        // A checklist widget holds text only.
+        if host != nil, draggedFragment(info).map(\.holdsLineObjects) ?? ImagePasteboard.mayHoldImages(info.draggingPasteboard) { return nil }
         let point = convert(info.draggingLocation, from: nil)
         if let fragment = draggedFragment(info) {
             if fragment.holdsLineObjects { return dropSlot(at: point).map(DropTarget.gap) }
@@ -697,6 +700,7 @@ extension NoteTextView {
     /// apps (like Photos) only promise, once they've been written out.
     @discardableResult
     func dropImages(from pboard: NSPasteboard, at index: Int) -> Bool {
+        guard host == nil else { return false }
         let items = ImagePasteboard.images(from: pboard)
         if !items.isEmpty {
             setSelectedRange(NSRange(location: min(index, ns.length), length: 0))

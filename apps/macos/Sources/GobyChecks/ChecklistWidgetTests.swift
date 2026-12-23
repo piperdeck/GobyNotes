@@ -1,0 +1,376 @@
+import AppKit
+import GobyRust
+@testable import GobyCore
+@testable import GobyKit
+
+/// A note in a window, with checklist widgets (specs/features/checklist-widget.md).
+@MainActor
+final class ChecklistNote {
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
+    let note = NoteTextView(frame: NSRect(x: 0, y: 0, width: 360, height: 500))
+
+    /// `lines` as they're written in Markdown, the checklist ones made widgets when `widgets`.
+    init(_ lines: [String], widgets: Bool = true) {
+        let scroll = NSScrollView(frame: window.contentView!.bounds)
+        scroll.documentView = note
+        window.contentView = scroll
+        note.autoChecklistWidgets = true
+        note.setContent(NSAttributedString(string: lines.joined(separator: "\n")))
+        window.makeFirstResponder(note)
+        if widgets {
+            note.setSelectedRange(NSRange(location: 0, length: note.ns.length))
+            note.toggleChecklistWidget(nil)
+        }
+    }
+
+    var views: [ChecklistView] { note.checklistViews.values.sorted { $0.at < $1.at } }
+    var view: ChecklistView { views[0] }
+    var list: NoteTextView { view.list }
+    var undo: UndoManager { note.undoManager! }
+
+    /// Every item of the widget, Done or not, as Markdown.
+    func items(_ n: Int = 0) -> [String] { lines(NoteDocument.attributedString(views[n].block.items!)) }
+    /// What a text view shows.
+    func lines(_ s: NSAttributedString) -> [String] { NoteDocument.markedUp(s).string.components(separatedBy: "\n") }
+    var listed: [String] { lines(list.ownedStorage) }
+    var done: [String] { view.header.isHidden || view.isFolded ? [] : lines(view.done.ownedStorage) }
+
+    func focus(_ n: Int = 0, _ location: Int? = nil) { views[n].focus([NSRange(location: location ?? views[n].list.ns.length, length: 0)]) }
+
+    func key(_ s: String, _ code: UInt16 = 0, _ flags: NSEvent.ModifierFlags = []) throws {
+        window.sendEvent(try require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                                                      windowNumber: window.windowNumber, context: nil, characters: s, charactersIgnoringModifiers: s, isARepeat: false, keyCode: code)))
+    }
+    func type(_ s: String) throws { for c in s { try key(String(c)) } }
+    func returnKey() throws { try key("\r", 36) }
+    func backspace() throws { try key("\u{7F}", 51) }
+    func arrow(_ c: Int, _ code: UInt16) throws { try key(String(UnicodeScalar(c)!), code, [.function, .numericPad]) }
+    func up() throws { try arrow(NSUpArrowFunctionKey, 126) }
+    func down() throws { try arrow(NSDownArrowFunctionKey, 125) }
+    func left() throws { try arrow(NSLeftArrowFunctionKey, 123) }
+    func right() throws { try arrow(NSRightArrowFunctionKey, 124) }
+
+    /// A click where the views choose who gets it. (A window that isn't on screen doesn't hand out clicks.)
+    func click(_ target: NSView, _ p: NSPoint) throws {
+        func event(_ t: NSEvent.EventType) -> NSEvent? {
+            NSEvent.mouseEvent(with: t, location: target.convert(p, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                               windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+        }
+        let frame = window.contentView!.superview!
+        let hit = try require(frame.hitTest(frame.convert(target.convert(p, to: nil), from: nil)))
+        expect(hit === target, "\(hit)")
+        if hit is NSTextView { NSApp.postEvent(try require(event(.leftMouseUp)), atStart: false) }
+        if hit.acceptsFirstResponder { window.makeFirstResponder(hit) }
+        hit.mouseDown(with: try require(event(.leftMouseDown)))
+    }
+    func tick(_ text: NoteTextView, line: Int) throws {
+        let starts = LineParser.paragraphStarts(text.ns, covering: NSRange(location: 0, length: text.ns.length))
+        let box = try require(text.noteLayoutManager.markerRect(for: text.linePrefix(containing: starts[line])))
+        try click(text, NSPoint(x: box.midX, y: box.midY))
+    }
+
+    /// The views agree with the core, and the widget's line has room for its view.
+    func check(_ line: Int = #line) {
+        for view in views {
+            expect(view.list.string == view.list.core.whole().text, "line \(line): \(view.list.string.debugDescription) \(view.list.core.whole().text.debugDescription)")
+            let room = note.rect(forCharacterAt: view.at)
+            expect(abs(room.minY - view.frame.minY) < 1 && room.height >= view.frame.height && room.height < view.frame.height + 5, "line \(line): \(room) \(view.frame)")
+        }
+        expect(views.count == note.checklistAttachments.count, "line \(line)")
+    }
+}
+
+@MainActor
+struct ChecklistWidgetTests {
+    func typingInTheList() throws {
+        let c = ChecklistNote(["above", "[ ] milk", "[ ] eggs", "below"])
+        c.check()
+        expect(c.listed == ["[ ] milk", "[ ] eggs"], "\(c.listed)")
+        expect(c.note.string == "above\n\u{FFFC}\nbelow", c.note.string)
+        c.focus(0, 4)
+        let height = c.view.frame.height, below = c.note.rect(forCharacterAt: 8).minY
+        try c.type("x")
+        try c.returnKey()
+        try c.type("yy")
+        expect(c.items() == ["[ ] milkx", "[ ] yy", "[ ] eggs"], "\(c.items())")
+        expect(c.view.frame.height > height)
+        let moved = c.note.rect(forCharacterAt: 8).minY - below
+        expect(abs(moved - (c.view.frame.height - height)) < 1, "\(moved) \(height) \(c.view.frame)")
+        c.check()
+        while c.undo.canUndo, c.items() != ["[ ] milk", "[ ] eggs"] { c.undo.undo() }
+        expect(c.listed == ["[ ] milk", "[ ] eggs"] && c.window.firstResponder === c.list, "\(c.listed)")
+        while c.undo.canRedo { c.undo.redo() }
+        expect(c.listed == ["[ ] milkx", "[ ] yy", "[ ] eggs"], "\(c.listed)")
+        c.check()
+    }
+
+    func theStyleMakesAWidget() throws {
+        let c = ChecklistNote(["above", ""], widgets: false)
+        c.note.setSelectedRange(NSRange(location: 6, length: 0))
+        try c.type("-[")
+        expect(c.views.count == 1, c.note.string)
+        guard !c.views.isEmpty else { return }
+        expect(c.window.firstResponder === c.list)
+        try c.type("tea")
+        expect(c.items() == ["[ ] tea"], "\(c.items())")
+        c.check()
+        // Off, it's an ordinary line.
+        let off = ChecklistNote([""], widgets: false)
+        off.note.autoChecklistWidgets = false
+        try off.type("-[")
+        expect(off.views.isEmpty && off.lines(off.note.ownedStorage).first == "[ ] ", "\(off.lines(off.note.ownedStorage))")
+    }
+
+    func byItsName() throws {
+        let c = ChecklistNote([""], widgets: false)
+        try c.type("\(NoteWidget.character)checklist")
+        try c.returnKey()
+        expect(c.views.count == 1 && c.window.firstResponder === c.views.first?.list, c.note.string)
+    }
+
+    func doneIsWorkedOut() throws {
+        let c = ChecklistNote(["[ ] trip", "\t[ ] book", "\t[ ] pack", "[ ] eggs", "after"])
+        let before = c.view.frame.height
+        expect(c.view.header.isHidden && c.view.done.isHidden)
+        try c.tick(c.list, line: 1)
+        expect(c.listed == ["[ ] trip", "\t[ ] pack", "[ ] eggs"], "\(c.listed)")
+        expect(c.view.isFolded && !c.view.header.isHidden && c.view.header.count == 1 && c.view.done.isHidden)
+        c.check()
+        // Open, it shows the item under its faded parent, which isn't counted.
+        try c.click(c.view.header, NSPoint(x: 40, y: 5))
+        expect(!c.view.isFolded && c.done.count == 2 && c.done[1] == "\t[x] book", "\(c.done)")
+        expect(c.view.frame.height > before, "\(before) \(c.view.frame) \(c.list.frame) \(c.view.done.frame)")
+        c.check()
+        // Unchecking puts it back where it was.
+        try c.tick(c.view.done, line: 1)
+        expect(c.items() == ["[ ] trip", "\t[ ] book", "\t[ ] pack", "[ ] eggs"] && c.listed == c.items(), "\(c.listed)")
+        expect(c.view.header.isHidden)
+        c.undo.undo()
+        expect(c.view.header.count == 1)
+        // Checking the parent checks the rest.
+        try c.tick(c.view.done, line: 0)
+        expect(c.listed == ["[ ] eggs"] && c.view.header.count == 3, "\(c.listed) \(c.view.header.count)")
+        c.check()
+        c.view.uncheckAll(nil)
+        expect(c.items().allSatisfy { !$0.contains("[x]") } && c.listed.count == 4)
+        c.check()
+    }
+
+    func deletingDoneItems() throws {
+        let c = ChecklistNote(["[x] a", "[x] b", "[x] c", "[ ] d"])
+        c.view.toggleFold()
+        expect(c.done == ["[x] a", "[x] b", "[x] c"], "\(c.done)")
+        let cross = try require(c.view.done.doneItemDeleteRect(forParagraph: 2))
+        try c.click(c.view.done, NSPoint(x: cross.midX, y: cross.midY))
+        expect(c.items() == ["[x] a", "[x] c", "[ ] d"], "\(c.items())")
+        c.view.deleteChecked(nil)
+        expect(c.items() == ["[ ] d"])
+        c.undo.undo()
+        expect(c.items() == ["[x] a", "[x] c", "[ ] d"])
+        c.check()
+    }
+
+    func allDoneLeavesALineToTypeIn() throws {
+        let c = ChecklistNote(["[ ] a", "after"])
+        try c.tick(c.list, line: 0)
+        expect(c.listed == ["[ ] "] && c.items() == ["[x] a"], "\(c.listed) \(c.items())")
+        c.focus()
+        try c.type("b")
+        expect(c.items().sorted() == ["[ ] b", "[x] a"], "\(c.items())")
+        c.check()
+    }
+
+    func arrowsGoInAndOut() throws {
+        let c = ChecklistNote(["above", "[ ] one", "[ ] two", "below"])
+        c.note.setSelectedRange(NSRange(location: 2, length: 0))
+        try c.down()
+        expect(c.window.firstResponder === c.list && c.list.selectedRange().location <= 3, "\(c.list.selectedRange())")
+        try c.down()
+        expect(c.window.firstResponder === c.list && c.list.selectedRange().location > 3, "\(c.list.selectedRange()) \(c.note.selectedRange())")
+        try c.down()
+        expect(c.window.firstResponder === c.note && c.note.selectedRange().location >= 8, "\(c.note.selectedRange())")
+        try c.up()
+        expect(c.window.firstResponder === c.list && c.list.selectedRange().location > 3)
+        c.focus(0, 0)
+        try c.left()
+        expect(c.window.firstResponder === c.note && c.note.selectedRange().location == 5, "\(c.note.selectedRange())")
+        try c.right()
+        expect(c.window.firstResponder === c.list && c.list.selectedRange().location == 0)
+        c.focus()
+        try c.right()
+        expect(c.window.firstResponder === c.note && c.note.selectedRange().location == 8, "\(c.note.selectedRange())")
+        // Escape selects it all as one thing; Return goes back in.
+        c.focus()
+        try c.key("\u{1B}", 53)
+        expect(c.window.firstResponder === c.note && c.note.selectedRange() == NSRange(location: c.view.at, length: 1) && c.view.isSelectedAsObject)
+        try c.returnKey()
+        expect(c.window.firstResponder === c.list && !c.view.isSelectedAsObject)
+    }
+
+    func leavingAndSplitting() throws {
+        let c = ChecklistNote(["[ ] a", "[x] x", "[ ] b", "[ ] c"])
+        c.focus(0, 1)
+        try c.returnKey()
+        try c.returnKey()
+        // The empty item in the middle is a line of the note, with the caret on it.
+        expect(c.views.count == 2 && c.window.firstResponder === c.note, "\(c.views.count) \(c.note.string.debugDescription)")
+        c.check()
+        try c.type("between")
+        expect(c.note.string.hasPrefix("\u{FFFC}\nbetween\n\u{FFFC}"), c.note.string)
+        guard c.views.count == 2 else { return }
+        expect((c.items(0) + c.items(1)).sorted() == ["[ ] a", "[ ] b", "[ ] c", "[x] x"], "\(c.items(0)) \(c.items(1))")
+        while c.undo.canUndo { c.undo.undo() }
+        while c.undo.canRedo { c.undo.redo() }
+        c.check()
+        // Backspace at the start of an item takes it out.
+        c.focus(1, 0)
+        try c.backspace()
+        expect(c.window.firstResponder === c.note, c.note.string)
+        c.check()
+    }
+
+    func selectionsAcrossItemsAreWhole() throws {
+        let c = ChecklistNote(["[ ] one", "[ ] two", "[ ] three", "[ ] four"])
+        c.focus(0, 1)
+        c.list.setSelectedRange(NSRange(location: 1, length: 1))
+        expect(c.list.selectedRange() == NSRange(location: 1, length: 1))
+        c.list.setSelectedRange(NSRange(location: 1, length: 8))
+        expect(c.list.selectedRange().location == 0 && NSMaxRange(c.list.selectedRange()) >= 13, "\(c.list.selectedRange())")
+        try c.backspace()
+        expect(c.items() == ["[ ] four"] || c.items() == ["[ ] ", "[ ] four"], "\(c.items())")
+        c.check()
+    }
+
+    func formattingAndDissolving() throws {
+        let c = ChecklistNote(["above", "[ ] one", "[x] two", "[ ] three", "below"])
+        c.focus()
+        c.list.setSelectedRange(NSRange(location: 0, length: 3))
+        c.list.toggleBold(nil)
+        expect(c.list.isActive(.stBold) && c.view.block.json.contains("\"bold\":[["), c.view.block.json)
+        c.undo.undo()
+        expect(!c.view.block.json.contains("\"bold\":[["))
+        c.view.dissolve(nil)
+        expect(c.views.isEmpty && c.lines(c.note.ownedStorage) == ["above", "[ ] one", "[x] two", "[ ] three", "below"], "\(c.lines(c.note.ownedStorage))")
+        c.undo.undo()
+        expect(c.views.count == 1 && c.items() == ["[ ] one", "[x] two", "[ ] three"])
+        c.check()
+    }
+
+    func inputMethods() throws {
+        let c = ChecklistNote(["[ ] milk", "[ ] eggs"])
+        c.focus(0, 4)
+        let none = NSRange(location: NSNotFound, length: 0)
+        c.list.setMarkedText("´", selectedRange: NSRange(location: 1, length: 0), replacementRange: none)
+        expect(c.list.hasMarkedText() && !c.view.block.json.contains("´"))
+        c.list.insertText("é", replacementRange: none)
+        expect(c.items() == ["[ ] milké", "[ ] eggs"], "\(c.items())")
+        c.undo.undo()
+        expect(c.items() == ["[ ] milk", "[ ] eggs"] && c.listed == c.items())
+        c.check()
+    }
+
+    /// A widget's fold is kept with the note, and nothing after the widget is hidden by it.
+    func foldsAndSaves() throws {
+        let c = ChecklistNote(["[x] a", "[ ] b", "\tdeeper", "after"])
+        expect(c.view.isFolded && c.note.collapsedParagraphs == [0], "\(c.note.collapsedParagraphs)")
+        expect(c.note.foldedRanges.isEmpty, "\(c.note.foldedRanges)")
+        c.view.toggleFold()
+        expect(c.note.collapsedParagraphs.isEmpty)
+        let data = try NoteStore.encoder.encode(c.note.savedContent)
+        let again = ChecklistNote([""], widgets: false)
+        again.note.setContent(NoteDocument.attributedString(try NoteStore.decoder.decode(Note.self, from: data)))
+        expect(again.views.count == 1 && again.items() == c.items() && !again.view.isFolded, "\(again.views.count)")
+        again.check()
+    }
+
+    func twoWidgetsAndTypingAbove() throws {
+        let c = ChecklistNote(["x", "[ ] a", "mid", "[ ] b"])
+        guard c.views.count == 2 else { return fail("\(c.views.count) widgets: \(c.note.string.debugDescription)") }
+        c.note.setSelectedRange(NSRange(location: 1, length: 0))
+        try c.type("yz")
+        c.check()
+        c.focus(1)
+        try c.type("c")
+        expect(c.items(0) == ["[ ] a"] && c.items(1) == ["[ ] bc"], "\(c.items(0)) \(c.items(1))")
+        c.focus(0)
+        try c.type("d")
+        expect(c.items(0) == ["[ ] ad"] && c.items(1) == ["[ ] bc"])
+        c.check()
+    }
+
+    func sumsAndExport() throws {
+        let c = ChecklistNote(["\(NoteWidget.character)sum", "[ ] tea 3", "[x] milk 4", "5"], widgets: false)
+        c.note.setSelectedRange(NSRange(location: 0, length: c.note.ns.length))
+        c.note.toggleChecklistWidget(nil)
+        guard c.views.count == 1 else { return fail(c.note.string.debugDescription) }
+        let html = NoteHTML.body(for: c.note.savedContent)
+        expect(html.contains("class=\"widget checklist\"") && html.contains("tea 3") && html.contains("milk 4"), html)
+        // The ignore options are kept.
+        let options = NoteWidget.SumOptions(ignoreChecklistWidgets: true)
+        let sum = try JSONDecoder().decode(NoteWidget.SumOptions.self, from: JSONEncoder().encode(options))
+        expect(sum == options)
+        let counting = NoteWidget.CountOptions(ignoreChecklistWidgets: true)
+        let count = try JSONDecoder().decode(NoteWidget.CountOptions.self, from: JSONEncoder().encode(counting))
+        expect(count == counting)
+    }
+
+    /// In a note's window, with its library: the setting makes one, the title bar styles its text, and it's saved.
+    func inANotesWindow() throws {
+        let app = AppTests()
+        Settings.shared.autoChecklistWidgets = true
+        defer { Settings.shared.autoChecklistWidgets = false; app.cleanUp() }
+        let notes = app.makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        defer { controller.window?.close() }
+        let note = controller.textView
+        app.type("-[", into: note)
+        let view = try require(note.editingChecklist)
+        app.type("milk\neggs", into: view.list)
+        view.list.setSelectedRange(NSRange(location: 0, length: 4))
+        controller.chrome.bar.refreshFormatting()
+        note.focused.toggleBold(nil)
+        expect(controller.textStyleMenu().items.map(\.title) == ["Body", "Bullet", "Checklist"], "\(controller.textStyleMenu().items.map(\.title))")
+        view.list.place([NSRange(location: 0, length: 0)])
+        view.list.toggleChecked(nil)
+        app.wait(1)
+        let saved = try require(notes.store.library.note(id: controller.note.id.uuidString))
+        expect(saved.contains("milk") && saved.contains("\"checklist\"") && saved.contains("\"checked\":true"), saved)
+        expect(view.list.string == "eggs" && view.header.count == 1, view.list.string)
+        // A change from elsewhere goes into the list, with the caret where it was.
+        view.focus([NSRange(location: 4, length: 0)])
+        let elsewhere = try notes.store.library.open(id: controller.note.id.uuidString, settings: NoteTextView.blankSettings)
+        let list = try require(elsewhere.checklistEditor(at: UInt32(view.at)))
+        _ = elsewhere.inputAtChecklist(list: list, input: .type(text: "fresh ", kinds: nil), cursors: [TextSpan(location: 0, length: 0)])
+        let other = try NoteStore.decoder.decode(Note.self, from: Data(try require(notes.store.library.note(id: controller.note.id.uuidString)).utf8))
+        controller.receive(other)
+        app.wait(0.5)
+        expect(view.list.string == "fresh eggs" && view.list.selectedRange().location == 10, "\(view.list.string) \(view.list.selectedRange())")
+        expect(controller.window?.firstResponder === view.list)
+    }
+
+    /// A picture of one, to look at: CHECKLIST_PNG=path.
+    func picture() throws {
+        guard let path = ProcessInfo.processInfo.environment["CHECKLIST_PNG"] else { return }
+        let c = ChecklistNote(["Packing for the trip", "[ ] Clothes", "\t[x] Socks", "\t[ ] Shirts, enough to last the whole week and one to spare", "\tthe blue one too", "[x] Passport", "[ ] Charger", "And after it"])
+        c.window.appearance = NSAppearance(named: .aqua)
+        c.view.toggleFold()
+        c.view.header.isHovered = true
+        c.note.drawsBackground = true
+        c.note.backgroundColor = .white
+        let rep = try require(c.note.bitmapImageRepForCachingDisplay(in: c.note.bounds))
+        c.note.cacheDisplay(in: c.note.bounds, to: rep)
+        try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+    }
+}
+
+@MainActor
+let checklistWidgetChecks: [(String, () throws -> Void)] = {
+    let t = ChecklistWidgetTests()
+    return [("typingInTheList", t.typingInTheList), ("theStyleMakesAWidget", t.theStyleMakesAWidget), ("byItsName", t.byItsName),
+            ("doneIsWorkedOut", t.doneIsWorkedOut), ("deletingDoneItems", t.deletingDoneItems), ("allDoneLeavesALineToTypeIn", t.allDoneLeavesALineToTypeIn),
+            ("arrowsGoInAndOut", t.arrowsGoInAndOut), ("leavingAndSplitting", t.leavingAndSplitting),
+            ("selectionsAcrossItemsAreWhole", t.selectionsAcrossItemsAreWhole), ("formattingAndDissolving", t.formattingAndDissolving),
+            ("inputMethods", t.inputMethods), ("foldsAndSaves", t.foldsAndSaves), ("twoWidgetsAndTypingAbove", t.twoWidgetsAndTypingAbove),
+            ("sumsAndExport", t.sumsAndExport), ("inANotesWindow", t.inANotesWindow), ("picture", t.picture)].map { ("ChecklistWidgetTests.\($0.0)", $0.1) }
+}()

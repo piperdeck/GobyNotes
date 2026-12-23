@@ -40,7 +40,23 @@ final class WidgetBlock: NSObject {
     /// What a `:sum` adds up.
     var sum: NoteWidget.SumOptions = .init() { didSet { savedJSON = nil } }
     /// Keys of the saved object this version doesn't know, saved back with it.
-    var extras = UnknownKeys() { didSet { savedJSON = nil } }
+    var extras: UnknownKeys {
+        get {
+            if let given {
+                self.given = nil
+                known = (try? JSONDecoder().decode(NoteWidget.self, from: Data("{\"location\":0,\(given.dropFirst())".utf8)))?.extras ?? known
+            }
+            return known
+        }
+        set { (known, given, savedJSON) = (newValue, nil, nil); revision += 1 }
+    }
+    private var known = UnknownKeys()
+    /// Goes up with each change to `extras`, for a checklist's view to see that there's one.
+    private(set) var revision = 0
+    /// A checklist's JSON from the core, read into `extras` only when they're asked for: it comes with every key typed.
+    private var given: String?
+    /// How tall a checklist's view is, which its cell makes room for.
+    var height: CGFloat = 0
     /// `json`, kept until an option changes: it's asked for after every edit.
     private var savedJSON: String?
     /// What the chip shows, as the core worked it out with the rest of the note's widgets
@@ -78,6 +94,19 @@ final class WidgetBlock: NSObject {
         savedJSON = made
         return made
     }
+
+    /// A checklist's items, as a note of their own.
+    var items: Note? {
+        guard kind == .checklist, let data = json.data(using: .utf8), let widget = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              var content = widget["content"] as? [String: Any] else { return nil }
+        content.merge(["id": UUID().uuidString, "formatVersion": 2]) { $1 }
+        if content["tags"] == nil { content["tags"] = [] }
+        guard let note = try? JSONSerialization.data(withJSONObject: content) else { return nil }
+        return try? NoteStore.decoder.decode(Note.self, from: note)
+    }
+
+    /// Makes a checklist what the core says it is now.
+    func take(checklist json: String) { (given, savedJSON) = (json, json); revision += 1 }
 
     /// What the chip shows, as the core says (no pixels or colours: those are the cell's): from
     /// the note's widgets worked out, or from its options alone for one that isn't (a `:paste` in
@@ -194,7 +223,7 @@ final class WidgetCell: NSTextAttachmentCell {
         case .paste:
             s.append(NSAttributedString(string: "Paste  ", attributes: dim))
             s.append(NSAttributedString(string: shown.detail, attributes: strong))
-        case .numlist, .toc:
+        case .numlist, .toc, .checklist:
             break
         case .end:
             s.append(NSAttributedString(string: "end", attributes: [
@@ -230,6 +259,10 @@ final class WidgetCell: NSTextAttachmentCell {
         let m = Self.metrics(for: font)
         let height = ceil(font.ascender - font.descender) + m.padY * 2
         let y = (font.descender - m.padY).rounded()
+        if block.kind == .checklist {
+            // Its `ChecklistView` is laid over it.
+            return NSRect(x: 0, y: font.descender.rounded(), width: max(40, lineWidth), height: block.height > 0 ? block.height : height)
+        }
         if block.kind == .end { return NSRect(x: 0, y: y, width: max(40, lineWidth - 1), height: height) }
         if block.kind == .hr {
             // As tall as two lines of text, with the rule through the middle of the text line.
@@ -288,6 +321,7 @@ final class WidgetCell: NSTextAttachmentCell {
     }
 
     private func draw(_ rect: NSRect, font: NSFont, in controlView: NSView?) {
+        guard block.kind != .checklist else { return }
         let m = Self.metrics(for: font)
         let text = label(font)
         let textSize = text.size()

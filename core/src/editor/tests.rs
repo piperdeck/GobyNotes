@@ -1186,11 +1186,13 @@ fn checking_moves_an_item_to_a_folded_done_section() {
     e.check(1).check(0).is(&["[ ] c", "Done", "[x] b", "[x] a", ""]);
     // With it off, they stay put.
     Smart::with(&["[ ] a", "[ ] b"], false).check(0).is(&["[x] a", "[ ] b"]);
-    // The note's own choice wins.
+    // The note's own choice can turn them off, not on.
     let mut e = Smart::with(&["[x] a", "[ ] b"], false);
     e.ed.set_smart_checklists(Some(true), &[]);
-    e.is(&["[ ] b", "Done", "[x] a", ""]);
-    assert_eq!(e.ed.content.to_note()["smartChecklists"], true);
+    e.is(&["[x] a", "[ ] b"]);
+    let mut e = Smart::new(&["[x] a", "[ ] b"]);
+    e.ed.set_smart_checklists(Some(false), &[]);
+    e.is(&["[ ] b", "[x] a", ""]);
 }
 
 #[test]

@@ -162,6 +162,8 @@ extension NoteTextView {
 
     /// What folding the paragraph at `para` hides, or nil when nothing's under it.
     func hiddenRange(ofParagraph para: NSRange) -> NSRange? {
+        // (Nothing in a checklist widget folds, and its own line hides only its Done.)
+        guard host == nil, !isChecklistLine(para) else { return nil }
         syncCore()
         return coreNote.hiddenRange(location: UInt32(para.location)).map(OpenNote.range)
     }
@@ -169,7 +171,9 @@ extension NoteTextView {
     /// Every folded paragraph with something to hide, and what it hides.
     var foldSections: [(paragraph: NSRange, hidden: NSRange)] {
         syncCore()
-        return coreNote.foldSections(of: ownedStorage.foldedParagraphs)
+        return coreNote.foldSections(of: ownedStorage.foldedParagraphs.filter {
+            !isChecklistLine(ns.paragraphRange(for: NSRange(location: Int($0), length: 0)))
+        })
     }
 
     /// Every run of consecutive quote lines that touches `range`, whole.

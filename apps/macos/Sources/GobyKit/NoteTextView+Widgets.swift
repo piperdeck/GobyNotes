@@ -20,7 +20,8 @@ enum NoteMacro: Equatable {
     case stamp(NoteStamp.Kind)
 
     /// A table comes before a table of contents, so `:t` still offers it first.
-    static let builtIn: [NoteMacro] = NoteWidget.Kind.allCases.filter { $0 != .toc }.map { .widget($0) } + [.table, .widget(.toc)]
+    static let builtIn: [NoteMacro] = NoteWidget.Kind.allCases.filter { $0 != .toc && $0 != .checklist }.map { .widget($0) }
+        + [.table, .widget(.toc), .widget(.checklist)]
         + NoteStamp.Kind.allCases.map { .stamp($0) }
     static var all: [NoteMacro] { builtIn }
 
@@ -129,16 +130,20 @@ extension NoteTextView {
                 for i in run.location..<NSMaxRange(run) { objects[i] = text }
             }
         }
-        let results = WidgetEngine.evaluate(coreNote, widgets: found.map {
+        // (Checklists are only there for sums and counts to look in.)
+        let looksInside = found.contains { [.sum, .count].contains($0.1.block.kind) }
+        let results = WidgetEngine.evaluate(coreNote, widgets: found.filter { looksInside || $0.1.block.kind != .checklist }.map {
             WidgetEngine.Widget(location: $0.0, kind: $0.1.block.kind, direction: $0.1.block.direction,
-                                count: $0.1.block.count, math: $0.1.block.math, sum: $0.1.block.sum, json: $0.1.block.json)
+                                count: $0.1.block.count, math: $0.1.block.math, sum: $0.1.block.sum, json: $0.1.block.json,
+                                doneFolded: $0.1.block.kind == .checklist && ownedStorage.attribute(.stCollapsed, at: $0.0, effectiveRange: nil) != nil)
         }, tables: Dictionary(tableAttachments.map { ($0.0, $0.1.block.content.cells) },
                               uniquingKeysWith: { a, _ in a }),
            headingCells: Dictionary(tableAttachments.map { ($0.0, $0.1.block.content.headingCells) }, uniquingKeysWith: { a, _ in a }),
            folded: foldedRanges, objects: objects)
 
         var changed: [Int] = []
-        for (location, attachment) in found {
+        // (A checklist shows its own view, and sizes itself.)
+        for (location, attachment) in found where attachment.block.kind != .checklist {
             let display = results.displays[location]
             if attachment.block.display != display {
                 attachment.block.display = display
@@ -206,6 +211,7 @@ extension NoteTextView {
         noteLayoutManager.hoveredSum = hoveredSum.flatMap { sum in found.first { $0.1.block === sum }?.0 }
         updateSystemMathCompletion()
         updateClipboardWatch()
+        refreshChecklistHighlights()
 
         // A chip whose value changed may have changed width.
         for location in changed {
@@ -254,6 +260,7 @@ extension NoteTextView {
         needsDisplay = true
         // Numbers in tables are highlighted by their tables.
         for (_, attachment) in tableAttachments { tableView(for: attachment.block)?.needsDisplay = true }
+        refreshChecklistHighlights()
     }
 
     // MARK: Changing direction
@@ -886,6 +893,7 @@ final class CountOptionsEditor: NSViewController {
     private let ignoreCode = NSButton(checkboxWithTitle: "Ignore code", target: nil, action: nil)
     private let ignoreCollapsed = NSButton(checkboxWithTitle: "Ignore collapsed sections", target: nil, action: nil)
     private let ignoreTables = NSButton(checkboxWithTitle: "Ignore tables", target: nil, action: nil)
+    private let ignoreChecklistWidgets = NSButton(checkboxWithTitle: "Ignore checklist widgets", target: nil, action: nil)
 
     static let cheatSheetURL = URL(string: "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Regular_expressions/Cheatsheet")!
 
@@ -902,7 +910,7 @@ final class CountOptionsEditor: NSViewController {
     override func loadView() {
         mode.addItems(withTitles: NoteWidget.CountOptions.Mode.allCases.map(\.title))
         for control in [mode, whitespace, punctuation, blankLines, pattern, ignoreCase,
-                        ignoreHeadings, ignoreCode, ignoreCollapsed, ignoreTables] as [NSControl] {
+                        ignoreHeadings, ignoreCode, ignoreCollapsed, ignoreTables, ignoreChecklistWidgets] as [NSControl] {
             control.target = self
             control.action = #selector(changed(_:))
         }
@@ -921,7 +929,7 @@ final class CountOptionsEditor: NSViewController {
         let top = NSStackView(views: [mode, direction])
         top.spacing = 8
         let views: [NSView] = [top, pattern, cheatSheet, whitespace, punctuation, blankLines, ignoreCase,
-                               ignoreHeadings, ignoreCode, ignoreCollapsed, ignoreTables]
+                               ignoreHeadings, ignoreCode, ignoreCollapsed, ignoreTables, ignoreChecklistWidgets]
         let (container, stack) = Self.popoverContent(views, spacing: 6)
         stack.setCustomSpacing(12, after: top)
         stack.setCustomSpacing(10, after: cheatSheet)
@@ -938,7 +946,8 @@ final class CountOptionsEditor: NSViewController {
         for (box, on) in [(whitespace, options.whitespace), (punctuation, options.punctuation),
                           (blankLines, options.blankLines), (ignoreCase, options.ignoreCase),
                           (ignoreHeadings, options.ignoreHeadings), (ignoreCode, options.ignoreCode),
-                          (ignoreCollapsed, options.ignoreCollapsed), (ignoreTables, options.ignoreTables)] {
+                          (ignoreCollapsed, options.ignoreCollapsed), (ignoreTables, options.ignoreTables),
+                          (ignoreChecklistWidgets, options.ignoreChecklistWidgets)] {
             box.state = on ? .on : .off
         }
         if pattern.currentEditor() == nil { pattern.stringValue = options.pattern }
@@ -965,6 +974,7 @@ final class CountOptionsEditor: NSViewController {
         options.ignoreCode = ignoreCode.state == .on
         options.ignoreCollapsed = ignoreCollapsed.state == .on
         options.ignoreTables = ignoreTables.state == .on
+        options.ignoreChecklistWidgets = ignoreChecklistWidgets.state == .on
         refresh()
         onChange(options)
     }
@@ -991,6 +1001,7 @@ final class SumOptionsEditor: NSViewController {
     private let code = NSButton(checkboxWithTitle: "Ignore code", target: nil, action: nil)
     private let collapsed = NSButton(checkboxWithTitle: "Ignore collapsed sections", target: nil, action: nil)
     private let tables = NSButton(checkboxWithTitle: "Ignore tables", target: nil, action: nil)
+    private let checklists = NSButton(checkboxWithTitle: "Ignore checklist widgets", target: nil, action: nil)
     private let quotes = NSButton(checkboxWithTitle: "Ignore quoted text", target: nil, action: nil)
 
     init(options: NoteWidget.SumOptions, direction: NoteWidget.Direction = .both,
@@ -1012,7 +1023,7 @@ final class SumOptionsEditor: NSViewController {
     }
 
     override func loadView() {
-        for control in [endOfLine, everything, headings, code, collapsed, tables, quotes] {
+        for control in [endOfLine, everything, headings, code, collapsed, tables, checklists, quotes] {
             control.target = self
             control.action = #selector(changed(_:))
         }
@@ -1025,7 +1036,7 @@ final class SumOptionsEditor: NSViewController {
         modes.alignment = .leading
         modes.spacing = 3
         modes.setCustomSpacing(10, after: endDetail)
-        let ignores = NSStackView(views: [headings, code, collapsed, tables, quotes])
+        let ignores = NSStackView(views: [headings, code, collapsed, tables, checklists, quotes])
         ignores.orientation = .vertical
         ignores.alignment = .leading
         ignores.spacing = 6
@@ -1044,7 +1055,7 @@ final class SumOptionsEditor: NSViewController {
         endOfLine.state = options.endOfLine ? .on : .off
         everything.state = options.endOfLine ? .off : .on
         for (box, on) in [(headings, options.ignoreHeadings), (code, options.ignoreCode), (collapsed, options.ignoreCollapsed),
-                          (tables, options.ignoreTables), (quotes, options.ignoreQuotes)] {
+                          (tables, options.ignoreTables), (checklists, options.ignoreChecklistWidgets), (quotes, options.ignoreQuotes)] {
             box.state = on ? .on : .off
         }
     }
@@ -1056,6 +1067,7 @@ final class SumOptionsEditor: NSViewController {
         options.ignoreCode = code.state == .on
         options.ignoreCollapsed = collapsed.state == .on
         options.ignoreTables = tables.state == .on
+        options.ignoreChecklistWidgets = checklists.state == .on
         options.ignoreQuotes = quotes.state == .on
         refresh()
         onChange(options)

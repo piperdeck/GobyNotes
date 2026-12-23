@@ -679,7 +679,7 @@ struct SettingsTests {
         settings.autoHideTitleBars = true
         settings.autoPairs = true
         settings.allowSpellcheck = true
-        settings.smartChecklists = false
+        settings.autoChecklistWidgets = false
         settings.autoPairsOff = []
         settings.codeLineNumbers = true
         settings.defaultNoteSize = NoteWindowController.defaultSize

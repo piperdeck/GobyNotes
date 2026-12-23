@@ -61,8 +61,9 @@ pub(super) fn renew_ids(p: &mut super::content::Content) {
 }
 
 impl Editor {
-    /// Whether this note uses smart checklists: its own choice, or the setting.
-    pub fn smart_checklists(&self) -> bool { !self.is_cell && !self.is_checklist && self.content.smart_checklists().unwrap_or(self.settings.smart_checklists) }
+    /// Whether this note still makes Done sections: the setting, unless the note's own choice turns them off. (An app
+    /// with checklist widgets never sets it, whatever a note chose before them.)
+    pub fn smart_checklists(&self) -> bool { !self.is_cell && !self.is_checklist && self.settings.smart_checklists && self.content.smart_checklists() != Some(false) }
 
     /// Turns smart checklists on or off for this note (none: the setting decides), and puts its checklists in order.
     pub fn set_smart_checklists(&mut self, choice: Option<bool>, selection: &[Span]) -> Edit {

@@ -127,7 +127,7 @@ enum NoteHTML {
             let found = s.attachments(WidgetAttachment.self).map { ($0.location, $0.attachment.block) }
             let results = WidgetEngine.evaluate(core, widgets: found.map {
                 WidgetEngine.Widget(location: $0.0, kind: $0.1.kind, direction: $0.1.direction,
-                                    count: $0.1.count, math: $0.1.math, sum: $0.1.sum)
+                                    count: $0.1.count, math: $0.1.math, sum: $0.1.sum, json: $0.1.json)
             }, tables: Self.tableCells(in: s).mapValues(\.cells), headingCells: Self.tableCells(in: s).mapValues(\.headingCells), folded: FoldParser.merged(core.foldSections(of: s.foldedParagraphs).map(\.hidden)))
             widgetValues = results.values
             answers = Dictionary(results.answers.map { ($0.location, $0.text) }, uniquingKeysWith: { a, _ in a })
@@ -387,6 +387,10 @@ enum NoteHTML {
                     out += "<li class=\"level-\(heading.level - base + 1)\"><a href=\"#\(escape(heading.slug))\">\(escape(heading.text))</a></li>\n"
                 }
                 return out + "</ul></nav>\n"
+            case .checklist:
+                // Every item, in the list's order.
+                guard let items = widget.items else { return "" }
+                return "<div class=\"widget checklist\"\(indent)>\n" + Renderer(note: items).render() + "</div>\n"
             case .unknown:
                 return "<div \(attrs)\(indent)><span class=\"label\">Unknown Widget: \(escape(widget.name))</span></div>\n"
             }

@@ -52,6 +52,9 @@
     "spellChecking": {
       "type": "boolean"
     },
+    "autoChecklistWidgets": {
+      "type": "boolean"
+    },
     "smartChecklists": {
       "type": "boolean"
     },

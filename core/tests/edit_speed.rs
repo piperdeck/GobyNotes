@@ -55,8 +55,8 @@ fn keystrokes_with_smart_checklists() {
     let block = "Heading\nsome text with a sum of 12 and 30\nan item\nanother item\n\tone under it\nplain line of body text here\n";
     let styles: Vec<_> = (0..2400).filter(|k| [2, 3, 4].contains(&(k % 6)))
         .map(|k| serde_json::json!({"line": k, "style": "checklist", "checked": k % 6 == 4})).collect();
-    let note = serde_json::json!({"text": block.repeat(400), "styles": styles, "smartChecklists": true});
-    let mut ed = Editor::new(Content::from_note(note.as_object().unwrap().clone()), Settings::default());
+    let note = serde_json::json!({"text": block.repeat(400), "styles": styles});
+    let mut ed = Editor::new(Content::from_note(note.as_object().unwrap().clone()), Settings { smart_checklists: true, ..Settings::default() });
     ed.conform(&[]);
     assert_eq!(ed.done_sections().len(), 400);
     // An item with a copy, which follows it; then a line of text.
