@@ -1087,10 +1087,9 @@ fn live(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
     };
     let both = [MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP];
     let held = || cells(&w.borrow().view);
-    chord(&[VK_CONTROL, VK_A])?; chord(&[VK_BACK])?;
-    check("emptied", now(), ""); let mut out2 = vec![];
-    for c in [";", "t", "a", "b", "l", "e", " ", "a"] { unicode(c)?; let w = w.borrow(); let v = &w.view; out2.push(format!("{c}: {:?} {:?} {:?} {:?} line {:?} marks {:?}", text(v), v.spans(), rows(v), v.ed.completion(caret(v)), v.ed.content.lines[0], v.ed.content.marks)); }
-    let _ = std::fs::write(std::env::temp_dir().join("goby-debug.txt"), out2.join("\n"));
+    // (Backspace again, since it's still a bullet.)
+    chord(&[VK_CONTROL, VK_A])?; chord(&[VK_BACK])?; chord(&[VK_BACK])?;
+    unicode(";table a")?;
     check("a table named", now(), "\u{FFFC}");
     chord(&[VK_TAB])?; unicode("b")?; chord(&[VK_RETURN])?; unicode("c")?;
     check("a table typed", held(), "a|b/c|");
