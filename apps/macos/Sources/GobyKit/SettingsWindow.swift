@@ -467,16 +467,24 @@ final class SettingsTabViewController: NSTabViewController {
     /// A tab's form changed height: the window fits it again, as tall as the screen allows.
     func contentHeightChanged(_ height: CGFloat, in controller: NSViewController) {
         let previous = Self.laidOutHeights.updateValue(height, forKey: ObjectIdentifier(controller))
-        guard previous.map({ abs($0 - height) > 0.5 }) ?? true, !isEasing,
-              tabViewItems[selectedTabViewItemIndex].viewController === controller,
+        guard previous.map({ abs($0 - height) > 0.5 }) ?? true else { return }
+        fit(controller, again: true)
+    }
+
+    private func fit(_ controller: NSViewController, again: Bool) {
+        guard !isEasing, tabViewItems[selectedTabViewItemIndex].viewController === controller,
               let window = controller.view.window, window.isVisible, !window.inLiveResize else { return }
         window.contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
         let target = Self.frame(fitting: controller, in: window)
         if target != window.frame {
-            NSAnimationContext.runAnimationGroup { context in
+            NSAnimationContext.runAnimationGroup({ context in
                 context.duration = Self.resizeDuration
                 window.animator().setFrame(target, display: true)
-            }
+            }, completionHandler: { [weak self, weak controller] in
+                // The form may have changed height again while the window eased (Connect clears the sign-in form, then
+                // shows it again as the server answers): that change was dropped, so the window fits it now.
+                if again, let self, let controller { MainActor.assumeIsolated { self.fit(controller, again: false) } }
+            })
             chosenHeight = max(chosenHeight ?? 0, target.height)
         }
         Self.limitResizing(of: window, to: controller)

@@ -6,6 +6,7 @@ Goby for Android (called Stickler until 2026-12-21) shares its version line with
 
 ### Bugs
 
+- Typing in a note no longer stops being saved after the note's first sync while it's open.
 - Typing in a long note is fast again: each key used to take a noticeable moment in a note of a few thousand words, and now doesn't.
 - Typing no longer freezes for a second or two when the note changes on another device at the same time.
 - Pausing while you type no longer makes the note stall for a moment as it's saved.

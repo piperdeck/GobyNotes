@@ -556,6 +556,13 @@ impl NoteLibrary {
         let message = self.message.read().unwrap().clone().unwrap_or_default();
         let device = held.device.clone();
         let docs = self.docs(id, held).map_err(|e| eprintln!("Goby: note {id}'s edit not written: {e}")).ok()?;
+        // The personal document was replaced since the editor read it (`adopt`, at a first sync), with this device's
+        // values written in: the editor goes on from there.
+        let adopted;
+        let base = if base.1.iter().all(|h| docs.personal.doc.get_change_meta_by_hash(h).is_some()) { base } else {
+            adopted = (base.0.clone(), docs.personal.doc.get_heads());
+            &adopted
+        };
         let moved = (docs.shared.doc.get_heads(), docs.personal.doc.get_heads()) != *base;
         let time = crate::engine::now();
         let splices: Vec<sync::Splice> = journal.changes.iter().map(|c| sync::Splice { at: c.at, removed: c.removed, text: &c.text }).collect();

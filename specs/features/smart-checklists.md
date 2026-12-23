@@ -29,3 +29,4 @@ A [setting](settings.md), off by default. A note can override it for itself (use
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
 - 2026-12-05 — An item with a copy is marked by its line's style entry (formatVersion 2).
 - 2026-12-16 — After pasting checked items, the caret goes after the Done section.
+- 2026-12-23 — Opening a note doesn't change its checklists: on the Mac, opening one used to take its Done sections apart and put them back, which doubled lines when two devices opened it at once. (A device whose setting differs from the note's still rearranges it on opening; checklists become each note's own choice next.)
