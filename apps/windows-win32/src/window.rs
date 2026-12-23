@@ -18,6 +18,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Ole::CF_UNICODETEXT;
 use windows::Win32::System::Registry::*;
+use windows::Win32::UI::Accessibility::{UiaReturnRawElementProvider, UiaRootObjectId};
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -246,6 +247,10 @@ impl NoteWindow {
                 let _ = ScreenToClient(self.handle, &mut p);
                 let (x, y) = (p.x as f32 / self.scale, p.y as f32 / self.scale);
                 Some(LRESULT(if y < 5.0 && !IsZoomed(self.handle).as_bool() { HTTOP } else if y < BAR && x < self.size().0 as f32 / self.scale - 40.0 { HTCAPTION } else { HTCLIENT } as isize))
+            },
+            WM_GETOBJECT if l.0 as i32 == UiaRootObjectId => match self.view.automation() {
+                Some(it) => Some(unsafe { UiaReturnRawElementProvider(self.handle, w, l, &it) }),
+                None => { eprintln!("Goby: RichEdit has nothing for screen readers"); None }
             },
             WM_DESTROY => { if self.ends_app { unsafe { PostQuitMessage(0) } } DONE }
             _ => None,

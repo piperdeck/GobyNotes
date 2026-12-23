@@ -1,6 +1,6 @@
 //! The trial's checks, the same list WPF's went through (apps/windows/trial/README.md).
 //!   checks [NAME]     the checks, or the ones with NAME in their name
-//!   checks perf       a keystroke's time in long notes, in a window
+//!   checks perf LOG   a keystroke's time in long notes, in a window (needs a desktop)
 //!   checks live LOG   real key presses, dead keys and snapping (needs a desktop: takes the keyboard for some seconds)
 //!   checks shots DIR  pictures of trial/note.json, light and dark
 use goby_core::editor::ffi::Bound;
@@ -21,6 +21,7 @@ use windows::Win32::UI::Controls::EM_SCROLLCARET;
 use windows::Win32::UI::Controls::RichEdit::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::Interface;
 
 type Done = Result<(), Box<dyn std::error::Error>>;
 const ID: &str = "6F9619FF-8B86-D011-B42D-00C04FC964FF";
@@ -55,7 +56,9 @@ fn agree(v: &View) -> Done {
     unsafe {
         for k in 0..c.line_count() {
             let r = v.doc.Range2(c.start(k) as i32, c.start(k) as i32)?;
-            same!((r.GetPara()?.GetLeftIndent()? / 0.75).round(), left((c.indent(k), c.lines[k].has_marker(), false)), "line {k}'s indent");
+            // The last line a fold hides takes after the folded one.
+            let like = v.folds.iter().find(|f| c.line_of(f.1) == k).map_or(k, |f| c.line_of(f.0));
+            same!((r.GetPara()?.GetLeftIndent()? / 0.75).round(), left((c.indent(like), c.lines[like].has_marker(), false)), "line {k}'s indent");
             for (a, b, face) in v.runs(k) {
                 // (Past the end is RichEdit's own last character.)
                 if a >= c.text.len() { continue; }
@@ -199,6 +202,21 @@ fn folding_hides_and_the_caret_skips_it(g: &Rc<Gfx>) -> Done {
     typed(v, "!")?;
     same!(text(v), "A\n\ta1!\n\nB", "typed past the ⋯");
     yes!(!v.is_hidden(1), "typing past the ⋯ unfolds it");
+    agree(v)
+}
+
+fn folded_lines_keep_their_place(g: &Rc<Gfx>) -> Done {
+    let words = vec!["words"; 30].join(" ");
+    let v = &mut view(g, &note(&format!(r"A\n\t{words}\n\t\tdeeper\nB"), r#","styles":[{"line":0,"style":"bullet"},{"line":1,"style":"bullet"}]"#), 320, 640, 1.0, false)?;
+    v.toggle_fold(1, false)?;
+    yes!(v.is_hidden(2), "folded");
+    let c = &v.ed.content;
+    for at in c.content_start(1)..c.end(1) {
+        let (x, _) = v.point(at).ok_or("a place")?;
+        yes!(x - MARGIN >= 49.0, "{at} is at {}, left of its line's indent", x - MARGIN);
+    }
+    agree(v)?;
+    v.toggle_fold(1, false)?;
     agree(v)
 }
 
@@ -368,7 +386,7 @@ fn shots(gfx: &Rc<Gfx>, dir: &str) -> Done {
     Ok(())
 }
 
-fn perf(gfx: &Rc<Gfx>) -> Done {
+fn perf(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
     let words = ["note", "paper", "list", "window", "hello", "thing", "about", "where", "first", "second", "colour", "garden", "kettle", "morning", "letter"];
     let mut random = Random(1);
     for prose in [true, false] {
@@ -396,7 +414,7 @@ fn perf(gfx: &Rc<Gfx>) -> Done {
         let w = window::NoteWindow::open(ed, Some(bound), gfx.clone(), Some(false), (460.0, 640.0), false)?;
         window::settle();
         w.borrow_mut().paint()?;
-        println!("== {}: {} characters, {line} lines, opened in {} ms", if prose { "prose" } else { "lists, headings, folds and a sum" }, text.encode_utf16().count(), clock.elapsed().as_millis());
+        out.push(format!("== {}: {} characters, {line} lines, opened in {} ms", if prose { "prose" } else { "lists, headings, folds and a sum" }, text.encode_utf16().count(), clock.elapsed().as_millis()));
         for (name, at) in [("top", 0), ("middle", 22_000), ("end", 44_000)] {
             {
                 let v = &mut w.borrow_mut().view;
@@ -416,7 +434,7 @@ fn perf(gfx: &Rc<Gfx>) -> Done {
                     if n >= 20 { times.push(clock.elapsed().as_secs_f64() * 1000.0); }
                 }
                 times.sort_by(f64::total_cmp);
-                println!("{name:<7} {what:<23} median {:.2} ms, 95% {:.2}, worst {:.2}", times[100], times[190], times[199]);
+                out.push(format!("{name:<7} {what:<23} median {:.2} ms, 95% {:.2}, worst {:.2}", times[100], times[190], times[199]));
             }
         }
         unsafe { DestroyWindow(w.borrow().handle)?; }
@@ -492,8 +510,8 @@ fn live(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
     unsafe {
         let automation: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL)?;
         let it = automation.ElementFromHandle(handle)?;
-        let pattern = it.GetCurrentPattern(UIA_TextPatternId).is_ok();
-        out.push(format!("      a screen reader finds the text: {pattern}"));
+        let pattern = it.GetCurrentPattern(UIA_TextPatternId).and_then(|p| p.cast::<IUIAutomationTextPattern>()?.DocumentRange()?.GetText(-1));
+        out.push(format!("      a screen reader finds the text: {pattern:?}"));
     }
 
     let mut area = RECT::default();
@@ -516,11 +534,10 @@ fn main() -> Done {
     let gfx = window::start()?;
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        ["perf"] => return perf(&gfx),
         ["shots", dir] => return shots(&gfx, dir),
-        ["live", log] => {
+        [what @ ("live" | "perf"), log] => {
             let mut out = vec![];
-            if let Err(e) = live(&gfx, &mut out) { out.push(format!("FAIL  {e}")); }
+            if let Err(e) = if what == "live" { live } else { perf }(&gfx, &mut out) { out.push(format!("FAIL  {e}")); }
             let failed = out.iter().filter(|l| l.starts_with("FAIL")).count();
             out.push(if failed == 0 { "All passed.".into() } else { format!("{failed} failed.") });
             std::fs::write(format!("{log}.tmp"), out.join("\r\n"))?;
@@ -533,7 +550,7 @@ fn main() -> Done {
         ("a_librarys_note_keeps_whats_typed", a_librarys_note_keeps_whats_typed), ("typing_goes_through_the_core", typing_goes_through_the_core),
         ("undo_and_redo_are_the_cores", undo_and_redo_are_the_cores), ("formatting_is_drawn", formatting_is_drawn),
         ("wrapped_lines_hang_under_their_text", wrapped_lines_hang_under_their_text), ("empty_items_have_their_marker_and_size", empty_items_have_their_marker_and_size),
-        ("folding_hides_and_the_caret_skips_it", folding_hides_and_the_caret_skips_it), ("chips_are_one_character", chips_are_one_character),
+        ("folding_hides_and_the_caret_skips_it", folding_hides_and_the_caret_skips_it), ("folded_lines_keep_their_place", folded_lines_keep_their_place), ("chips_are_one_character", chips_are_one_character),
         ("a_cell_is_edited_in_place", a_cell_is_edited_in_place), ("long_cells_wrap", long_cells_wrap),
         ("text_richedit_puts_in_is_typed_once", text_richedit_puts_in_is_typed_once), ("changes_from_elsewhere_are_put_in", changes_from_elsewhere_are_put_in),
         ("the_trial_note_opens_whole", the_trial_note_opens_whole), ("emoji_have_their_colours", emoji_have_their_colours), ("anything_done_agrees", anything_done_agrees),

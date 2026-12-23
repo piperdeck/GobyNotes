@@ -19,6 +19,7 @@ use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Direct2D::{D2D1_ANTIALIAS_MODE_ALIASED, ID2D1RenderTarget};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Diagnostics::Debug::MessageBeep;
+use windows::Win32::UI::Accessibility::IRawElementProviderSimple;
 use windows::Win32::UI::Controls::RichEdit::*;
 use windows::Win32::UI::Controls::{EM_CHARFROMPOS, EM_SCROLLCARET};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -234,7 +235,13 @@ impl View {
         for k in &dirty { self.style(*k)?; }
         for f in &folds {
             let c = &self.ed.content;
-            if !self.folds.contains(f) || dirty.range(c.line_of(f.0)..=c.line_of(f.1)).next().is_some() { unsafe { self.range(f.0, f.1)?.GetFont2()?.SetHidden(ON)?; } }
+            if self.folds.contains(f) && dirty.range(c.line_of(f.0)..=c.line_of(f.1)).next().is_none() { continue; }
+            unsafe {
+                self.range(f.0, f.1)?.GetFont2()?.SetHidden(ON)?;
+                // It's one paragraph to RichEdit now, which takes after its last line: the folded one's looks instead.
+                let folded = self.range(f.0, f.0)?.GetPara()?.GetDuplicate()?;
+                self.range(f.1, f.1 + 1)?.SetPara(&folded)?;
+            }
         }
         self.folds = folds;
         Ok(())
@@ -277,7 +284,7 @@ impl View {
             if !self.places.contains_key(&place) {
                 let p = whole.GetPara()?.GetDuplicate()?;
                 p.SetIndents(0.0, pt(left(place)) * self.zoom, 0.0)?;
-                p.SetSpaceBefore(if place.2 { pt(6.0) * self.zoom } else { 0.0 })?;
+                p.SetSpaceBefore(if place.2 { pt(6.0) } else { 0.0 })?;
                 self.places.insert(place, p);
             }
             whole.SetPara(&self.places[&place])?;
@@ -438,6 +445,9 @@ impl View {
         self.reconcile()?;
         Ok((how == S_OK).then_some(out))
     }
+
+    /// RichEdit as screen readers see it.
+    pub fn automation(&self) -> Option<IRawElementProviderSimple> { self.services.cast().ok() }
 
     /// Text RichEdit put in itself is the core's to put in: taken out, then typed.
     pub fn reconcile(&mut self) -> Result<()> {
