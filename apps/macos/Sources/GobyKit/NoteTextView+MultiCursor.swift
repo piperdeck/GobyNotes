@@ -63,7 +63,6 @@ enum MultiEditKind {
         }
     }
 
-    var coalesces: Bool { self == .typing || self == .deleting }
 }
 
 /// Multi-cursor editing. The text view's own selection is the primary cursor (the one the

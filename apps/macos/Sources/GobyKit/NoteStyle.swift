@@ -291,6 +291,9 @@ public final class NoteStyle {
     }
     /// Height of one line of regular text, before line spacing.
     let textLineHeight: CGFloat
+    /// Where TextKit puts the baseline in a line of regular text, from its top (rounded, unlike the font's ascender):
+    /// where an empty line's text would sit.
+    let textBaseline: CGFloat
     /// Whether code blocks number their lines, as set in Settings.
     let codeLineNumbers: Bool
     /// The face of code blocks' line numbers: smaller than the code itself.
@@ -320,7 +323,9 @@ public final class NoteStyle {
         markerWidth = (checkboxDiameter + size * 0.5).rounded()
         lineSpacing = (size * 0.22).rounded()
         paragraphSpacing = (size * 0.35).rounded()
-        textLineHeight = NSLayoutManager().defaultLineHeight(for: regular)
+        let layout = NSLayoutManager()
+        textLineHeight = layout.defaultLineHeight(for: regular)
+        textBaseline = layout.defaultBaselineOffset(for: regular)
         codeLineNumbers = Settings.shared.codeLineNumbers
         lineNumberFont = NSFont.monospacedDigitSystemFont(ofSize: (monoSize * 0.85).rounded(), weight: .regular)
     }

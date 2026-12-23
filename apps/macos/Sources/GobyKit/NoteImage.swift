@@ -65,6 +65,11 @@ public final class ImageStore {
         return animation
     }
 
+    /// `file` is now there (sync wrote it): what was found out about it while it was missing is forgotten.
+    func arrived(_ file: String) {
+        animations.removeObject(forKey: file as NSString)
+    }
+
     func image(for file: String) -> NSImage? {
         if let cached = cache.object(forKey: file as NSString) { return cached }
         // Mapped, the file's bytes (which the image keeps) are the file's pages, not the app's
@@ -304,11 +309,11 @@ final class ImageBlock: NSObject {
     /// (and its pixels once drawn full size), so open notes kept every image they showed.
     var image: NSImage? { size == nil ? nil : store.image(for: file) }
     /// The image's size in points, or nil when its file wasn't found.
-    let size: NSSize?
+    private(set) var size: NSSize?
     /// The most pixels along a side of a still bitmap; nil for vectors and animations.
-    private let bitmapPixels: Int?
+    private var bitmapPixels: Int?
     /// The frames, for an animated image.
-    let animation: ImageAnimation?
+    private(set) var animation: ImageAnimation?
     /// The frame last drawn, so the note only redraws an animated image when its frame changes.
     var frameShown = 0
     /// Set while the image is being dragged somewhere else in the note.
@@ -328,6 +333,12 @@ final class ImageBlock: NSObject {
         self.background = background
         self.crop = crop.flatMap(Self.normalized)
         self.store = store
+        super.init()
+        load()
+    }
+
+    /// Reads what the block keeps of its image: again, once a missing file arrives.
+    func load() {
         let info = store.info(for: file)
         size = info?.size
         animation = store.animation(for: file)

@@ -7,6 +7,27 @@ import GobyCore
 extension NoteTextView {
     // MARK: Images
 
+    /// An image file sync has just written: images here that were waiting for it show it.
+    @objc func imageArrived(_ notification: Notification) {
+        guard let file = notification.object as? String else { return }
+        ImageStore.shared.arrived(file)
+        var changed = false
+        for (location, attachment) in ownedStorage.attachments(ImageAttachment.self) where attachment.block.file == file && attachment.block.size == nil {
+            attachment.block.load()
+            noteLayoutManager.invalidateLayout(forCharacterRange: NSRange(location: location, length: 1), actualCharacterRange: nil)
+            changed = true
+        }
+        // Tables make their images' blocks as they lay out.
+        for (_, attachment) in tableAttachments where attachment.block.content.images.joined().contains(where: { $0?.file == file }) {
+            tableDidChange(attachment.block, notify: false)
+        }
+        if changed {
+            positionTables()
+            updateImageAnimation()
+            needsDisplay = true
+        }
+    }
+
     /// Where pasting and Copy Image read and write images. Checks swap in a private pasteboard.
     nonisolated(unsafe) static var imagePasteboard: NSPasteboard = .general
 
@@ -152,6 +173,8 @@ extension NoteTextView {
 
     public override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
+        // With no text, TextKit draws no glyphs, and so not the first line's marker either.
+        if ownedStorage.length == 0 { noteLayoutManager.drawTrailingMarker(at: textContainerOrigin) }
         drawEllipses(in: dirtyRect)
         if selectedRanges.count == 1, selectedRange().length == 0 { extraCaretsView.textViewDrew(dirtyRect) }
         guard let target = dropIndicator, let container = textContainer else { return }
@@ -431,39 +454,6 @@ extension NoteTextView {
         ownedStorage.replaceCharacters(in: removal, with: "")
         didChangeText()
         insertDropped(fragment, at: target > removal.location ? target - removal.length : target, actionName: "Move")
-    }
-
-    /// Selects the first image at or after `start`.
-    private func selectImage(from start: Int) {
-        var found = min(start, ns.length)
-        while found < ns.length, !(ownedStorage.attribute(.attachment, at: found, effectiveRange: nil) is ImageAttachment) {
-            found += 1
-        }
-        if found < ns.length { setSelectedRange(NSRange(location: found, length: 1)) }
-    }
-
-    /// Moves the image at `index` to the paragraph boundary `target`, as one undoable change.
-    func moveImage(at index: Int, to target: Int) {
-        guard isEditable, index < ns.length,
-              let attachment = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? ImageAttachment
-        else { return }
-        // The image's line goes with it.
-        let removal = removalRange(for: NSRange(location: index, length: 1))
-        // Dropping it where it already is changes nothing.
-        guard target < removal.location || target > NSMaxRange(removal) else {
-            setSelectedRange(NSRange(location: index, length: 1))
-            return
-        }
-        let newTarget = target > removal.location ? target - removal.length : target
-        breakUndoCoalescing()
-        guard shouldChangeText(in: removal, replacementString: "") else { return }
-        ownedStorage.replaceCharacters(in: removal, with: "")
-        didChangeText()
-        setSelectedRange(NSRange(location: min(newTarget, ns.length), length: 0))
-        insertImages([attachment.block], actionName: "Move Image")
-        // insertImages makes a new attachment for the same image; select it.
-        selectImage(from: newTarget)
-        breakUndoCoalescing()
     }
 
     private func trackResize(_ hit: ImageHit, edge: ImageEdge, from event: NSEvent) {

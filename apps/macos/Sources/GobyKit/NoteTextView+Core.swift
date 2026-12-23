@@ -102,12 +102,6 @@ extension OpenNote {
     /// Every complete fenced code block, from its opening ``` line through its closing one.
     var fencedRanges: [NSRange] { fencedBlocks().map(Self.range) }
 
-    /// Whether the paragraph starting at a location is in a fenced code block.
-    var codeTest: (Int) -> Bool {
-        let blocks = fencedRanges
-        return { location in blocks.contains { NSLocationInRange(location, $0) } }
-    }
-
     /// Every folded paragraph (of `folded`) with something to hide, and what it hides.
     func foldSections(of folded: [UInt32]) -> [(paragraph: NSRange, hidden: NSRange)] {
         foldSections(folded: folded).map { (paragraph: Self.range($0.paragraph), hidden: Self.range($0.hidden)) }

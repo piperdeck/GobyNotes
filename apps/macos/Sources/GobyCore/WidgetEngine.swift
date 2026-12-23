@@ -145,11 +145,3 @@ extension WidgetEngine.Results {
         displays = Dictionary(r.displays.map { (Int($0.location), $0) }, uniquingKeysWith: { a, _ in a })
     }
 }
-
-// MARK: - Math
-
-public enum MathArea {
-    /// An empty slot in a math line, left by a chosen operation for a number to be typed in.
-    public static let placeholder = "\u{25A1}"
-    public static let placeholderCharacter: unichar = 0x25A1
-}

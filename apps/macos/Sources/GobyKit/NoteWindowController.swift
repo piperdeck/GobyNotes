@@ -1242,6 +1242,8 @@ final class NoteChromeView: NSView {
     /// They crossfade with the bar's buttons, faint copy in as the button goes out and back,
     /// rather than one vanishing before the other appears, which flashed.
     func refreshBadges(animated: Bool = false) {
+        // Badges and islands sit over their buttons, which a picker's new text (Body → Checklist) resizes.
+        bar.layoutSubtreeIfNeeded()
         refreshIslands(animated: animated)
         for button in badgeButtons {
             guard let badge = badge(for: button) else { continue }

@@ -315,23 +315,6 @@ extension NoteTextView {
         updateInsertionPointStateAndRestartTimer(true)
     }
 
-    /// Past the ellipsis is past what it hides: typing or deleting there opens the section up
-    /// and carries on from the end of its last line. Returns whether it did.
-    @discardableResult
-    /// Opens `section`, putting the caret at the end of its last line or its first.
-    func openSection(_ section: (paragraph: NSRange, hidden: NSRange), caretAtEnd: Bool) {
-        let target: Int
-        if caretAtEnd {
-            let last = ns.paragraphRange(for: NSRange(location: NSMaxRange(section.hidden) - 1, length: 0))
-            target = LineParser.parse(ownedStorage, paragraphRange: last).contentEnd
-        } else {
-            target = LineParser.parse(ownedStorage, paragraphRange: section.paragraph).contentEnd
-        }
-        setCollapsed(false, [section.paragraph])
-        revealFolds(containing: [NSRange(location: target, length: 0)])
-        setSelectedRange(NSRange(location: target, length: 0))
-    }
-
     /// Expands every collapsed section that hides one of `ranges`' ends, outermost first, so
     /// whatever an edit just put there can be seen. Returns whether anything was expanded.
     @discardableResult

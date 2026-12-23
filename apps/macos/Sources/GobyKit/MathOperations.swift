@@ -5,15 +5,6 @@ import GobyRust
 extension NoteTextView {
     // MARK: Math areas and terms
 
-    /// The math area the line at `location` is in, if any.
-    func mathArea(containing location: Int) -> NSRange? {
-        let prefix = LineParser.parse(ownedStorage, paragraphContaining: location)
-        guard !isLineBlock(at: prefix.start) else { return nil }
-        return widgetResults.mathAreas.first {
-            NSLocationInRange(prefix.start, $0) || (prefix.start == NSMaxRange($0) && prefix.start == ns.length)
-        }
-    }
-
     /// The numbers and slots math works with in `area`.
     func mathTerms(in area: NSRange) -> [WidgetEngine.Term] {
         widgetResults.terms.filter { NSLocationInRange($0.range.location, area) }

@@ -24,20 +24,14 @@ extension NoteTextView {
             items[location] = item
             guard location < ownedStorage.length,
                   let current = ownedStorage.attribute(.paragraphStyle, at: location, effectiveRange: nil) as? NSParagraphStyle else { continue }
-            // A wider label than a marker's moves the item's text along, its wrapped lines and the tab stops its
-            // indentation goes to too.
-            let base = style.paragraphStyle(indent: item.indent, hasMarker: true,
-                                            shift: NoteStyler.storedShift(ownedStorage, at: location).offset, markerRoom: true)
-            let extra = item.slot - style.markerWidth
-            guard abs(current.firstLineHeadIndent - (base.firstLineHeadIndent + extra)) > 0.01
-                    || abs(current.headIndent - (base.headIndent + extra)) > 0.01 else { continue }
-            let adjusted = base.mutableCopy() as! NSMutableParagraphStyle
-            adjusted.firstLineHeadIndent += extra
-            adjusted.headIndent += extra
-            adjusted.tabStops = base.tabStops.map { NSTextTab(textAlignment: $0.alignment, location: $0.location + extra) }
+            let adjusted = numlistParagraphStyle(item, shift: NoteStyler.storedShift(ownedStorage, at: location).offset)
+            guard abs(current.firstLineHeadIndent - adjusted.firstLineHeadIndent) > 0.01
+                    || abs(current.headIndent - adjusted.headIndent) > 0.01 else { continue }
             indents.append((ns.paragraphRange(for: NSRange(location: location, length: 0)), adjusted))
         }
         numlistItems = items
+        // An empty last item is laid out from the typing attributes, which take its room from here.
+        if old[ns.length]?.slot != items[ns.length]?.slot { typingAttributes = typingAttributes }
         if !indents.isEmpty {
             isRestyling = true
             ownedStorage.beginEditing()
@@ -53,6 +47,19 @@ extension NoteTextView {
                 needsDisplay = true
             }
         }
+    }
+
+    /// The paragraph style of the numbered item `item`: a wider label than a marker's moves the item's text along, its
+    /// wrapped lines and the tab stops its indentation goes to too.
+    func numlistParagraphStyle(_ item: NumberedLists.Item, shift: Int = 0) -> NSParagraphStyle {
+        let base = style.paragraphStyle(indent: item.indent, hasMarker: true, shift: shift, markerRoom: true)
+        let extra = item.slot - style.markerWidth
+        guard abs(extra) > 0.01 else { return base }
+        let adjusted = base.mutableCopy() as! NSMutableParagraphStyle
+        adjusted.firstLineHeadIndent += extra
+        adjusted.headIndent += extra
+        adjusted.tabStops = base.tabStops.map { NSTextTab(textAlignment: $0.alignment, location: $0.location + extra) }
+        return adjusted
     }
 
     // MARK: Making items

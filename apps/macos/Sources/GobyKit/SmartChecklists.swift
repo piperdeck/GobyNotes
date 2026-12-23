@@ -346,18 +346,6 @@ enum SmartChecklists {
         return out
     }
 
-    /// The attributes a line made here takes: those of `line`'s marker, less what belongs to
-    /// one paragraph or one stretch of text only.
-    static func lineAttributes(_ line: NSAttributedString, at index: Int) -> [NSAttributedString.Key: Any] {
-        guard line.length > 0 else { return [:] }
-        var attrs = line.attributes(at: min(max(0, index), line.length - 1), effectiveRange: nil)
-        for key in [NSAttributedString.Key.stChecklistID, .stCollapsed, .stFolded, .stAnchor, .stBold, .stItalic,
-                    .stHighlight, .attachment, .stSelectionMark, .stLineMarker, .kern, .stAutoCloser] {
-            attrs[key] = nil
-        }
-        return attrs
-    }
-
     /// The id of the item on the line `prefix`, from the first of its characters (marker or
     /// text, not its line break) that has one: pasting and typing rewrite markers.
     static func itemID(in s: NSAttributedString, _ prefix: LinePrefix) -> String? {

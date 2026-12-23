@@ -3,11 +3,12 @@ import GobyCore
 
 /// Which of Goby's windows float above other apps' windows.
 ///
-/// Pinned notes float only while Goby is in the background. While it's active every window is at
-/// the normal level, so notes, Settings and windows Goby doesn't manage (Sparkle's, the share panel,
-/// About) stack as in any other app. A click in another app can show its window over a pinned note
-/// for a frame before Goby hears it's been left; floating the window in use instead hid those other
-/// windows behind it.
+/// Pinned notes always float, so leaving Goby changes nothing about them: floating them only once Goby had been left
+/// showed the window clicked in another app over them for a frame first, a flicker. So that Goby's other windows still
+/// stack with them as in any app, every window used since Goby was last made active floats too (whether Goby manages
+/// it or not: Sparkle's, the share panel, About), until Goby is left: nothing drops behind a pinned note while Goby is in
+/// use, and windows not used since coming back (All Notes behind another app's window) don't jump forward. Child
+/// windows and sheets go with their parents.
 enum WindowLevels {
     private static var observers: [NSObjectProtocol] = []
 
@@ -21,7 +22,10 @@ enum WindowLevels {
         observers = names.map { center.addObserver(forName: $0, object: nil, queue: .main) { note in
             MainActor.assumeIsolated {
                 if note.name == NSApplication.didBecomeActiveNotification { WindowCycle.activated() }
-                if note.name == NSApplication.didResignActiveNotification { WindowCycle.left() }
+                if note.name == NSApplication.didResignActiveNotification {
+                    WindowCycle.left()
+                    used.removeAllObjects()
+                }
                 if note.name == NSWindow.didBecomeKeyNotification, let window = note.object as? NSWindow {
                     WindowCycle.used(window)
                 }
@@ -39,18 +43,38 @@ enum WindowLevels {
         for window in NSApp.windows { apply(to: window) }
     }
 
-    static func level(pinned: Bool, appActive: Bool) -> NSWindow.Level {
-        pinned && !appActive ? .floating : .normal
+    static func level(pinned: Bool, inUse: Bool) -> NSWindow.Level {
+        pinned || inUse ? .floating : .normal
     }
 
+    /// The windows used (key or main) since Goby was last made active.
+    @MainActor private static let used = NSHashTable<NSWindow>.weakObjects()
+    /// Windows other than notes floated while in use, to put back at the normal level after.
+    @MainActor private static let raised = NSHashTable<NSWindow>.weakObjects()
+
     @MainActor static func apply(to window: NSWindow?) {
-        guard let window, manages(window) else { return }
-        let pinned = (window.windowController as? NoteWindowController)?.isPinned ?? false
-        let level = level(pinned: pinned, appActive: NSApp.isActive)
-        if window.level != level { window.level = level }
+        guard let window, window.parent == nil, window.sheetParent == nil else { return }
+        if NSApp.isActive, window.isKeyWindow || window.isMainWindow { used.add(window) }
+        let inUse = NSApp.isActive && window.isVisible && used.contains(window)
+        let level: NSWindow.Level
+        if let note = window.windowController as? NoteWindowController {
+            level = Self.level(pinned: note.isPinned, inUse: inUse)
+        } else if inUse, window.level == .normal {
+            raised.add(window)
+            level = .floating
+        } else if !inUse, raised.contains(window) {
+            raised.remove(window)
+            level = .normal
+        } else {
+            return
+        }
+        guard window.level != level else { return }
+        window.level = level
+        // Raised as it's put to use, it goes in front of the floating windows already there.
+        if level == .floating, window.isKeyWindow { window.orderFront(nil) }
         // Mission Control and Spaces only manage normal-level windows by default, so a floating
-        // pinned note would vanish from Mission Control. Opt it back in.
-        if !window.collectionBehavior.contains(.managed) { window.collectionBehavior.insert(.managed) }
+        // window would vanish from Mission Control. Opt it back in.
+        if level == .floating, !window.collectionBehavior.contains(.managed) { window.collectionBehavior.insert(.managed) }
     }
 
     /// Ordinary document-style windows: notes, All Notes, Settings. Menus, panels and

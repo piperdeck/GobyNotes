@@ -6,10 +6,9 @@ import GobySync
 /// A note window and Goby Server: where this Mac's cursors are, others' cursors, and the sync
 /// indicator (spec, "The sync indicator in a note" and "Live editing").
 extension NoteWindowController {
-    /// Tells the others in the note where this Mac's cursor and selection are, as offsets in the saved text, which is
-    /// what they have: typing that hasn't gone up yet is left out (as Android does). Sent again after each save.
-    /// A cursor in a table's cell is the table's own character, selected. Worked out at most every 50 ms, as often as
-    /// it's sent: it goes over the whole text.
+    /// Tells the others in the note where this Mac's cursor and selection are, as offsets in the note's documents as
+    /// they are now, whose version goes with them. A cursor in a table's cell is the table's own character, selected.
+    /// Sent at most every 50 ms, and again after each save.
     func reportPresence() {
         guard !isPresenceScheduled else { return }
         isPresenceScheduled = true
@@ -17,19 +16,24 @@ extension NoteWindowController {
             guard let self else { return }
             self.isPresenceScheduled = false
             // (Once the window has closed, this would put this Mac back in the note.)
-            if self.window?.isVisible == true { self.sendPresence() }
+            guard self.window?.isVisible == true else { return }
+            let ranges = self.presenceRanges, id = self.note.id
+            MainActor.assumeIsolated { SyncSession.shared.present(in: id, ranges: ranges) }
         }
     }
 
-    private func sendPresence() {
-        let now = textView.string as NSString, saved = note.text as NSString
+    /// Where this Mac's cursors are, for others. A window bound to the library has every edit in the note's documents
+    /// as it's made, so they're where the text view has them; otherwise they're in the saved text, which leaves out
+    /// typing not yet saved (as Android does), going over the whole text.
+    var presenceRanges: [NSRange] {
         let table = textView.tableViews.values.first { $0.active != nil }.flatMap { textView.location(of: $0.block) }
-        let ranges = (table.map { [NSRange(location: $0, length: 1)] } ?? textView.selectedRanges.map(\.rangeValue)).map { r in
+        let ranges = table.map { [NSRange(location: $0, length: 1)] } ?? textView.selectedRanges.map(\.rangeValue)
+        guard !textView.isBound else { return ranges }
+        let now = textView.string as NSString, saved = note.text as NSString
+        return ranges.map { r in
             let a = Self.keptOffset(now, saved, r.location)
             return NSRange(location: a, length: max(0, Self.keptOffset(now, saved, NSMaxRange(r)) - a))
         }
-        let id = note.id
-        MainActor.assumeIsolated { SyncSession.shared.present(in: id, ranges: ranges) }
     }
 
     /// Where `offset` in `old` is in `new`: it stays after the character it followed; one inside the part that

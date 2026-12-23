@@ -165,6 +165,125 @@ enum LiveEditTests {
         expect(notes.store.library.note(id: note.id.uuidString)?.contains(want) == true)
     }
 
+    /// Someone else typing in the note while you type: your caret stays after what you type, on another line or at the
+    /// same spot, and both people's text is all there.
+    static func typingTogetherKeepsTheCaret() throws {
+        for sameSpot in [false, true] {
+            let app = AppTests()
+            defer { app.cleanUp() }
+            let notes = app.makeNotes()
+            notes.store.arrived = { notes.noteDidArrive($0) }
+            notes.store.load()
+            let note = Note(text: "Hello\nWorld")
+            notes.store.save(note)
+            expect(notes.open(note.id))
+            let controller = try require(notes.controllers[note.id])
+            let view = controller.textView
+            view.setSelectedRange(NSRange(location: 5, length: 0))
+            // The other person: an editor of their own on the note's documents, as their changes reach them.
+            let other = try notes.store.library.open(id: note.id.uuidString, settings: NoteTextView.blankSettings)
+            var theirs = [TextSpan(location: sameSpot ? 5 : 11, length: 0)]
+            let mine = "abcdefgh", typedThere = "12345678"
+            var jumps: [String] = []
+            for (i, (a, b)) in zip(mine, typedThere).enumerated() {
+                let caught = try other.catchUp(selection: theirs, table: nil, cells: [])
+                if !caught.selection.isEmpty { theirs = caught.selection }
+                let typed = other.input(input: .type(text: String(b), kinds: nil), selection: theirs)
+                if !typed.selection.isEmpty { theirs = typed.selection }
+                // The library's notice of their key is read, and reaches the window after ours: a key behind it.
+                let incoming = notes.store.library.note(id: note.id.uuidString).flatMap { try? NoteStore.decoder.decode(Note.self, from: Data($0.utf8)) }
+                app.type(String(a), into: view)
+                if let incoming { controller.receive(incoming) }
+                app.wait(0.05)
+                let ns = view.string as NSString
+                let mineSoFar = String(mine.prefix(i + 1))
+                let at = ns.range(of: mineSoFar)
+                if at.location == NSNotFound || view.selectedRange() != NSRange(location: NSMaxRange(at), length: 0) {
+                    jumps.append("\(i): \(view.string.debugDescription) caret \(view.selectedRange().location)")
+                }
+            }
+            app.wait(0.5)
+            expect(jumps.isEmpty, "\(sameSpot ? "same spot" : "other line"): \(jumps)")
+            // Others are told where the caret is in the note's documents, which have every key already, saved or not.
+            app.type("!", into: view)
+            expect(controller.presenceRanges == [view.selectedRange()], "\(controller.presenceRanges) for \(view.selectedRange())")
+            expect(view.string.contains(mine) && view.string.contains(typedThere), view.string.debugDescription)
+        }
+    }
+
+    /// Making a table while someone else types: the list of widgets offers it, choosing it makes it and goes into its
+    /// first cell, and typing there stays there.
+    static func makingATableWhileSomeoneTypes() throws {
+        for ending in ["choose", "space"] {
+            let app = AppTests()
+            defer { app.cleanUp() }
+            let notes = app.makeNotes()
+            notes.store.arrived = { notes.noteDidArrive($0) }
+            notes.store.load()
+            let note = Note(text: "Hello\nWorld")
+            notes.store.save(note)
+            expect(notes.open(note.id))
+            let controller = try require(notes.controllers[note.id])
+            let view = controller.textView
+            view.setSelectedRange(NSRange(location: 5, length: 0))
+            let other = try notes.store.library.open(id: note.id.uuidString, settings: NoteTextView.blankSettings)
+            var theirs = [TextSpan(location: 11, length: 0)]
+            var n = 0
+            // They type a key, and the library's notice of it is read; it reaches the window after what's done here next.
+            func theyType(then here: () -> Void) {
+                n += 1
+                if let caught = try? other.catchUp(selection: theirs, table: nil, cells: []), !caught.selection.isEmpty { theirs = caught.selection }
+                let typed = other.input(input: .type(text: String(n % 10), kinds: nil), selection: theirs)
+                if !typed.selection.isEmpty { theirs = typed.selection }
+                let incoming = notes.store.library.note(id: note.id.uuidString).flatMap { try? NoteStore.decoder.decode(Note.self, from: Data($0.utf8)) }
+                here()
+                if let incoming { controller.receive(incoming) }
+                app.wait(0.05)
+            }
+            for ch in "\n:table" {
+                theyType { if ch == "\n" { view.doCommand(by: #selector(NSResponder.insertNewline(_:))) } else { app.type(String(ch), into: view) } }
+            }
+            theyType {
+                if ending == "choose" {
+                    expect(view.widgetCompletion?.selectedMacro == .table, "\(ending): \(String(describing: view.widgetCompletion?.matches))")
+                    view.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+                } else {
+                    app.type(" ", into: view)
+                }
+            }
+            let table = try require(view.tableAttachments.first.flatMap { view.tableView(for: $0.attachment.block) })
+            expect(table.active == TableView.Cell(row: 0, column: 0), "\(ending): \(String(describing: table.active))")
+            for ch in "abc" {
+                guard table.active != nil else { fail("\(currentCheck): \(ending): left the cell"); break }
+                theyType { table.editor.insertText(String(ch), replacementRange: NSRange(location: NSNotFound, length: 0)) }
+            }
+            theyType {}
+            expect(view.tableAttachments.first?.attachment.block.content.cells == [["abc"]],
+                   "\(ending): \(String(describing: view.tableAttachments.first?.attachment.block.content.cells)) in \(view.string.debugDescription)")
+            expect(table.active == TableView.Cell(row: 0, column: 0), "\(ending): \(String(describing: table.active))")
+        }
+    }
+
+    /// An image someone else added comes before its file does: it shows once sync writes the file, in the text and in a
+    /// table's cell.
+    static func imagesShowWhenTheirFileArrives() throws {
+        let data = ImageTests.png(width: 40, height: 30)
+        let file = "\(UUID().uuidString).png"
+        var table = TableContent(cells: [["a", "b"]])
+        table.images = [[TableImage(file: file), nil]]
+        let note = Note(text: "x\u{FFFC}\n\u{FFFC}", images: [NoteImage(location: 1, file: file)], tables: [NoteTable(location: 3, content: table)])
+        let e = Editor()
+        e.view.setContent(NoteDocument.attributedString(note))
+        let image = try require(e.view.ownedStorage.attachments(ImageAttachment.self).first?.attachment)
+        expect(image.block.size == nil)
+        try FileManager.default.createDirectory(at: ImageStore.shared.directory, withIntermediateDirectories: true)
+        try data.write(to: ImageStore.shared.url(for: file))
+        NotificationCenter.default.post(name: .noteImageDidArrive, object: file)
+        expect(image.block.size == NSSize(width: 40, height: 30))
+        let tableBlock = try require(e.view.tableAttachments.first?.attachment.block)
+        expect(tableBlock.content.images[0][0]?.block.size == NSSize(width: 40, height: 30))
+    }
+
     static func othersCursorsDraw() {
         let e = Editor()
         e.view.setContent(content("one\ntwo"))
@@ -191,6 +310,9 @@ let liveEditChecks: [(String, () throws -> Void)] = [
     ("LiveEditTests.composedTextIsTyped", { LiveEditTests.composedTextIsTyped() }),
     ("LiveEditTests.theViewsOwnEditsAreUndone", { LiveEditTests.theViewsOwnEditsAreUndone() }),
     ("LiveEditTests.undoOutlivesChangesInAWindow", { try LiveEditTests.undoOutlivesChangesInAWindow() }),
+    ("LiveEditTests.typingTogetherKeepsTheCaret", { try LiveEditTests.typingTogetherKeepsTheCaret() }),
+    ("LiveEditTests.makingATableWhileSomeoneTypes", { try LiveEditTests.makingATableWhileSomeoneTypes() }),
+    ("LiveEditTests.imagesShowWhenTheirFileArrives", { try LiveEditTests.imagesShowWhenTheirFileArrives() }),
     ("LiveEditTests.othersCursorsDraw", { LiveEditTests.othersCursorsDraw() }),
 ]
 
