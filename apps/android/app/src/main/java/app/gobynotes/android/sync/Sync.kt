@@ -87,6 +87,12 @@ object Sync {
 
     private val prefs get() = context.getSharedPreferences("sync", Context.MODE_PRIVATE)
     private val tokens by lazy { TokenStore(context) }
+    private val passwords by lazy { TokenStore(context, "sync-password") }
+
+    /** What the last sign-in used, to fill the form in with. Signing out keeps them. */
+    val lastAddress get() = prefs.getString("lastAddress", null) ?: ""
+    val lastUsername get() = prefs.getString("lastUsername", null) ?: ""
+    val lastPassword get() = passwords.token ?: ""
 
     val deviceName: String
         get() = Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL
@@ -156,6 +162,8 @@ object Sync {
             runCatching { server.signOut("current") }
             throw e
         }
+        prefs.edit().putString("lastAddress", found.address).putString("lastUsername", username).apply()
+        passwords.token = password
         return Pending(Account(found.address, found.info.name, signed.user.profile.username, signed.device.id, signed.device.name), server, plan)
     }
 
@@ -255,6 +263,12 @@ object Sync {
         val me = runCatching { server?.me() }.getOrNull() ?: return
         this.me.value = me
         profile.value = me.profile
+    }
+
+    suspend fun changePassword(current: String, new: String) {
+        val server = server ?: return
+        server.changePassword(current, new)
+        passwords.token = new
     }
 
     suspend fun renameDevice(name: String) {

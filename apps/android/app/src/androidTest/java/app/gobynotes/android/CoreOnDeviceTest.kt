@@ -2,6 +2,7 @@ package app.gobynotes.android
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.gobynotes.android.sync.TokenStore
 import app.gobynotes.android.sync.Tls
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -18,6 +19,18 @@ class CoreOnDeviceTest {
     @Test fun theCoreLoads() {
         val summary = noteDocumentSummary(noteDocument("a😀b", "piper"))
         assertEquals(4uL, summary.utf16Length)
+    }
+
+    /** Signing out clears the token, not the remembered password. */
+    @Test fun thePasswordOutlivesTheToken() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val token = TokenStore(context, "test-token")
+        val password = TokenStore(context, "test-password")
+        token.token = "t"; password.token = "pässword"
+        token.token = null
+        assertEquals(null, token.token)
+        assertEquals("pässword", TokenStore(context, "test-password").token)
+        password.token = null
     }
 
     /** Needs the network: example.com's and letsencrypt.org's certificates are trusted (letsencrypt.org's names no OCSP
