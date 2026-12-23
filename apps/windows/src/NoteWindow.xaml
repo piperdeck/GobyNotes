@@ -1,0 +1,15 @@
+<Window x:Class="Goby.NoteWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Goby" Width="460" Height="640" MinWidth="150" MinHeight="70">
+    <!-- Goby's own bar in place of Windows', which still resizes, snaps and shadows the window. -->
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="30" ResizeBorderThickness="6" GlassFrameThickness="1" CornerRadius="8" UseAeroCaptionButtons="False" />
+    </WindowChrome.WindowChrome>
+    <DockPanel x:Name="Paper">
+        <DockPanel DockPanel.Dock="Top" Height="30" LastChildFill="False">
+            <Button DockPanel.Dock="Right" Content="&#xE8BB;" FontFamily="Segoe Fluent Icons" FontSize="10" Width="40" Height="30" Padding="0"
+                    BorderThickness="0" Background="Transparent" WindowChrome.IsHitTestVisibleInChrome="True"
+                    AutomationProperties.Name="Close" Click="CloseNote" />
+        </DockPanel>
+        <Grid x:Name="Holder" />
+    </DockPanel>
+</Window>

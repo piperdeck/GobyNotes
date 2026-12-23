@@ -1,0 +1,246 @@
+{
+ "id": "7B1D0C52-3E0A-4C55-9A53-0F2C5E6D7A10",
+ "formatVersion": 2,
+ "text": "Heading 1\nHeading 2\nHeading 3\nHeading 4\nHeading 5\nHeading 6\nBody text with bold, italic and highlighted words, in five colours altogether.\nLists\nA bullet that is long enough to wrap onto a second line in a note this wide, so the indent shows\n\tA nested bullet that is long enough to wrap onto a second line in a note this wide, so the indent shows\n\t\tA third level that is long enough to wrap onto a second line in a note this wide, so the indent shows\nA line broken inside its item\nA numbered item that is long enough to wrap onto a second line in a note this wide, so the indent shows\n\tIts nested item\nThe second one\nTo do that is long enough to wrap onto a second line in a note this wide, so the indent shows\n\tDone already\nA quote that is long enough to wrap onto a second line in a note this wide, so the indent shows\nFolded\nHidden under the heading\nHidden too\nChips\nA tag ￼, a stamp ￼ and a link ￼.\n12 apples\n30 pears\n￼\nTable\n￼\nOther scripts\n日本語の文章、中文、한국어, Ελληνικά, naïve café, 👩‍👩‍👧 and 🏳️‍🌈.\nThe last line.",
+ "bold": [
+  [
+   75,
+   4
+  ]
+ ],
+ "italic": [
+  [
+   81,
+   6
+  ]
+ ],
+ "highlights": [
+  [
+   92,
+   11,
+   "yellow"
+  ],
+  [
+   111,
+   2,
+   "green"
+  ],
+  [
+   114,
+   4,
+   "blue"
+  ],
+  [
+   119,
+   7,
+   "pink"
+  ],
+  [
+   127,
+   10,
+   "purple"
+  ]
+ ],
+ "styles": [
+  {
+   "line": 0,
+   "style": "heading",
+   "level": 1
+  },
+  {
+   "line": 1,
+   "style": "heading",
+   "level": 2
+  },
+  {
+   "line": 2,
+   "style": "heading",
+   "level": 3
+  },
+  {
+   "line": 3,
+   "style": "heading",
+   "level": 4
+  },
+  {
+   "line": 4,
+   "style": "heading",
+   "level": 5
+  },
+  {
+   "line": 5,
+   "style": "heading",
+   "level": 6
+  },
+  {
+   "line": 7,
+   "style": "heading",
+   "level": 2
+  },
+  {
+   "line": 8,
+   "style": "bullet"
+  },
+  {
+   "line": 9,
+   "style": "bullet"
+  },
+  {
+   "line": 10,
+   "style": "bullet"
+  },
+  {
+   "line": 11,
+   "style": "bullet"
+  },
+  {
+   "line": 12,
+   "style": "numbered"
+  },
+  {
+   "line": 13,
+   "style": "numbered"
+  },
+  {
+   "line": 14,
+   "style": "numbered"
+  },
+  {
+   "line": 15,
+   "style": "checklist",
+   "checked": false
+  },
+  {
+   "line": 16,
+   "style": "checklist",
+   "checked": true
+  },
+  {
+   "line": 17,
+   "style": "quote"
+  },
+  {
+   "line": 18,
+   "style": "heading",
+   "level": 2
+  },
+  {
+   "line": 20,
+   "style": "bullet"
+  },
+  {
+   "line": 21,
+   "style": "heading",
+   "level": 2
+  },
+  {
+   "line": 26,
+   "style": "heading",
+   "level": 2
+  },
+  {
+   "line": 28,
+   "style": "heading",
+   "level": 2
+  }
+ ],
+ "collapsed": [
+  18
+ ],
+ "color": "yellow",
+ "font": "sans",
+ "fontSize": 14,
+ "pinned": false,
+ "createdAt": "2026-12-23T18:00:00Z",
+ "modifiedAt": "2026-12-23T18:00:00Z",
+ "keptUnknown": {
+  "by": "every app"
+ },
+ "tags": [
+  {
+   "location": 876,
+   "name": "trial"
+  }
+ ],
+ "stamps": [
+  {
+   "location": 887,
+   "kind": "today",
+   "date": "2026-12-23T18:00:00Z"
+  }
+ ],
+ "widgets": [
+  {
+   "location": 922,
+   "kind": "sum",
+   "direction": "up"
+  }
+ ],
+ "tables": [
+  {
+   "location": 930,
+   "cells": [
+    [
+     "Fruit",
+     "How many",
+     "Notes"
+    ],
+    [
+     "Apples",
+     "12",
+     "Red"
+    ],
+    [
+     "Pears",
+     "30",
+     "that is long enough to wrap onto a second line in a note thi"
+    ]
+   ],
+   "formatting": [
+    [
+     {
+      "bold": [
+       [
+        0,
+        5
+       ]
+      ]
+     },
+     {
+      "bold": [
+       [
+        0,
+        8
+       ]
+      ]
+     },
+     {
+      "bold": [
+       [
+        0,
+        5
+       ]
+      ]
+     }
+    ],
+    [
+     {},
+     {},
+     {}
+    ],
+    [
+     {},
+     {},
+     {}
+    ]
+   ]
+  }
+ ],
+ "links": [
+  {
+   "location": 900,
+   "url": "https://example.com",
+   "title": "Example"
+  }
+ ]
+}
