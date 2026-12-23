@@ -232,8 +232,8 @@ impl NoteWindow {
     /// or with a name, the menu the rows after it that are `Smart` go in.)
     fn rows(&self, ask: Ask) -> Vec<(&'static str, Command, bool, bool)> {
         let v = &self.view;
-        let Ask::Menu(x, y) = ask else { let Ask::Done(at) = ask else { return vec![] }; return vec![("Uncheck All Items", Command::Uncheck(at), true, false), ("Delete Checked Items", Command::Delete(at), true, false)] };
-        let (table, only) = v.table_menu((x, y) == (-1, -1));
+        let Ask::Menu(..) = ask else { let Ask::Done(at) = ask else { return vec![] }; return vec![("Uncheck All Items", Command::Uncheck(at), true, false), ("Delete Checked Items", Command::Delete(at), true, false)] };
+        let (table, only) = v.table_menu();
         let table = table.into_iter().map(|row| match row { Some((name, act, can, ticked)) => (name, Command::Table(act), can, ticked), None => ("", Command::None, true, false) });
         if only { return table.collect(); }
         let selected = v.copied().is_some();
@@ -379,6 +379,7 @@ impl NoteWindow {
                 let mut p = POINT { x, y };
                 unsafe { let _ = ScreenToClient(self.handle, &mut p); }
                 if self.link.is_some() || (l.0 as i32 != -1 && (p.y as f32) < BAR * self.scale) { return Ok(None); }
+                if (x, y) == (-1, -1) { self.view.menu_for = None; }
                 self.view.ask = Some(Ask::Menu(x, y));
                 DONE
             }

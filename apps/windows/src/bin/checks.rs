@@ -704,7 +704,7 @@ fn tables_are_selected_copied_and_dragged(g: &Rc<Gfx>) -> Done {
     // Its menu.
     let (x, y) = place(v, Hit::Row(1))?;
     v.right_down(x, y)?;
-    let (menu, only) = v.table_menu(false);
+    let (menu, only) = v.table_menu();
     let names: Vec<_> = menu.iter().flatten().map(|m| m.0).collect();
     same!((only, names), (true, vec!["Insert Row Above", "Insert Row Below", "Delete Row", "Freeze Up to This Row", "Maximum Height…", "Reset Maximum Height", "Delete Table"]), "a row's menu");
     v.table_act(menu[4].clone().unwrap().1)?;
@@ -803,6 +803,15 @@ fn changes_from_elsewhere_in_a_table(g: &Rc<Gfx>) -> Done {
     typed(v, "?")?;
     same!(cells(v), "onex|two/new|/three|four!?", "gone on with");
     agree(v)?;
+    // Another table's handle acts on that one, whatever's being edited.
+    let two = &mut view(g, &note("\u{FFFC}\\n\u{FFFC}", r#","tables":[{"location":0,"cells":[["a"]]},{"location":2,"cells":[["b"]]}]"#), 460, 640, 1.0, false)?;
+    two.edit_cell(0, 0, 0)?;
+    let (x, y) = two.handle_place(2, Hit::Row(0)).ok_or("no handle")?;
+    two.right_down(x, y)?;
+    let menu = two.table_menu().0;
+    two.table_act(menu[1].clone().unwrap().1)?;
+    same!([0, 2].map(|at| two.ed.table(at).unwrap().rows()), [1, 2], "a row in the second");
+    agree(two)?;
     // The table deleted: back in the note's text.
     yes!(v.receive(&note("after", ""))?, "received");
     same!((text(v).as_str(), v.active()), ("after", None), "gone");
@@ -1090,7 +1099,7 @@ fn live(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
     // (Backspace again, since it's still a bullet.)
     chord(&[VK_CONTROL, VK_A])?; chord(&[VK_BACK])?; chord(&[VK_BACK])?;
     unicode(";table a")?;
-    check("a table named", now(), "\u{FFFC}");
+    check("a table named", now(), "\u{FFFC}\n");
     chord(&[VK_TAB])?; unicode("b")?; chord(&[VK_RETURN])?; unicode("c")?;
     check("a table typed", held(), "a|b/c|");
     chord(&[VK_MENU, VK_RETURN])?; unicode("d")?;
@@ -1114,7 +1123,7 @@ fn live(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
     let mut menu = vec![mouse(MOUSEEVENTF_RIGHTDOWN), mouse(MOUSEEVENTF_RIGHTUP)];
     for k in [VK_DOWN, VK_DOWN, VK_DOWN, VK_RETURN] { menu.extend([one(k, 0, 0), one(k, 0, 2)]); }
     send(&menu)?;
-    check("a row's menu deletes it", held(), "c|/d|b/|");
+    check("a row's menu deletes it", held(), "c|/d|b");
     let (x, y) = at(0, 1)?;
     click(x, y, &both)?;
     chord(&[VK_CONTROL, VK_K])?; unicode("goby.example")?; chord(&[VK_RETURN])?;

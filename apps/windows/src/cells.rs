@@ -199,9 +199,8 @@ impl View {
         self.apply_and(edit, self.table_in().is_none())?;
         match at { Some(at) if !cells.is_empty() => self.set_spots(at, cells.iter().map(spot).collect()), _ => self.show_cell() }
     }
-    fn insert_line(&mut self, columns: bool, index: usize) -> Result<()> {
-        let Some(at) = self.table_in().or(self.menu_for.map(|m| m.0)) else { return Ok(()) };
-        let from = self.active().unwrap_or_default();
+    fn insert_line(&mut self, at: usize, columns: bool, index: usize) -> Result<()> {
+        let from = self.cell.as_ref().filter(|c| c.at == at).map_or((0, 0), |c| (c.row, c.column));
         self.table_op(at, if columns { TableOp::InsertColumn { at: index } } else { TableOp::InsertRow { at: index } })?;
         self.enter(at, if columns { (from.0, index) } else { (index, from.1) }, Put::All, false, vec![])
     }
@@ -284,8 +283,8 @@ impl View {
         match (key, m.ctrl, m.shift, m.alt) {
             (VK_TAB, false, back, false) => self.navigate(if back { VK_LEFT } else { VK_RIGHT }, false, true)?,
             (VK_RETURN, false, false, false) => self.navigate(VK_DOWN, true, false)?,
-            (VK_RETURN, false, false, true) => { self.cell.as_mut().unwrap().column = start; self.insert_line(false, here.0 + 1)?; }
-            (VK_RETURN, false, true, true) => self.insert_line(true, here.1 + 1)?,
+            (VK_RETURN, false, false, true) => { self.cell.as_mut().unwrap().column = start; self.insert_line(at, false, here.0 + 1)?; }
+            (VK_RETURN, false, true, true) => self.insert_line(at, true, here.1 + 1)?,
             (VK_RETURN, true, true, false) => self.leave_out(true, false)?,
             (VK_ESCAPE, ..) => self.select_table(at)?,
             (VK_BACK | VK_DELETE, false, _, false) if image => self.table_op(at, TableOp::Clear { range: CellRange { rows: (here.0, here.0), columns: (here.1, here.1) } })?,
@@ -670,10 +669,11 @@ impl View {
     // MARK: Menus
 
     /// A table's menu items: what each says and does, whether it can and whether it's ticked (none: a line between), and
-    /// whether they're all of the menu, as they are for a handle's. `keyboard`: for where the keyboard is, not the mouse.
-    pub fn table_menu(&self, keyboard: bool) -> (Vec<Option<(&'static str, TableAct, bool, bool)>>, bool) {
+    /// whether they're all of the menu, as they are for a handle's. For where the right button went down, or else where the
+    /// keyboard is.
+    pub fn table_menu(&self) -> (Vec<Option<(&'static str, TableAct, bool, bool)>>, bool) {
         let here = self.cell.as_ref().map(|c| (c.at, Hit::Cell(c.row, c.column))).or(self.chosen.map(|c| (c.at, Hit::Cell(c.head.0, c.head.1))));
-        let Some((at, hit)) = (if keyboard { here } else { self.menu_for }) else { return (vec![], false) };
+        let Some((at, hit)) = self.menu_for.or(here) else { return (vec![], false) };
         let Some(d) = self.tables.get(&at) else { return (vec![], false) };
         let (rows, columns) = self.shape(at);
         let (r, c, of_row, of_column) = match hit { Hit::Cell(r, c) => (r, c, false, false), Hit::Column(c) | Hit::ColumnEdge(c) => (0, c, false, true), Hit::Row(r) | Hit::RowEdge(r) => (r, 0, true, false) };
@@ -718,8 +718,8 @@ impl View {
                 if matches!(op, TableOp::RemoveRows { .. } | TableOp::RemoveColumns { .. }) { self.leave_table()?; }
                 self.table_op(at, op)
             }
-            TableAct::InsertRow(r) => self.insert_line(false, r),
-            TableAct::InsertColumn(c) => self.insert_line(true, c),
+            TableAct::InsertRow(r) => self.insert_line(at, false, r),
+            TableAct::InsertColumn(c) => self.insert_line(at, true, c),
             TableAct::Delete => self.delete_table(at),
             TableAct::Size { .. } => Ok(()),
         }
