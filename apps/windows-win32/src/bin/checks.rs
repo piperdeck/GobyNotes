@@ -1,5 +1,5 @@
 //! The trial's checks, the same list WPF's went through (apps/windows/trial/README.md).
-//!   checks            the checks
+//!   checks [NAME]     the checks, or the ones with NAME in their name
 //!   checks perf       a keystroke's time in long notes, in a window
 //!   checks live LOG   real key presses, dead keys and snapping (needs a desktop: takes the keyboard for some seconds)
 //!   checks shots DIR  pictures of trial/note.json, light and dark
@@ -538,7 +538,8 @@ fn main() -> Done {
         ("the_trial_note_opens_whole", the_trial_note_opens_whole), ("emoji_have_their_colours", emoji_have_their_colours), ("anything_done_agrees", anything_done_agrees),
     ];
     let mut failed = 0;
-    for (name, check) in checks {
+    let only = args.first().map_or("", |a| a);
+    for (name, check) in checks.iter().filter(|c| c.0.contains(only)) {
         match check(&gfx) { Ok(()) => println!("ok    {name}"), Err(e) => { failed += 1; println!("FAIL  {name}: {e}"); } }
     }
     println!("{}", if failed == 0 { "All passed.".into() } else { format!("{failed} failed.") });
