@@ -157,13 +157,29 @@
       "required": ["location", "kind"],
       "properties": {
         "location": { "$ref": "#/$defs/offset" },
-        "kind": { "type": "string", "description": "sum count math end hr paste numlist toc, or wc (old name for count); apps keep kinds they don't know" }
+        "kind": { "type": "string", "description": "sum count math end hr paste numlist toc checklist, or wc (old name for count); apps keep kinds they don't know" }
       },
-      "if": { "properties": { "kind": { "enum": ["sum", "count", "math", "end", "hr", "paste", "numlist", "toc", "wc"] } } },
+      "if": { "properties": { "kind": { "enum": ["sum", "count", "math", "end", "hr", "paste", "numlist", "toc", "checklist", "wc"] } } },
       "then": {
         "description": "Only kinds this version knows: a kind it doesn't is kept exactly as it is, so nothing past location and kind is checked",
         "properties": {
           "direction": { "enum": ["down", "up", "both", "left", "right"] },
+          "content": {
+            "type": "object",
+            "description": "checklist: its text, in the form a note's is; each list only when it holds something",
+            "required": ["text"],
+            "properties": {
+              "text": { "$ref": "#/properties/text" },
+              "bold": { "$ref": "#/properties/bold" },
+              "italic": { "$ref": "#/properties/italic" },
+              "strikethrough": { "$ref": "#/properties/strikethrough" },
+              "highlights": { "$ref": "#/properties/highlights" },
+              "links": { "$ref": "#/properties/links" },
+              "stamps": { "$ref": "#/properties/stamps" },
+              "tags": { "$ref": "#/properties/tags" },
+              "styles": { "$ref": "#/properties/styles" }
+            }
+          },
           "count": {
             "type": "object",
             "properties": {
@@ -177,7 +193,8 @@
               "ignoreHeadings": { "type": "boolean" },
               "ignoreCode": { "type": "boolean" },
               "ignoreCollapsed": { "type": "boolean" },
-              "ignoreTables": { "type": "boolean" }
+              "ignoreTables": { "type": "boolean" },
+              "ignoreChecklistWidgets": { "type": "boolean" }
             }
           },
           "sum": {
@@ -185,6 +202,7 @@
             "properties": {
               "endOfLine": { "type": "boolean" },
               "ignoreTables": { "type": "boolean" },
+              "ignoreChecklistWidgets": { "type": "boolean" },
               "ignoreCode": { "type": "boolean" },
               "ignoreQuotes": { "type": "boolean" },
               "ignoreHeadings": { "type": "boolean" },

@@ -166,11 +166,15 @@ pub struct Splice<'a> {
 /// what was typed is inserted there, so a change merges as the person made it. Each line's block stands for the `\n`
 /// before it, the first block for none, so a position in the note is one more in the document. `before` is the note's
 /// text, which this keeps up with.
+///
+/// Text replaced by itself is left as it is: that's how an editor changes an object or formatting (`Editor::replace_table`),
+/// and writing it would put the characters in twice when two people do it at once.
 pub fn splice<D: Transactable>(doc: &mut D, before: &mut Vec<u16>, s: Splice) -> Result<()> {
     const NL: u16 = b'\n' as u16;
     let text = root(doc, "text", ObjType::Text)?;
     let end = s.at + s.removed;
     if end > before.len() { return Err(SyncError::UnexpectedValue(format!("a change past the text's end: {end}"))); }
+    if before[s.at..end] == *s.text { return Ok(()); }
     // Deleted back to front, so what's before stays where it is.
     let mut i = end;
     while i > s.at {
@@ -462,16 +466,7 @@ fn apply_lines<S: Transactable, P: Transactable>(note: &Note, shared: &mut S, pe
         Some(_) => std::iter::once(0).chain(new_text.encode_utf16().enumerate().filter(|(_, c)| *c == b'\n' as u16).map(|(i, _)| i + 1)).collect(),
     };
 
-    // Each line's block, key by key, so a style change changes only the style.
-    for (line, (want, &at)) in blocks_wanted(note, blocks.len()).iter().zip(&blocks).enumerate() {
-        if edited.is_some_and(|e| !e.lines.contains(&line)) { continue; }
-        let Some((Value::Object(ObjType::Map), block)) = shared.get(&text_id, at)? else {
-            return Err(SyncError::UnexpectedValue("block".into()));
-        };
-        let keep: HashSet<String> = shared.keys(&block).filter(|k| !BLOCK_KEYS.contains(&k.as_str())).collect();
-        write_map(shared, want, &block, &keep, false)?;
-    }
-
+    write_blocks(shared, note, &text_id, &blocks, edited.map(|e| &e.lines))?;
     ranges(shared, note, &text_id)?;
     if edited.is_none_or(|e| e.objects) { objects(shared, note, &text_id, &root(shared, "objects", ObjType::Map)?)?; }
 
@@ -509,6 +504,21 @@ fn apply_lines<S: Transactable, P: Transactable>(note: &Note, shared: &mut S, pe
             let cursor = shared.get_cursor(&text_id, blocks[*line], None)?;
             personal.insert(&list, i, ScalarValue::Bytes(cursor.to_bytes()))?;
         }
+    }
+    Ok(())
+}
+
+/// Writes each line's block (`blocks`: where they are), or only those of the lines in `only`, key by key, so a style
+/// change changes only the style.
+fn write_blocks<D: Transactable>(doc: &mut D, note: &Note, text: &ObjId, blocks: &[usize],
+                                 only: Option<&std::collections::BTreeSet<usize>>) -> Result<()> {
+    for (line, (want, &at)) in blocks_wanted(note, blocks.len()).iter().zip(blocks).enumerate() {
+        if only.is_some_and(|o| !o.contains(&line)) { continue; }
+        let Some((Value::Object(ObjType::Map), block)) = doc.get(text, at)? else {
+            return Err(SyncError::UnexpectedValue("block".into()));
+        };
+        let keep: HashSet<String> = doc.keys(&block).filter(|k| !BLOCK_KEYS.contains(&k.as_str())).collect();
+        write_map(doc, want, &block, &keep, false)?;
     }
     Ok(())
 }
@@ -563,18 +573,22 @@ impl Placed {
     fn location(&self) -> Option<usize> { self.mark.map(|m| m.saturating_sub(1)) }
 }
 
-fn placed<D: ReadDoc>(doc: &D, text: &ObjId) -> Result<Vec<Placed>> {
+/// The entries in `objects`, each with its place in `text`. A checklist widget's `content` is read as text (`read_text`).
+fn placed<D: ReadDoc>(doc: &D, text: &ObjId, objects: &ObjId) -> Result<Vec<Placed>> {
     let marks: HashMap<String, usize> = doc.marks(text)?.into_iter()
         .filter(|m| m.name().contains('/') && matches!(m.value(), ScalarValue::Boolean(true)))
         .map(|m| (m.name().to_string(), m.start)).collect();
-    let objects = root(doc, "objects", ObjType::Map)?;
     let mut out = vec![];
-    for key in doc.keys(&objects).collect::<Vec<_>>() {
+    for key in doc.keys(objects).collect::<Vec<_>>() {
         let list = key.split('/').next().unwrap_or("").to_string();
         if !PLACED.contains(&list.as_str()) { continue; }
-        let Some((Value::Object(ObjType::Map), obj)) = doc.get(&objects, key.as_str())? else { continue };
-        let Json::Object(mut fields) = read_value(doc, Value::Object(ObjType::Map), &obj)? else { unreachable!() };
-        fields.remove("location");
+        let Some((Value::Object(ObjType::Map), obj)) = doc.get(objects, key.as_str())? else { continue };
+        let content = if list == "widgets" { content(doc, &obj)? } else { None };
+        let mut fields = Note::new();
+        for k in doc.keys(&obj).filter(|k| k != "location") {
+            if k == "content" && let Some(c) = &content { fields.insert(k, Json::Object(read_content(doc, c)?)); continue; }
+            if let Some((v, id)) = doc.get(&obj, k.as_str())? { let v = read_value(doc, v, &id)?; fields.insert(k, v); }
+        }
         out.push(Placed { mark: marks.get(&key).copied(), key, list, obj, fields });
     }
     Ok(out)
@@ -585,7 +599,7 @@ fn placed<D: ReadDoc>(doc: &D, text: &ObjId) -> Result<Vec<Placed>> {
 fn objects<D: Transactable>(doc: &mut D, note: &Note, text: &ObjId, objects: &ObjId) -> Result<()> {
     let mut pool: HashMap<(String, usize), Vec<Placed>> = HashMap::new();
     let mut gone = vec![];
-    for o in placed(doc, text)? {
+    for o in placed(doc, text, objects)? {
         match o.location() {
             Some(at) => pool.entry((o.list.clone(), at)).or_default().push(o),
             None => gone.push(o),
@@ -605,7 +619,10 @@ fn objects<D: Transactable>(doc: &mut D, note: &Note, text: &ObjId, objects: &Ob
                     (key, obj, None)
                 }
             };
-            write_map(doc, &fields, &obj, &HashSet::new(), list == "tables")?;
+            let content = if is_checklist(list, &fields) { fields.remove("content") } else { None };
+            let keep = if content.is_some() { HashSet::from(["content".to_string()]) } else { HashSet::new() };
+            write_map(doc, &fields, &obj, &keep, list == "tables")?;
+            if let Some(Json::Object(c)) = content { write_content(doc, &c, &obj)?; }
             if old_mark != Some(mark_at) {
                 if let Some(m) = old_mark { doc.unmark(text, &key, m, m + 1, ExpandMark::None)?; }
                 doc.mark(text, Mark::new(key.clone(), true, mark_at, mark_at + 1), ExpandMark::None)?;
@@ -617,6 +634,58 @@ fn objects<D: Transactable>(doc: &mut D, note: &Note, text: &ObjId, objects: &Ob
         if let Some(m) = o.mark { doc.unmark(text, &o.key, m, m + 1, ExpandMark::None)?; }
     }
     Ok(())
+}
+
+// A checklist widget's content (format/SyncFormat.md, "Checklist widgets"): a note's text in an object, kept as the
+// note's own is, so people typing in one checklist at once merge as they do in the note.
+
+/// Whether an object's `content` is kept as text.
+fn is_checklist(list: &str, fields: &Note) -> bool {
+    list == "widgets" && fields.get("kind").and_then(Json::as_str) == Some("checklist") && fields.get("content").is_some_and(Json::is_object)
+}
+
+/// A content's objects in the document.
+struct Content { text: ObjId, objects: ObjId, props: ObjId }
+
+/// The content of the widget at `obj`, if it has one that's text.
+fn content<D: ReadDoc>(doc: &D, obj: &ObjId) -> Result<Option<Content>> {
+    let Some((Value::Object(ObjType::Map), c)) = doc.get(obj, "content")? else { return Ok(None) };
+    let get = |key: &str, ty: ObjType| -> Result<Option<ObjId>> {
+        Ok(match doc.get(&c, key)? { Some((Value::Object(t), id)) if t == ty => Some(id), _ => None })
+    };
+    Ok(match (get("text", ObjType::Text)?, get("objects", ObjType::Map)?, get("props", ObjType::Map)?) {
+        (Some(text), Some(objects), Some(props)) => Some(Content { text, objects, props }),
+        _ => None,
+    })
+}
+
+fn write_content<D: Transactable>(doc: &mut D, note: &Note, obj: &ObjId) -> Result<()> {
+    let c = match content(doc, obj)? {
+        Some(c) => c,
+        None => {
+            let c = doc.put_object(obj, "content", ObjType::Map)?;
+            let text = doc.put_object(&c, "text", ObjType::Text)?;
+            new_block(doc, &text, 0)?;
+            Content { text, objects: doc.put_object(&c, "objects", ObjType::Map)?, props: doc.put_object(&c, "props", ObjType::Map)? }
+        }
+    };
+    let old = lines(doc, &c.text)?;
+    update_text(doc, &c.text, &old.text, note.get("text").and_then(Json::as_str).unwrap_or(""))?;
+    let blocks = lines(doc, &c.text)?.blocks;
+    write_blocks(doc, note, &c.text, &blocks, None)?;
+    ranges(doc, note, &c.text)?;
+    objects(doc, note, &c.text, &c.objects)?;
+    let rest: Note = note.iter().filter(|(k, _)| {
+        let k = k.as_str();
+        k != "text" && !RANGE_MARKS.iter().any(|r| r.0 == k) && !PLACED.contains(&k) && k != "styles" && k != "anchors"
+    }).map(|(k, v)| (k.clone(), v.clone())).collect();
+    write_map(doc, &rest, &c.props, &HashSet::new(), false)
+}
+
+fn read_content<D: ReadDoc>(doc: &D, c: &Content) -> Result<Note> {
+    let Json::Object(mut note) = read_value(doc, Value::Object(ObjType::Map), &c.props)? else { unreachable!() };
+    read_text(doc, &c.text, &c.objects, lines(doc, &c.text)?, &mut note)?;
+    Ok(note)
 }
 
 /// 16 random lowercase hex digits.
@@ -831,6 +900,18 @@ pub fn read<S: ReadDoc, P: ReadDoc>(shared: &S, personal: Option<&P>, device: Op
         for k in DEVICE { if let Some(v) = device.get(k) { note.insert(k.into(), v.clone()); } }
     }
 
+    read_text(shared, &text_id, &root(shared, "objects", ObjType::Map)?, lines, &mut note)?;
+    note.insert("formatVersion".into(), 2.into());
+    // The keys every note file has, with the format's defaults.
+    for (k, v) in [("bold", Json::Array(vec![])), ("italic", Json::Array(vec![])), ("tags", Json::Array(vec![])),
+                   ("color", "yellow".into()), ("fontSize", 14.into()), ("pinned", false.into())] {
+        note.entry(k).or_insert(v);
+    }
+    Ok(note)
+}
+
+/// Reads a text into `note`: its lines, their styles and anchors, its formatting, and its objects.
+fn read_text<D: ReadDoc>(doc: &D, text: &ObjId, objects: &ObjId, lines: Lines, note: &mut Note) -> Result<()> {
     // Lines: styles and anchors from their blocks.
     let (mut styles, mut anchors) = (vec![], vec![]);
     // From the blocks `spans` gave: fetching each again by its index costs as much as reading the whole text.
@@ -854,7 +935,7 @@ pub fn read<S: ReadDoc, P: ReadDoc>(shared: &S, personal: Option<&P>, device: Op
 
     // Formatting: each name's marks in text order, touching runs of the same value joined.
     let mut ranges: BTreeMap<&str, Vec<Vec<Json>>> = BTreeMap::new();
-    for m in shared.marks(&text_id)? {
+    for m in doc.marks(text)? {
         let Some((key, _)) = RANGE_MARKS.iter().find(|r| r.1 == m.name()) else { continue };
         let (start, end) = (m.start.max(1) - 1, m.end.max(1) - 1);
         if end <= start { continue; }
@@ -878,7 +959,7 @@ pub fn read<S: ReadDoc, P: ReadDoc>(shared: &S, personal: Option<&P>, device: Op
 
     // Objects, each list sorted by location, then key.
     let mut lists: BTreeMap<String, Vec<(usize, String, Note)>> = BTreeMap::new();
-    for o in placed(shared, &text_id)? {
+    for o in placed(doc, text, objects)? {
         let Some(at) = o.location() else { continue };
         let mut fields = o.fields;
         fields.insert("location".into(), at.into());
@@ -890,13 +971,7 @@ pub fn read<S: ReadDoc, P: ReadDoc>(shared: &S, personal: Option<&P>, device: Op
     }
 
     note.insert("text".into(), lines.text.into());
-    note.insert("formatVersion".into(), 2.into());
-    // The keys every note file has, with the format's defaults.
-    for (k, v) in [("bold", Json::Array(vec![])), ("italic", Json::Array(vec![])), ("tags", Json::Array(vec![])),
-                   ("color", "yellow".into()), ("fontSize", 14.into()), ("pinned", false.into())] {
-        note.entry(k).or_insert(v);
-    }
-    Ok(note)
+    Ok(())
 }
 
 /// Moves `offsets` (UTF-16) in the shared document's text as at `version` to where they are in it as at `at`: a caret

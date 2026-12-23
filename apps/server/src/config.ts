@@ -18,7 +18,7 @@ export type Config = {
 /** package.json's version, shown as the apps show theirs: 0.5.0 as 0.5 (specs/project.md, "Versions"). */
 export const VERSION: string = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version.replace(/\.0$/, "")
 /** The protocol versions this server speaks, oldest first (format/SyncFormat.md, "Protocol"). */
-export const PROTOCOLS = [3]
+export const PROTOCOLS = [4]
 
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): Config {
   // shortcut: STICKLER_* settings from before the rename still count (GOBY_* wins); drop once no deployment uses them.

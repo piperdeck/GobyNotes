@@ -20,7 +20,7 @@ test("GET /api/info needs no sign-in", async () => {
   assert.equal(r.status, 200)
   assert.deepEqual(Object.keys(r.json).sort(), ["allowsHttp", "name", "protocols", "version"])
   assert.equal(r.json.name, "Test server")
-  assert.deepEqual(r.json.protocols, [3])
+  assert.deepEqual(r.json.protocols, [4])
 })
 
 test("signing in: wrong passwords, rate limits per username, too-old apps, and every other call needs a token", async () => {

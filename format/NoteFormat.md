@@ -91,13 +91,20 @@ Links, images, widgets, tables, stamps and tags, and smart checklists' Done head
 
 **Widget**: `{location, kind, direction, count?, sum?, math?, paste?, numlist?}`.
 
-- `kind`: `sum count math end hr paste toc`. `wc` is read as `count`. (`numlist` was a numbered item in formatVersion 1; in 2 it's a line style.) Any other kind is kept as it is (see "Unknown data").
+- `kind`: `sum count math end hr paste toc checklist`. `wc` is read as `count`. (`numlist` was a numbered item in formatVersion 1; in 2 it's a line style.) Any other kind is kept as it is (see "Unknown data").
 - `direction`: `down up both left right`. Every widget has one; it only means something for `sum`, `count`, `math` and `paste` (default `both`, except `paste`: `down`). `left` and `right` are only for a `paste` in a table cell.
-- `count`: `{mode, whitespace, punctuation, blankLines, pattern, ignoreCase, ignoreHeadings, ignoreCode, ignoreCollapsed, ignoreTables}`, all written. `mode` is `words characters lines sentences regex`. Defaults: `words`, `true`, `true`, `false`, `""`, `false`, and the four `ignore…` keys `false`. Old files have `characters: true` instead of `mode`.
-- `sum`: `{endOfLine, ignoreTables, ignoreCode, ignoreQuotes, ignoreHeadings, ignoreCollapsed}`. Defaults: `false true true true false false`. Missing keys take their defaults.
+- `count`: `{mode, whitespace, punctuation, blankLines, pattern, ignoreCase, ignoreHeadings, ignoreCode, ignoreCollapsed, ignoreTables, ignoreChecklistWidgets}`, all written. `mode` is `words characters lines sentences regex`. Defaults: `words`, `true`, `true`, `false`, `""`, `false`, and the five `ignore…` keys `false`. Old files have `characters: true` instead of `mode`.
+- `sum`: `{endOfLine, ignoreTables, ignoreCode, ignoreQuotes, ignoreHeadings, ignoreCollapsed, ignoreChecklistWidgets}`. Defaults: `false true true true false false false`. (`ignoreChecklistWidgets` leaves out checklist widgets, never lines of the note styled as checklist items.) Missing keys take their defaults.
 - `math`: `{fractions, improper, ignoreHeadings}`. Defaults: `false false true`.
 - `paste`: `{overwrite, backAndForth?, crossed?}`. `backAndForth` (1–99) is the cells to write across a row before going back to the starting column a row down (only in a table cell; implies `overwrite`). `crossed` is how many cells it has written in this row so far.
 - `numlist` (formatVersion 1; in 2, a `numbered` line style's keys): `{start, format?}`. `start` is `auto resume restart`. `format` is `{style, punctuation, background, backgroundColor?}`: `style` is `numbers upperRoman lowerRoman upperLetters lowerLetters`, `punctuation` is `period parenthesis parentheses dash none circle square`, `background` a bool, `backgroundColor` an index into the app's widget colors (missing: grey). Missing `format`: the app's setting for the item's indentation.
+
+**Checklist widgets**: a widget of kind `checklist` has `content`, the checklist's text in the form a note's is: `{text, styles, bold?, italic?, strikethrough?, highlights?, links?, tags?, stamps?}`, each as in a note and counted in the content's own `text`, and each list but `text` written only when it holds something.
+
+- Every line with no indentation is a `checklist` line. Lines nested under one are `checklist`, `bullet` or body text. There are no headings, quotes, code blocks, images, tables or widgets. A reader shows whatever it finds, since two people editing at once can leave a line otherwise.
+- **Done isn't stored.** A line is in Done when it, or a line it's nested under, is a checklist item, and every checklist item in that one's subtree is checked. The rest are in the list. The order is the text's.
+- The widget's own line is in the note's `collapsed` while its Done is folded.
+- Keys an app doesn't know in `content` are kept.
 
 **Table**: `{location, cells, formatting?, styles?, images?, links?, widgets?, stamps?, columnWidths?, rowHeights?, frozenRows?, frozenColumns?}`.
 
