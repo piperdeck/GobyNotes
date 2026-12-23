@@ -81,12 +81,12 @@ fun SyncScreen(back: () -> Unit) {
 @Composable
 private fun Connect() {
     val scope = rememberCoroutineScope()
-    var address by remember { mutableStateOf("") }
+    var address by remember { mutableStateOf(Sync.lastAddress) }
     var found by remember { mutableStateOf<FoundServer?>(null) }
     var invite by remember { mutableStateOf(false) }
     var code by remember { mutableStateOf("") }
     var displayName by remember { mutableStateOf("") }
-    var username by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf(Sync.lastUsername) }
     var password by remember { mutableStateOf("") }
     // The password is a temporary one from the admin: the person chooses their own to go on.
     var choosingPassword by remember { mutableStateOf(false) }
@@ -124,7 +124,12 @@ private fun Connect() {
         }
         val server = found
         if (server == null) item {
-            Button({ attempt { found = Sync.lookUp(address) } }, enabled = !busy && address.isNotBlank(), modifier = field) { Text("Look Up") }
+            Button({ attempt {
+                val s = Sync.lookUp(address)
+                // Replaced even when none is saved, so one server's password is never offered to another.
+                password = Sync.savedPassword(s.address, username) ?: ""
+                found = s
+            } }, enabled = !busy && address.isNotBlank(), modifier = field) { Text("Look Up") }
         } else {
             item { ListItem(headlineContent = { Text(server.info.name) }, supportingContent = { Text(server.address) }) }
             if (!choosingPassword) item {
@@ -277,7 +282,7 @@ private fun Connected() {
     when (dialog) {
         "name" -> TextDialog("Your Name", profile?.displayName ?: "", { dialog = null }) { v -> attempt { Sync.server?.updateProfile(v, null, null, false); Sync.refreshAccount() } }
         "device" -> TextDialog("This Device's Name", a.deviceName, { dialog = null }) { v -> attempt { Sync.renameDevice(v) } }
-        "password" -> PasswordDialog({ dialog = null }) { current, new -> attempt { Sync.server?.changePassword(current, new) } }
+        "password" -> PasswordDialog({ dialog = null }) { current, new -> attempt { Sync.changePassword(current, new) } }
         "signOut" -> {
             val shared = Sync.sharedNoteCount
             AlertDialog({ dialog = null }, title = { Text("Sign Out?") },

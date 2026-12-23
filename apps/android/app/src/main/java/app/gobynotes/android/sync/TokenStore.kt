@@ -12,10 +12,10 @@ import javax.crypto.spec.GCMParameterSpec
 
 /**
  * The device's token for its server (specs/features/sync.md, "Connecting": in the platform's secure storage),
- * encrypted with a key that never leaves Android's Keystore.
+ * encrypted with a key that never leaves Android's Keystore. The remembered password is one too, in a [file] of its own.
  */
-class TokenStore(context: Context) {
-    private val prefs = context.getSharedPreferences("sync-token", Context.MODE_PRIVATE)
+class TokenStore(context: Context, file: String = "sync-token") {
+    private val prefs = context.getSharedPreferences(file, Context.MODE_PRIVATE)
 
     private fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

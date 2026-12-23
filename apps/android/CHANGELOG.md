@@ -16,6 +16,7 @@ Goby for Android (called Stickler until 2026-12-21) shares its version line with
 
 ### Tweaks
 
+- Settings ▸ Sync remembers the server address, username and password you last signed in with, so signing in again needs no typing. The password is kept encrypted on the device.
 - Notes are now kept with their full history, synced or not, and each edit is saved the moment it's made. Your notes move over by themselves the first time you open this version; the old note files are kept, unchanged, in the Notes folder's `json-backup` folder. An older version of Goby won't see your notes after this.
 
 ## 0.8 - 2026-12-21
