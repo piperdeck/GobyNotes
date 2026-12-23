@@ -146,6 +146,11 @@ impl<'a> Pen<'a> {
         let s = if on { self.scale } else { 1.0 };
         unsafe { self.to.SetTransform(&Matrix3x2 { M11: s, M12: 0.0, M21: 0.0, M22: s, M31: 0.0, M32: 0.0 }) }
     }
+    /// In points from a place, which is where 0, 0 is from here on.
+    pub fn from(&self, x: f32, y: f32) {
+        let s = self.scale;
+        unsafe { self.to.SetTransform(&Matrix3x2 { M11: s, M12: 0.0, M21: 0.0, M22: s, M31: x * s, M32: y * s }) }
+    }
     pub fn ink(&self, c: Rgb, alpha: f32) -> &ID2D1SolidColorBrush { unsafe { self.brush.SetColor(&color(c, alpha)) }; &self.brush }
     pub fn fill(&self, r: D2D_RECT_F, c: Rgb) { unsafe { self.to.FillRectangle(&r, self.ink(c, 1.0)) } }
     pub fn pill(&self, r: D2D_RECT_F, (c, alpha): (Rgb, f32)) {
@@ -170,6 +175,12 @@ impl<'a> Pen<'a> {
     pub fn text(&self, t: &IDWriteTextLayout, x: f32, y: f32, c: Rgb) {
         unsafe { self.to.DrawTextLayout(Vector2 { X: x, Y: y }, t, self.ink(c, 1.0), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT) }
     }
+}
+
+/// A checklist item's circle.
+pub fn circle(pen: &Pen, x: f32, y: f32, done: bool, look: Look) {
+    if done { pen.dot(x, y, 6.5, look.faint(), true); }
+    pen.dot(x, y, 6.5, if done { look.faint() } else { look.ink() }, false);
 }
 
 /// What a chip says.

@@ -1,6 +1,8 @@
 //! The mouse in a note's text, and its several cursors.
 use crate::draw::*;
 use crate::view::{Mods, View};
+use crate::table::{Hit, Spot};
+use goby_core::editor::content::Content;
 use goby_core::editor::merged;
 use goby_core::editor::Input;
 use goby_core::parse::Span;
@@ -13,6 +15,19 @@ use windows::core::Result;
 /// A cursor: where its selection was started, and where its caret is.
 pub type Ends = (usize, usize);
 pub fn span((a, b): Ends) -> Span { Span::new(a.min(b), a.abs_diff(b)) }
+/// Those that meet made one, going the way the cursor it was goes.
+pub fn merge(all: &[Ends]) -> Vec<Ends> {
+    merged(&all.iter().map(|c| span(*c)).collect::<Vec<_>>()).into_iter().map(|s| {
+        let backwards = all.iter().find(|c| { let o = span(**c); o.location >= s.location && o.location + o.length <= s.location + s.length }).is_some_and(|c| c.1 < c.0);
+        if backwards { (s.location + s.length, s.location) } else { (s.location, s.location + s.length) }
+    }).collect()
+}
+/// The word a place is in or beside, with no space after it (an empty one: there's none).
+pub fn word(c: &Content, at: usize) -> Ends {
+    let k = c.line_of(at);
+    let is_word = |at: &usize| c.text.get(*at).is_some_and(|c| (0xD800..0xE000).contains(c) || *c == '_' as u16 || char::from_u32(*c as u32).is_some_and(char::is_alphanumeric));
+    ((c.start(k)..at).rev().take_while(is_word).last().unwrap_or(at), (at..c.end(k)).take_while(is_word).last().map_or(at, |a| a + 1))
+}
 
 /// What the button that's down is doing.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -23,6 +38,10 @@ pub enum Press {
     Text { before: Ends, term: Option<Span> },
     /// Alt: another cursor from here, with those there were. None: only waiting for the button.
     Adding { from: Option<usize>, before: Vec<Ends>, dragged: bool },
+    /// In a table: on a cell, or dragging cells, a handle or its edge. Where a row or column would go, or how big it would be.
+    Table { at: usize, hit: Hit, from: (f32, f32), dragged: bool, drop: Option<usize>, size: Option<f32> },
+    /// Alt in a table's cell: as `Adding`.
+    Spots { at: usize, cell: (usize, usize), from: usize, start: (f32, f32), before: Vec<Spot>, dragged: bool },
 }
 
 impl View {
@@ -32,11 +51,7 @@ impl View {
 
     /// Makes these the cursors (the main one first), those that meet made one.
     pub fn set_cursors(&mut self, all: &[Ends]) -> Result<()> {
-        let next: Vec<Ends> = merged(&all.iter().map(|c| span(*c)).collect::<Vec<_>>()).into_iter().map(|s| {
-            // The way the cursor this was goes, stretched over any that met it.
-            let backwards = all.iter().find(|c| { let o = span(**c); o.location >= s.location && o.location + o.length <= s.location + s.length }).is_some_and(|c| c.1 < c.0);
-            if backwards { (s.location + s.length, s.location) } else { (s.location, s.location + s.length) }
-        }).collect();
+        let next = merge(all);
         let Some(main) = next.first() else { return Ok(()) };
         if self.ends() != *main { self.select(main.0, main.1)?; }
         self.extra = next[1..].to_vec();
@@ -110,7 +125,7 @@ impl View {
         self.close_list();
         self.answer_chosen = None;
         self.press = Press::None;
-        if self.table_down(x, y, |v| v.down(x, y, clicks, m))? { return Ok(()); }
+        if !self.is_cell && self.table_down(x, y, clicks, m)? { return Ok(()); }
         let at = self.character(x, y);
         if m.alt { return self.add_cursor(at, clicks); }
         let k = self.line_at(x, y);
@@ -135,14 +150,14 @@ impl View {
         self.press = Press::Text { before: self.ends(), term };
         self.mouse(if clicks == 2 { WM_LBUTTONDBLCLK } else { WM_LBUTTONDOWN }, x, y, true, m);
         // (RichEdit takes the space after a word with it, and beside a word's end, what's after that.)
-        let (from, to) = self.word(at);
+        let (from, to) = word(&self.ed.content, at);
         if clicks == 2 && from < to { self.select(from, to)?; }
         Ok(())
     }
     /// The right button: the caret goes where it's clicked, unless that's in what's selected.
     pub fn right_down(&mut self, x: f32, y: f32) -> Result<()> {
         self.close_list();
-        if self.table_down(x, y, |v| v.right_down(x, y))? { return Ok(()); }
+        if !self.is_cell && self.table_right_down(x, y)? { return Ok(()); }
         let at = self.character(x, y);
         if self.spans().iter().any(|s| at >= s.location && at <= s.location + s.length) || self.answer_chosen.is_some() { return Ok(()); }
         let at = self.settled(at, at, false);
@@ -150,7 +165,8 @@ impl View {
         Ok(())
     }
     pub fn moved(&mut self, x: f32, y: f32, m: &Mods) -> Result<()> {
-        if self.cell.is_some() { return self.in_cell(|v| v.moved(x, y, m)); }
+        match self.press { Press::Table { .. } => return self.table_moved(x, y), Press::Spots { .. } => return self.spots_moved(x, y), _ => {} }
+        if self.cell.as_ref().is_some_and(|c| c.view.press != Press::None) { return self.in_cell(|v| v.moved(x, y, m)); }
         match self.press.clone() {
             Press::Adding { from: Some(from), before, dragged } => {
                 let to = self.settled(self.character(x, y), from, false);
@@ -165,7 +181,8 @@ impl View {
         Ok(())
     }
     pub fn up(&mut self, x: f32, y: f32, m: &Mods) -> Result<()> {
-        if self.cell.is_some() { return self.in_cell(|v| v.up(x, y, m)); }
+        match self.press { Press::Table { .. } => return self.table_up(m), Press::Spots { .. } => return self.spots_up(), _ => {} }
+        if self.cell.as_ref().is_some_and(|c| c.view.press != Press::None) { return self.in_cell(|v| v.up(x, y, m)); }
         match std::mem::take(&mut self.press) {
             Press::Adding { from: Some(from), mut before, dragged: false } if before.len() > 1 => {
                 // A click on a caret that was already there, when there are others, takes it away.
@@ -206,13 +223,6 @@ impl View {
         self.send(message, keys, ((y as u32) << 16 | (x as u32 & 0xFFFF)) as isize);
     }
 
-    /// The word a place is in or beside, with no space after it (an empty one: there's none).
-    fn word(&self, at: usize) -> Ends {
-        let c = &self.ed.content;
-        let k = c.line_of(at);
-        let is_word = |at: &usize| c.text.get(*at).is_some_and(|c| (0xD800..0xE000).contains(c) || *c == '_' as u16 || char::from_u32(*c as u32).is_some_and(char::is_alphanumeric));
-        ((c.start(k)..at).rev().take_while(is_word).last().unwrap_or(at), (at..c.end(k)).take_while(is_word).last().map_or(at, |a| a + 1))
-    }
     /// The line at a point: the folded one, beside what it hides.
     fn line_at(&self, x: f32, y: f32) -> usize {
         let at = self.character(x, y);
@@ -227,7 +237,7 @@ impl View {
         if clicks > 1 {
             // The word, or for a triple-click the paragraph, in place of the caret the first click added.
             let c = &self.ed.content;
-            let added = if clicks == 2 { self.word(at) } else { let k = c.line_of(at); (c.start(k), c.next(k)) };
+            let added = if clicks == 2 { word(&self.ed.content, at) } else { let k = c.line_of(at); (c.start(k), c.next(k)) };
             return self.set_cursors(&[&[added][..], &was].concat());
         }
         let at = self.settled(at, at, false);

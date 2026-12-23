@@ -3,6 +3,7 @@
 #[path = "../../../core/cxx/src/files.rs"]
 pub mod files;
 mod access;
+pub mod cells;
 pub mod clip;
 pub mod draw;
 mod elements;

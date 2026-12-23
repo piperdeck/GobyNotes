@@ -1,5 +1,6 @@
 //! A note's window: no frame of Windows', but still its shadow, resizing and snapping.
 use crate::draw::*;
+use crate::cells::TableAct;
 use crate::clip;
 use crate::field::Field;
 use crate::host::FOCUS_ME;
@@ -36,6 +37,19 @@ pub fn settings() -> Settings {
     Settings { utc_offset_minutes: -(zone.Bias + extra), ..Default::default() }
 }
 
+/// What the box at the top of the note asks for.
+#[derive(Clone, Copy, PartialEq)]
+enum Question { Link, Size { columns: bool, first: usize, last: usize } }
+impl Question {
+    fn text(&self) -> &'static str {
+        match self {
+            Question::Link => "Link address (Enter to insert, Esc to cancel)",
+            Question::Size { columns: true, .. } => "Maximum width (Enter to set, Esc to cancel)",
+            Question::Size { .. } => "Maximum height (Enter to set, Esc to cancel)",
+        }
+    }
+}
+
 /// What's done once the window isn't busy with a message, since a menu runs messages of its own.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Ask {
@@ -45,8 +59,8 @@ pub enum Ask {
     Done(usize),
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum Command { None, Undo, Redo, Cut, Copy, Paste, SelectAll, Smart(Option<bool>), Uncheck(usize), Delete(usize) }
+#[derive(Clone, PartialEq, Debug)]
+enum Command { Table(TableAct), None, Undo, Redo, Cut, Copy, Paste, SelectAll, Smart(Option<bool>), Uncheck(usize), Delete(usize) }
 
 /// Before anything else on the thread.
 pub fn start() -> Result<Rc<Gfx>> {
@@ -93,8 +107,9 @@ pub fn draw(view: &mut View, to: &ID2D1RenderTarget, scale: f32, width: i32) -> 
 }
 
 pub struct NoteWindow { pub view: View, pub handle: HWND, gfx: Rc<Gfx>, scale: f32, target: Option<ID2D1HwndRenderTarget>, high: Option<u16>, access: Option<IRawElementProviderSimple>,
-    /// The box a link's address is typed in (Ctrl+K).
+    /// The box a link's address is typed in (Ctrl+K), or a table's size, and which.
     link: Option<Field>,
+    question: Question,
     /// The last double-click, to tell a triple-click by: when and where.
     double: Option<(u32, i32, i32)>,
     fixed_theme: bool, ends_app: bool,
@@ -115,7 +130,7 @@ impl NoteWindow {
             let look = look(&ed, dark.unwrap_or_else(is_dark));
             let view = View::new(ed, bound, gfx.clone(), look, scale, handle, text_area(460, 640, scale))?;
             // shortcut: never freed; the window lives as long as the app, or a check.
-            let it: &'static RefCell<NoteWindow> = Box::leak(Box::new(RefCell::new(NoteWindow { view, handle, gfx, scale, target: None, high: None, access: None, link: None, double: None, fixed_theme: dark.is_some(), ends_app, closing: None })));
+            let it: &'static RefCell<NoteWindow> = Box::leak(Box::new(RefCell::new(NoteWindow { view, handle, gfx, scale, target: None, high: None, access: None, link: None, question: Question::Link, double: None, fixed_theme: dark.is_some(), ends_app, closing: None })));
             SetWindowLongPtrW(handle, GWLP_USERDATA, it as *const _ as isize);
             it.borrow().frame();
             SetWindowPos(handle, None, 0, 0, (size.0 * scale) as i32, (size.1 * scale) as i32, SWP_NOMOVE | SWP_NOZORDER | SWP_FRAMECHANGED)?;
@@ -156,7 +171,7 @@ impl NoteWindow {
         pen.points(true);
         pen.round(r, 7.0, (mix(l.paper, if l.dark { 0 } else { 0xFFFFFF }, 130), 1.0));
         pen.ring(r, 7.0, (l.answer(), 1.0), 1.5);
-        pen.text(&self.gfx.line("Link address (Enter to insert, Esc to cancel)", w!("Segoe UI"), 11.5, 400, r.right - r.left - 20.0)?, r.left + 10.0, r.top + 6.0, l.ink());
+        pen.text(&self.gfx.line(self.question.text(), w!("Segoe UI"), 11.5, 400, r.right - r.left - 20.0)?, r.left + 10.0, r.top + 6.0, l.ink());
         pen.points(false);
         let done = link.draw(to);
         if let Some((x, y, h)) = link.caret() { pen.fill(rect(x as f32, y as f32, x as f32 + self.scale, (y + h) as f32), l.ink()); }
@@ -169,14 +184,16 @@ impl NoteWindow {
         RECT { left: p(r.left + 10.0), top: p(r.top + 26.0), right: p(r.right - 10.0), bottom: p(r.bottom - 4.0) }
     }
     /// shortcut: an address only, its title the address, until links' titles and icons are fetched (decision 18).
-    fn ask_link(&mut self) -> Result<()> {
+    fn ask(&mut self, question: Question, now: &str) -> Result<()> {
         self.view.close_list();
         let l = self.view.look;
         let mut field = Field::new(self.handle, self.link_area(), 14.0, l.ink(), l.selected(), self.scale)?;
         self.view.focus_all(false)?;
+        if !now.is_empty() { field.set(now); field.send(windows::Win32::UI::Controls::EM_SETSEL, 0, -1); }
         field.focus(true);
         self.link = Some(field);
-        self.view.say = Some("Link address, edit. Enter to insert, Escape to cancel".into());
+        self.question = question;
+        self.view.say = Some(question.text().into());
         Ok(())
     }
     fn end_link(&mut self, insert: bool) -> Result<()> {
@@ -185,6 +202,9 @@ impl NoteWindow {
         field.focus(false);
         self.view.focus_all(true)?;
         if !insert || url.is_empty() { return Ok(()); }
+        if let Question::Size { columns, first, last } = self.question {
+            return match url.parse::<u32>() { Ok(size) => self.view.set_most(columns, first, last, size as f64), Err(_) => { unsafe { let _ = MessageBeep(MB_OK); } Ok(()) } };
+        }
         let json = [("url", &url), ("title", &url)].into_iter().map(|(k, v)| (k.to_string(), v.as_str().into())).collect();
         self.view.act(Input::InsertObject { list: "links".into(), json })
     }
@@ -212,19 +232,26 @@ impl NoteWindow {
     /// or with a name, the menu the rows after it that are `Smart` go in.)
     fn rows(&self, ask: Ask) -> Vec<(&'static str, Command, bool, bool)> {
         let v = &self.view;
-        let Ask::Menu(..) = ask else { let Ask::Done(at) = ask else { return vec![] }; return vec![("Uncheck All Items", Command::Uncheck(at), true, false), ("Delete Checked Items", Command::Delete(at), true, false)] };
+        let Ask::Menu(x, y) = ask else { let Ask::Done(at) = ask else { return vec![] }; return vec![("Uncheck All Items", Command::Uncheck(at), true, false), ("Delete Checked Items", Command::Delete(at), true, false)] };
+        let (table, only) = v.table_menu((x, y) == (-1, -1));
+        let table = table.into_iter().map(|row| match row { Some((name, act, can, ticked)) => (name, Command::Table(act), can, ticked), None => ("", Command::None, true, false) });
+        if only { return table.collect(); }
         let selected = v.copied().is_some();
         let choice = v.ed.content.smart_checklists();
-        vec![
+        let mut rows = vec![
             ("Undo\tCtrl+Z", Command::Undo, v.ed.can_undo(), false), ("Redo\tCtrl+Y", Command::Redo, v.ed.can_redo(), false), ("", Command::None, true, false),
             ("Cut\tCtrl+X", Command::Cut, selected && v.answer_chosen.is_none(), false), ("Copy\tCtrl+C", Command::Copy, selected, false), ("Paste\tCtrl+V", Command::Paste, clip::has(), false), ("", Command::None, true, false),
             ("Smart Checklists", Command::None, true, false), ("Use Setting", Command::Smart(None), true, choice.is_none()), ("On", Command::Smart(Some(true)), true, choice == Some(true)), ("Off", Command::Smart(Some(false)), true, choice == Some(false)), ("", Command::None, true, false),
             ("Select All\tCtrl+A", Command::SelectAll, true, false),
-        ]
+        ];
+        if table.len() > 0 { rows.push(("", Command::None, true, false)); rows.extend(table); }
+        rows
     }
     fn command(&mut self, command: Command) -> Result<()> {
         match command {
             Command::None => {}
+            Command::Table(TableAct::Size { columns, first, last, now }) => self.ask(Question::Size { columns, first, last }, &now.to_string())?,
+            Command::Table(act) => self.view.table_act(act)?,
             Command::Undo => self.view.undo()?,
             Command::Redo => self.view.redo()?,
             Command::Cut => self.cut()?,
@@ -243,7 +270,7 @@ impl NoteWindow {
         let mut at = match ask {
             Ask::Menu(x, y) if (x, y) != (-1, -1) => return POINT { x, y },
             // From the keyboard: under the caret.
-            Ask::Menu(..) => { let (x, y, h) = self.view.shared.caret.get(); POINT { x, y: y + h } }
+            Ask::Menu(..) => { let (x, y, h) = self.view.caret_place(); POINT { x, y: y + h } }
             Ask::Done(at) => self.view.dots(self.view.ed.content.line_of(at)).map_or(POINT::default(), |r| POINT { x: (r.left * self.scale) as i32, y: ((r.bottom + 2.0) * self.scale) as i32 }),
         };
         unsafe { let _ = ClientToScreen(self.handle, &mut at); }
@@ -275,7 +302,7 @@ impl NoteWindow {
                     (VK_C, true, plain, false) => if !self.copy(plain)? { unsafe { let _ = MessageBeep(MB_OK); } }
                     (VK_X, true, false, false) => self.cut()?,
                     (VK_V, true, plain, false) => self.paste(plain)?,
-                    (VK_K, true, false, false) => self.ask_link()?,
+                    (VK_K, true, false, false) => self.ask(Question::Link, "")?,
                     _ => if !self.view.key(key, &m)? { return Ok(None); }
                 }
                 self.redraw();
@@ -355,6 +382,16 @@ impl NoteWindow {
                 self.view.ask = Some(Ask::Menu(x, y));
                 DONE
             }
+            // Sideways, or with Shift, over a table: it scrolls.
+            WM_MOUSEHWHEEL | WM_MOUSEWHEEL if message == WM_MOUSEHWHEEL || held(VK_SHIFT) => {
+                let (x, y) = at();
+                let mut p = POINT { x, y };
+                unsafe { let _ = ScreenToClient(self.handle, &mut p); }
+                let by = (w.0 >> 16) as i16 as f32 / 120.0 * 60.0;
+                self.view.scroll_table(p.x as f32 / self.scale, p.y as f32 / self.scale, if message == WM_MOUSEHWHEEL { by } else { -by });
+                self.redraw();
+                DONE
+            }
             WM_MOUSEWHEEL | WM_TIMER | WM_CAPTURECHANGED => { self.view.send(message, w.0, l.0); self.redraw(); DONE }
             WM_SETCURSOR if l.0 & 0xFFFF == HTCLIENT as isize => {
                 let mut p = POINT::default();
@@ -362,7 +399,7 @@ impl NoteWindow {
                     GetCursorPos(&mut p)?;
                     let _ = ScreenToClient(self.handle, &mut p);
                     let (x, y) = (p.x as f32 / self.scale, p.y as f32 / self.scale);
-                    SetCursor(LoadCursorW(None, if y >= BAR && self.view.is_text(x, y) { IDC_IBEAM } else { IDC_ARROW }).ok());
+                    SetCursor(LoadCursorW(None, if y < BAR { IDC_ARROW } else { self.view.table_cursor(x, y).unwrap_or(if self.view.is_text(x, y) { IDC_IBEAM } else { IDC_ARROW }) }).ok());
                 }
                 Some(LRESULT(1))
             }
@@ -420,7 +457,7 @@ fn answer(it: &RefCell<NoteWindow>, ask: Ask) -> Result<()> {
         if !rows.iter().any(|r| matches!(r.1, Command::Smart(_))) { DestroyMenu(inner)?; }
         picked
     };
-    if picked > 0 { it.borrow_mut().command(rows[picked - 1].1)?; }
+    if picked > 0 { it.borrow_mut().command(rows[picked - 1].1.clone())?; }
     Ok(())
 }
 
