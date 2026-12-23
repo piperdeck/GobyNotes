@@ -262,13 +262,19 @@ class NoteEditText(context: Context) : EditText(context) {
         canvas.restore()
     }
 
-    fun restyle() {
+    /** Styles the whole text again (after loading it, or a change of colors). */
+    fun restyle() = restyle(all = true)
+
+    /** Styles the text again: with `all` false, only what changed since the last time (and what that changes). */
+    private fun restyle(all: Boolean) {
         val e = text ?: return
         applying = true
         consolidate(e)
         headings = null
         val styled = NoteContent.lines(e).also { lines = it }
-        val changed = Styler.restyle(e, styled, renderer, density, structure(), paint)
+        val since = (e as? NoteText)?.restyled()
+        val check = if (debuggable && e.length <= VERIFIED) ::miss else null
+        val changed = Styler.restyle(e, styled, renderer, density, structure(), paint, since, all, check)
         applying = false
         checkCore()
         // Spans changed size: lay the text out again.
@@ -277,7 +283,7 @@ class NoteEditText(context: Context) : EditText(context) {
     }
 
     /** After the text changed: the core's mirror told, the text styled again, and the change reported. */
-    private fun changed() { syncCore(); restyle(); onChanged() }
+    private fun changed() { syncCore(); restyle(all = false); onChanged() }
 
     /** The core's note, told the styles of what's changed so far: for questions about the text as it is now. */
     private fun structure(): uniffi.goby_core.OpenNote { syncCore(); return core }

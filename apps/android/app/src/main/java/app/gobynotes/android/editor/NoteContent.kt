@@ -68,30 +68,41 @@ class LineStyleMark(val json: JsonObject) {
 class NoteText(source: CharSequence) : SpannableStringBuilder(source), LineSource {
     override fun storedStyle(paragraphStart: Int): StoredStyle = NoteContent.style(this, paragraphStart)?.stored ?: StoredStyle()
 
-    private var changedStart = -1
-    private var changedEnd = -1
+    /** What changed since the core was last told ([changed]), and since the text was last styled ([restyled]). */
+    private val forCore = Changed()
+    private val forStyle = Changed()
 
     /** The range changed since the last call, cleared, or null when nothing has. */
-    fun changed(): Span? {
-        if (changedStart < 0) return null
-        val a = changedStart.coerceIn(0, length)
-        val r = Span(a, changedEnd.coerceIn(a, length) - a)
-        changedStart = -1
-        return r
-    }
+    fun changed(): Span? = forCore.take(length)
+    /** The range changed since the last call to this, cleared, or null when nothing has. */
+    fun restyled(): Span? = forStyle.take(length)
 
-    private fun change(a: Int, b: Int) {
-        if (changedStart < 0) { changedStart = a; changedEnd = b } else { changedStart = minOf(changedStart, a); changedEnd = maxOf(changedEnd, b) }
+    private fun change(a: Int, b: Int) { forCore.add(a, b); forStyle.add(a, b) }
+
+    /** A range of the text that changed, moved along by the edits after it. */
+    private class Changed {
+        var start = -1
+        var end = -1
+        fun add(a: Int, b: Int) { if (start < 0) { start = a; end = b } else { start = minOf(start, a); end = maxOf(end, b) } }
+        fun take(length: Int): Span? {
+            if (start < 0) return null
+            val a = start.coerceIn(0, length)
+            return Span(a, end.coerceIn(a, length) - a).also { start = -1 }
+        }
+        /** The text from `start` to `end` was replaced by `inserted` characters. */
+        fun replaced(from: Int, to: Int, inserted: Int) {
+            if (start < 0) return
+            val delta = inserted - (to - from)
+            if (start >= to) start += delta else if (start > from) start = from
+            if (end >= to) end += delta else if (end > from) end = from + inserted
+        }
     }
 
     override fun replace(start: Int, end: Int, tb: CharSequence?, tbstart: Int, tbend: Int): SpannableStringBuilder {
         val inserted = tbend - tbstart
-        if (changedStart >= 0) {
-            // What changed before moves along with the text.
-            val delta = inserted - (end - start)
-            if (changedStart >= end) changedStart += delta else if (changedStart > start) changedStart = start
-            if (changedEnd >= end) changedEnd += delta else if (changedEnd > start) changedEnd = start + inserted
-        }
+        // What changed before moves along with the text.
+        forCore.replaced(start, end, inserted)
+        forStyle.replaced(start, end, inserted)
         change(start, start + inserted)
         // Watchers' own edits (the editor's, after the keyboard's) happen inside this one.
         val outer = moving

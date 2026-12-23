@@ -49,6 +49,28 @@ class EditorTest {
         for (ch in text) { val at = e.selectionStart; e.text!!.replace(at, e.selectionEnd, ch.toString()) }
     }
 
+    /** Only the paragraphs an edit touches are styled again, and what that changes elsewhere is too: numbers after a
+     * new item, everything after a code fence typed or taken away, a fold, lines joined. After each, the debug build's
+     * check (every paragraph styled, compared) finds the same spans ([coreAgreed]). */
+    @Test fun stylingOnlyWhatChangedMatchesStylingItAll() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val e = editor(note("Title\none\ntwo\nthree\n> quoted\nplain `code` here\nTail", 0 to "h2", 1 to "numbered", 2 to "numbered", 3 to "numbered", 4 to "quote"))
+            e.setSelection(9) // the end of "one"
+            type(e, "\nnew")       // a new numbered item: those after it are numbered again
+            e.setSelection(e.text!!.indexOf("plain"))
+            type(e, "```\n")       // a fence opened: the rest is code
+            backspace(e); backspace(e); backspace(e); backspace(e) // and gone again
+            e.toggleFold(0)          // the heading folds everything under it
+            e.toggleFold(0)
+            e.setSelection(e.text!!.indexOf("two"))
+            backspace(e)             // "two" joins the line above
+            e.setSelection(e.text!!.indexOf("quoted"))
+            type(e, "more ")
+            e.cycleHeading()         // a style changed by the toolbar
+            assertEquals(emptyList<String>(), e.coreMismatches)
+        }
+    }
+
     /** As the Mac's unknownKeysSurviveEditing: typing before everything keeps every unknown key, and moves every object. */
     @Test fun unknownKeysSurviveEditing() {
         val note = fixture("unknown.json")

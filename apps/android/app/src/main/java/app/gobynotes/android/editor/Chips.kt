@@ -68,6 +68,11 @@ class ObjectRenderer(private val density: Float, private val availableWidth: () 
     var foldable: Set<Int> = emptySet()
     var folded: List<app.gobynotes.android.format.Span> = emptyList()
     var collapsed: Set<Int> = emptySet()
+    /** The code blocks, and the text's length, as of the last restyle: what it compares with next time. */
+    var blocks: List<app.gobynotes.android.format.Span> = emptyList()
+    var styledLength = -1
+    /** The display spans the Styler set for the whole note last time ([Display.whole]). */
+    var wholeSpans: List<Display> = emptyList()
 
     private fun dp(v: Float) = v * density
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
