@@ -162,7 +162,10 @@ static class Checks {
             True(line.TextLines.Count >= 2, $"line {k} wraps");
             var first = line.GetVisualPosition(line.GetVisualColumn(v.Document.Lines[k].Length - words.Length), VisualYPosition.LineTop).X;
             True(Math.Abs(first - wanted[k]) < 1, $"line {k} starts at {first}, not {wanted[k]}");
-            foreach (var row in line.TextLines.Skip(1)) True(Math.Abs(row.Start - first) < 1, $"line {k} wraps to {row.Start}, not {first}");
+            for (int row = 1, column = line.TextLines[0].Length; row < line.TextLines.Count; column += line.TextLines[row++].Length) {
+                var x = line.GetTextLineVisualXPosition(line.TextLines[row], column);
+                True(Math.Abs(x - first) < 1, $"line {k} wraps to {x}, not {first}");
+            }
         }
     }
 
