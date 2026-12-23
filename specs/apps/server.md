@@ -27,7 +27,7 @@ It **reads notes, but never writes them**: it checks only who may send and recei
 - Left from the rename: the deployment keeps its public address from before, since every device has it saved and changing it means signing in again. Its old container, images and volume are kept, stopped, until Piper says they can go. The `STICKLER_*` fallback can go once no deployment uses those settings (none of Piper's does).
 - Images for `linux/amd64` and `linux/arm64`, tagged with the full version, the release and `latest`.
 - Updating is pulling a new image and restarting; the database is migrated on start, after a copy goes to `/data/backups/`.
-- Size: a family or small team, about 50 accounts and 10,000 notes each, on a Raspberry Pi 4. A document stays in memory once a device has synced it, until the server restarts (dropping one with automerge-repo emptied it in storage).
+- Size: a family or small team, about 50 accounts and 10,000 notes each, on a Raspberry Pi 4. A document stays in memory once a device has synced it, until the server restarts.
 
 ## Accounts and devices
 
@@ -75,7 +75,7 @@ HTTP for everything but note editing; the full protocol is in `format/SyncFormat
 - The core says what changed in each exchange, once it's stored (`Sync`'s `changed` hook), which is also how the server notices an owner trashing a note and sends the notice.
 - **Each connection starts every document's sync again**, with a fresh sync state: a change sent into a dead connection is never counted as delivered.
 - Images no note uses are kept, and still count against their uploader.
-- **Tests:** `npm test` reads the core's documents in `format/fixtures/sync/`, and scripted clients against real servers on temporary data folders (`test/helpers.ts`). `spikes/automerge/simulate.sh` runs the container with up to five Swift and JVM clients editing one note through typing, formatting, offline spells, dropped connections, a restart and slow links, and checks every copy; run it after changing `sync.ts` (it predates mapping 2, so its clients need moving onto the core first). `core/tests/server_sync.rs` (`scripts/check-all.sh` runs it) syncs three devices on the core through a real server.
+- **Tests:** `npm test` reads the core's documents in `format/fixtures/sync/`, and scripted clients against real servers on temporary data folders (`test/helpers.ts`). `core/tests/server_sync.rs` (`scripts/check-all.sh` runs it) syncs three devices on the core through a real server; run it after changing `sync.ts`. (`spikes/automerge/simulate.sh`, Swift and JVM clients on automerge-repo, no longer runs against it.)
 
 ## Known bugs
 
@@ -102,3 +102,4 @@ A web app served by the server (keep the API free of native-client assumptions),
 - 2026-12-21 — The image copies `core/cxx`, a member of the core's workspace, which cargo needs to build the core (it had stopped building since the edit API).
 - 2026-12-21 — What the rename left on the server side (the public address, the old deployment kept, the `STICKLER_*` fallback) noted under "Running it".
 - 2026-12-23 — Protocol 3 (0.9): `/api/ws` is Goby's own protocol, run by the core's `SyncServer` through WebAssembly; automerge-repo is gone, and documents move to a `documents` table once. See [long/2026-12-23-protocol-3.md](../long/2026-12-23-protocol-3.md).
+- 2026-12-23 — Brought up to date after 0.9: no automerge-repo left in "Running it" or the tests; `server_sync.rs` is what to run after changing `sync.ts`.

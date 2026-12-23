@@ -2,7 +2,7 @@
 
 **Goal:** a release reaches every tester without them having to do anything. Each app updates through its platform's own channel, and an app the server has left behind says so and offers the update. This has to be done **before the first beta tester**: an updater only reaches people whose installed build already has one, so anyone who installs earlier has to reinstall by hand.
 
-**State (2026-12-21):** the Mac's part (steps 2–3 and 6) is done and released in 0.8; what's left there is the end-to-end test: install a release, release the next, and watch the first update itself. Step 1's Google Play account, step 4 and step 5 aren't started.
+**State (2026-12-23):** the Mac's part (steps 2–3 and 6) is done; 0.8, 0.8.1 and 0.9 were released through it. What's left there is the end-to-end test: watch a copy installed from a release update itself to the next (0.9 is the first a 0.8.x tester can be offered). Step 1's Google Play account, step 4 and step 5 aren't started. Step 5 matters now: 0.9 is protocol 3, so a device still on 0.8 just shows a sync error until it's updated.
 
 ## Where things stand
 
@@ -62,3 +62,4 @@ Steps 2–3 and 4 don't depend on each other. Once step 1's accounts exist, eith
 - 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).
 - 2026-12-21 — Mac steps 2–3 built: Sparkle, with the feed in the rolling `macos-updates` release and each version's DMG in `macos-v<version>`, published by `scripts/release-macos.sh`.
 - 2026-12-21 — Step 6 done on the Mac: testers' build-from-`main` script removed; they install a release.
+- 2026-12-23 — State: the Mac has released 0.8, 0.8.1 and 0.9 through Sparkle; the end-to-end test can be done with 0.8.x testers, and step 5 matters now that 0.9 cuts 0.8 off.
