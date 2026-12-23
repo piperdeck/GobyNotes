@@ -106,20 +106,51 @@ pub fn save_at(note: &Note, shared: &mut automerge::Automerge, personal: &mut au
         true
     }
     let current = (shared.get_heads(), personal.get_heads());
-    if base.is_none_or(|b| *b == current) {
+    let Some(base) = base.filter(|b| **b != current) else {
         let (mut ts, mut tp) = (shared.transaction(), personal.transaction());
         apply(note, &mut ts, &mut tp, owner)?;
         commit(ts, message, time);
         commit(tp, message, time);
         return Ok((shared.get_heads(), personal.get_heads()));
-    }
-    let (sh, ph) = base.unwrap();
-    let (mut s, mut p) = (fork(shared, sh)?, fork(personal, ph)?);
+    };
+    // A fork there, merged back. (An editor's edits are made in place instead, `save_edit_at`: a fork copies the
+    // documents' history, half a second on a Mac for a long note's. This is the rare full save from an older copy,
+    // and in place it could settle a mark's edge differently from merging two forks, as `merges/` has it.)
+    let (s, p) = (&base.0, &base.1);
+    let (mut s, mut p) = (fork(shared, s)?, fork(personal, p)?);
     let (mut ts, mut tp) = (s.transaction(), p.transaction());
     apply(note, &mut ts, &mut tp, owner)?;
     if commit(ts, message, time) { shared.merge(&mut s)?; }
     if commit(tp, message, time) { personal.merge(&mut p)?; }
     Ok((s.get_heads(), p.get_heads()))
+}
+
+/// A transaction in `doc` as it was at `heads`, made in place: its change depends on `heads`, so it merges with what
+/// came after them (`Automerge::transaction_at`).
+fn at<'a>(doc: &'a mut automerge::Automerge, heads: &[automerge::ChangeHash]) -> automerge::transaction::Transaction<'a> {
+    doc.transaction_at(automerge::PatchLog::inactive(), heads).expect("an inactive patch log suits any document")
+}
+
+/// Commits `tx`, if it did anything, giving its change's hash.
+fn commit_hash(tx: automerge::transaction::Transaction<'_>, message: &str, time: i64) -> Option<automerge::ChangeHash> {
+    use automerge::transaction::CommitOptions;
+    if tx.pending_ops() == 0 { tx.rollback(); return None; }
+    tx.commit_with(CommitOptions::default().with_message(message.to_string()).with_time(time)).0
+}
+
+/// Where `base` is after the changes `shared` and `personal` made there: not the documents' heads, which have what came
+/// since too.
+fn since(base: &Heads, shared: Option<automerge::ChangeHash>, personal: Option<automerge::ChangeHash>) -> Heads {
+    (shared.map(|h| vec![h]).unwrap_or_else(|| base.0.clone()), personal.map(|h| vec![h]).unwrap_or_else(|| base.1.clone()))
+}
+
+/// A document as it was at `base`, to save into and merge back. A fork keeps its document's own actor, so a save adds no
+/// actors to its history, unless that actor has made changes since `base` (its change numbers would clash).
+fn fork(doc: &automerge::Automerge, base: &[automerge::ChangeHash]) -> Result<automerge::Automerge> {
+    let mut f = doc.fork_at(base)?;
+    let mine = doc.get_actor();
+    if !doc.get_changes(base).iter().any(|c| c.actor_id() == mine) { f.set_actor(mine.clone()); }
+    Ok(f)
 }
 
 /// One change an editor made to a note's text (`editor::content::Change`): `removed` UTF-16 units at `at` replaced by
@@ -169,13 +200,24 @@ pub fn splice<D: Transactable>(doc: &mut D, before: &mut Vec<u16>, s: Splice) ->
 /// `folds`: which lines are folded may have changed (other than by lines coming or going, which this sees).
 pub fn save_edit(after: &Note, before: &[u16], splices: &[Splice], folds: bool, shared: &mut automerge::Automerge,
                  personal: &mut automerge::Automerge, owner: bool, message: &str, time: i64) -> Result<()> {
-    use automerge::transaction::CommitOptions;
+    save_edit_in(after, before, splices, folds, shared, personal, owner, message, time, None).map(|_| ())
+}
+
+/// `save_edit`, made where `base` is (in place: `at`), or where the documents are now with none. Gives the changes'
+/// hashes.
+fn save_edit_in(after: &Note, before: &[u16], splices: &[Splice], folds: bool, shared: &mut automerge::Automerge,
+                personal: &mut automerge::Automerge, owner: bool, message: &str, time: i64, base: Option<&Heads>)
+    -> Result<(Option<automerge::ChangeHash>, Option<automerge::ChangeHash>)> {
     // The document's text has to be the one the changes were made from, or they'd land in the wrong places.
     let text_id = root(shared, "text", ObjType::Text)?;
-    if shared.length(&text_id) != before.len() + 1 {
+    let length = match base { Some(b) => shared.length_at(&text_id, &b.0), None => shared.length(&text_id) };
+    if length != before.len() + 1 {
         return Err(SyncError::UnexpectedValue("the document's text isn't the editor's".into()));
     }
-    let (mut ts, mut tp) = (shared.transaction(), personal.transaction());
+    let (mut ts, mut tp) = match base {
+        Some(b) => (at(shared, &b.0), at(personal, &b.1)),
+        None => (shared.transaction(), personal.transaction()),
+    };
     let mut text = before.to_vec();
     // Where each change's text is now, moved by the changes after it, for the lines it touched.
     let mut touched: Vec<(usize, usize)> = Vec::new();
@@ -195,23 +237,11 @@ pub fn save_edit(after: &Note, before: &[u16], splices: &[Splice], folds: bool, 
     let mut lines = std::collections::BTreeSet::new();
     for (a, b) in touched { lines.extend(line_of(a)..=line_of(b)); }
     apply_lines(after, &mut ts, &mut tp, owner, Some(&Edited { lines, objects, folds: folds || lines_moved }))?;
-    for tx in [ts, tp] {
-        if tx.pending_ops() == 0 { tx.rollback(); } else { tx.commit_with(CommitOptions::default().with_message(message.to_string()).with_time(time)); }
-    }
-    Ok(())
+    Ok((commit_hash(ts, message, time), commit_hash(tp, message, time)))
 }
 
 /// A shared document's text, as a note's (`\n` for each block after the first).
 pub fn document_text<D: ReadDoc>(doc: &D) -> Result<String> { Ok(lines(doc, &root(doc, "text", ObjType::Text)?)?.text) }
-
-/// A document as it was at `base`, to save into and merge back. A fork keeps its document's own actor, so a save adds no
-/// actors to its history, unless that actor has made changes since `base` (its change numbers would clash).
-fn fork(doc: &automerge::Automerge, base: &[automerge::ChangeHash]) -> Result<automerge::Automerge> {
-    let mut f = doc.fork_at(base)?;
-    let mine = doc.get_actor();
-    if !doc.get_changes(base).iter().any(|c| c.actor_id() == mine) { f.set_actor(mine.clone()); }
-    Ok(f)
-}
 
 /// `save_edit` for an editor whose text is the documents' as they were at `base`: when they've changed since (a change
 /// from elsewhere the editor hasn't taken in yet), the edit is made there and merged, so neither is undone. Returns
@@ -222,11 +252,11 @@ pub fn save_edit_at(after: &Note, before: &[u16], splices: &[Splice], folds: boo
         save_edit(after, before, splices, folds, shared, personal, owner, message, time)?;
         return Ok((shared.get_heads(), personal.get_heads()));
     }
-    let (mut s, mut p) = (fork(shared, &base.0)?, fork(personal, &base.1)?);
-    save_edit(after, before, splices, folds, &mut s, &mut p, owner, message, time)?;
-    shared.merge(&mut s)?;
-    personal.merge(&mut p)?;
-    Ok((s.get_heads(), p.get_heads()))
+    // Made where `base` is, in place, so the edit's change merges with what came since, as a fork there merged back
+    // would, without copying the documents' history (a fork of a long note's took half a second on a Mac, seconds on
+    // a phone, and the screen waited for it whenever a change from elsewhere came in while typing).
+    let (s, p) = save_edit_in(after, before, splices, folds, shared, personal, owner, message, time, Some(base))?;
+    Ok(since(base, s, p))
 }
 
 /// What happened to the note's text between two versions of its shared document, as its patches have it: each

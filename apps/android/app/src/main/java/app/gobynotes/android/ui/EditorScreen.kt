@@ -233,7 +233,9 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
     // didn't; put changes in as edits of the text (as the Mac's NoteTextView+Changes does) when the editing rules move
     // into the core (rust-core step 8).
     DisposableEffect(id) {
-        Sync.flushers[id] = { save() }
+        // Sync saves what's waiting before it takes a change in: the library's editor has written it all already, and
+        // a save there would hold the main thread for sync's (and sync for it).
+        if (!editor.isBound) Sync.flushers[id] = { save() }
         onDispose { Sync.flushers.remove(id); Sync.leave(id); editor.close() }
     }
     LaunchedEffect(id) {
