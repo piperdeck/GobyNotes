@@ -1,0 +1,124 @@
+# Checklist widgets, in place of smart checklists
+
+## Context
+
+Smart checklists keep Done sections as ordinary lines in the note. After every edit the core works out the checklist groups, moves checked lines, and maintains stored copies of unchecked parents (`core/src/editor/smart_checklists.rs`, 843 lines, plus guards in the input loop). It's slow, and because checking *moves text*, two devices tidying at once have duplicated lines (fixed for opening a note on 2026-12-23, still possible when both check the same item).
+
+A checklist becomes a **widget**: one object on one line of the note, with an editable container of items and a foldable, read-only Done container under it. Checking only sets a flag; Done is worked out from the list.
+
+**Decided by Piper:** one stored list with Done derived; items plus plain notes inside; existing groups with a Done section are converted; core and Mac first, then Android and Windows, with nothing merged until all three can edit the widget.
+
+## What it does
+
+**Making one**
+- `;checklist` on an empty line makes an empty widget with one item to type in.
+- A new command, Make Checklist Widget, turns the selected checklist lines, and what's nested under them, into one.
+- The setting is now **Automatically create checklist widgets** (per user, synced, **on by default**). When on:
+  - Giving lines the checklist style (`-[`, the style picker, the list command) makes a widget with those lines as its items. An empty line gives an empty widget.
+  - **Pasting checklist Markdown** makes widgets too: each run of `- [ ]` / `- [x]` lines, with what's nested under it, becomes one. Pasted inside a widget, they're items of that widget. Plain Paste leaves the text as it is.
+- When off, both make ordinary checklist lines, which just tick in place. The per-note choice goes.
+- A whole widget copied from Goby pastes as a widget, whatever the setting. Items copied out of one paste as checklist Markdown does.
+
+**Inside**
+- **Top-level lines are always checklist items.** Body text and bullets can only be nested under an item. All can have formatting, links, tags and stamps. No headings, quotes, code blocks, images, tables or widgets: those inputs do nothing, and pasted ones become plain nested lines.
+- **Taking the checklist style off a top-level line splits the widget** into one above and one below, with that line between them as an ordinary line of the note. What's nested under the line goes out with it. No empty widget is left when it was the first or last line.
+- Everything else that would leave a top-level line without the style follows that rule:
+  - Return on an empty top-level item leaves the widget at the end, or splits it in the middle.
+  - Backspace at the start of a top-level item splits the widget. In a widget of one empty item, it removes the widget.
+  - Outdenting a nested body or bullet line to the top level splits the widget there.
+- The first item can't be indented.
+- Two widgets that end up next to each other stay separate.
+- Arrow keys go in and out at the edges, as with tables.
+
+**Selecting**
+- Within one item, a selection is ordinary text.
+- **A selection from one item to another takes both items whole, and every visible line between.** It's highlighted that way, and copying, cutting, deleting and typing over it act on exactly those lines. Checked items hidden in Done aren't included.
+- A selection from outside the widget into it takes the whole widget, Done included.
+
+**Done**
+- A line is in Done when it, or an item it's nested under, has every checkbox in its subtree checked. Otherwise it's in the editable list.
+- Checking an item checks everything under it. Unchecking one unchecks its checked parents too.
+- Done shows items in list order, under faded parents where a parent isn't done. Those parents are drawn, never stored. Checking one checks the real item.
+- Unchecking puts an item back where it was. ✕, Uncheck All and Delete All stay.
+- Done starts folded. Folding stays personal, as the widget line's own entry in `collapsed`.
+
+**Dissolving** puts every item back as ordinary lines, in order, at the widget's indentation, with their checks.
+
+**Lost compared with today**
+- Done isn't in the order things were checked.
+- Items inside a widget can't be folded in this version. A fold inside a shared object would fold for everyone.
+- Part of one item and part of another can't be selected together (see Selecting).
+
+**Sum and count**
+- Both get **Ignore checklist widgets** beside Ignore tables, the only two widgets that have that option. It skips checklist widgets only, never checklist-styled lines in the note.
+- Off by default for both, so the checklists they count today still count. (Sum ignores tables by default; this one differs.)
+- Ignore Folded also skips a widget's Done items while its Done is folded.
+
+## Data and sync
+
+- A widget with `kind: "checklist"` and `content`, itself in the note format's shape: `{text, styles, bold, …, links, tags, stamps}`. No `formatVersion` change: older apps keep it as an unknown widget.
+- In Automerge, `content` holds its own `text` (with blocks and marks) and `objects`, so two people typing in one checklist merge by character, and a check is one block's attribute. `update_text`, `ranges` and `objects` in `core/src/sync.rs` already take the text they work on. Split the line-block writing out of `apply_lines`, and the text/lines/marks reading out of `read`, so both levels use the same code.
+- **Protocol 4.** An older app would go on making Done sections in shared notes, so it has to update to sync. Bump `core/src/api.rs` and the server's protocol list; the mapping number stays 2 with an addition.
+- Two people editing at once can leave a top-level line without the checklist style. It's shown as it is, and splits the widget the next time that line is edited. Repairing it on arrival would have every device moving text at once, which is what duplicated lines before.
+- `sum` and `count` gain `ignoreChecklistWidgets` (`false` when missing).
+- A new synced setting, `autoChecklistWidgets` (bool, `true`), as `format/Settings.md` requires a new name when a key's meaning changes. The old `smartChecklists` is ignored, so someone who had smart checklists off gets the new default. A note's own `smartChecklists`, `checklist` marks and item `id`s are read only to convert, then dropped.
+
+**Converting old notes.** In the library, once per note, at load and when an old document arrives; never on opening an editor, and never by a viewer.
+- Two devices will convert the same note independently, so this must not duplicate. The widget **reuses the Done header's existing U+FFFC and its object's hex key** (`checklist/<key>` → `widgets/<key>`), and the group's other lines are deleted. Both devices then make the same marks and deletions, and Automerge keeps one `content`.
+- Stored copies are resolved with the existing `Work::dissolve` logic, moved into the converter; it's the one piece of `smart_checklists.rs` that survives.
+- Known limit: an edit made offline to an old item, on a device that hasn't converted yet, is lost if another device converts first. Release note: sync every device before updating.
+
+## Core (`core/src/editor/`)
+
+New `checklist_widget.rs`, following `CellCursors` and `input_at_cells` in `tables.rs`:
+- `checklist_editor(at)` gives an `Editor` holding only the lines not in Done, and remembers where the hidden blocks go.
+- `input_at_checklist` runs an input in it, weaves the hidden lines back, and changes the widget as one change to the note, so undo and the journal are the outer editor's. Runs of typing join as they do in the note.
+- **Weaving rule**, for typing, deleting and moving lines: a hidden block belongs to the visible line above it. If that line is deleted, the block goes to the one before; if the line is moved, hidden lines nested under it follow.
+- **Indenting runs on the whole list, hidden lines included**, through the note's own `shift_indent` (`indentation.rs`), so the rule is the same one and not a copy. Indenting takes a child only when it's exactly one level under a parent that moves, so over-indented children stay put; outdenting takes every nested line.
+- After each input, a top-level line without the checklist style splits the widget, in the same undo step. One check covers every way it can happen.
+- `selection_in_checklist` widens a selection across items to whole lines, so all three apps agree.
+- `done_rows(at)` gives the rows to draw: text, formatting, indent, and whether it's a context parent.
+- Inputs: `MakeChecklist`, `DissolveChecklist { at }`; `ToggleChecked`, `DeleteDoneItem`, `UncheckDone` and `DeleteDone` act on the widget's lines.
+- `received.rs`: a counterpart of `settle_table`, so a change from elsewhere to a widget being edited merges and undo survives.
+
+**Deleted:** `smart_checklists.rs`, and `guard`, `refuses`, `guarded`, `refused`, `tidy`, `conform`, `off_done_items` and their calls in `mod.rs`, `recorded.rs`, `paste.rs`, `checklists.rs`, `ffi.rs` and `core/cxx/src/lib.rs`.
+
+**Everything that reads a note's text must see inside:** sum and count (`widgets.rs`, with the new option, also in the Mac's options popovers in `NoteTextView+Widgets.swift` and `NoteWidget.swift`, and Android's `Widgets.kt` and `WidgetOptions.kt`), math, search, titles, previews and tags (`display.rs`), links and image collection (`links.rs`, `engine.rs`), Markdown (`markdown.rs`: all items in order, `- [ ]` and `- [x]`), and the Mac's HTML/PDF export.
+
+## Steps
+
+Branch `cross-platform/smart-checklists/changes` in this worktree. Regular commits; built and tested here, not installed, since it's a worktree.
+
+1. **Record it:** `specs/initiatives/checklist-widgets.md` with this design.
+2. **Mac spike, thrown away if it fails.** Put a second `NoteTextView` over an attachment, backed by a core editor and sending its edits to the parent. `TableView` shows the overlay pattern, and `NoteTextView` is already made without a window in several places. Check typing, input methods, arrow keys in and out, height changes, undo and first responder. **This is the biggest risk.** If `NoteTextView` can't nest, stop and come back to Piper before building a separate editor.
+3. **Format and sync:** documents in `format/`, schema, fixtures, nested read and write, protocol 4 on core and server.
+4. **Core editor:** the widget, weaving, readers and the setting.
+5. **Conversion**, with the two-device test, tried on a copy of the real library (`core/tests/real_notes.rs`).
+6. **Mac:** `ChecklistView` (nested editor and Done container), menus, setting, export. Delete `SmartChecklists.swift`, `NoteTextView+SmartChecklists.swift` and `ChecklistMark.swift`. **Piper tries it here, before the other apps start.**
+7. **Android:** tables there open a full-screen editor, which is wrong for a checklist, so it needs its own spike: a nested `NoteEditText` over the line.
+8. **Windows:** a nested `NoteEdit`, laid over as `TableView.cpp` is.
+9. **Finish:** old core code and app remnants gone, specs (new `checklist-widget.md`; `smart-checklists.md` to `old/`), changelogs. Merge only when Piper asks.
+
+## Verification
+
+- **Core tests:**
+  - Weaving: delete, join and move around hidden lines.
+  - Indenting: a child one level under moves, an over-indented one stays, both outdent, each with the child visible and hidden.
+  - Splitting: at the first, middle and last line, with nested and checked lines, by each way in, and undone in one step.
+  - Selections across items: copy, cut, delete and type over.
+  - Pasted Markdown with the setting on and off, mixed with other text, and inside a widget.
+  - Ignore checklist widgets on and off, beside checklist-styled lines that still count.
+  - Derived Done with nested notes, undo of each command, dissolve then make gives the same list.
+- **Documents:** `check_documents` already compares every edit with the Automerge documents.
+- **Sync tests:** two devices check the same item, check different items, type in one item, and convert the same old note while apart. No line is ever duplicated or lost.
+- **Conversion:** old fixtures, and a copy of the real library: every item's text and checked state before equals after.
+- **Speed:** `core/tests/edit_speed.rs` and the Mac's `TypingPerf`, before and after, for a long note with a 200-item checklist. The widget is rewritten as JSON on each keystroke, as a table cell is, so this needs measuring.
+- **Apps:** `scripts/check-all.sh`; `swift run GobyChecks`, with `SmartChecklistTests` replaced; Android on the `stickler` emulator; Windows in the VM. Then by hand on the Mac: make, type, check, fold Done, uncheck, dissolve, undo, and two synced windows.
+
+## Where it's got to
+
+- 2026-12-23 — Design approved by Piper. Next: the Mac spike (step 2).
+
+## Changes
+
+- 2026-12-23 — Started: checklist widgets are to replace [smart checklists](../features/smart-checklists.md).
