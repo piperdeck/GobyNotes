@@ -55,7 +55,7 @@ fn agree(v: &View) -> Done {
     unsafe {
         for k in 0..c.line_count() {
             let r = v.doc.Range2(c.start(k) as i32, c.start(k) as i32)?;
-            same!((r.GetPara2()?.GetLeftIndent()? / 0.75).round(), left((c.indent(k), c.lines[k].has_marker(), false)), "line {k}'s indent");
+            same!((r.GetPara()?.GetLeftIndent()? / 0.75).round(), left((c.indent(k), c.lines[k].has_marker(), false)), "line {k}'s indent");
             for (a, b, face) in v.runs(k) {
                 // (Past the end is RichEdit's own last character.)
                 if a >= c.text.len() { continue; }
@@ -268,6 +268,7 @@ fn text_richedit_puts_in_is_typed_once(g: &Rc<Gfx>) -> Done {
     agree(v)?;
     // Over what was there, an object with it (the emoji panel, dictation).
     put(v, 0, 2, "👍")?;
+    v.shared.strayed.set(true);
     v.reconcile()?;
     same!(String::from_utf16_lossy(&v.ed.content.text), "👍b", "typed over");
     agree(v)?;

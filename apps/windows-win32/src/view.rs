@@ -61,6 +61,8 @@ pub struct View {
     gfx: Rc<Gfx>,
     pub look: Look,
     scale: f32,
+    /// How much of `scale` RichEdit doesn't get from the screen's own. It scales text by it, but not indents.
+    zoom: f32,
     is_cell: bool,
     pub focused: bool,
     /// The caret's in the on half of its blink.
@@ -102,7 +104,7 @@ impl View {
         unsafe { services.OnTxInPlaceActivate(&mut { area })?; services.OnTxUIActivate()?; }
         let selection = unsafe { doc.GetSelection2()? };
         let mut v = View {
-            services, _host: host, shared, doc, selection, ed, bound, gfx, look, scale, is_cell, focused: false, lit: true, composing: false,
+            services, _host: host, shared, doc, selection, ed, bound, gfx, look, scale, zoom: 1.0, is_cell, focused: false, lit: true, composing: false,
             faces: HashMap::new(), places: HashMap::new(), sizes: BTreeMap::new(), folds: vec![], foldable: BTreeSet::new(),
             labels: HashMap::new(), widgets: HashMap::new(), tables: BTreeMap::new(), cell: None,
         };
@@ -113,6 +115,7 @@ impl View {
             let dc = GetDC(None);
             let dpi = GetDeviceCaps(Some(dc), LOGPIXELSY);
             ReleaseDC(None, dc);
+            v.zoom = scale * 96.0 / dpi as f32;
             v.send(EM_SETZOOM, (scale * 96.0).round() as usize, dpi as isize);
         }
         v.reload()?;
@@ -184,7 +187,11 @@ impl View {
             let gone = |at: usize| at >= c.at && at < c.at + c.removed;
             self.sizes = std::mem::take(&mut self.sizes).into_iter().filter(|(at, _)| !gone(*at)).map(|(at, s)| (c.map(at), s)).collect();
             for f in &mut self.folds { *f = (c.map(f.0), c.map(f.1)); }
-            if let Some(cell) = &mut self.cell { if gone(cell.at) { self.cell = None; } else { cell.at = c.map(cell.at); } }
+            // (A table with a change in it is put in place of itself.)
+            if let Some(cell) = &mut self.cell {
+                if !gone(cell.at) { cell.at = c.map(cell.at); }
+                else if !c.objects.iter().any(|(at, o)| c.at + at == cell.at && o.list == "tables") { self.cell = None; }
+            }
         }
         let c = &self.ed.content;
         let mut dirty: BTreeSet<usize> = touched.iter().flat_map(|(a, b)| c.line_of(*a)..=c.line_of(*b)).collect();
@@ -269,8 +276,8 @@ impl View {
             let whole = self.range(start, end)?;
             if !self.places.contains_key(&place) {
                 let p = whole.GetPara()?.GetDuplicate()?;
-                p.SetIndents(0.0, pt(left(place)), 0.0)?;
-                p.SetSpaceBefore(if place.2 { pt(6.0) } else { 0.0 })?;
+                p.SetIndents(0.0, pt(left(place)) * self.zoom, 0.0)?;
+                p.SetSpaceBefore(if place.2 { pt(6.0) * self.zoom } else { 0.0 })?;
                 self.places.insert(place, p);
             }
             whole.SetPara(&self.places[&place])?;
@@ -425,6 +432,8 @@ impl View {
             return Ok(out);
         }
         match message { WM_IME_STARTCOMPOSITION => self.composing = true, WM_IME_ENDCOMPOSITION => self.composing = false, _ => {} }
+        // (It doesn't tell of everything it changes.)
+        if message == WM_IME_ENDCOMPOSITION { self.shared.strayed.set(true); }
         let (how, out) = self.send(message, w.0, l.0);
         self.reconcile()?;
         Ok((how == S_OK).then_some(out))
