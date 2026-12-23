@@ -46,10 +46,9 @@ import app.gobynotes.android.format.Markdown
 import app.gobynotes.android.format.TagParser
 import app.gobynotes.android.format.title
 
-/** Archived notes, newest first, and the trash. Tap to read; long-press to select several. */
+/** Archived notes, newest first, or the trash. Tap to read; long-press to select several. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-/** The archive or the trash, newest first. */
 fun ArchiveScreen(trash: Boolean, open: (String) -> Unit, openDrawer: () -> Unit) {
     val library = Library.shared
     val all by library.notes.collectAsState()
@@ -63,9 +62,11 @@ fun ArchiveScreen(trash: Boolean, open: (String) -> Unit, openDrawer: () -> Unit
     var confirm by remember { mutableStateOf(false) }
 
     val terms = query.split(Regex("\\s+")).filter { it.isNotEmpty() }
-    val shown = all.values.filter { if (trash) it.isTrashed else it.isArchived }
-        .sortedByDescending { if (trash) it.trashedAt else it.archivedAt }
-        .filter { tag == null || Library.shared.tags(it.id).any { t -> TagParser.key(t) == TagParser.key(tag!!) } }
+    val shown = remember(all, trash, tag) {
+        all.values.filter { if (trash) it.isTrashed else it.isArchived }
+            .map { it to (if (trash) it.trashedAt else it.archivedAt) }.sortedByDescending { it.second }.map { it.first }
+            .filter { tag == null || Library.shared.tags(it.id).any { t -> TagParser.key(t) == TagParser.key(tag!!) } }
+    }
     val notes = if (terms.isEmpty()) shown else Library.shared.search(terms, shown)
 
     val exportTo = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->

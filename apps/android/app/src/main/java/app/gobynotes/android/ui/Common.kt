@@ -135,9 +135,16 @@ fun NoteCard(note: Note, selected: Boolean = false, onClick: () -> Unit, onLongC
     }
 }
 
+/** Cards' images, decoded once: a card scrolled back into view shows its image at once, so the grid doesn't move
+ * under the finger as it arrives. */
+private val thumbnails = object : android.util.LruCache<String, Bitmap>(32 * 1024 * 1024) {
+    override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
+}
+
 @Composable
 private fun Thumbnail(file: String) {
-    val bitmap by produceState<Bitmap?>(null, file) {
+    val bitmap by produceState(thumbnails.get(file), file) {
+        if (value != null) return@produceState
         value = withContext(Dispatchers.IO) {
             runCatching {
                 val f = Library.shared.imageFile(file)
@@ -145,7 +152,8 @@ private fun Thumbnail(file: String) {
                 BitmapFactory.decodeFile(f.path, bounds)
                 var sample = 1
                 while (bounds.outWidth / (sample * 2) >= 480) sample *= 2
-                BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = sample })
+                // Uploaded to the GPU here rather than on the frame that first draws it.
+                BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = sample })?.also { it.prepareToDraw(); thumbnails.put(file, it) }
             }.getOrNull()
         }
     }

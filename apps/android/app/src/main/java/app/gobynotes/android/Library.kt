@@ -48,8 +48,14 @@ class Library(private val root: File) {
         purgeTrash()
     }
 
-    /** What lists show of a note: its title, lines, preview and tags (the core's). */
-    fun summary(id: String): NoteSummary? = core.summary(id)
+    /** What lists show of a note: its title, lines, preview and tags (the core's), worked out once for each version
+     * of the note: the grid asks again for each card as it scrolls into view. */
+    fun summary(id: String): NoteSummary? {
+        val note = _notes.value[id]
+        summaries[id]?.let { (of, summary) -> if (of === note) return summary }
+        return core.summary(id)?.also { if (note != null) summaries[id] = note to it }
+    }
+    private val summaries = java.util.concurrent.ConcurrentHashMap<String, Pair<Note, NoteSummary>>()
 
     /** A note's title where it needs some name (a note link, an exported file): its title, else its first line. */
     fun label(id: String): String = summary(id)?.title.orEmpty()
@@ -132,8 +138,8 @@ class Library(private val root: File) {
             }
         }
         // shortcut: Android's link chips read titles when they're drawn, so they aren't redrawn when one changes; redraw
-        // them here once Linked from is built on Android.
-        override fun linksChanged(ids: List<String>) {}
+        // them here once Linked from is built on Android. What these notes' cards show of their links is worked out again.
+        override fun linksChanged(ids: List<String>) { for (id in ids) summaries.remove(id) }
     }
 
     /** Stores image bytes under the name every Goby gives them: the first 32 hex digits of their SHA-256. */
@@ -164,7 +170,8 @@ class Library(private val root: File) {
 
     val active get() = _notes.value.values.filter { it.isActive }
     /** Starred first, then the rest, each most recently changed first, as in the Mac's All Notes. */
-    fun sorted(notes: Collection<Note>) = notes.sortedWith(compareByDescending<Note> { it.starred }.thenByDescending { it.modifiedAt })
+    fun sorted(notes: Collection<Note>) = notes.map { Triple(it, it.starred, it.modifiedAt) }
+        .sortedWith(compareByDescending<Triple<Note, Boolean, Instant>> { it.second }.thenByDescending { it.third }).map { it.first }
 
     /** Every tag used in notes that aren't trashed, most used first. */
     fun tagCounts(): List<Pair<String, Int>> {

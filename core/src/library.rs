@@ -381,8 +381,11 @@ impl NoteLibrary {
         d.saved = heads;
     }
 
-    /// Stores what's changed in the note's documents and its device's keys, and its cache.
-    fn store_all(&self, id: &str, held: &mut Held, device: &Note) {
+    /// Stores what's changed in the note's documents and its device's keys, and its cache (unless `cache` is false: a
+    /// note open in an editor has its cache written when the editor closes, `closed`).
+    fn store_all(&self, id: &str, held: &mut Held, device: &Note) { self.store_some(id, held, device, true) }
+
+    fn store_some(&self, id: &str, held: &mut Held, device: &Note, cache: bool) {
         if let Some(docs) = held.docs.as_mut() {
             self.store(&format!("docs/{id}/shared"), &mut docs.shared);
             self.store(&format!("docs/{id}/personal"), &mut docs.personal);
@@ -391,7 +394,7 @@ impl NoteLibrary {
             self.host.put(format!("docs/{id}/device"), Json::Object(device.clone()).to_string().into_bytes());
             held.device = device.clone();
         }
-        self.write_cache(id, &held.note);
+        if cache { self.write_cache(id, &held.note); }
     }
 
     // Saving
@@ -418,9 +421,24 @@ impl NoteLibrary {
 
     fn write_into(&self, id: &str, held: &mut Held, n: &Note, message: Option<&str>) -> Result<()> {
         let role = self.roles.read().unwrap().get(id).cloned();
+        let text: Vec<u16> = held.note.get("text").and_then(Json::as_str).unwrap_or("").encode_utf16().collect();
+        // Only keys beside its content changed (an app's save of the note open in its editor, with a new `modifiedAt`;
+        // a color; a star): written as an editor's edit is, without reading a long text back from the documents to
+        // compare it, which took a 20,000-character note a quarter of a second.
+        let content_same = crate::editor::content::owned_keys().all(|k| n.get(k) == held.note.get(k));
         let docs = self.docs(id, held)?;
-        let base = (docs.shared.doc.get_heads(), docs.personal.doc.get_heads());
         let (message, time) = (message.unwrap_or_default(), crate::engine::now());
+        if content_same && role.as_deref() != Some("viewer")
+            && sync::save_edit(n, &text, &[], false, &mut docs.shared.doc, &mut docs.personal.doc, role.as_deref() != Some("editor"), message, time).is_ok() {
+            let device = device_keys(n);
+            let note = note::canonical(n.clone());
+            debug_assert_eq!(Some(&note), read(&docs.shared.doc, &docs.personal.doc, &device, id).ok().as_ref(), "the documents read as the note saved");
+            held.note = note;
+            let editing = self.editing.lock().unwrap().contains_key(id);
+            self.store_some(id, held, &device, !editing);
+            return Ok(());
+        }
+        let base = (docs.shared.doc.get_heads(), docs.personal.doc.get_heads());
         if role.as_deref() == Some("viewer") {
             // A viewer's own values only: what it would change in the shared document goes into a fork, thrown away.
             let mut fork = docs.shared.doc.fork();
@@ -920,6 +938,32 @@ mod tests {
         let writers = lib.with_docs(A, |s, _| s.get_changes(&[]).iter().map(|c| c.actor_id().clone()).collect::<std::collections::BTreeSet<_>>().len()).unwrap();
         // (The editor's, and one merged edit after each of the four saves.)
         assert!(writers <= 5, "{writers} writers");
+    }
+
+    /// A save that changes only keys beside the note's content (written without comparing its text, `write_into`) keeps
+    /// the content, and its keys are in the documents, as a library loading them again reads them.
+    #[test]
+    fn saving_only_other_keys_keeps_the_content() {
+        const A: &str = "0D0B8E1A-6A54-4B5E-9A39-2A1F6D7C9E07";
+        let host = Arc::new(Host::default());
+        let lib = NoteLibrary::new(host.clone());
+        lib.load();
+        let note = serde_json::json!({"id": A, "formatVersion": 2, "tags": [], "text": "Title\nsome *text*", "bold": [[6, 4]],
+            "styles": [{"line": 0, "style": "heading", "level": 1}], "modifiedAt": "2026-12-22T10:00:00Z"});
+        assert!(lib.save(note.to_string()));
+        let mut changed = note.clone();
+        changed["modifiedAt"] = "2026-12-22T11:00:00Z".into();
+        changed["color"] = "mint".into();
+        changed["someFutureKey"] = serde_json::json!({"kept": true});
+        assert!(lib.save(changed.to_string()));
+        for lib in [lib, { let again = NoteLibrary::new(host.clone()); again.load(); again }] {
+            let n: Json = serde_json::from_str(&lib.note(A.into()).unwrap()).unwrap();
+            assert_eq!(n["text"], "Title\nsome *text*");
+            assert_eq!(n["bold"], serde_json::json!([[6, 4]]));
+            assert_eq!(n["styles"], serde_json::json!([{"line": 0, "style": "heading", "level": 1}]));
+            assert_eq!((n["modifiedAt"].as_str(), n["color"].as_str()), (Some("2026-12-22T11:00:00Z"), Some("mint")));
+            assert_eq!(n["someFutureKey"], serde_json::json!({"kept": true}));
+        }
     }
 
     fn settings() -> crate::editor::ffi::EditSettings {

@@ -129,7 +129,6 @@ import app.gobynotes.android.format.Note
 import app.gobynotes.android.format.NoteLinkTarget
 import app.gobynotes.android.format.Obj
 import app.gobynotes.android.format.TagParser
-import app.gobynotes.android.format.isoDate
 import app.gobynotes.android.format.json
 import app.gobynotes.android.format.bool
 import app.gobynotes.android.format.str
@@ -138,7 +137,6 @@ import app.gobynotes.android.format.with
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
-import java.time.Instant
 
 /** A note, full screen in its color. Archived and trashed notes open read-only, with Restore. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -190,15 +188,21 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
     }
     val scroller = remember { NoteScroller(context, editor) }
 
+    // The note as the editor last wrote it, which is what writing it again would give.
+    val written = remember { arrayOfNulls<Note>(1) }
+
     /** Takes the editor's text into the note and saves it, if anything changed. */
     fun save(change: (Note) -> Note = { it }) {
         val base = note ?: return
         // The keyboard re-sends text it hasn't changed, and the editor writes ranges in its own order: the
-        // note only changes when what the editor holds differs from the note as the editor would write it.
+        // note only changes when what the editor holds differs from the note as the editor would write it (the
+        // note itself, when it was the editor's: making it again costs a long note tens of milliseconds a save).
         val fromEditor = if (readOnly) base else editor.content(base)
-        val edited = change(if (fromEditor == NoteContent.note(base, NoteContent.editable(base) { 0 })) base else fromEditor)
+        val unchanged = fromEditor == base || (base !== written[0] && fromEditor == NoteContent.note(base, NoteContent.editable(base) { 0 }))
+        val edited = change(if (unchanged) base else fromEditor)
         if (edited == base) return
-        note = edited.with("modifiedAt" to json(isoDate(Instant.now())))
+        note = edited.modified()
+        written[0] = note
         editor.trace("save: ${note!!.text.length} characters")
         library.save(note!!)
     }
