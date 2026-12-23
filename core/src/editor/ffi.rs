@@ -2,7 +2,7 @@
 //! inputs and edits (specs/old/edit-api.md, "The wire"). The `cxx` bridge for Qt carries the same records.
 
 use super::content::{Change, Content, LineData, Placed};
-use super::{CellRange, Edit, Editor, Effect, Input, Recorded, Settings, SmartQuotes, Table, TableOp};
+use super::{CellRange, ChecklistOp, Edit, Editor, Effect, Input, Recorded, Settings, SmartQuotes, Table, TableOp};
 use crate::CoreError;
 use crate::open_note::{FirstLine, NumberFormat, TextSpan};
 use crate::parse::Span;
@@ -56,6 +56,40 @@ pub enum EditInput {
     PasteNote { note: String },
     /// Text from another app with the formatting it came with, as a note: its Markdown is made structure.
     PasteRich { note: String },
+    /// Makes the selected checklist lines a checklist widget (with nothing selected, the list the caret's in).
+    MakeChecklist,
+    /// Puts the items of the checklist widget at `at` back as ordinary lines.
+    DissolveChecklist { at: u32 },
+    /// Checks or unchecks an item of the checklist widget at `at`, by its line in the whole list (`done_rows`).
+    ToggleChecklistItem { at: u32, line: u32 },
+    DeleteChecklistItem { at: u32, line: u32 },
+    /// Unchecks everything in the widget's Done, or deletes it.
+    UncheckChecklistDone { at: u32 },
+    DeleteChecklistDone { at: u32 },
+}
+
+/// What an input did in a checklist widget's list: to the note, and to the list. `inside`: the cursors are in the widget
+/// at `at`, where `list` says. Otherwise the caret's out in the note, where `edit` says.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ListEdit {
+    pub edit: EditResult,
+    pub list: EditResult,
+    pub at: u32,
+    pub inside: bool,
+}
+
+/// What a checklist widget's Done shows: its lines, as one change into an empty view, and what each is.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DoneInfo {
+    pub whole: TextChange,
+    pub rows: Vec<DoneRow>,
+}
+
+/// A line in Done: its line in the widget's whole list, and whether it's only there to show what's nested in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct DoneRow {
+    pub line: u32,
+    pub context: bool,
 }
 
 /// A change to a table (`TableOp`): rows and columns are counted from 0, sizes in points (none: the default).
@@ -121,6 +155,9 @@ pub struct EditSettings {
     pub widget_aliases: Vec<WidgetAlias>,
     /// Smart checklists, for notes that don't choose themselves.
     pub smart_checklists: bool,
+    /// Giving lines the checklist style, or pasting them, makes a checklist widget of them.
+    #[uniffi(default = false)]
+    pub auto_checklist_widgets: bool,
 }
 
 /// A smart checklist's Done section: where its header's line starts, everything it takes up, and how many checked
@@ -220,7 +257,8 @@ pub struct EditResult {
     pub changes: Vec<TextChange>,
     pub selection: Vec<TextSpan>,
     pub effects: Vec<EditEffect>,
-    /// Where the cursors in the table at the selection go (the main one first), when undo or redo puts several back.
+    /// Where the cursors in the table at the selection go (the main one first), when undo or redo puts several back. In a
+    /// checklist widget, each is at row and column 0, its span in the list's text; making one gives where the caret goes.
     pub cells: Vec<CellCaret>,
 }
 
@@ -302,6 +340,8 @@ pub struct NoteEditor {
     editor: Mutex<Editor>,
     /// An editor the library opened (`NoteLibrary::open`): what each call does is written into its note's documents.
     bound: Option<Bound>,
+    /// The editor of a checklist widget's list (`checklist_editor`): what it needs besides `editor`.
+    list: Option<Mutex<super::ChecklistEditor>>,
 }
 
 /// What ties an editor to its note in the library: each call's edits go into the note's documents (`write`). Public for
@@ -411,7 +451,7 @@ impl NoteEditor {
     /// An editor of the library's note `id`, whose edits go into the note's documents.
     pub(crate) fn bound(library: &Arc<crate::library::NoteLibrary>, id: String, settings: EditSettings) -> Result<Arc<Self>, CoreError> {
         let (editor, bound) = Bound::open(library, id, settings.into())?;
-        Ok(Arc::new(NoteEditor { editor: Mutex::new(editor), bound: Some(bound) }))
+        Ok(Arc::new(NoteEditor { editor: Mutex::new(editor), bound: Some(bound), list: None }))
     }
 }
 
@@ -423,7 +463,7 @@ impl NoteEditor {
         let note = crate::note::load(&file).map_err(|e| CoreError::NotANote(e.0))?;
         let mut editor = Editor::new(Content::from_note(note), settings.into());
         editor.conform(&[]);
-        Ok(Arc::new(NoteEditor { editor: Mutex::new(editor), bound: None }))
+        Ok(Arc::new(NoteEditor { editor: Mutex::new(editor), bound: None, list: None }))
     }
 
     pub fn input(&self, input: EditInput, selection: Vec<TextSpan>) -> EditResult {
@@ -577,7 +617,7 @@ impl NoteEditor {
     /// An editor of its own for a cell's text, put back with `set_cell` after each edit.
     pub fn cell_editor(&self, at: u32, row: u32, column: u32) -> Option<Arc<NoteEditor>> {
         let cell = self.ed().cell_editor(at as usize, row as usize, column as usize)?;
-        Some(Arc::new(NoteEditor { editor: Mutex::new(cell), bound: None }))
+        Some(Arc::new(NoteEditor { editor: Mutex::new(cell), bound: None, list: None }))
     }
     /// Puts a cell back from its editor. A run of these is one undo step, until `break_run`.
     pub fn set_cell(&self, at: u32, row: u32, column: u32, cell: Arc<NoteEditor>, selection: Vec<TextSpan>) -> EditResult {
@@ -608,6 +648,45 @@ impl NoteEditor {
         let mut many = many.0.lock().unwrap();
         let (edit, after) = self.ed().input_at_cells(&mut many, input.into(), &core_carets(&cursors), &spans(&selection));
         CellsEdit { edit: edit.into(), cursors: after.iter().map(caret).collect() }
+    }
+    /// Where the note's checklist widgets are.
+    pub fn checklists(&self) -> Vec<u32> { self.ed().checklists().into_iter().map(|at| at as u32).collect() }
+    /// An editor for the list of the checklist widget at `at`, holding the lines that show (those not in Done). It's
+    /// read as any other; what's done in it goes through this note's `input_at_checklist` and `record_at_checklist`.
+    pub fn checklist_editor(&self, at: u32) -> Option<Arc<NoteEditor>> {
+        let mut list = self.ed().checklist_editor(at as usize)?;
+        let mut editor = Editor::new(Content::plain(""), Settings::default());
+        list.swap(&mut editor);
+        Some(Arc::new(NoteEditor { editor: Mutex::new(editor), bound: None, list: Some(Mutex::new(list)) }))
+    }
+    /// Does `input` at every one of `cursors` (the main one first) in a widget's list.
+    pub fn input_at_checklist(&self, list: Arc<NoteEditor>, input: EditInput, cursors: Vec<TextSpan>) -> ListEdit {
+        list.with_list(|w| self.ed().input_at_checklist(w, input.into(), &spans(&cursors))).unwrap_or_default().into()
+    }
+    /// Takes in an edit the list's view made itself, as `record` does.
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_at_checklist(&self, list: Arc<NoteEditor>, location: u32, length: u32, with: String, lines: Vec<LineInfo>,
+                               before: Vec<TextSpan>, after: Vec<TextSpan>, how: RecordedEdit) -> ListEdit {
+        let change = change_from(location, length, &with, lines);
+        let how = match how { RecordedEdit::Step => Recorded::Step, RecordedEdit::Joined => Recorded::Joined, RecordedEdit::Unrecorded => Recorded::Unrecorded };
+        list.with_list(|w| self.ed().record_at_checklist(w, change, &spans(&before), &spans(&after), how)).unwrap_or_default().into()
+    }
+    /// Brings a list's editor up to date with its widget, now at `at`, after the note changed some other way (undo, another
+    /// device, Done's buttons), giving the changes to its view. None: there's no checklist widget there.
+    pub fn refresh_checklist(&self, list: Arc<NoteEditor>, at: u32, selection: Vec<TextSpan>) -> Option<EditResult> {
+        list.with_list(|w| w.refresh(&self.ed(), at as usize, &spans(&selection)))?.map(Into::into)
+    }
+    /// A selection as it is in this list: from one item to another, both and every line between, whole.
+    pub fn list_selection(&self, selection: TextSpan) -> TextSpan {
+        self.with_list(|w| w.selection(spans(&[selection.clone()])[0]).into()).unwrap_or(selection)
+    }
+    /// What the Done of the checklist widget at `at` shows.
+    pub fn done_rows(&self, at: u32) -> Option<DoneInfo> {
+        let d = self.ed().done_rows(at as usize)?;
+        Some(DoneInfo {
+            whole: whole(&Content::from_note(d.note)),
+            rows: d.lines.into_iter().map(|(line, context)| DoneRow { line: line as u32, context }).collect(),
+        })
     }
     /// The cells as a table of their own (its JSON), for the clipboard.
     pub fn cells_json(&self, at: u32, range: CellArea) -> Option<String> {
@@ -652,6 +731,16 @@ fn change_from(location: u32, length: u32, with: &str, lines: Vec<LineInfo>) -> 
 }
 
 impl NoteEditor {
+    /// Runs `f` on a list's editor, whole. None: this isn't one.
+    fn with_list<T>(&self, f: impl FnOnce(&mut super::ChecklistEditor) -> T) -> Option<T> {
+        let mut w = self.list.as_ref()?.lock().unwrap();
+        let mut ed = self.editor.lock().unwrap();
+        w.swap(&mut ed);
+        let out = f(&mut w);
+        w.swap(&mut ed);
+        Some(out)
+    }
+
     fn change_table(&self, at: u32, op: TableOp, selection: Vec<TextSpan>) -> EditResult {
         self.ed().input(Input::Table { at: at as usize, op }, &spans(&selection)).into()
     }
@@ -763,6 +852,7 @@ impl From<EditSettings> for Settings {
             widget_aliases: s.widget_aliases.into_iter().map(|a| (a.alias.to_lowercase(), a.name)).collect(),
             utc_offset_minutes: 0,
             smart_checklists: s.smart_checklists,
+            auto_checklist_widgets: s.auto_checklist_widgets,
         }
     }
 }
@@ -801,6 +891,12 @@ impl From<EditInput> for Input {
             EditInput::Complete { name } => Input::Complete { name },
             EditInput::InsertOperation { name } => Input::InsertOperation { name },
             EditInput::Paste { text, plain } => Input::Paste { text, plain },
+            EditInput::MakeChecklist => Input::MakeChecklist,
+            EditInput::DissolveChecklist { at } => Input::DissolveChecklist { at: at as usize },
+            EditInput::ToggleChecklistItem { at, line } => Input::Checklist { at: at as usize, op: ChecklistOp::Toggle { line: line as usize } },
+            EditInput::DeleteChecklistItem { at, line } => Input::Checklist { at: at as usize, op: ChecklistOp::Delete { line: line as usize } },
+            EditInput::UncheckChecklistDone { at } => Input::Checklist { at: at as usize, op: ChecklistOp::UncheckDone },
+            EditInput::DeleteChecklistDone { at } => Input::Checklist { at: at as usize, op: ChecklistOp::DeleteDone },
             EditInput::PasteRich { note } => Input::PasteRich { note: object(&note).unwrap_or_default() },
             EditInput::PasteNote { note } => Input::PasteNote {
                 note: serde_json::from_str::<Json>(&note).ok().and_then(|j| j.as_object().cloned()).unwrap_or_default(),
@@ -829,6 +925,10 @@ impl From<&Change> for TextChange {
     }
 }
 
+impl From<super::ChecklistEdit> for ListEdit {
+    fn from(e: super::ChecklistEdit) -> Self { ListEdit { edit: e.edit.into(), list: e.list.into(), at: e.at as u32, inside: e.inside } }
+}
+
 impl From<Edit> for EditResult {
     fn from(e: Edit) -> Self {
         EditResult {
@@ -845,10 +945,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_checklist_widget_is_edited_through_the_ffi() {
+        let settings = EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
+            widget_char: String::new(), widget_aliases: vec![], smart_checklists: false, auto_checklist_widgets: true };
+        let ed = NoteEditor::new(r#"{"id": "00000000-0000-4000-8000-000000000001", "formatVersion": 2, "text": ""}"#.into(), settings).unwrap();
+        let caret = |at| vec![TextSpan { location: at, length: 0 }];
+        let made = ed.input(EditInput::ToggleList { kind: "checklist".into() }, caret(0));
+        assert_eq!((made.selection[0].location, made.cells[0].span.clone()), (0, caret(0)[0].clone()));
+        let list = ed.checklist_editor(0).unwrap();
+        let e = ed.input_at_checklist(list.clone(), EditInput::Type { text: "milk".into(), kinds: None }, caret(0));
+        assert!(e.inside && ed.file().contains("milk") && list.file().contains("milk"));
+        assert_eq!(e.list.selection, caret(4));
+        assert_eq!(list.completion(4).map(|c| c.kind), None);
+        ed.input(EditInput::ToggleChecklistItem { at: 0, line: 0 }, caret(0));
+        assert_eq!(ed.done_rows(0).unwrap().rows, vec![DoneRow { line: 0, context: false }]);
+        assert_eq!(ed.refresh_checklist(list.clone(), 0, caret(4)).unwrap().changes.len(), 1);
+        assert_eq!(list.whole().text, "");
+        assert!(ed.input(EditInput::DissolveChecklist { at: 0 }, caret(0)).changes[0].text == "milk");
+        assert!(ed.refresh_checklist(list, 0, caret(0)).is_none());
+    }
+
+    #[test]
     fn a_note_is_edited_through_the_ffi() {
         let file = r#"{"id": "6F9619FF-8B86-D011-B42D-00C04FC964FF", "formatVersion": 2, "text": "one", "styles": [{"line": 0, "style": "bullet"}]}"#;
         let settings = EditSettings { auto_pairs: vec!["(".into()], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
-            widget_char: String::new(), widget_aliases: vec![], smart_checklists: false };
+            widget_char: String::new(), widget_aliases: vec![], smart_checklists: false, auto_checklist_widgets: false };
         let ed = NoteEditor::new(file.into(), settings).unwrap();
         let e = ed.input(EditInput::Return, vec![TextSpan { location: 3, length: 0 }]);
         assert_eq!(e.selection, vec![TextSpan { location: 4, length: 0 }]);
@@ -884,7 +1005,7 @@ mod tests {
     fn a_cell_is_edited_through_the_ffi() {
         let file = r#"{"id": "6F9619FF-8B86-D011-B42D-00C04FC964FF", "formatVersion": 2, "text": "\uFFFC", "tables": [{"location": 0, "cells": [["1", "2"]]}]}"#;
         let settings = EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
-            widget_char: String::new(), widget_aliases: vec![], smart_checklists: false };
+            widget_char: String::new(), widget_aliases: vec![], smart_checklists: false, auto_checklist_widgets: false };
         let ed = NoteEditor::new(file.into(), settings).unwrap();
         let cell = ed.cell_editor(0, 0, 1).unwrap();
         cell.input(EditInput::Type { text: "0".into(), kinds: None }, vec![TextSpan { location: 1, length: 0 }]);

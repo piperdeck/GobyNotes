@@ -85,3 +85,24 @@ fn keystrokes_in_a_long_math_area() {
     for _ in 0..20 { ed.math(); ed.completion(caret.location); }
     println!("  and {:.3} ms for its answers and what's offered", start.elapsed().as_secs_f64() * 50.0);
 }
+
+#[test]
+#[ignore]
+fn keystrokes_in_a_long_checklist_widget() {
+    let block = "some text with a sum of 12 and 30\n";
+    let list: Vec<String> = (0..200).map(|k| format!("{}item number {k}", if k % 3 == 2 { "\t" } else { "" })).collect();
+    let styles: Vec<_> = (0..200).map(|k| serde_json::json!({"line": k, "style": "checklist", "checked": k % 5 == 4})).collect();
+    let before = block.repeat(1000);
+    let at = before.len();
+    let note = serde_json::json!({"text": format!("{before}\u{FFFC}\n{before}"), "widgets": [{"location": at, "kind": "checklist",
+        "direction": "down", "content": {"text": list.join("\n"), "styles": styles}}]});
+    let mut ed = Editor::new(Content::from_note(note.as_object().unwrap().clone()), Settings::default());
+    let mut w = ed.checklist_editor(at).unwrap();
+    let mut caret = Span::new(w.content().end(80), 0);
+    let start = Instant::now();
+    for k in 0..200 {
+        let input = match k % 20 { 19 => Input::Return, 18 => Input::Backspace, _ => Input::Type { text: "a".into(), kinds: None } };
+        caret = ed.input_at_checklist(&mut w, input, &[caret]).list.selection[0];
+    }
+    println!("{} characters, a list of 200: {:.3} ms a keystroke", ed.content.text.len(), start.elapsed().as_secs_f64() * 5.0);
+}

@@ -41,7 +41,7 @@ fn untag(line: &str) -> (Option<Json>, &str) {
 }
 
 /// A note and its selection from the notation.
-fn note(s: &str) -> (Content, Span) {
+pub(super) fn note(s: &str) -> (Content, Span) {
     let mut text = String::new();
     let mut styles = Vec::new();
     let mut collapsed = Vec::new();
@@ -65,7 +65,7 @@ fn note(s: &str) -> (Content, Span) {
 }
 
 /// The notation for a note and its selection.
-fn show(c: &Content, sel: Span) -> String {
+pub(super) fn show(c: &Content, sel: Span) -> String {
     let mut out = String::new();
     for k in 0..c.line_count() {
         if k > 0 { out.push('\n'); }
@@ -87,7 +87,7 @@ fn show(c: &Content, sel: Span) -> String {
 fn editor(c: Content) -> Editor { Editor::new(c, Settings::default()) }
 
 /// Checks `edit` against a copy of `before` with its changes applied, as a front end applies them.
-fn replays(before: &Content, edit: &Edit, after: &Content) {
+pub(super) fn replays(before: &Content, edit: &Edit, after: &Content) {
     let mut copy = before.clone();
     for c in &edit.changes { copy.apply(c); }
     assert_eq!(&copy, after, "the changes, applied in order, don't make the note");
@@ -139,7 +139,7 @@ fn typing(before: &str, keys: &str, after: &str) -> Editor {
     ed
 }
 
-fn ty(s: &str) -> Input { Input::Type { text: s.into(), kinds: None } }
+pub(super) fn ty(s: &str) -> Input { Input::Type { text: s.into(), kinds: None } }
 
 // MARK: The model
 

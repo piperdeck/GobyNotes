@@ -196,7 +196,12 @@ impl Content {
     }
 
     /// The note, with this content.
-    pub fn to_note(&self) -> Note {
+    pub fn to_note(&self) -> Note { note::normalize(self.raw_note()) }
+
+    /// A checklist widget's `content`, when this is one's.
+    pub(super) fn to_widget_content(&self) -> Note { note::normalize_content(self.raw_note()) }
+
+    fn raw_note(&self) -> Note {
         let mut note = self.rest.clone();
         note.insert("text".into(), String::from_utf16_lossy(&self.text).into());
         let ranges = |kind: &str| -> Vec<Json> {
@@ -229,7 +234,7 @@ impl Content {
         note.insert("styles".into(), Json::Array(styles));
         note.insert("collapsed".into(), Json::Array(collapsed));
         note.insert("anchors".into(), Json::Array(anchors));
-        note::normalize(note)
+        note
     }
 
     /// Takes everything in `from` that isn't its text, formatting, objects on characters or lines.

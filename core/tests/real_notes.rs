@@ -141,7 +141,7 @@ fn typing_into_the_documents() {
     let n = note::load(&file).unwrap();
     let len = n["text"].as_str().unwrap().encode_utf16().count() as u32;
     let settings = || EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
-        widget_char: String::new(), widget_aliases: vec![], smart_checklists: false };
+        widget_char: String::new(), widget_aliases: vec![], smart_checklists: false, auto_checklist_widgets: false };
     let time = |ed: &NoteEditor| {
         let start = std::time::Instant::now();
         for i in 0..200u32 { ed.input(EditInput::Type { text: "x".into(), kinds: None }, vec![TextSpan { location: len / 2 + i, length: 0 }]); }

@@ -65,6 +65,7 @@ impl Editor {
 
     /// Deletes a selection. One of whole lines leaves the line after them its own style.
     fn delete_selection(&mut self, sel: Span) -> (Span, Run) {
+        if self.is_checklist && let Some(done) = self.delete_items(sel) { return done; }
         let c = &self.content;
         let (first, last) = (c.line_of(sel.location), c.line_of(sel.end()));
         if last > first && c.start(first) == sel.location && c.start(last) == sel.end() {

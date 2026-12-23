@@ -931,7 +931,7 @@ mod tests {
         lib.load();
         assert!(lib.save(serde_json::json!({"id": A, "formatVersion": 2, "tags": [], "text": "hello"}).to_string()));
         let settings = EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
-            widget_char: String::new(), widget_aliases: vec![], smart_checklists: false };
+            widget_char: String::new(), widget_aliases: vec![], smart_checklists: false, auto_checklist_widgets: false };
         let ed = lib.clone().open(A.into(), settings).unwrap();
         // Someone else's "X" at the end, arriving through sync.
         let theirs = lib.with_docs(A, |s, _| {
@@ -1039,7 +1039,7 @@ mod tests {
 
     fn settings() -> crate::editor::ffi::EditSettings {
         crate::editor::ffi::EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
-            widget_char: String::new(), widget_aliases: vec![], smart_checklists: false }
+            widget_char: String::new(), widget_aliases: vec![], smart_checklists: false, auto_checklist_widgets: false }
     }
 
     /// Someone else's change to the note's text: `removed` characters at `at` replaced by `text`, made from the

@@ -31,7 +31,7 @@ pub fn iso_stamp_text_at(stamp: &Note, offset_minutes: i32) -> String {
     format!("[{text}]")
 }
 
-pub const WIDGET_KINDS: [&str; 8] = ["sum", "count", "math", "end", "hr", "paste", "numlist", "toc"];
+pub const WIDGET_KINDS: [&str; 9] = ["sum", "count", "math", "end", "hr", "paste", "numlist", "toc", "checklist"];
 
 fn s<'a>(o: &'a Note, key: &str) -> &'a str { o.get(key).and_then(Json::as_str).unwrap_or("") }
 
@@ -40,7 +40,7 @@ pub fn widget_text(w: &Note, wc: char) -> String {
     let kind = w.get("kind").and_then(Json::as_str).unwrap_or("?");
     if kind == "hr" { return "---".into(); }
     if !WIDGET_KINDS.contains(&kind) { return format!("{wc}{kind}"); }
-    let has_direction = !matches!(kind, "end" | "hr" | "numlist" | "toc");
+    let has_direction = !matches!(kind, "end" | "hr" | "numlist" | "toc" | "checklist");
     let default = if has_direction && kind != "paste" { "both" } else { "down" };
     let direction = w.get("direction").and_then(Json::as_str).unwrap_or(default);
     let arrow = match direction { "up" => "↑", "left" => "←", "right" => "→", "both" => "↕", _ => "↓" };
@@ -214,6 +214,8 @@ pub fn table(t: &Note, o: &MarkdownOptions) -> String {
 /// `==`, `**`, `*` and `~~`, and objects as text (tags `#name`, links `[title](url)`, widgets by name, tables as
 /// Markdown tables, stamps in brackets); images left out. Ends with a line break unless empty.
 pub fn export(c: &Content, o: &MarkdownOptions) -> String {
+    let opened = super::checklist_widget::opened(c);
+    let c = opened.as_ref().unwrap_or(c);
     let count = c.line_count();
     let mut code = vec![false; count];
     for (a, b) in c.fenced_blocks() { for k in a..=b { code[k] = true; } }
@@ -584,7 +586,8 @@ pub fn import_content(mut c: Content, o: &ImportOptions) -> Content {
         let line = String::from_utf16_lossy(&c.text[c.start(k)..c.end(k)]);
         if let Some((kind, direction)) = parse_widget(&line, &o.widget_chars, o.aliases) {
             let range = Span::new(c.start(k), c.end(k) - c.start(k));
-            place(&mut c, range, "widgets", json!({"kind": kind, "direction": direction}));
+            let json = if kind == "checklist" { super::checklist_widget::empty() } else { json!({"kind": kind, "direction": direction}) };
+            place(&mut c, range, "widgets", json);
         }
     }
     let mut k = 0;
@@ -700,6 +703,8 @@ fn list_marker(line: &str) -> Option<(usize, String, Json, usize)> {
 /// `[title](url)` or a lone link's address, widgets by name, tables as Markdown, stamps in brackets), images left out,
 /// line breaks as new lines, and no Markdown for styles or formatting.
 pub fn plain(c: &Content, o: &MarkdownOptions) -> String {
+    let opened = super::checklist_widget::opened(c);
+    let c = opened.as_ref().unwrap_or(c);
     let lone = c.objects.values().filter(|x| x.list == "links").count() == 1 && c.text.len() == 1;
     let mut out = String::new();
     for at in 0..c.text.len() {

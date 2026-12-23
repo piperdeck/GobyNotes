@@ -282,7 +282,7 @@ fn normalize_widget(widget: &Note) -> Note {
 }
 
 /// A checklist widget's content: a note's `text`, with the lists that are on it only when they hold something.
-fn normalize_content(mut o: Note) -> Note {
+pub(crate) fn normalize_content(mut o: Note) -> Note {
     if !o.get("text").is_some_and(Json::is_string) { o.insert("text".into(), "".into()); }
     normalize_lists(&mut o);
     for key in ["bold", "italic"] { let list = spans(o.get(key)); set_non_empty(&mut o, key, list); }

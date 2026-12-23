@@ -61,7 +61,7 @@ pub(super) fn renew_ids(p: &mut super::content::Content) {
 
 impl Editor {
     /// Whether this note uses smart checklists: its own choice, or the setting.
-    pub fn smart_checklists(&self) -> bool { !self.is_cell && self.content.smart_checklists().unwrap_or(self.settings.smart_checklists) }
+    pub fn smart_checklists(&self) -> bool { !self.is_cell && !self.is_checklist && self.content.smart_checklists().unwrap_or(self.settings.smart_checklists) }
 
     /// Turns smart checklists on or off for this note (none: the setting decides), and puts its checklists in order.
     pub fn set_smart_checklists(&mut self, choice: Option<bool>, selection: &[Span]) -> Edit {

@@ -13,7 +13,7 @@ use serde_json::{Value as Json, json};
 
 /// What can be made from the list, by its name after the widget character, in the list's order: widgets, a numbered
 /// item, a table (before a table of contents, so `;t` offers it first) and date stamps.
-pub const MACROS: [&str; 11] = ["sum", "count", "math", "end", "hr", "paste", "numlist", "table", "toc", "now", "today"];
+pub const MACROS: [&str; 12] = ["sum", "count", "math", "end", "hr", "paste", "numlist", "table", "toc", "checklist", "now", "today"];
 const STAMPS: [&str; 2] = ["now", "today"];
 
 /// What's being typed that a list can complete: the widget list (a line holding only the widget character and a
@@ -65,8 +65,8 @@ impl Editor {
         MACROS.iter().copied().find(|m| *m == own && self.has_macro(m))
     }
 
-    /// A table's cell holds stamps and a `:paste`, and no other widget.
-    fn has_macro(&self, name: &str) -> bool { !self.is_cell || name == "paste" || STAMPS.contains(&name) }
+    /// A table's cell holds stamps and a `:paste`, and no other widget; a checklist widget, only stamps.
+    fn has_macro(&self, name: &str) -> bool { !(self.is_cell || self.is_checklist) || (name == "paste" && self.is_cell) || STAMPS.contains(&name) }
 
     /// What a list could complete at a caret at `at`, if anything.
     pub fn completion(&self, at: usize) -> Option<Completion> {
@@ -173,6 +173,10 @@ impl Editor {
                 (Span::new(range.location, 0), Run::Alone)
             }
             "table" => self.place_on_own_line(range, "tables", json!({"cells": [[""]]})),
+            "checklist" => {
+                let done = self.place_on_own_line(range, "widgets", super::checklist_widget::empty());
+                self.enter_new_checklist(range.location).unwrap_or(done)
+            }
             "paste" if self.is_cell => self.place(range, "widgets", json!({"kind": "paste", "direction": "down"})),
             kind => {
                 let direction = match kind { "sum" | "count" | "math" => "both", _ => "down" };
@@ -211,6 +215,8 @@ impl Editor {
     /// Inserts an object (a link, an image, a stamp, a widget…) in place of the selection. One that keeps to a line
     /// of its own gets one, with line breaks around it as needed.
     pub(super) fn insert_object(&mut self, list: &str, json: Note, sel: Span) -> Option<(Span, Run)> {
+        let is_checklist = list == "widgets" && json.get("kind").and_then(Json::as_str) == Some("checklist");
+        let json = if is_checklist && !json.contains_key("content") { super::checklist_widget::empty().as_object().cloned().unwrap() } else { json };
         let object = Placed { list: list.into(), json };
         if self.is_cell || !is_line_object(&object) { return Some(self.place(sel, list, Json::Object(object.json))); }
         let c = &self.content;
@@ -226,6 +232,7 @@ impl Editor {
         if !before { lines[0] = LineData { style: None, ..lines[0].clone() }; }
         let end = sel.location + at + 1;
         self.change(Change { at: sel.location, removed: sel.length, text, marks: Vec::new(), objects: vec![(at, object)], lines });
+        if is_checklist { return self.enter_new_checklist(end - 1); }
         Some((Span::new((end + 1).min(self.content.text.len()), 0), Run::Alone))
     }
 
@@ -268,7 +275,7 @@ impl Editor {
     pub(super) fn markdown_rule(&mut self, sel: Span) -> Option<(Span, Run)> {
         let c = &self.content;
         let line = c.line_of(sel.location);
-        if sel.length > 0 || sel.location != c.end(line) || c.lines[line].has_marker() || c.is_in_code(line) { return None; }
+        if self.is_checklist || sel.length > 0 || sel.location != c.end(line) || c.lines[line].has_marker() || c.is_in_code(line) { return None; }
         let text: String = String::from_utf16_lossy(&c.text[c.start(line)..c.end(line)]);
         let trimmed = text.trim_matches(|ch: char| ch == ' ' || ch == '\t');
         let first = trimmed.chars().next()?;

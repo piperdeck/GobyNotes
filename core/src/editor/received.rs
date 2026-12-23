@@ -53,7 +53,7 @@ fn settle_table(mine: (&Table, &Table), theirs: (&Table, &Table)) -> Option<(Tab
 
 /// Takes two changes made to the same note, and makes each what it is once the other has been made: mine then theirs,
 /// or theirs then mine, give the same note. False when they can't both stand, as they changed the same thing.
-fn pass(mine: &mut Made, theirs: &mut Made) -> bool {
+pub(super) fn pass(mine: &mut Made, theirs: &mut Made) -> bool {
     let (m, t) = (&mine.change, &theirs.change);
     let (before, after) = (m.at + m.removed <= t.at, t.at + t.removed <= m.at);
     // At one place, mine goes first, unless they put lines in above it, or it's to the line alone, which stays with the
@@ -61,7 +61,7 @@ fn pass(mine: &mut Made, theirs: &mut Made) -> bool {
     let theirs_first = t.text.last() == Some(&NEWLINE) || (m.text.is_empty() && !t.text.is_empty());
     if before && !(after && theirs_first) { return in_order(mine, theirs, true); }
     if after { return in_order(theirs, mine, false); }
-    both_in_table(mine, theirs)
+    both_in_table(mine, theirs) || both_in_checklist(mine, theirs)
 }
 
 /// `pass` for `x`, which is before `y` in the text.
@@ -97,6 +97,22 @@ fn both_in_table(mine: &mut Made, theirs: &mut Made) -> bool {
     (mine.inverse, theirs.inverse) = (now_theirs, now_mine);
     mine.change.objects[0].1.json = m.to_json();
     theirs.change.objects[0].1.json = t.to_json();
+    (mine.change.lines[0], theirs.change.lines[0]) = (m_line, t_line);
+    true
+}
+
+/// `pass` for changes to the same checklist widget.
+fn both_in_checklist(mine: &mut Made, theirs: &mut Made) -> bool {
+    let is_list = |c: &Change| c.removed == 1 && c.text == [OBJECT] && matches!(&c.objects[..], [(0, o)] if super::checklist_widget::is_checklist(o));
+    let all = [&mine.change, &mine.inverse, &theirs.change, &theirs.inverse];
+    if !all.iter().all(|c| is_list(c) && c.marks == mine.change.marks) { return false; }
+    let list = |c: &Change| c.objects[0].1.clone();
+    let Some((m, t)) = super::checklist_widget::settle_lists((&list(&mine.inverse), &list(&mine.change)), (&list(&theirs.inverse), &list(&theirs.change))) else { return false };
+    let Some((m_line, t_line)) = settle_line((&mine.inverse.lines[0], &mine.change.lines[0]), (&theirs.inverse.lines[0], &theirs.change.lines[0])) else { return false };
+    let (now_mine, now_theirs) = (mine.change.clone(), theirs.change.clone());
+    (mine.inverse, theirs.inverse) = (now_theirs, now_mine);
+    mine.change.objects[0].1 = m;
+    theirs.change.objects[0].1 = t;
     (mine.change.lines[0], theirs.change.lines[0]) = (m_line, t_line);
     true
 }
@@ -153,7 +169,8 @@ impl Editor {
         let len = self.content.text.len();
         let selection = selection.iter().map(|s| { let a = s.location.min(len); Span::new(a, s.length.min(len - a)) }).collect();
         let old = cells.and_then(|(at, _)| self.table(at));
-        let mut at = old.as_ref().and(cells).map(|(at, _)| at);
+        let old_list = cells.and_then(|(at, _)| self.checklist(at));
+        let mut at = cells.map(|(at, _)| at).filter(|_| old.is_some() || old_list.is_some());
         self.receiving = true;
         let selection = self.take(Content::from_note(note), edits, selection, &mut at);
         self.receiving = false;
@@ -165,11 +182,15 @@ impl Editor {
             edit.cells = placed(&old, &new, cursors);
             if !edit.cells.is_empty() { edit.selection = vec![Span::new(at, 0)]; }
         }
+        if let (Some(old), Some(at), Some((_, cursors))) = (old_list, at, cells) && let Some(cells) = self.moved_in_checklist(&old, at, cursors) {
+            edit.cells = cells;
+            edit.selection = vec![Span::new(at, 0)];
+        }
         edit
     }
 
     /// Makes the content `new`, moving `selection`, and the character at `follow` (none once it's gone).
-    fn take(&mut self, new: Content, edits: Option<&[(usize, usize, usize)]>, mut selection: Vec<Span>, follow: &mut Option<usize>) -> Vec<Span> {
+    pub(super) fn take(&mut self, new: Content, edits: Option<&[(usize, usize, usize)]>, mut selection: Vec<Span>, follow: &mut Option<usize>) -> Vec<Span> {
         // `removed` characters at `at` made what's there in `new`, `added` of them.
         let piece = |at: usize, removed: usize, added: usize| {
             let f = new.fragment(Span::new(at, added));

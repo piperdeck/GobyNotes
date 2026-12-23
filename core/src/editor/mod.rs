@@ -8,6 +8,9 @@
 
 pub mod content;
 pub use folding::FoldSection;
+mod checklist_widget;
+pub use checklist_widget::{ChecklistEdit, ChecklistEditor, ChecklistOp, DoneRows};
+pub(crate) use checklist_widget::{list_lines, opened_note};
 mod checklists;
 mod cursors;
 pub use cursors::merged;
@@ -36,6 +39,8 @@ pub use recorded::Recorded;
 mod triggers;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod checklist_widget_tests;
 
 use crate::note::Note;
 use crate::parse::Span;
@@ -62,6 +67,8 @@ pub struct Settings {
     pub utc_offset_minutes: i32,
     /// Smart checklists, for notes that don't say themselves (`Editor::smart_checklists`).
     pub smart_checklists: bool,
+    /// Giving lines the checklist style, or pasting them, makes a checklist widget of them.
+    pub auto_checklist_widgets: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -83,6 +90,7 @@ impl Default for Settings {
             widget_aliases: Vec::new(),
             utc_offset_minutes: 0,
             smart_checklists: false,
+            auto_checklist_widgets: false,
         }
     }
 }
@@ -161,6 +169,13 @@ pub enum Input {
     PasteRich { note: Note },
     /// Changes the table at `at`.
     Table { at: usize, op: TableOp },
+    /// Makes the selected checklist lines, and what's nested under them, a checklist widget: with nothing selected, the
+    /// whole list the caret is in.
+    MakeChecklist,
+    /// Puts the items of the checklist widget at `at` back as ordinary lines.
+    DissolveChecklist { at: usize },
+    /// Changes the checklist widget at `at`.
+    Checklist { at: usize, op: ChecklistOp },
 }
 
 /// Something for the front end to do besides changing its text.
@@ -178,7 +193,8 @@ pub struct Edit {
     pub selection: Vec<Span>,
     pub effects: Vec<Effect>,
     /// Where the cursors in the table at the selection go (the main one first), when undo or redo puts several back, or
-    /// a change from elsewhere moved them (`Editor::receive`).
+    /// a change from elsewhere moved them (`Editor::receive`). In a checklist widget, a cursor's row and column are 0, and
+    /// its span is in the list's text (`ChecklistEditor`); an input that makes a widget gives where the caret goes in it.
     pub cells: Vec<CellCursor>,
 }
 
@@ -210,6 +226,8 @@ pub struct Editor {
     pub settings: Settings,
     /// This is a table cell's own editor (`cell_editor`): its text is one line.
     is_cell: bool,
+    /// This is a checklist widget's own editor (`checklist_editor`): it holds items, and what's nested under them.
+    is_checklist: bool,
     /// What math works out (`math`), kept until a change.
     worked_out: std::cell::RefCell<Option<crate::widgets::Results>>,
     /// Closers put in by pairing, which typing the closer steps over.
@@ -237,6 +255,8 @@ pub struct Editor {
     trigger_changes: usize,
     /// What the next step's `cells` are.
     cell_cursors: Option<(Vec<CellCursor>, Vec<CellCursor>)>,
+    /// Where the cursors go in the checklist widget the input made, at the selection.
+    entering: Vec<CellCursor>,
     /// Every change made here since the journal was last taken, for the note's documents (`take_journal`). Changes
     /// from elsewhere (`receive`) aren't in it: they came from the documents.
     journal: Journal,
@@ -297,9 +317,9 @@ impl Editor {
 impl Editor {
     pub fn new(content: Content, settings: Settings) -> Editor {
         Editor {
-            content, settings, is_cell: false, worked_out: Default::default(), closers: BTreeSet::new(), dash_bullets: Vec::new(), typing: None, undo: Vec::new(), redo: Vec::new(),
+            content, settings, is_cell: false, is_checklist: false, worked_out: Default::default(), closers: BTreeSet::new(), dash_bullets: Vec::new(), typing: None, undo: Vec::new(), redo: Vec::new(),
             run_broken: false, output: Vec::new(), pending: Vec::new(), step_before: Vec::new(), effects: Vec::new(),
-            guarded: Vec::new(), refused: false, several: false, held: None, trigger_changes: 0, cell_cursors: None,
+            guarded: Vec::new(), refused: false, several: false, held: None, trigger_changes: 0, cell_cursors: None, entering: Vec::new(),
             journal: Journal::default(), receiving: false,
             #[cfg(test)]
             documents: None,
@@ -332,6 +352,8 @@ impl Editor {
             self.guarded = sections.into_iter().map(|s| s.range).collect();
         }
         let pasted = matches!(input, Input::Paste { .. } | Input::PasteNote { .. } | Input::PasteRich { .. });
+        let makes_widgets = self.settings.auto_checklist_widgets && !smart && !self.is_cell && !self.is_checklist
+            && matches!(input, Input::Type { .. } | Input::ToggleList(_) | Input::SetTextStyle(_) | Input::Paste { plain: false, .. } | Input::PasteNote { .. } | Input::PasteRich { .. });
         // Tab goes between the numbers of a math area.
         let term = match (&input, &selection[..]) {
             (Input::Tab | Input::Backtab, [sel]) => self.next_math_term(*sel, input == Input::Tab),
@@ -350,6 +372,9 @@ impl Editor {
             Input::SetTextStyle(ref style) => { self.unfold_at(&input, &selection); self.set_text_style(style, &selection) }
             Input::ToggleChecked { nested, at } => { self.unfold_at(&input, &selection); self.toggle_checked(&selection, nested, at.map(|a| a.min(len))) }
             Input::Table { at, op } => self.change_table(at, op).map(|run| (selection.clone(), run)),
+            Input::MakeChecklist => self.make_checklist(&selection),
+            Input::DissolveChecklist { at } => self.dissolve_checklist(at),
+            Input::Checklist { at, op } => self.change_checklist(at, op).map(|run| (selection.clone(), run)),
             Input::Reveal => { self.reveal(&selection.iter().flat_map(|s| [s.location, s.end()]).collect::<Vec<_>>()); Some((selection.clone(), Run::Alone)) }
             input => self.at_cursors(input, selection.clone(), typing, &dashes),
         };
@@ -362,6 +387,9 @@ impl Editor {
         let edited = !self.pending.is_empty();
         // Putting the checklists in order is part of the edit's own step.
         let done = done.map(|(after, run)| (merged(&if smart && edited { self.tidy(after, pasted) } else { after }), run));
+        let done = done.map(|(after, run)| (if makes_widgets { self.widgets_of_new_items(after) } else { after }, run));
+        let cells = std::mem::take(&mut self.entering);
+        if !cells.is_empty() { self.cell_cursors = Some((Vec::new(), cells.clone())); }
         let selection = match done {
             Some((after, run)) => { self.commit(run, after.clone()); after }
             None => selection,
@@ -372,7 +400,7 @@ impl Editor {
             let at: Vec<usize> = selection.iter().flat_map(|s| [s.location, s.end()]).collect();
             self.reveal(&at);
         }
-        Edit { changes: std::mem::take(&mut self.output), selection, effects: std::mem::take(&mut self.effects), ..Default::default() }
+        Edit { changes: std::mem::take(&mut self.output), selection, effects: std::mem::take(&mut self.effects), cells }
     }
 
     fn at_cursors(&mut self, input: Input, selection: Vec<Span>, typing: Option<Vec<String>>, dashes: &[usize]) -> Option<(Vec<Span>, Run)> {

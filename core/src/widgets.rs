@@ -91,7 +91,7 @@ fn utf16_offsets(text: &str) -> Vec<usize> {
 // MARK: Widgets
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind { Sum, Count, Math, End, Hr, Paste, Numlist, Toc, Unknown }
+pub enum Kind { Sum, Count, Math, End, Hr, Paste, Numlist, Toc, Checklist, Unknown }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction { Down, Up, Left, Right, Both }
@@ -109,11 +109,13 @@ pub struct SumOptions {
     pub ignore_quotes: bool,
     pub ignore_headings: bool,
     pub ignore_collapsed: bool,
+    /// Leaves out checklist widgets' items, never lines of the note styled as items.
+    pub ignore_checklist_widgets: bool,
 }
 
 impl Default for SumOptions {
     fn default() -> Self {
-        SumOptions { end_of_line: false, ignore_tables: true, ignore_code: true, ignore_quotes: true, ignore_headings: false, ignore_collapsed: false }
+        SumOptions { end_of_line: false, ignore_tables: true, ignore_code: true, ignore_quotes: true, ignore_headings: false, ignore_collapsed: false, ignore_checklist_widgets: false }
     }
 }
 
@@ -143,6 +145,8 @@ pub struct CountOptions {
     pub ignore_code: bool,
     pub ignore_collapsed: bool,
     pub ignore_tables: bool,
+    /// As `SumOptions`' one.
+    pub ignore_checklist_widgets: bool,
 }
 
 impl Default for CountOptions {
@@ -150,6 +154,7 @@ impl Default for CountOptions {
         CountOptions {
             mode: CountMode::Words, whitespace: true, punctuation: true, blank_lines: false, pattern: String::new(),
             ignore_case: false, ignore_headings: false, ignore_code: false, ignore_collapsed: false, ignore_tables: false,
+            ignore_checklist_widgets: false,
         }
     }
 }
@@ -162,6 +167,10 @@ pub struct Widget {
     pub count: CountOptions,
     pub math: MathOptions,
     pub sum: SumOptions,
+    /// A checklist widget's lines, and whether each is in Done.
+    pub list: Vec<(Vec<u16>, bool)>,
+    /// A checklist widget's Done is folded.
+    pub done_folded: bool,
 }
 
 type Json = serde_json::Value;
@@ -170,7 +179,7 @@ fn flag(o: Option<&Json>, key: &str, default: bool) -> bool { o.and_then(|o| o.g
 
 impl Widget {
     pub fn new(location: usize, kind: Kind, direction: Direction) -> Widget {
-        Widget { location, kind, direction, count: CountOptions::default(), math: MathOptions::default(), sum: SumOptions::default() }
+        Widget { location, kind, direction, count: CountOptions::default(), math: MathOptions::default(), sum: SumOptions::default(), list: Vec::new(), done_folded: false }
     }
 
     /// A widget as a note file has it (format/NoteFormat.md, "Widget"), at `location`. A count was `:wc` before it
@@ -178,7 +187,7 @@ impl Widget {
     pub fn from_json(location: usize, json: &Json) -> Widget {
         let kind = match json.get("kind").and_then(Json::as_str).unwrap_or("") {
             "sum" => Kind::Sum, "count" | "wc" => Kind::Count, "math" => Kind::Math, "end" => Kind::End, "hr" => Kind::Hr,
-            "paste" => Kind::Paste, "numlist" => Kind::Numlist, "toc" => Kind::Toc, _ => Kind::Unknown,
+            "paste" => Kind::Paste, "numlist" => Kind::Numlist, "toc" => Kind::Toc, "checklist" => Kind::Checklist, _ => Kind::Unknown,
         };
         let default = if matches!(kind, Kind::Sum | Kind::Count | Kind::Math) { Direction::Both } else { Direction::Down };
         let direction = match json.get("direction").and_then(Json::as_str) {
@@ -192,6 +201,7 @@ impl Widget {
             end_of_line: flag(sum, "endOfLine", d.end_of_line), ignore_tables: flag(sum, "ignoreTables", d.ignore_tables),
             ignore_code: flag(sum, "ignoreCode", d.ignore_code), ignore_quotes: flag(sum, "ignoreQuotes", d.ignore_quotes),
             ignore_headings: flag(sum, "ignoreHeadings", d.ignore_headings), ignore_collapsed: flag(sum, "ignoreCollapsed", d.ignore_collapsed),
+            ignore_checklist_widgets: flag(sum, "ignoreChecklistWidgets", d.ignore_checklist_widgets),
         };
         let math = json.get("math");
         let d = MathOptions::default();
@@ -214,7 +224,9 @@ impl Widget {
             ignore_case: flag(count, "ignoreCase", d.ignore_case), ignore_headings: flag(count, "ignoreHeadings", d.ignore_headings),
             ignore_code: flag(count, "ignoreCode", d.ignore_code), ignore_collapsed: flag(count, "ignoreCollapsed", d.ignore_collapsed),
             ignore_tables: flag(count, "ignoreTables", d.ignore_tables),
+            ignore_checklist_widgets: flag(count, "ignoreChecklistWidgets", d.ignore_checklist_widgets),
         };
+        if kind == Kind::Checklist && let Some(json) = json.as_object() { w.list = crate::editor::list_lines(json); }
         w
     }
 }
@@ -266,7 +278,7 @@ pub struct Results {
     pub values: BTreeMap<usize, String>,
     /// Numbers sums have seen, each with the location of every sum that saw it, in order.
     pub highlights: Vec<Highlight>,
-    /// Numbers in tables' cells that sums have seen, with the location of every sum that saw each.
+    /// Numbers in tables' cells that sums have seen (and in checklist widgets, each line of the list a row), with the location of every sum that saw each.
     pub table_highlights: BTreeMap<TableSpot, Vec<usize>>,
     /// Answers to `… =` lines.
     pub answers: Vec<Answer>,
@@ -278,6 +290,16 @@ pub struct Results {
     pub terms: Vec<Term>,
     /// The text each `:math` can see.
     pub math_areas: Vec<Span>,
+}
+
+/// The lines of the checklist widgets a sum or count sees in `range`, each with its widget's place and its number in the
+/// list. `ignore_collapsed`: not those folded away, in the note or in a Done.
+fn list_lines<'a>(widgets: &[&'a Widget], range: Span, folded: &[Span], ignore_collapsed: bool) -> Vec<(usize, usize, &'a [u16])> {
+    widgets.iter().filter(|w| w.kind == Kind::Checklist && range.contains(w.location))
+        .filter(|w| !(ignore_collapsed && folded.iter().any(|f| f.contains(w.location))))
+        .flat_map(|w| w.list.iter().enumerate().filter(move |(_, (_, done))| !(*done && w.done_folded && ignore_collapsed))
+            .map(move |(k, (text, _))| (w.location, k, &text[..])))
+        .collect()
 }
 
 /// Works out what every widget in a note shows. Each widget looks up or down the note, paragraph by paragraph, to the
@@ -356,11 +378,21 @@ pub fn evaluate(source: &dyn Lines, widgets: &[Widget], tables: &BTreeMap<usize,
                         }
                     }
                 }
+                // Checklist widgets' items, each seen as a table's row would be.
+                if !options.ignore_checklist_widgets {
+                    for (location, k, text) in list_lines(&sorted, range, folded, options.ignore_collapsed) {
+                        for number in sum_numbers(text, Span::new(0, text.len()), options, false) {
+                            table_seen.entry(TableSpot { table: location, row: k, column: 0, range: number.range }).or_default().push(widget.location);
+                            numbers.push(number);
+                        }
+                    }
+                }
                 results.values.insert(widget.location, numbers::format_sum(&numbers));
             }
             Kind::Count => {
                 // A regex that doesn't compile counts nothing.
-                let value = count(source, range, &widget.count, tables, folded).map(numbers::grouped).unwrap_or_else(|| "?".into());
+                let lists = if widget.count.ignore_checklist_widgets { Vec::new() } else { list_lines(&sorted, range, folded, widget.count.ignore_collapsed) };
+                let value = count(source, range, &widget.count, tables, &lists, folded).map(numbers::grouped).unwrap_or_else(|| "?".into());
                 results.values.insert(widget.location, value);
             }
             _ => {}
@@ -460,8 +492,8 @@ pub fn sightline(widget: &Widget, ends: &[usize], s: &[u16]) -> Span {
 }
 
 /// What a `:count` counts in `range`; none for a regex that doesn't compile.
-pub fn count(source: &dyn Lines, range: Span, options: &CountOptions, tables: &BTreeMap<usize, Vec<Vec<String>>>, folded: &[Span]) -> Option<usize> {
-    let lines = counted_lines(source, range, options, tables, folded);
+pub fn count(source: &dyn Lines, range: Span, options: &CountOptions, tables: &BTreeMap<usize, Vec<Vec<String>>>, lists: &[(usize, usize, &[u16])], folded: &[Span]) -> Option<usize> {
+    let lines = counted_lines(source, range, options, tables, lists, folded);
     let has_alphanumeric = |p: &str| p.chars().any(char::is_alphanumeric);
     // Words, sentences and characters, line by line: a line break ends a word and a sentence, so the line's own count is
     // its part of the whole, which depends on nothing but its text, and is remembered (`LINE_COUNTS`).
@@ -518,7 +550,7 @@ fn is_newline_char(c: char) -> bool { matches!(c, '\n' | '\r' | '\u{0B}' | '\u{0
 /// The text of each paragraph in `range`, leaving out indentation, list markers, heading marks, line breaks and widgets
 /// (images and links too), and headings, code, collapsed sections or tables as `options` says. A table's cells follow
 /// its line, each line of a cell a line of its own.
-pub fn counted_lines(source: &dyn Lines, range: Span, options: &CountOptions, tables: &BTreeMap<usize, Vec<Vec<String>>>, folded: &[Span]) -> Vec<String> {
+pub fn counted_lines(source: &dyn Lines, range: Span, options: &CountOptions, tables: &BTreeMap<usize, Vec<Vec<String>>>, lists: &[(usize, usize, &[u16])], folded: &[Span]) -> Vec<String> {
     let s = source.text();
     if range.length == 0 { return Vec::new(); }
     let blocks = if options.ignore_code { source.fenced_blocks() } else { Vec::new() };
@@ -541,6 +573,10 @@ pub fn counted_lines(source: &dyn Lines, range: Span, options: &CountOptions, ta
         let end = line.content.end().min(range.end());
         let content = Span::new(start, end.saturating_sub(start));
         add(kept(s, content));
+        for (_, _, text) in lists.iter().filter(|l| content.contains(l.0)) {
+            let tabs = text.iter().take_while(|c| **c == 0x09).count();
+            add(kept(text, Span::new(tabs, text.len() - tabs)));
+        }
         if options.ignore_tables { continue; }
         for (&location, rows) in tables {
             if !content.contains(location) { continue; }
@@ -1590,7 +1626,7 @@ mod tests {
         let s = u("a\u{FFFC}b c\n\u{FFFC}\nHidden line\nlast");
         let tables: BTreeMap<usize, Vec<Vec<String>>> = [(6, vec![vec!["two words".into(), "x".into()], vec!["one\nmore line".into()]])].into();
         let folded = [Span::new(8, 12)];
-        let c = |o: CountOptions| count(&Marked(&s), all(&s), &o, &tables, &folded);
+        let c = |o: CountOptions| count(&Marked(&s), all(&s), &o, &tables, &[], &folded);
         assert_eq!(c(CountOptions { mode: CountMode::Characters, ignore_collapsed: true, ignore_tables: true, ..Default::default() }), Some(8));
         assert_eq!(c(CountOptions { mode: CountMode::Words, ignore_tables: true, ..Default::default() }), Some(6));
         assert_eq!(c(CountOptions { mode: CountMode::Words, ..Default::default() }), Some(12));
@@ -1603,7 +1639,7 @@ mod tests {
     #[test]
     fn count_modes() {
         let s = u("# Title\nOne. Two, `three`!\n\n```\ncode line\n```\nfour cats Cat");
-        let c = |o: CountOptions| count(&Marked(&s), all(&s), &o, &BTreeMap::new(), &[]);
+        let c = |o: CountOptions| count(&Marked(&s), all(&s), &o, &BTreeMap::new(), &[], &[]);
         let regex = |p: &str, ignore_case: bool| CountOptions { mode: CountMode::Regex, pattern: p.into(), ignore_case, ..Default::default() };
         assert_eq!(c(CountOptions { mode: CountMode::Lines, ..Default::default() }), Some(6));
         assert_eq!(c(CountOptions { mode: CountMode::Lines, blank_lines: true, ..Default::default() }), Some(7));
