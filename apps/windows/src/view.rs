@@ -618,6 +618,7 @@ impl View {
     pub fn reconcile(&mut self) -> Result<()> { match self.stray()? { Some(input) => self.act(input), None => Ok(()) } }
     /// Takes it out, selecting what it was in place of; and what puts it back.
     fn stray(&mut self) -> Result<Option<Input>> {
+        if self.shared.strayed.get() { dbg(format!("  stray composing={} {:?}", self.composing, String::from_utf16_lossy(&self.text()?))); }
         if self.composing || !self.shared.strayed.replace(false) { return Ok(None); }
         let (now, core) = (self.text()?, self.ed.content.text.clone());
         if now == core { return Ok(None); }
@@ -925,3 +926,5 @@ fn is_emoji(text: &[u16], at: usize) -> bool {
 }
 
 pub fn left((tabs, marker, _): Place) -> f32 { tabs as f32 * INDENT + if marker { MARKER } else { 0.0 } }
+
+pub fn dbg(t: String) { use std::io::Write; if let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open(std::env::temp_dir().join("goby-debug.txt")) { let _ = writeln!(f, "{t}"); } }

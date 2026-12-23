@@ -481,6 +481,7 @@ extern "system" fn procedure(handle: HWND, message: u32, w: WPARAM, l: LPARAM) -
         // Busy: this came from inside another message (RichEdit capturing the mouse), and isn't one the view needs.
         let (mut done, mut ask) = (None, None);
         if !it.is_null() && let Ok(mut it) = (*it).try_borrow_mut() {
+            if matches!(message, 0x100..=0x10F | 0x281..=0x291 | 7 | 8) { crate::view::dbg(format!("{message:x} {:x} {:x}", w.0, l.0)); }
             match it.message(message, w, l) {
                 Ok(out) => done = out,
                 Err(e) => eprintln!("Goby: message {message:#x}: {e}"),

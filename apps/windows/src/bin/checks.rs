@@ -1134,7 +1134,8 @@ fn live(gfx: &Rc<Gfx>, ime: bool, out: &mut Vec<String>) -> Done {
                 is("undone", now(), "");
                 chord(&[VK_CONTROL, VK_Y])?; wait(100);
                 is("done again", now(), whole);
-                clear()?; keys(typed)?; for _ in 0..4 { key(VK_ESCAPE)?; }
+                goby_win32::view::dbg("== second".into());
+                clear()?; keys(typed)?; goby_win32::view::dbg(format!("== core {:?}", now())); for _ in 0..4 { key(VK_ESCAPE)?; }
                 is("cancelled, on screen", shown(), ""); is("cancelled, in the core", now(), "");
                 clear()?; unicode("ab")?; key(VK_LEFT)?; keys(typed)?; choose()?;
                 is("inside a word", now(), &format!("a{whole}b"));
