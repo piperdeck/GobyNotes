@@ -3,7 +3,7 @@
 A note's logic, written once in Rust, for every app: see [specs/initiatives/rust-core.md](../specs/initiatives/rust-core.md). So far:
 
 - `src/sync.rs`: the note ↔ Automerge mapping (`format/SyncFormat.md`, mapping version 2), which the server reads through the WebAssembly build.
-- Syncing with Goby Server (not in the WebAssembly build): `src/api.rs` (the HTTP API), `src/engine.rs` (each note's documents on `samod`), `src/live.rs` (`/api/live`) and `src/session.rs` (a signed-in device: status, presence, notices, pausing, synced settings, signing out). An app supplies `Host`: its notes, images and storage, and it's told what changed.
+- Syncing with Goby Server (not in the WebAssembly build): `src/api.rs` (the HTTP API), `src/engine.rs` (each note's documents, synced over `src/connection.rs` with protocol 3, `src/protocol.rs`), `src/live.rs` (`/api/live`) and `src/session.rs` (a signed-in device: status, presence, notices, pausing, synced settings, signing out). An app supplies `Host`: its notes, images and storage, and it's told what changed.
 - `src/ffi.rs`: sync as the apps call it through UniFFI (`Server`, `startSync`, `SyncClient`, with `Host` as a foreign trait), on a Tokio runtime the core owns. `src/lib.rs` keeps step 1's small API too.
 - TLS everywhere trusts what the device trusts (`rustls-platform-verifier`). On Android, the app must hand it a JNI context first (rust-core step 2).
 

@@ -36,7 +36,8 @@ impl LibraryHost for Disk {
     fn legacy_ids(&self) -> Vec<String> { vec![] }
     fn read_legacy(&self, _: String) -> Option<String> { None }
     fn backup_legacy(&self, _: String) {}
-    fn changed(&self, id: String, _: Option<String>) { self.notices.lock().unwrap().push(id); }
+    /// An app takes a moment to show a change (the Mac redraws the window): changes from elsewhere keep arriving meanwhile.
+    fn changed(&self, id: String, _: Option<String>) { self.notices.lock().unwrap().push(id); std::thread::sleep(Duration::from_millis(3)); }
     fn links_changed(&self, _: Vec<String>) {}
 }
 
@@ -531,6 +532,51 @@ async fn edits_reach_a_device_signed_in_again() {
     until("the phone's edit on the Mac", async || mac2.text(&id) == "From the phone.").await;
     drop(editor);
     for s in [second, phone_session] { s.stop().await; }
+    drop(server.stdin.take());
+    server.wait().unwrap();
+}
+
+/// Two devices typing into one open note at once: each library ends up with every change, none left waiting on one
+/// it never got (changes arrive on the connection's own task while the engine passes earlier ones to the library).
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn typing_on_two_devices_at_once_reaches_both_libraries() {
+    use goby_core::editor::ffi::{EditInput, EditSettings};
+    use goby_core::open_note::TextSpan;
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/server.mjs");
+    let mut server = Command::new("node").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("node");
+    let mut line = String::new();
+    BufReader::new(server.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    let info: Json = serde_json::from_str(&line).expect("the server's details");
+    let s = |k: &str| info[k].as_str().unwrap().to_string();
+    let (base, user, password) = (s("base"), s("username"), s("password"));
+
+    let (mac, mac_session) = device(&base, &user, &password, "Mac", json!({})).await;
+    let (other, other_session) = device(&base, &user, &password, "Other Mac", json!({})).await;
+    let fixture = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../format/fixtures/notes/styles.json")).unwrap();
+    let id = serde_json::from_str::<Json>(&fixture).unwrap()["id"].as_str().unwrap().to_string();
+    mac.save_note(fixture);
+    mac_session.engine().note_changed(&id).await.unwrap();
+    until("the note on the other Mac", async || { other_session.sync_now().await; other.note(id.clone()).is_some() }).await;
+
+    let settings = || EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
+        widget_char: String::new(), widget_aliases: vec![], smart_checklists: false };
+    let editors = [mac.library.clone().open(id.clone(), settings()).unwrap(), other.library.clone().open(id.clone(), settings()).unwrap()];
+    // Each types at the start of the note, a key every 8 ms, at the same time as the other.
+    for i in 0..150u32 {
+        for (n, e) in editors.iter().enumerate() {
+            e.input(EditInput::Type { text: if n == 0 { "a" } else { "b" }.into(), kinds: None }, vec![TextSpan { location: 0, length: 0 }]);
+        }
+        tokio::time::sleep(Duration::from_millis(8)).await;
+    }
+    until("both libraries with every change", async || {
+        let (a, b) = (mac.shared_changes(&id), other.shared_changes(&id));
+        a.len() == b.len() && mac.text(&id) == other.text(&id)
+    }).await;
+    let text = mac.text(&id);
+    assert_eq!((text.matches('a').count() >= 150, text.matches('b').count() >= 150), (true, true), "every key typed");
+    drop(editors);
+    for s in [mac_session, other_session] { s.stop().await; }
     drop(server.stdin.take());
     server.wait().unwrap();
 }

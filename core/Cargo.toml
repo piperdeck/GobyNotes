@@ -25,11 +25,13 @@ unicode-normalization = "0.1"
 fancy-regex = "0.14"
 # A link's icon is base64 PNG data in a note (src/note.rs), and images go up as base64 in sync.
 base64 = "0.22"
+# Protocol 3's messages (src/protocol.rs), on the server too.
+minicbor = { version = "1.1", features = ["alloc"] }
 
-# Sync with Goby Server (src/engine.rs, src/api.rs): not in the WebAssembly build, which only reads notes.
+# Sync with Goby Server (src/engine.rs, src/connection.rs, src/api.rs): not in the WebAssembly build, whose side of sync
+# is the server's (src/sync_server.rs).
 # TLS is rustls with the standard root certificates everywhere (no OpenSSL on Android).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-samod = { version = "0.16", features = ["tokio"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 tokio-tungstenite = { version = "0.27", features = ["rustls-tls-webpki-roots"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
@@ -44,6 +46,8 @@ jni = "0.21"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"
+# Arrays of bytes for the server's sync (src/wasm.rs, `SyncServer`); already there through automerge.
+js-sys = "0.3"
 automerge = { version = "0.12", features = ["utf16-indexing", "wasm"] }
 
 [workspace]

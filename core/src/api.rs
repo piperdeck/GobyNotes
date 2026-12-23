@@ -8,7 +8,7 @@ use serde_json::{Value as Json, json};
 use std::sync::{Arc, OnceLock};
 
 /// The protocol version the core speaks.
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 
 /// An error the server answered with (`status`, `code`, its message in plain words), or a failure to reach it
 /// (`status` 0: `offline`, `untrusted`).

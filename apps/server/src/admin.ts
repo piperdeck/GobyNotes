@@ -184,7 +184,7 @@ ${button(c, `/admin/notes/${n.id}/delete`, "Delete", "", "danger")}</td></tr>`).
   })
 
   function totalStorage() {
-    const docs = (s.db.prepare("SELECT COALESCE(SUM(length(data)), 0) AS n FROM chunks").get() as { n: number }).n
+    const docs = (s.db.prepare("SELECT COALESCE(SUM(length(data)), 0) AS n FROM documents").get() as { n: number }).n
     const images = (s.db.prepare("SELECT COALESCE(SUM(size), 0) AS n FROM images").get() as { n: number }).n
     return docs + images
   }

@@ -236,7 +236,6 @@ export function apiRoutes(s: Server): Router<ApiCtx> {
       throw s.store.note(id) ? new HttpError(409, "note_taken", "Another account has a note with this ID.") : e
     }
     s.announcing.set(id, device.id)
-    s.repo.shareConfigChanged()
     json(c.res, 201, noteJson(s.store.member(id, user.id)!))
   })
 
@@ -293,7 +292,7 @@ export function apiRoutes(s: Server): Router<ApiCtx> {
         s.store.run("UPDATE members SET role = 'editor' WHERE note_id = ? AND user_id = ?", m.note_id, user.id)
         s.store.run("UPDATE members SET role = 'owner' WHERE note_id = ? AND user_id = ?", m.note_id, other.id)
       })
-      s.repo.shareConfigChanged()
+      s.sync.recheck([s.store.note(m.note_id)!.doc_id])
       s.notify(s.store.userIdsOf(m.note_id), { kind: "owner", note: m.note_id, owner: s.profile(other) })
     } else {
       const isNew = await s.share(m.note_id, other, role)

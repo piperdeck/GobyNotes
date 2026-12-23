@@ -4,6 +4,12 @@ Goby Server (called Stickler Server until 2026-12-21) shares its version line wi
 
 ## Unreleased
 
+### Changes
+
+- A new sync protocol (protocol 3), Goby's own, run by the same code as the apps. Goby 0.8 and earlier can't sync with this server and are told to update: update the server and every device together.
+- The first start moves the stored notes into a new layout, once, after backing up the database. The old table is kept as `chunks_automerge_repo`.
+- Smaller: the server no longer depends on automerge-repo.
+
 ## 0.8 - 2026-12-21
 
 ### Bugs

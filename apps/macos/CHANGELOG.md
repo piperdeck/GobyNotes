@@ -11,6 +11,8 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 ### Bugs
 
+- When you dictate or correct a word, another device's cursor at the end of that line no longer jumps to the start of the next line.
+- A change made on one device could, rarely, fail to reach the others until the note changed again.
 - Opening a note with a Done section no longer rewrites its checklists, which could double their lines when two devices opened the note at about the same time.
 - Typing in a note no longer stops being saved after the note's first sync while its window is open.
 - Others' carets sit on the character they're at on bullet and checklist lines, rather than an indent to the right.
@@ -31,6 +33,7 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 ### Tweaks
 
+- Syncing uses a new protocol, so this version syncs only with Goby Server 0.9 or later, and earlier versions can't sync with that server: update the server and every device together.
 - Settings ▸ Sync remembers the server address, your username and your password (kept in the Keychain), so you don't have to type them again to sign back in.
 - Pinned notes float above Goby's other windows too, except the ones you've used since coming back to Goby, which stack with them as usual until you leave Goby.
 - Notes are now kept with their full history, synced or not, and each edit is saved the moment it's made. Your notes move over by themselves the first time you open this version; the old note files are kept, unchanged, in the Notes folder's `json-backup` folder. An older version of Goby won't see your notes after this.

@@ -80,3 +80,4 @@ The encryption would live in the Rust core ([initiatives/rust-core.md](../initia
 - 2026-12-22 — Sync works from the library's own documents (every note's are Automerge, synced or not), so there's one copy on disk; a note made signed out keeps its history and its personal values when it first syncs. See [long/2026-12-22-automerge-library.md](../long/2026-12-22-automerge-library.md).
 - 2026-12-23 — An app may remember the sign-in form's fields, the password in the platform's secure storage; it was never stored before. The Mac does (`macos/sync/improvements`).
 - 2026-12-23 — Android remembers the sign-in form's fields too (`android/sync/changes`).
+- 2026-12-23 — Protocol 3 (0.9), Goby's own, with the core on both ends; apps and servers on protocol 2 can't sync with it. See [long/2026-12-23-protocol-3.md](../long/2026-12-23-protocol-3.md).

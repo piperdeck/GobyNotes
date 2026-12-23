@@ -15,11 +15,15 @@ pub mod note;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod open_note;
 pub mod parse;
+pub mod protocol;
+pub mod sync_server;
 pub mod sync;
 pub mod table_paste;
 pub mod widgets;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod api;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod connection;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod engine;
 #[cfg(not(target_arch = "wasm32"))]

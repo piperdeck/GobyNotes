@@ -15,8 +15,7 @@ const config = configFromEnv()
 
 switch (command ?? "serve") {
   case "serve": {
-    // A rejected promise deep in automerge-repo (a document that never finished arriving times out) must
-    // not stop the server: the document is given up on, and the device asks for it again.
+    // A stray rejected promise must not stop the server.
     process.on("unhandledRejection", (e) => console.error("Gave up on:", (e as Error)?.message ?? e))
     const server = new Server(config)
     await server.listen()
