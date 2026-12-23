@@ -204,7 +204,7 @@ impl View {
         let mut folds: Vec<(usize, usize)> = vec![];
         for f in &now.folded {
             // One inside another's hidden lines is part of it.
-            if folds.last().is_some_and(|l| (f.location as usize) < l.1) { continue; }
+            if folds.last().is_some_and(|l| f.location as usize <= l.1) { continue; }
             let start = c.end(c.line_of(f.location as usize));
             let last = (f.hidden.location + f.hidden.length).saturating_sub(1) as usize;
             let end = c.end(c.line_of(last.max(start + 1)));
@@ -446,8 +446,7 @@ impl View {
         Ok((how == S_OK).then_some(out))
     }
 
-    /// RichEdit as screen readers see it.
-    pub fn automation(&self) -> Option<IRawElementProviderSimple> { self.services.cast().ok() }
+    pub fn automation(&self) -> Result<IRawElementProviderSimple> { crate::access::root(self.shared.window.get(), &self.services) }
 
     /// Text RichEdit put in itself is the core's to put in: taken out, then typed.
     pub fn reconcile(&mut self) -> Result<()> {

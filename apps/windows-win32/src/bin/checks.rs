@@ -512,12 +512,13 @@ fn live(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
         CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
         let automation: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL)?;
         let it = automation.ElementFromHandle(HWND(window as _))?;
-        let kind = it.CurrentLocalizedControlType()?;
+        let has = automation.CreatePropertyCondition(UIA_IsTextPatternAvailablePropertyId, &true.into())?;
+        let it = it.FindFirst(TreeScope_Subtree, &has)?;
         let text: IUIAutomationTextPattern = it.GetCurrentPatternAs(UIA_TextPatternId)?;
-        Ok(format!("{kind}, {:?}", text.DocumentRange()?.GetText(-1)?.to_string()))
+        Ok(text.DocumentRange()?.GetText(-1)?.to_string())
     } });
     while !reader.is_finished() { wait(20); }
-    out.push(format!("      a screen reader finds: {:?}", reader.join().map_err(|_| "panicked")?));
+    check("a screen reader finds the text", format!("{:?}", reader.join().map_err(|_| "panicked")?), r#"Ok("éà'")"#);
 
     let mut area = RECT::default();
     unsafe {

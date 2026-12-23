@@ -18,7 +18,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Ole::CF_UNICODETEXT;
 use windows::Win32::System::Registry::*;
-use windows::Win32::UI::Accessibility::{UiaReturnRawElementProvider, UiaRootObjectId};
+use windows::Win32::UI::Accessibility::{IRawElementProviderSimple, UiaReturnRawElementProvider, UiaRootObjectId};
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -75,7 +75,7 @@ pub fn draw(view: &mut View, gfx: &Gfx, to: &ID2D1RenderTarget, scale: f32, widt
     }
 }
 
-pub struct NoteWindow { pub view: View, pub handle: HWND, gfx: Rc<Gfx>, scale: f32, target: Option<ID2D1HwndRenderTarget>, high: Option<u16>, fixed_theme: bool, ends_app: bool }
+pub struct NoteWindow { pub view: View, pub handle: HWND, gfx: Rc<Gfx>, scale: f32, target: Option<ID2D1HwndRenderTarget>, high: Option<u16>, access: Option<IRawElementProviderSimple>, fixed_theme: bool, ends_app: bool }
 
 fn held(key: VIRTUAL_KEY) -> bool { unsafe { GetKeyState(key.0 as i32) < 0 } }
 
@@ -91,7 +91,7 @@ impl NoteWindow {
             let look = look(&ed, dark.unwrap_or_else(is_dark));
             let view = View::new(ed, bound, gfx.clone(), look, scale, handle, text_area(460, 640, scale))?;
             // shortcut: never freed; the window lives as long as the app, or a check.
-            let it: &'static RefCell<NoteWindow> = Box::leak(Box::new(RefCell::new(NoteWindow { view, handle, gfx, scale, target: None, high: None, fixed_theme: dark.is_some(), ends_app })));
+            let it: &'static RefCell<NoteWindow> = Box::leak(Box::new(RefCell::new(NoteWindow { view, handle, gfx, scale, target: None, high: None, access: None, fixed_theme: dark.is_some(), ends_app })));
             SetWindowLongPtrW(handle, GWLP_USERDATA, it as *const _ as isize);
             it.borrow().frame();
             SetWindowPos(handle, None, 0, 0, (size.0 * scale) as i32, (size.1 * scale) as i32, SWP_NOMOVE | SWP_NOZORDER | SWP_FRAMECHANGED)?;
@@ -248,10 +248,10 @@ impl NoteWindow {
                 let (x, y) = (p.x as f32 / self.scale, p.y as f32 / self.scale);
                 Some(LRESULT(if y < 5.0 && !IsZoomed(self.handle).as_bool() { HTTOP } else if y < BAR && x < self.size().0 as f32 / self.scale - 40.0 { HTCAPTION } else { HTCLIENT } as isize))
             },
-            WM_GETOBJECT if l.0 as i32 == UiaRootObjectId => match self.view.automation() {
-                Some(it) => Some(unsafe { UiaReturnRawElementProvider(self.handle, w, l, &it) }),
-                None => { eprintln!("Goby: RichEdit has nothing for screen readers"); None }
-            },
+            WM_GETOBJECT if l.0 as i32 == UiaRootObjectId => {
+                if self.access.is_none() { self.access = Some(self.view.automation()?); }
+                Some(unsafe { UiaReturnRawElementProvider(self.handle, w, l, self.access.as_ref()) })
+            }
             WM_DESTROY => { if self.ends_app { unsafe { PostQuitMessage(0) } } DONE }
             _ => None,
         })
