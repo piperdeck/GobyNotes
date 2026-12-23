@@ -2,7 +2,25 @@
 
 **Started 2026-12-16**, merged into `main` on 2026-12-20 (not released): one note's editor window on the core's edit API ([old/edit-api.md](../old/edit-api.md), its design and history). What's built is below; what's next is what's around the note: All Notes, settings, sync and the note window's own bar. Otherwise this spec is the design to build from: what's decided, what Piper still has to decide ("Decisions"), and a section per feature. It was [rust-core](../old/rust-core.md)'s step 7 (the initiative finished on 2026-12-23 with this still under way), and is the roadmap's step 3 (`specs/project.md`). What this spec proposes, the shortcuts included, is Claude's suggestion until Piper confirms it.
 
-## What's built (2026-12-16)
+**The front end is Win32 with RichEdit, in Rust, on the core directly** (Piper, 2026-12-23), in place of Qt, over Qt's licence and upkeep. It was chosen after trials of it and of WPF: [WPF](../long/2026-12-23-wpf-trial.md), [RichEdit](../long/2026-12-23-richedit-trial.md), [All Notes in Win32](../long/2026-12-23-win32-all-notes-trial.md). Linux gets GTK, not this front end. **The Qt app (`apps/desktop/`, `core/cxx/`) stays, unchanged and still the installed one, until the new app does all it does; then both folders are deleted.** The feature sections below were written for Qt: their designs stand, and where one names a Qt class, only what it's for does.
+
+## The app (`apps/windows/`)
+
+`CLAUDE.md` there says how to build it. It opens only sample notes, and isn't installed yet. What it has:
+
+- **The note:** everything the Qt editor does: every text feature (lists, checklists, smart checklists, headings, folding, quotes, code, formatting, several cursors, copy and paste), tags, stamps, links (an address only), widgets with their values, math, and tables, with the Qt app's shortcuts (below); and input methods, screen readers, light and dark, in a frameless window that snaps. **Missing, as in Qt:** images, code colouring, clicking chips, find, HTML on the clipboard.
+- **All Notes:** the sidebar with tags, search, sorting, list and grid, choosing several, the right-click menu, dragging onto Archive and Trash, opening and making notes.
+
+**Next, in this order** (*Claude's suggestion*):
+
+1. ~~What the Qt editor does and this doesn't.~~ **Done 2026-12-23:** see [long/2026-12-23-win32-editor-matches-qt.md](../long/2026-12-23-win32-editor-matches-qt.md).
+2. **The app itself:** the real library in `%LOCALAPPDATA%\Goby\Notes`, one running copy, an icon, install, the tray (decision 9). Then the Qt app can go, once Piper agrees and `core/cxx/src/files.rs` (which this app includes) has moved.
+3. **The note window's bar and menus** (decisions 10–13), then the rest of All Notes.
+4. **Settings, sync**, and what's left of the first tester build (decision 22).
+
+**Still to check:** composing Japanese by hand, and a real PC (typing speed, Mica, x64). **Known faults:** ⭐, ✅, ⚡ and other emoji below U+3000 are black; in a long note or a big table, some presses take over 8 ms (the median is 3–5); high contrast, Windows' text size and moving between screens of different scales aren't handled.
+
+## The Qt app (2026-12-16, being replaced)
 
 `apps/desktop/` (`CLAUDE.md` there says how to build): `goby.exe [note id]`, one window on a note of the core's library (the one given, else the last open, else a new one), each edit written into it as it's made; no All Notes, settings, sync or note window chrome yet.
 
@@ -29,11 +47,11 @@ Grouped by when they're needed, and numbered so the sections below can refer to 
 
 ### Before any code
 
-1. **The editing rules and undo move into the core as part of the Windows work. Decided 2026-12-14.** The plan had them move at step 8, with iOS. Built in that order, the Windows editor would have ported Enter in lists, Tab, auto-pairing, break-out, the smart checklists' tidy, paste and undo to C++, only for the port to be thrown away a step later. Instead the core's edit API is built at the start of step 7, so Windows is its first user and iOS its second ([rust-core.md](../old/rust-core.md)).
-2. **Qt Widgets. Decided 2026-12-14.** Widgets' `QTextDocument` takes inline objects on U+FFFC (`QTextObjectInterface`), can hide whole paragraphs (for folding), and has mature text editing and input-method support; QML's `TextEdit` is weaker at all three. Note windows are custom-drawn.
-3. **The core is called from C++ through `cxx`. Decided 2026-12-14.** UniFFI doesn't generate C++, so a `cxx` bridge in the core declares what the Windows app uses, with a small hand-written C++ facade: async calls hand their results back to Qt's event loop through callbacks, and `SyncHost` and `NoteFiles` are C++ classes the core calls into. Calls cost next to nothing, which ground rule 3 relies on. The bridge is kept in step with the core by hand, as functions are added. Not `uniffi-bindgen-cpp`, which would have generated C++ from the UniFFI definitions Swift and Kotlin use: NordSecurity's supports UniFFI only up to 0.32 (the core is on 0.33) and no async functions (the core exports 30), and the one fork with async is a one-person project, also on 0.32. Not `cxx-qt` (Qt objects defined in Rust, more than is needed) or a plain C interface (the most glue by hand).
-4. **The LGPL, with Qt linked dynamically, on the current Qt 6 LTS. Decided 2026-12-14.** Qt's DLLs ship beside the app, which the LGPL allows. A commercial licence would only be needed for static linking or Qt's commercial-only modules, and Goby needs neither. The LTS is **Qt 6.12** (September 2026; 6.12.1 installed). Qt's long-term patches are for commercial licences only: under the LGPL a release gets open-source fixes for about six months, so Goby moves to each new Qt minor release about twice a year (6.13 next).
-5. **The app's folder is `apps/desktop/`, shared with Linux. Decided 2026-12-14.** `windows.md` and `linux.md` are its specs, and it has its own `CLAUDE.md` for building. Branches stay `windows/…`.
+1. **The editing rules and undo move into the core as part of the Windows work. Decided 2026-12-14.** The plan had them move at step 8, with iOS. Built in that order, the Windows editor would have ported Enter in lists, Tab, auto-pairing, break-out, the smart checklists' tidy, paste and undo to C++, only for the port to be thrown away a step later. Instead the core's edit API is built at the start of step 7, so Windows is its first user and iOS its second ([rust-core.md](../initiatives/rust-core.md)).
+2. **Win32 with RichEdit, in Rust. Decided 2026-12-23**, replacing Qt Widgets (2026-12-14). RichEdit is used windowless (`ITextServices2`, with Goby's own host), driven through its Text Object Model, and drawn with Direct2D. Goby draws the rest of the interface itself, since Win32 has no modern controls. WPF was the other candidate: it has the controls, but draws emoji in black and white and needs .NET and an older UniFFI.
+3. **The core is called directly, as a Rust crate. Decided 2026-12-23**, replacing the `cxx` bridge (2026-12-14), which goes with the Qt app.
+4. **No Qt, so no LGPL. Decided 2026-12-23**, replacing Qt linked dynamically (2026-12-14). RichEdit, Direct2D and the rest come with Windows; Microsoft's `windows` crate (MIT or Apache 2.0) is the only dependency besides the core's.
+5. **The app's folder is `apps/windows/`. Decided 2026-12-23**, replacing `apps/desktop/`, which was shared with Linux.
 6. **The name: Goby.** Renamed from Stickler on 2026-12-21 ([old/rename-to-goby.md](../old/rename-to-goby.md)), before any tester installed the Windows app, so testers' PCs only ever get the final values: the app ID, the install and data folders (`%LOCALAPPDATA%\Programs\Goby`, `%LOCALAPPDATA%\Goby`), the Velopack package ID and the Credential Manager entry use Goby (`app.gobynotes.*` where an ID is reverse-DNS). The installer registers both `goby://` and `stickler://`, since notes from before the rename hold `stickler://` links.
 7. **Both ARM64 and x64. Decided 2026-12-14.** The VM runs Windows on ARM64; most testers' PCs are x64. x64 is cross-compiled in the VM and smoke-tested there under emulation, and tried once on a real x64 PC before the first tester gets it.
 8. **Windows 11 only. Decided 2026-12-14.** Windows 10 left Microsoft's support in October 2025, and Windows 11's look (rounded corners, Mica, Snap Layouts) needs no workarounds there.
@@ -193,7 +211,7 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 
 **Design.** Alt+click adds a cursor, Alt+drag a selection (decision 13); Alt+double-click a word and Alt+triple-click a paragraph; Alt+click on a caret takes it away. Escape or a plain click goes back to one. Built 2026-12-16, ahead of the first build (decision 22), in tables too.
 
-**Implementation.** The core acts at every cursor (`core/src/editor/cursors.rs`). `NoteEdit`'s own cursor is the main one, and `m_extra` holds the others; the caret's keys run Qt's own handling at each in turn (`moveCursors`).
+**Implementation.** The core acts at every cursor (`core/src/editor/cursors.rs`). RichEdit's own selection is the main one, and `View::extra` holds the others, which the editor draws; the caret's keys run RichEdit's own handling at each in turn (`pointer.rs`).
 
 ### Copy and paste ([features/copy-and-paste.md](../features/copy-and-paste.md))
 
@@ -235,13 +253,13 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 
 **Design.** Tab, Shift+Tab and Enter move between cells; Ctrl and an arrow go to the next cell. Alt+Enter adds a row and Alt+Shift+Enter a column. Ctrl+Shift+Enter leaves the table below it, and Ctrl+↑ in the top row leaves above. Escape selects the table. Alt+Shift and an arrow move rows and columns (as Alt+↑ and Alt+↓ move lines); sizes are dragged. Delete empties cells; Ctrl+Shift+Delete deletes rows, columns or the table. Handles: click to select (Shift for several), drag to move, drag an edge to size (double-click for the automatic size), right-click for the rest.
 
-**Implementation.** Built 2026-12-16. The core changes tables (`core/src/editor/tables.rs`). `TableView` is a widget over the room the text keeps for a table (`ObjectRenderer::tableSize`), placed again whenever the note scrolls or is laid out; it draws the cells from a `QTextDocument` each, and the frozen ones last, over what scrolls under them. The note's own cursor waits at the table while a cell is edited, where undo finds it. Of several cursors, the cell editor's is the main one, and `m_more` holds the rest, in any cell; every key goes to them all (`keyAtAll`).
+**Implementation.** Built 2026-12-16. The core changes tables (`core/src/editor/tables.rs`). In the Win32 app, `table.rs` lays a table out and draws it over the room the text keeps for it, the frozen cells last, over what scrolls under them, and `cells.rs` holds what's done to it. The note's own selection waits at the table while a cell is edited, where undo finds it. Of several cursors, the cell editor's is the main one, and `Cell::more` holds the rest, in any cell; every key goes to them all.
 
 ### Table cells ([features/table-cells.md](../features/table-cells.md))
 
 **Design.** Formatting shortcuts as in the note; Shift+Enter breaks a line.
 
-**Implementation.** The cell being edited has a `NoteEdit` of its own (its second constructor) on the core's editor for the cell, put back into the table after each edit; `onKey`, `onPaste` and `onMenu` give the table the first say. Images are their file's name until images are drawn.
+**Implementation.** The cell being edited has a `View` of its own on the core's editor for the cell, put back into the table after each edit; the table has the first say in keys, pastes and menus (`cell_key`). Images are their file's name until images are drawn.
 
 ### Widgets ([features/widgets.md](../features/widgets.md))
 
@@ -317,3 +335,5 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 - 2026-12-23 — A trial of WPF in Qt's place, waiting for Piper's decision; Linux no longer shares the front end (it will be GTK). See [long/2026-12-23-wpf-trial.md](../long/2026-12-23-wpf-trial.md).
 - 2026-12-23 — A second trial, Win32 with RichEdit in Rust (`apps/windows-win32/`), against the same checks; the decision is still open. See [long/2026-12-23-richedit-trial.md](../long/2026-12-23-richedit-trial.md).
 - 2026-12-23 — All Notes tried in Win32 too (`Goby samples` opens it), which also found and fixed faults in the RichEdit trial's editor; still open. See [long/2026-12-23-win32-all-notes-trial.md](../long/2026-12-23-win32-all-notes-trial.md).
+- 2026-12-23 — **Decided: Win32 with RichEdit, in Rust, replaces Qt** (Piper). The trial's app is now `apps/windows/`; the WPF code is deleted. Decisions 2–5 and "Technology" changed, and code colouring (17) is open again. The Qt app stays until the new one does what it does.
+- 2026-12-23 — The Win32 editor does what the Qt editor does; next is the real library and installing it. Also put right: decisions 2–4 had been written over steps 2–4 of "Next", and still said Qt in their own place. See [long/2026-12-23-win32-editor-matches-qt.md](../long/2026-12-23-win32-editor-matches-qt.md).
