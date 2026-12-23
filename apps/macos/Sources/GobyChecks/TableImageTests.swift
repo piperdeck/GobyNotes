@@ -405,9 +405,9 @@ struct TableImageTests {
         content.setImage(image, row: 0, column: 2)
         let text = "Top\n\u{FFFC}\n" + String(repeating: "more\n", count: 80)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("goby-sticky-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { removeLibrary(directory) }
         let controller = NoteWindowController(note: Note(version1: Note(text: text, tables: [NoteTable(location: 4, content: content)])),
-                                              store: NoteStore(directory: directory))
+                                              store: noteStore(directory))
         defer { controller.window?.close() }
         let view = try require(controller.window?.contentView?.firstDescendant(of: NoteTextView.self))
         view.positionTables()
@@ -458,9 +458,9 @@ struct TableImageTests {
         content.frozenRows = 1
         let text = "# Heading\n\u{FFFC}\n" + String(repeating: "more\n", count: 80)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("goby-sticky-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
+        defer { removeLibrary(directory) }
         let controller = NoteWindowController(note: Note(version1: Note(text: text, tables: [NoteTable(location: 10, content: content)])),
-                                              store: NoteStore(directory: directory))
+                                              store: noteStore(directory))
         defer { controller.window?.close() }
         let view = try require(controller.window?.contentView?.firstDescendant(of: NoteTextView.self))
         view.stickyHeadingsEnabled = true

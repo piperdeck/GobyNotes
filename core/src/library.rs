@@ -117,6 +117,9 @@ pub struct NoteLibrary {
     writer: Writer,
     /// How many library editors each note has open (`open`): while it has any, they own its text.
     editing: Mutex<BTreeMap<String, usize>>,
+    /// The content of each note open in an editor as of its last `touch` (or its opening): a touch changes
+    /// `modifiedAt` only when the content has changed since.
+    touched: Mutex<BTreeMap<String, Note>>,
     me: std::sync::Weak<NoteLibrary>,
 }
 
@@ -153,7 +156,7 @@ impl NoteLibrary {
     #[uniffi::constructor]
     pub fn new(host: Arc<dyn LibraryHost>) -> Arc<Self> {
         Arc::new_cyclic(|me| NoteLibrary { me: me.clone(), host, notes: RwLock::default(), message: RwLock::default(), roles: RwLock::default(), local_change: RwLock::default(), links: RwLock::default(),
-            writer: Writer::new(), editing: Mutex::default() })
+            writer: Writer::new(), editing: Mutex::default(), touched: Mutex::default() })
     }
 
     /// Reads every note, migrating the library first if it's from before step 7.5. Returns the ids of the notes that
@@ -224,6 +227,15 @@ impl NoteLibrary {
             .filter(|from| notes.get(from).is_some_and(|h| !h.note.contains_key("trashedAt")))
             .map(|from| { let (to_note, anchors) = links.to(&from, &id); LinkedFrom { note: from, to_note, anchors } })
             .collect()
+    }
+
+    /// Sets a note's `modifiedAt` to `modified_at`, if what it holds changed since the last time (or since an editor
+    /// opened it), and nothing else: an app's save of the note open in its editor, which writes the text itself as
+    /// it's typed. Written on the writer thread after the editors' edits waiting there, so it never waits for them; the
+    /// app hears of it as of a change (`LibraryHost::changed`), and sync is told as of an edit.
+    pub fn touch(&self, id: String, modified_at: String) {
+        let Some(me) = self.me.upgrade() else { return };
+        self.enqueue(Box::new(move || me.touch_now(&key(&id), &modified_at)));
     }
 
     /// The note open for editing: each edit goes into its documents as the change it is (step 7.5).
@@ -381,8 +393,11 @@ impl NoteLibrary {
         d.saved = heads;
     }
 
-    /// Stores what's changed in the note's documents and its device's keys, and its cache.
-    fn store_all(&self, id: &str, held: &mut Held, device: &Note) {
+    /// Stores what's changed in the note's documents and its device's keys, and its cache (unless `cache` is false: a
+    /// note open in an editor has its cache written when the editor closes, `closed`).
+    fn store_all(&self, id: &str, held: &mut Held, device: &Note) { self.store_some(id, held, device, true) }
+
+    fn store_some(&self, id: &str, held: &mut Held, device: &Note, cache: bool) {
         if let Some(docs) = held.docs.as_mut() {
             self.store(&format!("docs/{id}/shared"), &mut docs.shared);
             self.store(&format!("docs/{id}/personal"), &mut docs.personal);
@@ -391,7 +406,7 @@ impl NoteLibrary {
             self.host.put(format!("docs/{id}/device"), Json::Object(device.clone()).to_string().into_bytes());
             held.device = device.clone();
         }
-        self.write_cache(id, &held.note);
+        if cache { self.write_cache(id, &held.note); }
     }
 
     // Saving
@@ -418,9 +433,24 @@ impl NoteLibrary {
 
     fn write_into(&self, id: &str, held: &mut Held, n: &Note, message: Option<&str>) -> Result<()> {
         let role = self.roles.read().unwrap().get(id).cloned();
+        let text: Vec<u16> = held.note.get("text").and_then(Json::as_str).unwrap_or("").encode_utf16().collect();
+        // Only keys beside its content changed (an app's save of the note open in its editor, with a new `modifiedAt`;
+        // a color; a star): written as an editor's edit is, without reading a long text back from the documents to
+        // compare it, which took a 20,000-character note a quarter of a second.
+        let content_same = crate::editor::content::owned_keys().all(|k| n.get(k) == held.note.get(k));
         let docs = self.docs(id, held)?;
-        let base = (docs.shared.doc.get_heads(), docs.personal.doc.get_heads());
         let (message, time) = (message.unwrap_or_default(), crate::engine::now());
+        if content_same && role.as_deref() != Some("viewer")
+            && sync::save_edit(n, &text, &[], false, &mut docs.shared.doc, &mut docs.personal.doc, role.as_deref() != Some("editor"), message, time).is_ok() {
+            let device = device_keys(n);
+            let note = note::canonical(n.clone());
+            debug_assert_eq!(Some(&note), read(&docs.shared.doc, &docs.personal.doc, &device, id).ok().as_ref(), "the documents read as the note saved");
+            held.note = note;
+            let editing = self.editing.lock().unwrap().contains_key(id);
+            self.store_some(id, held, &device, !editing);
+            return Ok(());
+        }
+        let base = (docs.shared.doc.get_heads(), docs.personal.doc.get_heads());
         if role.as_deref() == Some("viewer") {
             // A viewer's own values only: what it would change in the shared document goes into a fork, thrown away.
             let mut fork = docs.shared.doc.fork();
@@ -433,6 +463,26 @@ impl NoteLibrary {
         held.note = read(&docs.shared.doc, &docs.personal.doc, &device, id)?;
         self.store_all(id, held, &device);
         Ok(())
+    }
+
+    fn touch_now(&self, id: &str, modified_at: &str) {
+        let mut notes = self.notes.write().unwrap();
+        let before = self.before(&notes, id);
+        let Some(held) = notes.get_mut(id) else { return };
+        let content = owned(&held.note);
+        let mut touched = self.touched.lock().unwrap();
+        if touched.get(id) == Some(&content) { return; }
+        let mut n = held.note.clone();
+        n.insert("modifiedAt".into(), Json::String(modified_at.into()));
+        let message = self.message.read().unwrap().clone();
+        if let Err(e) = self.write_into(id, held, &n, message.as_deref()) { eprintln!("Goby: note {id} not touched: {e}"); return; }
+        touched.insert(id.into(), content);
+        let json = Json::Object(held.note.clone()).to_string();
+        drop(touched);
+        drop(notes);
+        self.after_change(id, before);
+        self.host.changed(id.into(), Some(json));
+        if let Some(f) = self.local_change.read().unwrap().as_ref() { f(id); }
     }
 
     fn save_now(&self, n: Note) -> bool {
@@ -573,11 +623,14 @@ impl NoteLibrary {
 
     /// An editor closed: its note's cache is brought up to date.
     /// A library editor of the note opened (`NoteEditor::bound`).
-    pub(crate) fn opened(&self, id: &str) { *self.editing.lock().unwrap().entry(key(id)).or_default() += 1; }
+    pub(crate) fn opened(&self, id: &str) {
+        *self.editing.lock().unwrap().entry(key(id)).or_default() += 1;
+        if let Some(h) = self.notes.read().unwrap().get(&key(id)) { self.touched.lock().unwrap().entry(key(id)).or_insert_with(|| owned(&h.note)); }
+    }
 
     pub(crate) fn closed(&self, id: &str) {
         let mut editing = self.editing.lock().unwrap();
-        if let Some(n) = editing.get_mut(&key(id)) { *n -= 1; if *n == 0 { editing.remove(&key(id)); } }
+        if let Some(n) = editing.get_mut(&key(id)) { *n -= 1; if *n == 0 { editing.remove(&key(id)); self.touched.lock().unwrap().remove(&key(id)); } }
         drop(editing);
         self.flush();
         let notes = self.notes.read().unwrap();
@@ -830,6 +883,11 @@ fn link_target(notes: &BTreeMap<String, Held>, target: &LinkTarget) -> Option<St
     display::display_text(n, &plain).split('\n').nth(line).map(|l| l.trim_matches([' ', '\t']).to_string())
 }
 
+/// A note's content: the keys its editor owns (`editor::content::owned_keys`).
+fn owned(note: &Note) -> Note {
+    crate::editor::content::owned_keys().filter_map(|k| note.get(k).map(|v| (k.to_string(), v.clone()))).collect()
+}
+
 fn key(id: &str) -> String { id.to_uppercase() }
 
 #[cfg(test)]
@@ -920,6 +978,56 @@ mod tests {
         let writers = lib.with_docs(A, |s, _| s.get_changes(&[]).iter().map(|c| c.actor_id().clone()).collect::<std::collections::BTreeSet<_>>().len()).unwrap();
         // (The editor's, and one merged edit after each of the four saves.)
         assert!(writers <= 5, "{writers} writers");
+    }
+
+    /// Touching the note open in an editor sets its `modifiedAt` after the edits before it, keeping what was typed,
+    /// and only when something was edited since the last touch (or since it opened).
+    #[test]
+    fn touching_sets_modified_at_only_after_edits() {
+        use crate::editor::ffi::EditInput;
+        use crate::open_note::TextSpan;
+        const A: &str = "0D0B8E1A-6A54-4B5E-9A39-2A1F6D7C9E08";
+        let lib = NoteLibrary::new(Arc::new(Host::default()));
+        lib.load();
+        lib.save(serde_json::json!({"id": A, "formatVersion": 2, "tags": [], "text": "Start", "modifiedAt": "2026-12-22T10:00:00Z"}).to_string());
+        let modified = |lib: &NoteLibrary| serde_json::from_str::<Json>(&lib.note(A.into()).unwrap()).unwrap()["modifiedAt"].as_str().unwrap().to_string();
+        let ed = lib.clone().open(A.into(), settings()).unwrap();
+        lib.touch(A.into(), "2026-12-22T11:00:00Z".into());
+        assert_eq!(modified(&lib), "2026-12-22T10:00:00Z", "nothing edited yet");
+        ed.input(EditInput::Type { text: "!".into(), kinds: None }, vec![TextSpan { location: 5, length: 0 }]);
+        lib.touch(A.into(), "2026-12-22T12:00:00Z".into());
+        assert_eq!((modified(&lib), text_of(&lib, A)), ("2026-12-22T12:00:00Z".to_string(), "Start!".to_string()));
+        lib.touch(A.into(), "2026-12-22T13:00:00Z".into());
+        assert_eq!(modified(&lib), "2026-12-22T12:00:00Z", "nothing edited since");
+        ed.input(EditInput::Type { text: "?".into(), kinds: None }, vec![TextSpan { location: 6, length: 0 }]);
+        lib.touch(A.into(), "2026-12-22T14:00:00Z".into());
+        assert_eq!((modified(&lib), text_of(&lib, A)), ("2026-12-22T14:00:00Z".to_string(), "Start!?".to_string()));
+    }
+
+    /// A save that changes only keys beside the note's content (written without comparing its text, `write_into`) keeps
+    /// the content, and its keys are in the documents, as a library loading them again reads them.
+    #[test]
+    fn saving_only_other_keys_keeps_the_content() {
+        const A: &str = "0D0B8E1A-6A54-4B5E-9A39-2A1F6D7C9E07";
+        let host = Arc::new(Host::default());
+        let lib = NoteLibrary::new(host.clone());
+        lib.load();
+        let note = serde_json::json!({"id": A, "formatVersion": 2, "tags": [], "text": "Title\nsome *text*", "bold": [[6, 4]],
+            "styles": [{"line": 0, "style": "heading", "level": 1}], "modifiedAt": "2026-12-22T10:00:00Z"});
+        assert!(lib.save(note.to_string()));
+        let mut changed = note.clone();
+        changed["modifiedAt"] = "2026-12-22T11:00:00Z".into();
+        changed["color"] = "mint".into();
+        changed["someFutureKey"] = serde_json::json!({"kept": true});
+        assert!(lib.save(changed.to_string()));
+        for lib in [lib, { let again = NoteLibrary::new(host.clone()); again.load(); again }] {
+            let n: Json = serde_json::from_str(&lib.note(A.into()).unwrap()).unwrap();
+            assert_eq!(n["text"], "Title\nsome *text*");
+            assert_eq!(n["bold"], serde_json::json!([[6, 4]]));
+            assert_eq!(n["styles"], serde_json::json!([{"line": 0, "style": "heading", "level": 1}]));
+            assert_eq!((n["modifiedAt"].as_str(), n["color"].as_str()), (Some("2026-12-22T11:00:00Z"), Some("mint")));
+            assert_eq!(n["someFutureKey"], serde_json::json!({"kept": true}));
+        }
     }
 
     fn settings() -> crate::editor::ffi::EditSettings {

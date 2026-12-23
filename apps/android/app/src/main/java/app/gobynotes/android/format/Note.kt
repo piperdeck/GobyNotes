@@ -132,6 +132,10 @@ class Note private constructor(val json: JsonObject) {
     /** The note with keys changed (null removes one), normalized again. Doesn't touch `modifiedAt`. */
     fun with(vararg changes: Pair<String, JsonElement?>): Note = Note(normalize(json.with(*changes)))
 
+    /** The note changed `at`: only `modifiedAt` is set, which normalizing again wouldn't touch (a long note's costs
+     * milliseconds). */
+    fun modified(at: Instant = Instant.now()) = Note(JsonObject(json + ("modifiedAt" to json(isoDate(at)))))
+
     /** The note moved between active, archived and trashed. Only active notes stay starred. */
     fun archived(now: Instant = Instant.now()) =
         with("archivedAt" to json(isoDate(now)), "trashedAt" to null, "starred" to null)

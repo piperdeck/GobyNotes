@@ -26,17 +26,12 @@ data class LinePrefix(
     val heading: Int = 0,
     /** How many characters the marker takes in the text: its text's length, or 0 for a style kept beside the text. */
     val markerLength: Int = marker?.length ?: 0,
-    /** How many characters the heading's `#` marks and space take: 0 for a style kept beside the text. */
-    val headingMarks: Int = 0,
 ) {
     val start get() = paragraphRange.location
     val markerLocation get() = start + indent
     val length get() = indent + markerLength
     val contentStart get() = start + length
     val contentRange get() = Span(contentStart, maxOf(0, contentEnd - contentStart))
-    val isContentEmpty get() = contentEnd <= contentStart
-    val markerRange get() = marker?.let { Span(markerLocation, markerLength) }
-    val isQuote get() = marker == Marker.QUOTE
 }
 
 /** A line's style kept beside the text rather than written into it. */
@@ -55,8 +50,6 @@ interface LineSource {
 class StyledLines(val text: String, private val styleAt: Map<Int, StoredStyle>) : CharSequence by text, LineSource {
     override fun storedStyle(paragraphStart: Int) = styleAt[paragraphStart] ?: StoredStyle()
     override fun toString() = text
-    /** The same styles over `text` changed after the last line the styles are about (or within a line, its length aside). */
-    fun withText(text: String) = StyledLines(text, styleAt)
 }
 
 fun isNewline(c: Char) = c == '\n' || c == '\r' || c == '\u2028' || c == '\u2029'
@@ -97,12 +90,12 @@ object LineParser {
         while (i < contentEnd && s[i] == '\t') { indent++; i++ }
         (s as? LineSource)?.storedStyle(paragraph.location)?.let { stored ->
             // List items are never headings.
-            return LinePrefix(paragraph, contentEnd, indent, stored.marker, if (stored.marker == null) stored.heading else 0, 0, 0)
+            return LinePrefix(paragraph, contentEnd, indent, stored.marker, if (stored.marker == null) stored.heading else 0, 0)
         }
         val marker = markerAt(s, i, contentEnd)
         val start = i + (marker?.length ?: 0)
         val heading = if (marker == null) HeadingParser.level(s, start, contentEnd) else 0
-        return LinePrefix(paragraph, contentEnd, indent, marker, heading, headingMarks = if (heading > 0) heading + 1 else 0)
+        return LinePrefix(paragraph, contentEnd, indent, marker, heading)
     }
 
     fun markerAt(s: CharSequence, i: Int, end: Int): Marker? {
@@ -119,21 +112,9 @@ object LineParser {
         return null
     }
 
-    /** Each line's text with indentation and list markers removed. */
-    fun contentLines(text: String): List<String> = paragraphs(text).map {
-        val p = parse(text, it)
-        text.substring(p.contentStart, maxOf(p.contentStart, p.contentEnd))
-    }
 }
 
 object CodeParser {
-    fun isFence(s: CharSequence, prefix: LinePrefix): Boolean {
-        if (prefix.marker != null) return false
-        val content = s.subSequence(prefix.contentStart, maxOf(prefix.contentStart, prefix.contentEnd))
-        if (!content.startsWith("```")) return false
-        return content.drop(3).all { it.isLetter() || it.isDigit() || it in "+-#_." }
-    }
-
     /** Every complete fenced block, from its opening fence through its closing one: the Rust core's answer. */
     fun fencedBlocks(s: CharSequence): List<Span> =
         coreNote(s).use { core -> core.fencedBlocks().map { Span(it.location.toInt(), it.length.toInt()) } }
@@ -179,12 +160,6 @@ object HeadingParser {
         return if (hashes in 1..MAX_LEVEL && i < end && s[i] == ' ') hashes else 0
     }
 
-    /** A heading's `#` marks and space in the text: empty for a heading kept beside the text, null for any other line. */
-    @Suppress("UNUSED_PARAMETER")
-    fun marksRange(s: CharSequence, prefix: LinePrefix): Span? =
-        prefix.heading.takeIf { it > 0 }?.let { Span(prefix.contentStart, prefix.headingMarks) }
-
-    fun stripped(line: String): String = level(line, 0, line.length).let { if (it > 0) line.substring(it + 1) else line }
 }
 
 object TagParser {
@@ -195,50 +170,6 @@ object TagParser {
             it == Character.NON_SPACING_MARK.toInt() || it == Character.COMBINING_SPACING_MARK.toInt() || it == Character.ENCLOSING_MARK.toInt()
         }
     }
-
-    private fun canPrecede(c: Char) = c.isWhitespace() || c in "([{\"'“‘«"
-
-    fun canStart(s: CharSequence, location: Int, lineStart: Int): Boolean =
-        location < s.length && s[location] == '#' && (location == lineStart || canPrecede(s[location - 1]))
-
-    private fun tag(s: CharSequence, location: Int, lineStart: Int, end: Int, afterTag: Boolean): Span? {
-        val ok = if (afterTag) location < s.length && s[location] == '#' else canStart(s, location, lineStart)
-        if (!ok) return null
-        var i = location + 1
-        while (i < end && isNameCharacter(s[i])) i++
-        if (i - location - 1 <= 0 || s.subSequence(location + 1, i).none { it.isLetter() }) return null
-        return Span(location, i - location)
-    }
-
-    /** The tags in `range` (one paragraph's text), `#` included, skipping `code`. */
-    fun spans(s: CharSequence, range: Span, code: List<Span> = emptyList()): List<Span> {
-        val spans = ArrayList<Span>()
-        var lastEnd = -1
-        var i = range.location
-        while (i < range.end) {
-            val inCode = code.firstOrNull { i >= it.location && i < it.end }
-            if (inCode != null) { i = inCode.end; continue }
-            val t = tag(s, i, range.location, range.end, afterTag = i == lastEnd)
-            if (t != null && code.none { it.location < t.end && t.location < it.end }) {
-                spans += t
-                i = t.end
-                lastEnd = i
-            } else i++
-        }
-        return spans
-    }
-
-    /** Every tag in `s`, `#` included, outside code. */
-    fun allSpans(s: CharSequence): List<Span> {
-        val inBlock = CodeParser.codeTest(s)
-        return paragraphs(s).filter { !inBlock(it.location) }.flatMap { para ->
-            val p = LineParser.parse(s, para)
-            spans(s, p.contentRange, CodeParser.inlineSpans(s, p.contentRange))
-        }
-    }
-
-    /** Every tag in a note's text, without its `#`, each spelling once. */
-    fun tags(text: String): List<String> = allSpans(text).map { text.substring(it.location + 1, it.end) }.distinct()
 
     fun key(name: String) = name.lowercase()
 }

@@ -30,13 +30,13 @@ let coreChecks: [(String, () throws -> Void)] = [
 @MainActor let coreHostChecks: [(String, () throws -> Void)] = [
     ("CoreHost.removingStorageLeavesNoEmptyFolders", {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("goby-host-\(UUID().uuidString)")
-        let host = CoreHost(store: NoteStore(directory: folder), images: folder, delegate: nil) { _ in }
+        let host = CoreHost(store: noteStore(folder), images: folder, delegate: nil) { _ in }
         host.put(key: "sync/docs/abc/1", data: Data([1]))
         host.put(key: "sync/state.json", data: Data([2]))
         host.remove(key: "sync/docs/abc/1")
         expect((try? FileManager.default.contentsOfDirectory(atPath: folder.appendingPathComponent("sync").path)) == ["state.json"])
         expect(host.loadPrefix(prefix: "sync/").map(\.key) == ["sync/state.json"])
-        try? FileManager.default.removeItem(at: folder)
+        removeLibrary(folder)
     }),
 ]
 

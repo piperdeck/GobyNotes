@@ -410,7 +410,7 @@ enum Snapshots {
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         let storeDir = FileManager.default.temporaryDirectory.appendingPathComponent("goby-snap-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: storeDir) }
-        let store = NoteStore(directory: storeDir)
+        let store = noteStore(storeDir)
         store.load()
 
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
@@ -736,7 +736,7 @@ enum Snapshots {
         let storeDir = FileManager.default.temporaryDirectory.appendingPathComponent("goby-live-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: storeDir) }
         NSApp.setActivationPolicy(.accessory)
-        let store = NoteStore(directory: storeDir)
+        let store = noteStore(storeDir)
         store.load()
         var first = sampleNote()
         first.archivedAt = Date()

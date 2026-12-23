@@ -35,8 +35,8 @@ struct AuditTests {
     /// Note ▸ Star works in a note's own window, reading Unstar once it's starred.
     func starWorksInANoteWindow() {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("goby-star-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let notes = NotesController(store: NoteStore(directory: directory))
+        defer { removeLibrary(directory) }
+        let notes = NotesController(store: noteStore(directory))
         notes.store.load()
         let controller = notes.newNote()
         defer { controller.window?.close() }

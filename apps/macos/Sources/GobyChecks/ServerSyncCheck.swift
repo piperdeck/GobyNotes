@@ -23,7 +23,7 @@ enum ServerSyncCheck {
 
         init(_ base: String, _ username: String, _ password: String, _ name: String) async throws {
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent("goby-server-sync-\(UUID().uuidString)")
-            store = NoteStore(directory: folder)
+            store = noteStore(folder)
             store.load()
             server = Server(address: base, token: nil)
             let signed = try await server.signIn(username: username, password: password, deviceName: name, platform: "macOS", appVersion: "checks")

@@ -36,10 +36,10 @@ struct AppTests {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("goby-app-\(UUID().uuidString)")
 
     func makeNotes() -> NotesController {
-        NotesController(store: NoteStore(directory: directory))
+        NotesController(store: noteStore(directory))
     }
 
-    func cleanUp() { try? FileManager.default.removeItem(at: directory) }
+    func cleanUp() { removeLibrary(directory) }
 
     func type(_ text: String, into view: NoteTextView) {
         for ch in text {
@@ -53,7 +53,7 @@ struct AppTests {
     }
 
     func savedNote(_ id: UUID) -> Note? {
-        let fresh = NoteStore(directory: directory)
+        let fresh = noteStore(directory)
         fresh.load()
         return fresh.note(id)
     }
@@ -227,7 +227,7 @@ struct AppTests {
     /// Notes in the trash are deleted for good after 30 days.
     func trashEmptiesItselfAfterThirtyDays() {
         defer { cleanUp() }
-        let store = NoteStore(directory: directory)
+        let store = noteStore(directory)
         store.load()
         let day: TimeInterval = 86_400
         let old = Note(version1: Note(text: "old", trashedAt: Date().addingTimeInterval(-31 * day)))

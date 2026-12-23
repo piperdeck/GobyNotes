@@ -120,17 +120,27 @@ class Styled(text: String) {
 
         fun of(note: Note): Styled {
             val s = of(note.text, note.bold, note.italic, note.strikethrough, note.highlights)
-            note.links.forEach { s.attach(it.int("location"), Obj.Link(it)) }
-            note.images.forEach { s.attach(it.int("location"), Obj.Image(it)) }
-            note.widgets.forEach { s.attach(it.int("location"), Obj.Widget(it)) }
-            note.tables.forEach { s.attach(it.int("location"), Obj.Table(it)) }
-            note.stamps.forEach { s.attach(it.int("location"), Obj.Stamp(it)) }
-            note.checklist.filter { it.str("kind") == "done" || (it.str("kind") == "copy" && it.str("id") != null) }
-                .forEach { s.attach(it.int("location"), Obj.Check(it)) }
-            note.tags.forEach { s.attach(it.int("location"), Obj.Tag(it)) }
+            for ((at, o) in objectsOf(note)) s.attach(at, o)
             val starts = Note.lineStarts(note.text)
             for (style in note.styles) starts.getOrNull(style.int("line") ?: -1)?.let { s.setLineStyle(it, style) }
             return s
+        }
+
+        /** Each of the note's objects on its U+FFFC, if it's still there, in order; the last one for a character wins,
+         * as on the Mac. */
+        fun objectsOf(note: Note): List<Pair<Int, Obj>> {
+            val text = note.text
+            val at = HashMap<Int, Obj>()
+            fun attach(o: JsonObject, obj: Obj) { o.int("location")?.takeIf { it in text.indices && text[it] == '\uFFFC' }?.let { at[it] = obj } }
+            note.links.forEach { attach(it, Obj.Link(it)) }
+            note.images.forEach { attach(it, Obj.Image(it)) }
+            note.widgets.forEach { attach(it, Obj.Widget(it)) }
+            note.tables.forEach { attach(it, Obj.Table(it)) }
+            note.stamps.forEach { attach(it, Obj.Stamp(it)) }
+            note.checklist.filter { it.str("kind") == "done" || (it.str("kind") == "copy" && it.str("id") != null) }
+                .forEach { attach(it, Obj.Check(it)) }
+            note.tags.forEach { attach(it, Obj.Tag(it)) }
+            return at.entries.sortedBy { it.key }.map { it.key to it.value }
         }
 
         /**
@@ -199,56 +209,6 @@ object Links {
     }
 }
 
-data class NoteHeading(val level: Int, val text: String, val location: Int, val anchor: String?, var slug: String)
-
-object Headings {
-    fun slug(text: String) = buildString {
-        for (ch in text.lowercase()) {
-            if (ch == ' ') append('-') else if (ch.isLetter() || ch.isDigit() || ch == '-' || ch == '_') append(ch)
-        }
-    }
-
-    fun headings(note: Note, stampText: (JsonObject) -> String): List<NoteHeading> {
-        val s = note.lines
-        val starts = Note.lineStarts(note.text)
-        val anchors = HashMap<Int, String>()
-        note.anchors.forEach { a -> val loc = starts.getOrNull(a.int("line") ?: -1); val id = a.str("id"); if (loc != null && id != null) anchors.putIfAbsent(loc, id) }
-        val texts = HashMap<Int, String>()
-        note.links.forEach { l ->
-            val title = l.str("title") ?: ""; val url = l.str("url") ?: ""
-            l.int("location")?.let { texts[it] = if (NoteLinkTarget.parse(url) == null) Links.displayTitle(title, url) else title }
-        }
-        note.stamps.forEach { st -> st.int("location")?.let { texts[it] = stampText(st) } }
-        val code = CodeParser.codeTest(s)
-        val result = ArrayList<NoteHeading>()
-        for (para in paragraphs(s)) {
-            if (code(para.location)) continue
-            val prefix = LineParser.parse(s, para)
-            val level = HeadingParser.level(s, prefix)
-            val marks = HeadingParser.marksRange(s, prefix) ?: continue
-            val text = buildString {
-                for (i in marks.end until prefix.contentEnd) append(if (s[i] == '\uFFFC') texts[i] ?: "" else s[i].toString())
-            }.trim(' ', '\t')
-            if (text.isEmpty()) continue
-            // The anchor of the first paragraph that has it: here, the one starting at this paragraph.
-            result += NoteHeading(level, text, para.location, anchors[para.location], "")
-        }
-        val seen = HashMap<String, Int>()
-        for (h in result) {
-            val base = slug(h.text)
-            val n = seen[base] ?: 0
-            seen[base] = n + 1
-            h.slug = if (n == 0) base else "$base-$n"
-        }
-        return result
-    }
-
-    fun resolve(fragment: String, headings: List<NoteHeading>): NoteHeading? =
-        headings.firstOrNull { it.anchor == fragment }
-            ?: headings.firstOrNull { it.slug == fragment.lowercase() }
-            ?: headings.firstOrNull { it.text.equals(fragment, ignoreCase = true) }
-}
-
 object NumberedLists {
     /** The default format of each of the first three levels of indentation; deeper levels take turns with them. */
     val levelDefaults = listOf("numbers", "lowerLetters", "lowerRoman")
@@ -259,20 +219,6 @@ object NumberedLists {
     /** A `format` object (a numbered item's own look) as the core's. */
     fun coreFormat(f: JsonObject) = NumberFormat(f.str("style") ?: "numbers", f.str("punctuation") ?: "period",
         f.bool("background") ?: true, f.int("backgroundColor"))
-
-    /**
-     * What typing a list's first label (`1.`, `a)`, `(i)`, `I–`…) at the start of a line asks for, as its style and
-     * punctuation, or null when `lead` isn't one (the Mac's `NumlistFormat.typedStart`).
-     */
-    fun typedStart(lead: String): Pair<String, String>? {
-        val (text, punctuation) = when {
-            lead.length == 3 && lead.startsWith("(") && lead.endsWith(")") -> lead.substring(1, 2) to "parentheses"
-            lead.length == 2 -> lead.substring(0, 1) to when (lead[1]) { '.' -> "period"; ')' -> "parenthesis"; '–', '-' -> "dash"; else -> return null }
-            else -> return null
-        }
-        val style = when (text) { "1" -> "numbers"; "a" -> "lowerLetters"; "A" -> "upperLetters"; "i" -> "lowerRoman"; "I" -> "upperRoman"; else -> return null }
-        return style to punctuation
-    }
 }
 
 /** The Mac's Markdown export (NoteDocument.markdown), ported. */

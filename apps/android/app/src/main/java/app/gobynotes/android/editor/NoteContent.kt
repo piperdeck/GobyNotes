@@ -6,6 +6,8 @@ import android.text.Selection
 import android.text.Spannable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.SpanWatcher
+import android.text.TextWatcher
 import android.text.style.BackgroundColorSpan
 import android.text.style.StrikethroughSpan
 import android.text.style.StyleSpan
@@ -22,6 +24,7 @@ import app.gobynotes.android.format.isNewline
 import uniffi.goby_core.NumberingOptions
 import uniffi.goby_core.OpenNote
 import uniffi.goby_core.ParagraphStyle
+import uniffi.goby_core.writeNoteFile
 import app.gobynotes.android.format.Obj
 import app.gobynotes.android.format.Styled
 import app.gobynotes.android.format.int
@@ -65,42 +68,108 @@ class LineStyleMark(val json: JsonObject) {
 class NoteText(source: CharSequence) : SpannableStringBuilder(source), LineSource {
     override fun storedStyle(paragraphStart: Int): StoredStyle = NoteContent.style(this, paragraphStart)?.stored ?: StoredStyle()
 
-    private var changedStart = -1
-    private var changedEnd = -1
+    /** What changed since the core was last told ([changed]), and since the text was last styled ([restyled]). */
+    private val forCore = Changed()
+    private val forStyle = Changed()
 
     /** The range changed since the last call, cleared, or null when nothing has. */
-    fun changed(): Span? {
-        if (changedStart < 0) return null
-        val a = changedStart.coerceIn(0, length)
-        val r = Span(a, changedEnd.coerceIn(a, length) - a)
-        changedStart = -1
-        return r
-    }
+    fun changed(): Span? = forCore.take(length)
+    /** The range changed since the last call to this, cleared, or null when nothing has. */
+    fun restyled(): Span? = forStyle.take(length)
 
-    private fun change(a: Int, b: Int) {
-        if (changedStart < 0) { changedStart = a; changedEnd = b } else { changedStart = minOf(changedStart, a); changedEnd = maxOf(changedEnd, b) }
+    private fun change(a: Int, b: Int) { forCore.add(a, b); forStyle.add(a, b) }
+
+    /** A range of the text that changed, moved along by the edits after it. */
+    private class Changed {
+        var start = -1
+        var end = -1
+        fun add(a: Int, b: Int) { if (start < 0) { start = a; end = b } else { start = minOf(start, a); end = maxOf(end, b) } }
+        fun take(length: Int): Span? {
+            if (start < 0) return null
+            val a = start.coerceIn(0, length)
+            return Span(a, end.coerceIn(a, length) - a).also { start = -1 }
+        }
+        /** The text from `start` to `end` was replaced by `inserted` characters. */
+        fun replaced(from: Int, to: Int, inserted: Int) {
+            if (start < 0) return
+            val delta = inserted - (to - from)
+            if (start >= to) start += delta else if (start > from) start = from
+            if (end >= to) end += delta else if (end > from) end = from + inserted
+        }
     }
 
     override fun replace(start: Int, end: Int, tb: CharSequence?, tbstart: Int, tbend: Int): SpannableStringBuilder {
         val inserted = tbend - tbstart
-        if (changedStart >= 0) {
-            // What changed before moves along with the text.
-            val delta = inserted - (end - start)
-            if (changedStart >= end) changedStart += delta else if (changedStart > start) changedStart = start
-            if (changedEnd >= end) changedEnd += delta else if (changedEnd > start) changedEnd = start + inserted
-        }
+        // What changed before moves along with the text.
+        forCore.replaced(start, end, inserted)
+        forStyle.replaced(start, end, inserted)
         change(start, start + inserted)
-        return super.replace(start, end, tb, tbstart, tbend)
+        // Watchers' own edits (the editor's, after the keyboard's) happen inside this one.
+        val outer = moving
+        moving = intArrayOf(end, inserted - (end - start))
+        try { return super.replace(start, end, tb, tbstart, tbend) } finally { moving = outer }
     }
 
     override fun setSpan(what: Any?, start: Int, end: Int, flags: Int) {
-        super.setSpan(what, start, end, flags)
+        super.setSpan(layoutWatcher(what), start, end, flags)
         if (what is LineStyleMark || what is ObjectSpan) change(start, end)
     }
 
     override fun removeSpan(what: Any?) {
         if (what is LineStyleMark || what is ObjectSpan) getSpanStart(what).takeIf { it >= 0 }?.let { change(it, getSpanEnd(what)) }
-        super.removeSpan(what)
+        super.removeSpan(if (what is SpanWatcher) watchers.remove(what) ?: what else what)
+    }
+
+    // MARK: The layout's watcher
+
+    /** The edit being made: where the text it replaced ended, and how much longer it made the text. */
+    private var moving: IntArray? = null
+    /** The layout's watchers, by the stand-ins set in their place ([layoutWatcher]). */
+    private val watchers = java.util.IdentityHashMap<Any, LayoutWatcher>()
+
+    /**
+     * `what`, unless it's a `DynamicLayout`'s watcher, which gets a stand-in that passes on all it's told but the moves of
+     * spans wholly after an edit, which Android reports for every one of them. The layout lays out again the text under
+     * each one that can change the layout (every size, typeface and replacement span, and [LineMarker]), twice, and
+     * the text under them hasn't changed: the layout moves its lines along with the edit itself. Those were most of a
+     * keystroke's time in the middle of a long note.
+     */
+    private fun layoutWatcher(what: Any?): Any? {
+        if (what !is SpanWatcher || what !is TextWatcher || what is LayoutWatcher || what.javaClass.name != "android.text.DynamicLayout\$ChangeWatcher") return what
+        return watchers.getOrPut(what) { LayoutWatcher(what) }
+    }
+
+    private inner class LayoutWatcher(val watcher: Any) : TextWatcher, SpanWatcher {
+        private val text = watcher as TextWatcher
+        private val spans = watcher as SpanWatcher
+        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = text.beforeTextChanged(s, start, count, after)
+        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = text.onTextChanged(s, start, before, count)
+        override fun afterTextChanged(s: Editable?) = text.afterTextChanged(s)
+        override fun onSpanAdded(s: Spannable?, what: Any?, start: Int, end: Int) = spans.onSpanAdded(s, what, start, end)
+        override fun onSpanRemoved(s: Spannable?, what: Any?, start: Int, end: Int) = spans.onSpanRemoved(s, what, start, end)
+        override fun onSpanChanged(s: Spannable?, what: Any?, ostart: Int, oend: Int, nstart: Int, nend: Int) {
+            val m = moving
+            if (m != null && ostart >= m[0] && nstart - ostart == m[1] && nend - oend == m[1]) return
+            spans.onSpanChanged(s, what, ostart, oend, nstart, nend)
+        }
+    }
+
+    // The layout asks for its own watchers (to take an old layout's away): it's given them, not their stand-ins.
+    override fun getSpanStart(what: Any?): Int = super.getSpanStart(if (what is SpanWatcher) watchers[what] ?: what else what)
+    override fun getSpanEnd(what: Any?): Int = super.getSpanEnd(if (what is SpanWatcher) watchers[what] ?: what else what)
+    override fun getSpanFlags(what: Any?): Int = super.getSpanFlags(if (what is SpanWatcher) watchers[what] ?: what else what)
+
+    override fun <T : Any?> getSpans(queryStart: Int, queryEnd: Int, kind: Class<T>?): Array<T> {
+        val found = super.getSpans(queryStart, queryEnd, kind)
+        // Only a query for the layout's watcher's own class (which the stand-in isn't) needs it added.
+        val watcher = watchers.keys.firstOrNull() ?: return found
+        if (kind == null || !kind.isInstance(watcher) || kind.isAssignableFrom(LayoutWatcher::class.java)) return found
+        val own = super.getSpans(queryStart, queryEnd, LayoutWatcher::class.java).map { it.watcher }
+        @Suppress("UNCHECKED_CAST")
+        val out = java.lang.reflect.Array.newInstance(kind, found.size + own.size) as Array<T>
+        found.copyInto(out)
+        own.forEachIndexed { i, w -> out[found.size + i] = kind.cast(w) }
+        return out
     }
 }
 
@@ -189,37 +258,51 @@ object NoteContent {
      * text there too), whether it's a Done header, a numbered item's options, and whether it holds an `:end` widget.
      * Text without styles of its own (formatVersion 1's form) has the style its marker or heading marks spell.
      */
-    fun paragraphStyle(s: Spanned, para: Span): ParagraphStyle {
-        val mark = style(s, para.location)
-        val p = LineParser.parse(s, para)
-        val (name, level) = when {
-            mark != null -> (mark.style ?: "body") to (mark.json.int("level") ?: 0)
-            s is LineSource -> "body" to 0
-            else -> (styleFor(p.marker, p.heading)?.str("style") ?: "body") to p.heading
-        }
-        val objects = s.getSpans(para.location, para.end, ObjectSpan::class.java).filter { s.getSpanStart(it) >= para.location }
-        val done = p.marker == null && p.contentEnd - p.contentStart == 1 &&
-            objects.any { s.getSpanStart(it) == p.contentStart && (it.obj as? Obj.Check)?.json?.str("kind") == "done" }
-        val ends = objects.any { (it.obj as? Obj.Widget)?.json?.str("kind") == "end" }
-        val numbering = if (name == "numbered") NumberingOptions(mark?.json?.str("start") ?: "auto", mark?.json?.obj("format")?.let(NumberedLists::coreFormat)) else null
-        return ParagraphStyle(para.location.toUInt(), name, level.coerceAtLeast(0).toUInt(), done, numbering, ends)
-    }
-
     /** The styles of the paragraphs `range` touches, and of the one starting just past it (which a line break at a
-     * paragraph's end splits off). */
+     * paragraph's end splits off). Each paragraph's style is as the core keeps it: its style (one this version doesn't
+     * know goes as it is, and is body text there too), whether it's a Done header, a numbered item's options, and
+     * whether it holds an `:end` widget. Text without styles of its own (formatVersion 1's form) has the style its
+     * marker or heading marks spell. */
     fun paragraphStyles(s: Spanned, range: Span): List<ParagraphStyle> {
         val start = range.location.coerceIn(0, s.length)
         val reach = minOf(range.end + 1, s.length)
+        val from = paragraphRange(s, start).location
+        val to = if (reach >= s.length) s.length else paragraphRange(s, reach).end
+        // The spans looked up once for them all, rather than for each paragraph: the whole note's, on loading it.
+        val marks = HashMap<Int, LineStyleMark>()
+        for (m in s.getSpans(from, to, LineStyleMark::class.java)) marks.putIfAbsent(s.getSpanStart(m), m)
+        val objects = s.getSpans(from, to, ObjectSpan::class.java).map { s.getSpanStart(it) to it.obj }.sortedBy { it.first }
+        var next = 0
+        val lines: CharSequence = if (s is LineSource) StyledLines(s.toString(), marks.mapValues { it.value.stored }) else s
+        fun style(para: Span): ParagraphStyle {
+            val mark = marks[para.location]
+            val p = LineParser.parse(lines, para)
+            val (name, level) = when {
+                mark != null -> (mark.style ?: "body") to (mark.json.int("level") ?: 0)
+                s is LineSource -> "body" to 0
+                else -> (styleFor(p.marker, p.heading)?.str("style") ?: "body") to p.heading
+            }
+            while (next < objects.size && objects[next].first < para.location) next++
+            var k = next
+            var done = false; var ends = false
+            while (k < objects.size && objects[k].first < maxOf(para.end, para.location + 1)) {
+                val (at, o) = objects[k++]
+                if (p.marker == null && p.contentEnd - p.contentStart == 1 && at == p.contentStart && (o as? Obj.Check)?.json?.str("kind") == "done") done = true
+                if ((o as? Obj.Widget)?.json?.str("kind") == "end") ends = true
+            }
+            val numbering = if (name == "numbered") NumberingOptions(mark?.json?.str("start") ?: "auto", mark?.json?.obj("format")?.let(NumberedLists::coreFormat)) else null
+            return ParagraphStyle(para.location.toUInt(), name, level.coerceAtLeast(0).toUInt(), done, numbering, ends)
+        }
         val out = ArrayList<ParagraphStyle>()
-        var at = paragraphRange(s, start).location
+        var at = from
         while (at < reach) {
             val para = paragraphRange(s, at)
-            out += paragraphStyle(s, para)
+            out += style(para)
             if (para.end <= at) break
             at = para.end
         }
         // An empty last paragraph, which has no characters to be found by.
-        if (reach >= s.length && (s.isEmpty() || isNewline(s[s.length - 1]))) out += paragraphStyle(s, Span(s.length, 0))
+        if (reach >= s.length && (s.isEmpty() || isNewline(s[s.length - 1]))) out += style(Span(s.length, 0))
         return out
     }
 
@@ -265,8 +348,7 @@ object NoteContent {
         note.strikethrough.forEach { set(StrikeMark(), it.location, it.end) }
         note.highlights.forEach { set(HighlightMark(it.color, highlightColor(it.color)), it.location, it.location + it.length) }
         // Each object goes on its U+FFFC, if it's still there; the last one for a character wins, as on the Mac.
-        val styled = Styled.of(note)
-        for ((loc, obj) in styled.objects()) set(ObjectSpan(obj), loc, loc + 1)
+        for ((loc, obj) in Styled.objectsOf(note)) set(ObjectSpan(obj), loc, loc + 1)
         for (anchor in note.anchors) starts.getOrNull(anchor.int("line") ?: -1)?.let { set(PlaceMark("anchors", JsonObject(anchor - "line")), it, it, Spanned.SPAN_MARK_MARK) }
         for (k in note.collapsed) starts.getOrNull(k)?.let { set(PlaceMark("collapsed", JsonObject(emptyMap())), it, it, Spanned.SPAN_MARK_MARK) }
         // A line in a code block has no style (format/NoteFormat.md, "Lines"); one there is kept, and shown as body text.
@@ -275,7 +357,15 @@ object NoteContent {
     }
 
     /** `base` with its content taken from the editor's text. Keys the editor doesn't touch stay as they were. */
-    fun note(base: Note, s: Spanned): Note {
+    fun note(base: Note, s: Spanned): Note = base.with(*content(s).toTypedArray())
+
+    /** The editor's text as a note's file, for the core: its characters, formatting, objects and lines' data. Not
+     * normalized here first, since the core reads it as a file. */
+    fun fragment(s: Spanned): String = writeNoteFile(JsonObject(blank.json + content(s)).toString())
+    private val blank by lazy { Note.new() }
+
+    /** A note's content keys, from the editor's text. */
+    private fun content(s: Spanned): List<Pair<String, JsonElement>> {
         var text = s.toString()
         if (text.isNotEmpty() && text.last() == TRAILER && lineStart(text, text.length - 1) == text.length - 1 && style(s, text.length - 1) != null)
             text = text.dropLast(1)
@@ -312,7 +402,7 @@ object NoteContent {
         val styles = s.getSpans(0, s.length, LineStyleMark::class.java)
             .mapNotNull { m -> lineOf[s.getSpanStart(m)]?.let { k -> k to m } }.sortedBy { it.first }.distinctBy { it.first }
             .map { (k, m) -> JsonObject(mapOf("line" to json(k)) + m.json) }
-        return base.with(
+        return listOf(
             "formatVersion" to json(Note.FORMAT_VERSION),
             "text" to json(text),
             "bold" to runs(s.getSpans(0, s.length, BoldMark::class.java)),

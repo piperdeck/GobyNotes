@@ -94,9 +94,12 @@ fun HomeScreen(open: (String) -> Unit, openNew: (String) -> Unit, openDrawer: ()
     val search = rememberSearchBarState()
     val query = rememberTextFieldState()
 
-    val notes = library.sorted(all.values.filter { it.isActive && it.id != hidden }).filter { note ->
-        tag == null || library.tags(note.id).any { TagParser.key(it) == TagParser.key(tag!!) }
+    val notes = remember(all, tag, hidden) {
+        library.sorted(all.values.filter { it.isActive && it.id != hidden }).filter { note ->
+            tag == null || library.tags(note.id).any { TagParser.key(it) == TagParser.key(tag!!) }
+        }
     }
+    val (starred, others) = remember(notes) { notes.partition { it.starred } }
     val picked = selected.mapNotNull { all[it] }
     fun plural(n: Int) = if (n == 1) "Note" else "$n notes"
 
@@ -174,7 +177,6 @@ fun HomeScreen(open: (String) -> Unit, openNew: (String) -> Unit, openDrawer: ()
                     style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(20.dp))
             }
             val archive = { note: Note -> change(listOf(note), "Note archived") { it.archived() } }
-            val (starred, others) = notes.partition { it.starred }
             cards(starred, selected, { selected = it }, open, archive)
             // A full-width break, so the unstarred notes start below every starred one rather than filling in beside them.
             if (starred.isNotEmpty() && others.isNotEmpty()) item(span = StaggeredGridItemSpan.FullLine) { Spacer(Modifier.height(4.dp)) }

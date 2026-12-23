@@ -8,10 +8,10 @@ import AppKit
 struct HeadingLinkTests {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("goby-headings-\(UUID().uuidString)")
 
-    func cleanUp() { try? FileManager.default.removeItem(at: directory) }
+    func cleanUp() { removeLibrary(directory) }
 
     func makeNotes() -> NotesController {
-        let notes = NotesController(store: NoteStore(directory: directory))
+        let notes = NotesController(store: noteStore(directory))
         notes.store.load()
         return notes
     }

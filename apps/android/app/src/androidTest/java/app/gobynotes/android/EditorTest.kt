@@ -49,6 +49,61 @@ class EditorTest {
         for (ch in text) { val at = e.selectionStart; e.text!!.replace(at, e.selectionEnd, ch.toString()) }
     }
 
+    /** Only the paragraphs an edit touches are styled again, and what that changes elsewhere is too: numbers after a
+     * new item, everything after a code fence typed or taken away, a fold, lines joined. After each, the debug build's
+     * check (every paragraph styled, compared) finds the same spans ([coreAgreed]). */
+    @Test fun stylingOnlyWhatChangedMatchesStylingItAll() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val e = editor(note("Title\none\ntwo\nthree\n> quoted\nplain `code` here\nTail", 0 to "h2", 1 to "numbered", 2 to "numbered", 3 to "numbered", 4 to "quote"))
+            e.setSelection(9) // the end of "one"
+            type(e, "\nnew")       // a new numbered item: those after it are numbered again
+            e.setSelection(e.text!!.indexOf("plain"))
+            type(e, "```\n")       // a fence opened: the rest is code
+            backspace(e); backspace(e); backspace(e); backspace(e) // and gone again
+            e.toggleFold(0)          // the heading folds everything under it
+            e.toggleFold(0)
+            e.setSelection(e.text!!.indexOf("two"))
+            backspace(e)             // "two" joins the line above
+            e.setSelection(e.text!!.indexOf("quoted"))
+            type(e, "more ")
+            e.cycleHeading()         // a style changed by the toolbar
+            assertEquals(emptyList<String>(), e.coreMismatches)
+        }
+    }
+
+    /** An image's picture is decoded off the main thread; its line is as tall before as after, from the file's header. */
+    @Test fun imagesAreDecodedOffTheMainThread() {
+        val file = "offmain${System.nanoTime()}.png"
+        Library.init(context)
+        val f = Library.shared.imageFile(file).apply { parentFile?.mkdirs() }
+        f.outputStream().use { android.graphics.Bitmap.createBitmap(400, 200, android.graphics.Bitmap.Config.ARGB_8888).compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        lateinit var e: NoteEditText
+        var before = 0
+        val image = JsonObject(mapOf("file" to JsonPrimitive(file), "location" to JsonPrimitive(1), "alignment" to JsonPrimitive("left")))
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            e = editor(Note.new().with("text" to JsonPrimitive("a\uFFFC\nb"), "images" to JsonArray(listOf(image))))
+            e.layoutParams = android.view.ViewGroup.LayoutParams(1080, android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
+            e.measure(android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY), android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED))
+            e.layout(0, 0, 1080, e.measuredHeight)
+            before = e.layout.height
+            assertTrue(!e.renderer.decoded(file))
+        }
+        val until = android.os.SystemClock.uptimeMillis() + 5000
+        while (android.os.SystemClock.uptimeMillis() < until) {
+            var done = false
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { done = e.renderer.decoded(file) }
+            if (done) break
+            Thread.sleep(20)
+        }
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            assertTrue(e.renderer.decoded(file))
+            assertEquals(before, e.layout.height)
+            // Twice as wide as tall, at the line's width.
+            assertEquals(e.renderer.blockWidth() / 2f, e.renderer.imageRect(image, e.renderer.blockWidth()).height(), 1f)
+        }
+        f.delete()
+    }
+
     /** As the Mac's unknownKeysSurviveEditing: typing before everything keeps every unknown key, and moves every object. */
     @Test fun unknownKeysSurviveEditing() {
         val note = fixture("unknown.json")
@@ -497,6 +552,37 @@ class EditorTest {
             }
             assertEquals("Shopping list\nmilks", stored().text)
             here.close(); there.close()
+            library.delete(saved.id)
+        }
+    }
+
+    /** A pause in typing in the library's editor only sets the note's `modifiedAt` (`Library.touch`, off the main
+     * thread); the note it gives back, taken in as the screen takes a change, leaves the text, the caret and the
+     * keyboard's word in progress alone. */
+    @Test fun aPauseTouchesTheNoteAndLeavesTheTyping() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            Library.init(context)
+            val library = Library.shared
+            val saved = note("Shopping\nmil", 1 to "checklist").with("modifiedAt" to kotlinx.serialization.json.JsonPrimitive("2026-01-01T00:00:00Z"))
+            library.save(saved)
+            val e = NoteEditText(context).also { it.library = library.core; it.load(saved); editors += it }
+            e.setSelection(e.text!!.length)
+            val ic = e.onCreateInputConnection(android.view.inputmethod.EditorInfo())!!
+            ic.setComposingRegion(e.text!!.length - 3, e.text!!.length)
+            ic.setComposingText("milk", 1)
+            library.touch(saved.id)
+            library.core.note(saved.id) // waits for the writer
+            val touched = library.note(saved.id)!!
+            assertEquals("Shopping\nmilk", touched.text)
+            assertTrue(touched.modifiedAt > saved.modifiedAt)
+            e.loadFromElsewhere(touched)
+            assertEquals("Shopping\nmilk", e.text.toString())
+            assertEquals(e.text!!.length, e.selectionStart)
+            ic.setComposingText("milks", 1)
+            ic.finishComposingText()
+            assertEquals("Shopping\nmilks", Note.fromJson(library.core.note(saved.id)!!).text)
+            assertEquals(listOf(1 to "checklist"), styles(e))
+            e.close()
             library.delete(saved.id)
         }
     }

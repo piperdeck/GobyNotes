@@ -3,49 +3,17 @@ package app.gobynotes.android
 import app.gobynotes.android.format.Note
 import app.gobynotes.android.format.TableModel
 import app.gobynotes.android.format.json
-import app.gobynotes.android.format.objects
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Test
 import java.io.File
 
-/** The table editor's changes to a table, on the shared `table.json` fixture. */
+/** What the table editor still changes in a table itself (rows, columns and sizes are the core's `editTable`), on the shared `table.json` fixture. */
 class TableModelTest {
     private val table: JsonObject = run {
         val dir = generateSequence(File("").absoluteFile) { it.parentFile }.map { File(it, "format/fixtures/notes") }.first { it.isDirectory }
         Note.load(File(dir, "table.json").readText())!!.tables.single()
-    }
-
-    @Test fun insertingARowMovesEverythingBelowIt() {
-        val t = TableModel.insertRow(table, 1)
-        assertEquals(listOf(listOf("Item", "Price", "When"), listOf("", "", ""), listOf("Tea ￼", "3.50", "￼"), listOf("￼", "", "x")), TableModel.cells(t))
-        assertEquals(listOf(2), t.objects("links").map { it["row"].toString().toInt() })
-        assertEquals("[null,null,44,null]", t["rowHeights"].toString())
-        assertEquals("{}", (t["formatting"] as JsonArray)[1].let { (it as JsonArray)[0] }.toString())
-        // Keys this version doesn't know about the table stay.
-        assertEquals(table.keys - setOf("cells", "formatting", "rowHeights", "links", "stamps", "images", "widgets"),
-            t.keys - setOf("cells", "formatting", "rowHeights", "links", "stamps", "images", "widgets"))
-    }
-
-    @Test fun deletingAColumnDropsItsObjects() {
-        val t = TableModel.deleteColumn(table, 0)
-        assertEquals(listOf(listOf("Price", "When"), listOf("3.50", "￼"), listOf("", "x")), TableModel.cells(t))
-        assertNull(t["links"])
-        assertEquals(listOf(0), t.objects("images").map { it["column"].toString().toInt() })
-        assertEquals("[null,80.5]", t["columnWidths"].toString())
-        // The frozen column was the deleted one's count: still 1, as long as one column scrolls.
-        assertEquals(1, t["frozenColumns"].toString().toInt())
-    }
-
-    @Test fun movingAndFreezing() {
-        val t = TableModel.moveRow(table, 1, 1)
-        assertEquals(listOf("￼", "", "x"), TableModel.cells(t)[1])
-        assertEquals(listOf(2), t.objects("links").map { it["row"].toString().toInt() })
-        assertEquals(table, TableModel.moveRow(table, 0, -1))
-        assertEquals(2, TableModel.freeze(table, rows = true, count = 2)["frozenRows"].toString().toInt())
-        assertNull(TableModel.freeze(table, rows = true, count = 0)["frozenRows"])
     }
 
     @Test fun cellsRoundTripThroughTheNoteEditor() {
