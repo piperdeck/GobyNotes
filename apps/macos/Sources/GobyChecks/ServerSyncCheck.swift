@@ -121,6 +121,13 @@ enum ServerSyncCheck {
         try awaitResult { try await session.replaceTemporaryPassword(server: url, username: temp, current: tempPassword, new: "their-own-password") }
         let pending = try signIn("their-own-password")
         step("the new password signs in", pending.account.username == temp)
+        SyncSession.savePassword("their-own-password", for: url, username: temp)
+        step("a saved password comes back for its server and username only",
+             SyncSession.savedPassword(for: url, username: temp.uppercased()) == "their-own-password"
+                && SyncSession.savedPassword(for: url, username: other) == nil
+                && SyncSession.savedPassword(for: URL(string: "https://elsewhere.invalid")!, username: temp) == nil)
+        SyncSession.savePassword(nil, for: url, username: temp)
+        step("and goes when it's removed", SyncSession.savedPassword(for: url, username: temp) == nil)
         let devices = try awaitResult { try await Server(address: base, token: pending.token).devices() }
         step("the tries before it leave no devices behind", devices.count == 1)
 
