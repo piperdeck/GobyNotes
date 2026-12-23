@@ -477,8 +477,58 @@ async fn typing_after_a_first_sync_is_kept() {
     }
     until("the typing on the Mac", async || mac.text(&id).starts_with("After")).await;
     until("the typing on the phone", async || phone.text(&id).starts_with("After")).await;
+    // And the other way, into the open note.
+    edit(&phone, &phone_session, &id, "From the phone.".into()).await;
+    until("the phone's edit on the Mac", async || mac.text(&id) == "From the phone.").await;
     drop(editor);
     for s in [mac_session, phone_session] { s.stop().await; }
+    drop(server.stdin.take());
+    server.wait().unwrap();
+}
+
+/// A device signed in again (its app restarted) with a note open: the other device's edits still reach it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn edits_reach_a_device_signed_in_again() {
+    use goby_core::editor::ffi::{EditInput, EditSettings};
+    use goby_core::open_note::TextSpan;
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/server.mjs");
+    let mut server = Command::new("node").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("node");
+    let mut line = String::new();
+    BufReader::new(server.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    let info: Json = serde_json::from_str(&line).expect("the server's details");
+    let s = |k: &str| info[k].as_str().unwrap().to_string();
+    let (base, user, password) = (s("base"), s("username"), s("password"));
+
+    let fixture = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../format/fixtures/notes/styles.json")).unwrap();
+    let id = serde_json::from_str::<Json>(&fixture).unwrap()["id"].as_str().unwrap().to_string();
+    let mac = Arc::new(App::default());
+    *mac.settings.lock().unwrap() = "{}".into();
+    mac.save_note(fixture);
+    let start = async |app: &Arc<App>| {
+        let mut api = Api::new(&base, None);
+        let signed = api.sign_in(&user, &password, "Mac", "Test", "0.6").await.unwrap();
+        Session::start(app.clone(), app.library.clone(), api, &user, &signed.device.id).await.unwrap()
+    };
+    let first = start(&mac).await;
+    let (phone, phone_session) = device(&base, &user, &password, "Pixel", json!({})).await;
+    until("the note on the phone", async || { phone_session.sync_now().await; phone.note(id.clone()).is_some() }).await;
+    first.stop().await;
+
+    // Restarted: the same library, signed in again.
+    let mac2 = Arc::new(App { disk: mac.disk.clone(), library: NoteLibrary::new(mac.disk.clone()), ..App::default() });
+    mac2.library.load();
+    *mac2.settings.lock().unwrap() = "{}".into();
+    let settings = EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
+        widget_char: String::new(), widget_aliases: vec![], smart_checklists: false };
+    let editor = mac2.library.clone().open(id.clone(), settings).unwrap();
+    let second = start(&mac2).await;
+    editor.input(EditInput::Type { text: "M".into(), kinds: None }, vec![TextSpan { location: 0, length: 0 }]);
+    until("the Mac's typing on the phone", async || phone.text(&id).starts_with("M")).await;
+    edit(&phone, &phone_session, &id, "From the phone.".into()).await;
+    until("the phone's edit on the Mac", async || mac2.text(&id) == "From the phone.").await;
+    drop(editor);
+    for s in [second, phone_session] { s.stop().await; }
     drop(server.stdin.take());
     server.wait().unwrap();
 }
