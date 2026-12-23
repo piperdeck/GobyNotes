@@ -122,12 +122,13 @@ pub fn save(gfx: &Gfx, picture: &IWICBitmap, path: &str) -> Result<()> {
     }
 }
 
-/// One line of text's size and where its baseline is.
+/// Text's size, and where its first line's baseline is.
 pub fn measure(t: &IDWriteTextLayout) -> (f32, f32, f32) {
     unsafe {
         let mut m = DWRITE_TEXT_METRICS::default();
-        let mut line = [DWRITE_LINE_METRICS::default()];
         let _ = t.GetMetrics(&mut m);
+        // (It fills in none when there isn't room for all of them.)
+        let mut line = vec![DWRITE_LINE_METRICS::default(); m.lineCount.max(1) as usize];
         let _ = t.GetLineMetrics(Some(&mut line), &mut 0);
         (m.widthIncludingTrailingWhitespace, m.height, line[0].baseline)
     }

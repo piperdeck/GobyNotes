@@ -186,9 +186,9 @@ impl Drawn {
     }
     /// What shows of the part a cell is in: the frozen ones are over the rest.
     pub fn part(&self, row: usize, column: usize) -> D2D_RECT_F {
-        let left = if column < self.table.frozen_columns { 0.0 } else { LEFT + self.xs[self.table.frozen_columns] };
+        let left = if column < self.table.frozen_columns { 0.0 } else { LEFT + self.xs[self.table.frozen_columns] - 1.0 };
         let top = if row < self.table.frozen_rows || self.table.frozen_rows == 0 { 0.0 } else { TOP + self.sticky.get() + self.ys[self.table.frozen_rows] };
-        rect(if self.table.frozen_columns == 0 { 0.0 } else { left }, top, self.room, TOP + self.ys.last().unwrap() + 1.0 + BOTTOM)
+        rect(left, top, self.room, TOP + self.ys.last().unwrap() + 1.0 + BOTTOM)
     }
     pub fn handle(&self, hit: Hit) -> D2D_RECT_F {
         match hit {
@@ -279,7 +279,7 @@ impl Drawn {
                 clip(rect(0.0, if frozen { 0.0 } else { self.part(fr.min(rows - 1), 0).top }, self.room, all.bottom));
                 for r in if frozen { 0..fr } else { fr..rows } { handle(Hit::Row(r)); }
                 done();
-                clip(if frozen { all } else { rect(if fc > 0 { LEFT + self.xs[fc] } else { 0.0 }, 0.0, self.room, all.bottom) });
+                clip(if frozen { all } else { rect(LEFT + self.xs[fc] - 1.0, 0.0, self.room, all.bottom) });
                 for c in if frozen { 0..fc } else { fc..columns } { handle(Hit::Column(c)); }
                 done();
             }

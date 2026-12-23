@@ -795,7 +795,9 @@ impl View {
         while k < c.line_count() {
             if let Some(f) = self.folds.iter().find(|f| c.start(k) > f.0 && c.start(k) <= f.1) { k = c.line_of(f.1) + 1; continue; }
             let Some((x, y)) = self.point(c.content_start(k)) else { break };
-            if y - 2.0 * size > b.bottom { break; }
+            // (A table's is at its bottom, and it can be taller than the window.)
+            let tall = self.sizes.get(&c.content_start(k)).map_or(0.0, |s| s.1 as f32);
+            if y - tall - 2.0 * size > b.bottom { break; }
             lines.push((k, x, y));
             k += 1;
         }

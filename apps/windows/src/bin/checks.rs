@@ -726,7 +726,13 @@ fn wide_and_long_tables_scroll(g: &Rc<Gfx>) -> Done {
     yes!(r(v, 0, 10).top >= 34.0 && r(v, 0, 10).top < 60.0, "the first row stays at the top: {:?}", r(v, 0, 10));
     yes!(r(v, 30, 0).left < 60.0, "and the first column at the left");
     yes!(r(v, 1, 1).right < r(v, 1, 0).right, "the rest goes under them");
-    shot(g, v, 460, 640, 1.0)?;
+    // It's drawn, tall as it is: text down the middle of every row on screen.
+    let mut bytes = vec![0u8; 460 * 640 * 4];
+    unsafe { shot(g, v, 460, 640, 1.0)?.CopyPixels(std::ptr::null(), 460 * 4, &mut bytes)?; }
+    for row in (1..40).map(|k| r(v, k, 0)).filter(|r| r.top > 70.0 && r.bottom < 630.0) {
+        let dark = (row.top as usize + 3..row.bottom as usize - 2).flat_map(|y| (row.left as usize + 3..row.right as usize - 3).map(move |x| (y * 460 + x) * 4)).filter(|at| bytes[at + 1] < 110).count();
+        yes!(dark > 20, "the row at {} has {dark} dark pixels", row.top);
+    }
     v.scroll_table(cell.left, cell.top + 5.0, -5000.0);
     yes!(r(v, 1, 1).left >= r(v, 1, 0).right, "scrolled back");
     // Narrower, it still fits.
@@ -921,12 +927,12 @@ fn shots(gfx: &Rc<Gfx>, dir: &str) -> Done {
 
         // Several cursors, math with its list, and a Done section.
         let v = &mut view(gfx, &note("one two\\nthree\\n\\n\u{FFFC}\\ncats := 4\\ncats * 3 =\\n", r#","widgets":[{"location":15,"kind":"math","direction":"both"}]"#), 460, 400, 2.0, dark)?;
-        let end = v.ed.content.text.len();
-        v.select(end, end)?;
-        typed(v, "ca")?;
-        save(gfx, &shot(gfx, v, 460, 400, 2.0)?, &format!(r"{dir}\{name}-math.png"))?;
         v.set_cursors(&[(4, 7), (8, 11), (1, 1)])?;
         save(gfx, &shot(gfx, v, 460, 400, 2.0)?, &format!(r"{dir}\{name}-cursors.png"))?;
+        let end = v.ed.content.text.len();
+        v.set_cursors(&[(end, end)])?;
+        typed(v, "ca")?;
+        save(gfx, &shot(gfx, v, 460, 400, 2.0)?, &format!(r"{dir}\{name}-math.png"))?;
     }
     Ok(())
 }
@@ -1150,6 +1156,9 @@ fn main() -> Done {
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["shots", dir] => return shots(&gfx, dir),
         [what @ ("live" | "perf"), log] => {
+            // (A crash would leave nothing to read.)
+            let crashed = log.to_string();
+            std::panic::set_hook(Box::new(move |e| { let _ = std::fs::write(&crashed, format!("FAIL  {e}")); }));
             let mut out = vec![];
             if let Err(e) = if what == "live" { live } else { perf }(&gfx, &mut out) { out.push(format!("FAIL  {e}")); }
             let failed = out.iter().filter(|l| l.starts_with("FAIL")).count();
