@@ -138,7 +138,7 @@ Changing the note format, the sync mapping, the protocol or the synced settings 
 
 ### Shared code
 
-One Rust core in `core/` for every app, holding a note's logic: loading and writing notes, the parsers, widgets, the editing rules and undo, the library of Automerge documents, the sync mapping and sync itself (protocol 3, on both ends: the server runs it through WebAssembly). Front ends are native on the Mac, iOS and Android, Qt on Windows and Linux, and the browser on the web; they draw and report what the person did, and never change a note except through the core. Its design rules and how to build it are in `core/README.md`; how it came about in [old/rust-core.md](old/rust-core.md) (finished 2026-12-23, released in 0.9). Building any app needs the Rust toolchain.
+The plan ([initiatives/rust-core.md](initiatives/rust-core.md)) is one Rust core in `core/` for every app, holding a note's logic, the sync mapping and sync itself, the editing rules and undo. Front ends are native on the Mac, iOS and Android, Qt on Windows (with WPF being tried in its place, [apps/windows.md](apps/windows.md)), GTK on Linux, and the browser on the web. It started on 2026-12-13: `core/` builds for the Mac, Android and WebAssembly (`core/README.md`), and since 2026-12-13 every app and the server sync through it; everything else is still written in each platform's own language, sharing the format and the fixtures. Building the Mac and Android apps needs the Rust toolchain.
 
 ## Versions
 
@@ -180,4 +180,4 @@ Merge only when Piper asks. Always `git merge --no-ff` (even when asked to fast-
 - 2026-12-21 — The host of the server's deployment is no longer named in the specs.
 - 2026-12-21 — The rename to Goby finished; its initiative moved to `old/`, with the name check that's left in "Getting it to testers".
 - 2026-12-21 — Testers get releases, not `main`: the Mac testers' script that built `main` is gone, and pushing ships nothing.
-- 2026-12-23 — The Rust core initiative finished and moved to `old/` (every app and the server on the core, released in 0.9), with Windows still under way and iOS not started; the core's design rules moved to `core/README.md`.
+- 2026-12-23 — Linux will be built with GTK rather than share Windows' Qt front end; WPF is being tried for Windows.

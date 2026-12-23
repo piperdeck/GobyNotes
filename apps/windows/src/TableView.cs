@@ -4,6 +4,7 @@ using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Threading;
 using uniffi.goby_core;
+using TextChange = uniffi.goby_core.TextChange;
 
 namespace Goby;
 

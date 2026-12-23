@@ -15,6 +15,8 @@ Notes are windows, as on the Mac, with All Notes as the home window. Notes **beh
 
 The front end is Qt, on the Rust core, and is shared with [Linux](linux.md): this spec covers both until Linux has work of its own, and `linux.md` keeps only what differs.
 
+**WPF is being tried in Qt's place** (Piper, 2026-12-23, over Qt's licence and upkeep): an editor on the core in `apps/windows/`, and then a decision. Until then the Qt app stays as it is, and decisions 2–5 stand. If it isn't WPF, Win32 with RichEdit in pure Rust is tried next. Linux no longer shares this front end: it gets GTK.
+
 ## Ground rules
 
 1. **Never lose data.** Anything in a note the app doesn't understand or can't show (unknown keys, unknown widget kinds, image formats it can't decode, the Mac's `frame`) is kept exactly and written back unchanged. This outranks everything else.
@@ -312,5 +314,4 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 - 2026-12-21 — The core's fixture tests pass on Windows: `.gitattributes` keeps `format/fixtures/` byte for byte, where `core.autocrlf` had given them CRLF line endings. `build.cmd` (ARM64) now runs the core's `cargo test` too, after the Qt checks, in the environment it sets up (`vcvarsall.bat` and LLVM for `ring`), which a bare SSH session lacks.
 - 2026-12-21 — The VM's clone pulls from `~/Documents/GobyNotes`, where the Mac's checkout moved.
 - 2026-12-22 — The note is the core's library's (Automerge documents in `%LOCALAPPDATA%\Goby\Notes`), through `core/cxx`'s `Library`, each edit written as it's made; the scratch note is migrated at first launch. See [long/2026-12-22-automerge-library.md](../long/2026-12-22-automerge-library.md).
-- 2026-12-23 — `install.cmd`'s scheduled tasks start on battery too, and quitting closes only the installed copy (`quit.ps1`), not any other `goby.exe` (`windows/various/tweaks-2`).
-- 2026-12-23 — The rust-core initiative finished and moved to `old/`; Windows' remaining work is tracked here.
+- 2026-12-23 — A trial of WPF in Qt's place started; Linux no longer shares the front end (it will be GTK).

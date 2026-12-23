@@ -18,7 +18,7 @@ Extract, don't rewrite. Each step moves one piece into `core/`, replacing Androi
 | 7.5 | Complete step 3: Automerge documents owned by the core become the source of truth. | **Done 2026-12-22**, merged into `main` from `cross-platform/rust-core/changes-7`, released in 0.9: every app keeps its notes in the core's library of Automerge documents, each edit its own change. See "Step 7.5: the plan", "Step 7.5: where it's got to" and [long/2026-12-22-automerge-library.md](../long/2026-12-22-automerge-library.md) |
 | 7.6 | Our own sync protocol on both ends: the `automerge` crate's sync messages, one exchange per document, over a WebSocket Goby defines, in the core for every app and for the server, replacing `samod` and the server's JavaScript automerge-repo. **Protocol 3**, which cuts older apps off. Only `engine.rs`'s samod side (`LibraryStorage`, the handles) and the server's `/api/ws` change: the library, the editor and the apps' APIs don't. Proposed 2026-12-21 | **Done 2026-12-23**, merged into `main` from `cross-platform/rust-core/changes-8` and released in 0.9: protocol 3, the core on both ends. See "Step 7.6: the plan", "Step 7.6: where it's got to" and [long/2026-12-23-protocol-3.md](../long/2026-12-23-protocol-3.md) |
 | 8 | **iOS** ([ios.md](../apps/ios.md)), the edit API's second user | Not started |
-| Later | The web client ([web.md](../apps/web.md)); Linux on the Windows front end | Not started |
+| Later | The web client ([web.md](../apps/web.md)); Linux, in GTK | Not started |
 | Aspirational | [P2P sync](../features/p2p-sync.md) and [Goby Monitor](../apps/monitor.md), if there's ever a team | — |
 
 ## Goal and state
@@ -31,7 +31,30 @@ Extract, don't rewrite. Each step moves one piece into `core/`, replacing Androi
 
 ## The shape, the engine's boundary and the API rules
 
-Moved to [core/README.md](../../core/README.md) ("Design") on 2026-12-23, when the initiative finished: they're the core's rules, still current.
+- **`core/`**, one Rust crate (or a few), with bindings:
+  - **UniFFI** for Swift (Mac, iOS) and Kotlin (Android).
+  - **`cxx`** for Qt (Windows, Linux), since UniFFI doesn't generate C++ (decided 2026-12-14, [windows.md](../apps/windows.md), decision 3).
+  - **wasm-bindgen** for the browser ([web](../apps/web.md)) and for the server, which runs on Node.
+- **Native front ends** on the Mac (AppKit), iOS (UIKit) and Android (the custom `EditText`), because the editor is the product. Text input, keyboards, accessibility and the platform's look are where cross-platform toolkits fall short, and worst on phones.
+- **Windows** has a Qt front end ([Windows](../apps/windows.md)), with WPF being tried in its place; **Linux** will have a GTK one of its own ([Linux](../apps/linux.md); decided 2026-12-23, they were to share Qt). Qt isn't used on the Mac, phones or the web.
+- **The web** is the core built to WebAssembly, with a browser editor ([web.md](../apps/web.md)).
+- **The format's fixtures** (`format/fixtures`) are the core's conformance tests. The format's rules don't change: unknown data is kept and written back unchanged.
+
+## Where the engine ends and the front end begins
+
+The engine decides **what** the note is and what an edit does. The front end decides **how** it looks, and reports what the person did.
+
+- **Engine:** the note model and its JSON, parsing, widget evaluation (sum, count, math, variables, the table of contents, the graph's data), tracking what each widget depends on, and the editing rules. The editing rules are "given this text, selection and key, here's the edit", covering things like Enter in a list, auto-pairing, indenting and breaking out.
+- **Engine → front end:** a **display model** for each object, with no pixels in it: its kind, label, value text, state (such as an error) and colour *roles* (not colours). After each edit, the engine also says which widgets changed.
+- **Front end:** the text view, fonts, input and the keyboard (IME), and the U+FFFC attachments and spans that draw the display model, measured and drawn natively. Also selection, dark mode, accessibility labels, hit-testing, popovers and sheets.
+- **Front end → engine:** **actions**, such as tapping a widget, changing its options or pasting. Each returns new object JSON or an edit to apply. The front end never changes a note's data itself.
+- **No images or HTML from the engine.** Images break fonts, dark mode, screen resolution and accessibility. HTML would force a web view into every editor.
+
+### API rules
+
+- **Positions are UTF-16 offsets**, as in the format and `/api/live`. Swift's `NSString`, Kotlin and JavaScript count in UTF-16, while Rust counts in UTF-8 bytes, so the core converts in one place.
+- **Front ends send edits, not the whole note**, once per keystroke at most. UniFFI copies data across the boundary, so many small calls, or the whole note on each keystroke, would show up in typing speed.
+- **Performance isn't the reason for this initiative.** Typing speed is mostly text layout and drawing, which stay native. Widget maths takes microseconds in any language. Redrawing only the widgets that changed comes from dependency tracking, which could be added to the current apps too. Measure with the Mac's `TypingPerf` before and after each step.
 
 ## How each step went
 
@@ -483,7 +506,7 @@ The questions it set out with:
 ## Decided (2026-12-11)
 
 1. **Every app uses the core, the Mac and iOS included.** The point is one backend, not two. The Mac's `GobyCore` and `GobySync` are replaced step by step (each step tried on Android first). iOS doesn't start on `GobyCore`: it starts once the core covers the model and widgets (step 6), after Windows.
-2. **Windows and Linux share one Qt front end.** Compose for Desktop's advantage was reusing Android's Kotlin model, which the core makes moot. Qt's text documents take inline objects (`QTextObjectInterface`) on U+FFFC, as Goby does. Still to settle in the Windows and Linux specs: Qt Widgets or QML (Widgets' text editing is more mature), and linking Qt dynamically to stay within the LGPL. Qt can't keep a window above others on Wayland: that's the compositor's call.
+2. **Windows and Linux share one Qt front end.** *(Changed 2026-12-23: Linux gets GTK, and WPF is being tried for Windows.)* Compose for Desktop's advantage was reusing Android's Kotlin model, which the core makes moot. Qt's text documents take inline objects (`QTextObjectInterface`) on U+FFFC, as Goby does. Still to settle in the Windows and Linux specs: Qt Widgets or QML (Widgets' text editing is more mature), and linking Qt dynamically to stay within the LGPL. Qt can't keep a window above others on Wayland: that's the compositor's call.
 3. **The editing rules move into the core** (with Windows at step 7, decided 2026-12-14; first planned for step 8, with iOS), so Enter, Tab, auto-pairing, break-out and the rest behave the same everywhere. With them:
    - **Undo is the core's**, since it makes the edits. A text view's own undo (Android's snapshot stack included) goes.
    - **Text being composed stays native:** while someone composes a character (an input method, or a long-press accent), the text view handles it alone and only the finished text goes to the core. Each front end's adapter does this, and phones are where it's tested hardest.
@@ -570,5 +593,4 @@ The questions it set out with:
 - 2026-12-22 — Performance (`android/various/improvements`): `write_into` writes a save of keys beside the content as `save_edit` does; `NoteLibrary.touch` sets an open note's `modifiedAt` on the writer thread; `save_edit_at` writes at an editor's version in place (`transaction_at`) rather than forking (561 → 2.3 ms on a long note's documents), while `save_at` still forks so `merges/` keeps its results. See [long/2026-12-22-android-performance.md](../long/2026-12-22-android-performance.md).
 - 2026-12-23 — Fixes after 7.5, found trying 7.6 by hand (`cross-platform/rust-core/bugs-2`): an editor open on a note at its first sync went on from the personal document `adopt` replaced (`write_edit` takes that document's heads when the editor's aren't in it), where every edit had failed with "invalid hash"; and the Mac opened a note's editor with smart checklists off, so opening a note took its Done sections apart and put them back, which doubled lines when two devices did it at once (one real note gained about 80 duplicated lines). Plus the Mac fixes in `specs/apps/macos.md`.
 - 2026-12-22 — Step 7.6 decided and started: the protocol in the core on both ends (the server through WebAssembly), the server's documents in a new layout, and a cut-over to protocol 3. See "Step 7.6: the plan".
-- 2026-12-23 — Step 7.6 done and merged (`cross-platform/rust-core/changes-8`), released in 0.9: protocol 3, Goby's own, with the core on both ends; the server on the core's WebAssembly `SyncServer`, its documents migrated once. See [long/2026-12-23-protocol-3.md](../long/2026-12-23-protocol-3.md).
-- 2026-12-23 — Finished and moved to `old/`; the design rules moved to `core/README.md`.
+- 2026-12-23 — Linux will be GTK, not Windows' Qt front end; a WPF front end is being tried for Windows.
