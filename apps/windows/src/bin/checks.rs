@@ -1,4 +1,4 @@
-//! The trial's checks, the same list WPF's went through (apps/windows/trial/README.md).
+//! The trial's checks (apps/windows/trial/README.md).
 //!   checks [NAME]     the checks, or the ones with NAME in their name
 //!   checks perf LOG   a keystroke's time in long notes, in a window (needs a desktop)
 //!   checks live LOG   real key presses, dead keys and snapping (needs a desktop: takes the keyboard for some seconds)
@@ -31,7 +31,7 @@ const ALT: Mods = Mods { alt: true, ..NONE };
 const BOTH: Mods = Mods { ctrl: true, shift: true, alt: false };
 
 fn note(text: &str, extra: &str) -> String { format!(r#"{{"id":"{ID}","formatVersion":2,"text":"{text}"{extra}}}"#) }
-fn trial() -> String { include_str!("../../../windows/trial/note.json").into() }
+fn trial() -> String { include_str!("../../trial/note.json").into() }
 fn editor(file: &str) -> Editor { Editor::new(Content::from_note(goby_core::note::load(file).map_err(|e| e.0).unwrap()), window::settings()) }
 fn view(gfx: &Rc<Gfx>, file: &str, width: i32, height: i32, scale: f32, dark: bool) -> windows::core::Result<View> {
     let ed = editor(file);

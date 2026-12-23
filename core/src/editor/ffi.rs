@@ -225,15 +225,15 @@ pub struct EditResult {
 }
 
 /// A folded line: where it starts, and what it hides.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FoldedLine {
     pub location: u32,
     pub hidden: TextSpan,
 }
 
-/// What's drawn beside the text and isn't in it (`NoteEditor::structure`): where the lines that can fold start, the
+/// What's drawn beside the text and isn't in it (`structure`): where the lines that can fold start, the
 /// folded ones, numbered items' labels, and the widgets worked out.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct NoteStructure {
     pub foldable: Vec<u32>,
     pub folded: Vec<FoldedLine>,
@@ -564,9 +564,6 @@ impl NoteEditor {
         Json::Object(self.ed().imported_rich(object(&note).unwrap_or_default(), first_line).to_note()).to_string()
     }
 
-    /// What a view draws beside the text, after each change. (Swift and Kotlin ask an `OpenNote` of their own.)
-    pub fn structure(&self) -> NoteStructure { structure(&self.ed()) }
-
     /// Where the note's tables are.
     pub fn tables(&self) -> Vec<u32> { self.ed().tables().into_iter().map(|at| at as u32).collect() }
     pub fn table(&self, at: u32) -> Option<TableInfo> {
@@ -660,7 +657,8 @@ impl NoteEditor {
     }
 }
 
-// shortcut: `core/cxx` works these out for Qt in its own copy; one of the two goes once Windows' front end is chosen.
+/// What a view draws beside the text, after each change, for a front end in Rust. (Swift and Kotlin ask an `OpenNote` of their own.)
+// shortcut: `core/cxx` works these out for Qt in its own copy, which goes when the Qt app does.
 pub fn structure(ed: &Editor) -> NoteStructure {
     use crate::open_note::{NumberingOptions, OpenNote, ParagraphStyle, TableCells, WidgetInput};
     let c = &ed.content;
@@ -875,7 +873,7 @@ mod tests {
             "widgets": [{"location": 9, "kind": "sum", "direction": "up"}]}"#;
         let settings = EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
             widget_char: String::new(), widget_aliases: vec![], smart_checklists: false };
-        let s = NoteEditor::new(file.into(), settings).unwrap().structure();
+        let s = structure(&NoteEditor::new(file.into(), settings).unwrap().ed());
         assert_eq!(s.foldable, [0]);
         assert_eq!(s.folded, [FoldedLine { location: 0, hidden: TextSpan { location: 2, length: 3 } }]);
         assert_eq!(s.numbers.iter().map(|n| (n.location, n.label.as_str())).collect::<Vec<_>>(), [(0, "1."), (5, "2.")]);

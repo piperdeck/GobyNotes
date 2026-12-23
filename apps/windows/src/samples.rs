@@ -39,5 +39,5 @@ pub fn notes(n: usize) -> Vec<String> {
         if k % 10 == 9 { note["trashedAt"] = crate::draw::now().into(); }
         note.to_string()
     });
-    [include_str!("../../windows/trial/note.json").to_string()].into_iter().chain(made).collect()
+    [include_str!("../trial/note.json").to_string()].into_iter().chain(made).collect()
 }
