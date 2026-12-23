@@ -1,4 +1,4 @@
-//! All Notes, or one note in a window: `Goby [new | note id | note file | samples] [light|dark]`.
+//! All Notes, or one note in a window: `Goby [new | quit | note id | note file | samples] [light|dark]`.
 //! `samples` and a note file have a library of their own each, never the real one.
 #![windows_subsystem = "windows"]
 use goby_core::library::NoteLibrary;

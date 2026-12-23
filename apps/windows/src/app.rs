@@ -58,7 +58,7 @@ pub fn first(name: &str, what: &str) -> Result<bool> {
         unsafe {
             let held = CreateMutexW(None, false, &lock)?;
             // (Never closed: it's held until the program ends, with everything written.)
-            if GetLastError() != ERROR_ALREADY_EXISTS { return Ok(true); }
+            if GetLastError() != ERROR_ALREADY_EXISTS { return Ok(what != "quit"); }
             CloseHandle(held)?;
             if let Ok(other) = FindWindowW(CLASS, &title) {
                 let mut process = 0;
@@ -101,7 +101,7 @@ impl App {
     }
     fn show_icon(&self) { let i = self.icon(); unsafe { if Shell_NotifyIconW(NIM_ADD, &i).as_bool() { let _ = Shell_NotifyIconW(NIM_SETVERSION, &i); } } }
 
-    /// Opens what's asked for: a note by its ID, a note file, `new`, or nothing for All Notes.
+    /// Opens what's asked for: a note by its ID, a note file, `new`, `quit`, or nothing for All Notes.
     pub fn ask(&self, what: &str) {
         self.asked.borrow_mut().push(what.into());
         unsafe { let _ = PostMessageW(Some(self.handle), ASKED, WPARAM(0), LPARAM(0)); }
@@ -110,6 +110,7 @@ impl App {
         match what {
             "" => home::bring(self.home),
             "new" => home::new_note(self.home),
+            "quit" => self.quit(),
             file if Path::new(file).is_file() => {
                 let read = std::fs::read_to_string(file).ok().and_then(|n| Some((serde_json::from_str::<serde_json::Value>(&n).ok()?["id"].as_str()?.to_uppercase(), n)));
                 let Some((id, note)) = read else { return tell(&format!("{file} isn't a note.")) };

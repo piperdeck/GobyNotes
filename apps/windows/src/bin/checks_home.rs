@@ -399,13 +399,16 @@ fn one_copy_runs_and_saves(_: &Rc<Gfx>) -> Done {
     let (count, text) = kept(&id(4));
     same!(count, 7, "notes, with the new one");
     yes!(text.contains("zq "), "typed, then killed: {text}");
-    // And quit as the menu by the clock does.
+    // `quit` with none running starts none; with one, it quits as the menu by the clock does.
+    let mut none = start("quit")?;
+    let ended = until("nothing to quit", &mut || none.try_wait().is_ok_and(|e| e.is_some()));
+    let _ = none.kill();
+    ended?;
     let mut one = start(&id(1))?;
-    let name = HSTRING::from(goby_win32::app::name(&f.0)?);
     let done = (|| -> Done {
         until("a note's window", &mut || windows(one.id()).len() == 1)?;
         for c in "bye ".encode_utf16() { unsafe { PostMessageW(Some(windows(one.id())[0]), WM_CHAR, WPARAM(c as usize), LPARAM(1))?; } }
-        unsafe { PostMessageW(Some(FindWindowW(w!("GobyApp"), &name)?), WM_CLOSE, WPARAM(0), LPARAM(0))?; }
+        start("quit")?.wait()?;
         until("it quits", &mut || one.try_wait().is_ok_and(|e| e.is_some()))
     })();
     let _ = one.kill();
