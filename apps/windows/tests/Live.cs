@@ -83,8 +83,8 @@ static class Live {
             Wait(200);
             Press(ctrl, 'A'); Press(back);
             foreach (var key in new ushort[] { 0xDE, 'E', 0xC0, 'A', 0xDE, 0x20 }) Press(key);
-            // (The last, a quote on its own, brings its pair.)
-            Check("dead keys", v.Document.Text, "éà''");
+            // (After a letter a quote is an apostrophe, with no pair.)
+            Check("dead keys", v.Document.Text, "éà'");
             Checks.Agree(v);
             ActivateKeyboardLayout(layout, 0);
             if (!had.Contains(dead)) UnloadKeyboardLayout(dead);
