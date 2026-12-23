@@ -6,11 +6,13 @@
 //! (a U+FFFC of its own) for an object, clear and the size of what Goby draws there.
 use crate::draw::*;
 use crate::host::{Shared, services};
+use crate::list::List;
+use crate::pointer::{Ends, Press, span};
 use crate::table::{Drawn, PAD};
-use goby_core::editor::content::{Change, LINE_BREAK, NEWLINE};
+use goby_core::editor::content::{Change, LINE_BREAK, NEWLINE, Placed};
 use goby_core::editor::ffi::{Bound, structure};
 use goby_core::open_note::WidgetDisplay;
-use goby_core::editor::{Edit, Editor, Input, TableOp};
+use goby_core::editor::{Copied, DoneSection, Edit, Editor, Input, TableOp, markdown};
 use goby_core::parse::Span;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
@@ -45,23 +47,27 @@ pub struct Face { pub level: usize, pub bold: bool, pub italic: bool, pub strike
 /// A line's indent: its tabs, whether it has a marker, and whether there's room above it.
 type Place = (usize, bool, bool);
 
-struct Cell { at: usize, row: usize, column: usize, view: Box<View> }
+pub(crate) struct Cell { pub at: usize, pub row: usize, pub column: usize, pub view: Box<View> }
+
+/// What a line of math comes to, drawn after it, and the room it's given there.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Answer { pub text: String, room: i32 }
 
 pub struct View {
     // In this order: they're let go of from the top, and RichEdit crashes if what's its own outlives it.
-    cell: Option<Cell>,
+    pub(crate) cell: Option<Cell>,
     selection: ITextSelection2,
     faces: HashMap<Face, ITextFont>,
-    places: HashMap<Place, ITextPara>,
+    places: HashMap<(Place, i32), ITextPara>,
     pub doc: ITextDocument2,
     services: ITextServices2,
     _host: ITextHost2,
     pub shared: Rc<Shared>,
     pub ed: Editor,
     bound: Option<Bound>,
-    gfx: Rc<Gfx>,
+    pub(crate) gfx: Rc<Gfx>,
     pub look: Look,
-    scale: f32,
+    pub(crate) scale: f32,
     /// How much of `scale` RichEdit doesn't get from the screen's own. It scales text by it, but not indents.
     zoom: f32,
     is_cell: bool,
@@ -79,6 +85,21 @@ pub struct View {
     labels: HashMap<usize, String>,
     widgets: HashMap<usize, WidgetDisplay>,
     tables: BTreeMap<usize, Drawn>,
+    /// The cursors but for RichEdit's own, which is the main one; and the column each keeps to, going up and down.
+    pub(crate) extra: Vec<Ends>,
+    pub(crate) goals: Vec<f32>,
+    pub(crate) press: Press,
+    /// Smart checklists' Done sections, and the line under the pointer whose ✕ shows.
+    pub done: Vec<DoneSection>,
+    pub(crate) hovered: Option<usize>,
+    /// Math's answers, by the character each is drawn after, its numbers and names, and the answer that's selected.
+    pub answers: BTreeMap<usize, Answer>,
+    pub(crate) terms: Vec<Span>,
+    pub answer_chosen: Option<usize>,
+    pub list: List,
+    /// For the window to do, and to have a screen reader say.
+    pub ask: Option<crate::window::Ask>,
+    pub say: Option<String>,
 }
 
 fn px(v: f32, scale: f32) -> i32 { (v * scale).round() as i32 }
@@ -103,6 +124,7 @@ impl View {
             services, _host: host, shared, doc, selection, ed, bound, gfx, look, scale, zoom: 1.0, is_cell, focused: false, lit: true, composing: false, by_emoji: false,
             faces: HashMap::new(), places: HashMap::new(), sizes: BTreeMap::new(), folds: vec![], foldable: BTreeSet::new(),
             labels: HashMap::new(), widgets: HashMap::new(), tables: BTreeMap::new(), cell: None,
+            extra: vec![], goals: vec![], press: Press::None, done: vec![], hovered: None, answers: BTreeMap::new(), terms: vec![], answer_chosen: None, list: List::default(), ask: None, say: None,
         };
         unsafe {
             v.send(EM_SETUNDOLIMIT, 0, 0);
@@ -134,6 +156,7 @@ impl View {
         self.sizes.clear();
         self.folds.clear();
         self.tables.clear();
+        self.answers.clear();
         self.faces.clear();
         self.places.clear();
         self.shared.ink.set(bgr(self.look.ink()));
@@ -143,22 +166,34 @@ impl View {
         self.apply(Edit { changes: vec![whole], selection: vec![was], ..Default::default() })
     }
 
-    fn apply(&mut self, edit: Edit) -> Result<()> {
+    fn changing(&mut self, changes: &[Change]) -> Result<()> {
+        self.shared.applying.set(true);
+        unsafe { let _ = self.doc.Freeze(); }
+        let done = self.put_in(changes);
+        unsafe { let _ = self.doc.Unfreeze(); }
+        self.shared.applying.set(false);
+        self.shared.strayed.set(false);
+        done
+    }
+
+    fn apply(&mut self, edit: Edit) -> Result<()> { self.apply_and(edit, true) }
+    fn apply_and(&mut self, edit: Edit, scroll: bool) -> Result<()> {
         if let Some(b) = &self.bound { b.write(&mut self.ed); }
         if !edit.effects.is_empty() { unsafe { let _ = MessageBeep(MB_OK); } }
         if !edit.changes.is_empty() {
-            self.shared.applying.set(true);
-            unsafe { let _ = self.doc.Freeze(); }
-            let done = self.put_in(&edit.changes);
-            unsafe { let _ = self.doc.Unfreeze(); }
-            self.shared.applying.set(false);
-            self.shared.strayed.set(false);
-            done?;
+            self.changing(&edit.changes)?;
+            self.extra = self.extra.iter().map(|c| edit.changes.iter().fold(*c, |c, e| (e.map(c.0), e.map(c.1)))).collect();
         }
-        if let Some(s) = edit.selection.first() {
-            self.select(s.location, s.location + s.length)?;
-            self.send(EM_SCROLLCARET, 0, 0);
+        if !edit.selection.is_empty() {
+            let all: Vec<Ends> = edit.selection.iter().map(|s| (s.location, s.location + s.length)).collect();
+            // (Not only when it's elsewhere: RichEdit's may have been left anywhere in what changed.)
+            self.select(all[0].0, all[0].1)?;
+            self.set_cursors(&all)?;
+            if scroll { self.send(EM_SCROLLCARET, 0, 0); }
         }
+        self.goals.clear();
+        self.list.picking = None;
+        self.update_list();
         self.lit = true;
         if !self.shared.window.get().is_invalid() { unsafe { let _ = InvalidateRect(Some(self.shared.window.get()), None, false); } }
         Ok(())
@@ -178,6 +213,7 @@ impl View {
             touched.push((c.at, c.at + c.text.len()));
             let gone = |at: usize| at >= c.at && at < c.at + c.removed;
             self.sizes = std::mem::take(&mut self.sizes).into_iter().filter(|(at, _)| !gone(*at)).map(|(at, s)| (c.map(at), s)).collect();
+            self.answers = std::mem::take(&mut self.answers).into_iter().filter(|(at, _)| !gone(*at)).map(|(at, a)| (c.map(at), a)).collect();
             for f in &mut self.folds { *f = (c.map(f.0), c.map(f.1)); }
             // (A table with a change in it is put in place of itself.)
             if let Some(cell) = &mut self.cell {
@@ -203,20 +239,36 @@ impl View {
         }
         for f in self.folds.iter().filter(|f| !folds.contains(f)) { dirty.extend(c.line_of(f.0)..=c.line_of(f.1.min(c.text.len()))); }
 
+        // A line keeps room at its right for its answer, so it wraps before it.
+        let math = self.ed.math();
+        self.terms = math.terms.iter().map(|t| t.range).collect();
+        let most = (self.bounds().right - self.bounds().left) / 2.0;
+        let mut answers = BTreeMap::new();
+        for a in math.answers {
+            let t = self.gfx.text(&a.text.encode_utf16().collect::<Vec<_>>(), self.look.at(c.lines[c.line_of(a.location)].heading()), false, 1e6)?;
+            answers.insert(a.location, Answer { text: a.text, room: (measure(&t).0 + 16.0).min(most).ceil() as i32 });
+        }
+        let room = |of: &BTreeMap<usize, Answer>, at: &usize| of.get(at).map(|a| a.room);
+        dirty.extend(self.answers.keys().chain(answers.keys()).filter(|at| room(&self.answers, at) != room(&answers, at)).map(|at| c.line_of(*at)));
+        self.answers = answers;
+        self.answer_chosen = None;
+        self.done = self.ed.done_sections();
+        self.hovered = None;
+
         // The room for each object that's new or another size.
-        let objects: Vec<(usize, String)> = c.objects.iter().map(|(at, o)| (*at, if o.list == "tables" { String::new() } else { label(o, self.widgets.get(at)) })).collect();
         self.tables.retain(|at, _| c.objects.get(at).is_some_and(|o| o.list == "tables"));
-        for (at, label) in objects {
+        for at in c.objects.keys().copied().collect::<Vec<_>>() {
             let (w, h, ascent) = match self.ed.table(at) {
                 Some(t) => {
                     if self.tables.get(&at).is_none_or(|d| d.table != t || d.look != self.look) { self.tables.insert(at, Drawn::new(&self.gfx, self.look, t)?); }
                     let (w, h) = self.tables[&at].size();
                     (w + 1.0, h + 8.0, h + 8.0)
                 }
-                None => { let (_, w, h, ascent) = self.chip(at, &label)?; (w, h, ascent) }
+                None => { let (_, w, h, ascent) = self.chip(at)?; (w, h, ascent) }
             };
             let size = (w.ceil() as i32, h.ceil() as i32);
             if self.sizes.get(&at) == Some(&size) { continue; }
+            let label = self.label(at);
             let name = BSTR::from(if label.is_empty() { "Table" } else { &label });
             unsafe { self.range(at, at + 1)?.InsertImage(himetric(size.0), himetric(size.1), himetric(ascent.ceil() as i32), TA_BASELINE.0 as i32, &name, self.gfx.clear_picture().as_ref())?; }
             self.sizes.insert(at, size);
@@ -268,17 +320,18 @@ impl View {
         let c = &self.ed.content;
         let place = (c.indent(k), c.lines[k].has_marker(), c.lines[k].heading() > 0 && k > 0 && !self.is_cell);
         let (start, end) = (c.start(k), c.end(k) + 1);
+        let room = self.answers.range(start..end).next().map_or(0, |a| a.1.room);
         let runs = self.runs(k);
         // (`SetPara2` and `SetFont2` aren't implemented in Windows' own RichEdit.)
         unsafe {
             let whole = self.range(start, end)?;
-            if !self.places.contains_key(&place) {
+            if !self.places.contains_key(&(place, room)) {
                 let p = whole.GetPara()?.GetDuplicate()?;
-                p.SetIndents(0.0, pt(left(place)) * self.zoom, 0.0)?;
+                p.SetIndents(0.0, pt(left(place)) * self.zoom, pt(room as f32) * self.zoom)?;
                 p.SetSpaceBefore(if place.2 { pt(6.0) } else { 0.0 })?;
-                self.places.insert(place, p);
+                self.places.insert((place, room), p);
             }
-            whole.SetPara(&self.places[&place])?;
+            whole.SetPara(&self.places[&(place, room)])?;
             for (a, b, face) in runs {
                 if !self.faces.contains_key(&face) {
                     let f = whole.GetFont()?.GetDuplicate()?;
@@ -333,10 +386,15 @@ impl View {
     /// Smaller or bigger, or in another place: `area` in pixels.
     pub fn place(&mut self, area: RECT) -> Result<()> {
         if self.shared.area.get() == area { return Ok(()); }
-        self.shared.area.set(area);
+        let was = self.shared.area.replace(area);
         // (With only the first, it goes on telling where things were at the old width until it's drawn.)
         let bits = TXTBIT_CLIENTRECTCHANGE | TXTBIT_EXTENTCHANGE;
-        unsafe { self.services.OnTxPropertyBitsChange(bits, bits) }
+        unsafe { self.services.OnTxPropertyBitsChange(bits, bits)?; }
+        // Rules, long chips and answers are as wide as there's room for.
+        if was.right - was.left == area.right - area.left || (self.ed.content.objects.is_empty() && self.answers.is_empty()) { return Ok(()); }
+        let (from, to) = self.ends();
+        self.changing(&[])?;
+        self.select(from, to)
     }
     pub fn paint_with(&mut self, look: Look) -> Result<()> {
         self.look = look;
@@ -360,28 +418,65 @@ impl View {
     }
     pub fn select(&self, from: usize, to: usize) -> Result<()> { unsafe { self.selection.SetRange(from as i32, to as i32) } }
 
-    pub fn act(&mut self, input: Input) -> Result<()> { self.act_at(input, self.selected()) }
-    fn act_at(&mut self, input: Input, at: Span) -> Result<()> {
+    pub fn act(&mut self, input: Input) -> Result<()> { self.answer_chosen = None; self.act_at(input, self.spans()) }
+    fn act_at(&mut self, input: Input, at: Vec<Span>) -> Result<()> {
         if self.cell.is_some() {
             self.cell.as_mut().unwrap().view.act(input)?;
             return self.put_cell();
         }
-        let edit = self.ed.input(input, &[at]);
-        self.apply(edit)
+        let makes = matches!(input, Input::Type { .. } | Input::Complete { .. });
+        let edit = self.ed.input(input, &at);
+        // A table just made is gone into.
+        let table = if makes { edit.changes.iter().flat_map(|c| c.objects.iter().filter(|(_, o)| o.list == "tables").map(|(at, _)| c.at + at)).next() } else { None };
+        self.apply(edit)?;
+        if let Some(at) = table && self.ed.table(at).is_some() { self.edit_cell(at, 0, 0)?; }
+        Ok(())
     }
     pub fn undo(&mut self) -> Result<()> { self.break_run(); let e = self.ed.undo(); self.apply(e)?; self.show_cell() }
     pub fn redo(&mut self) -> Result<()> { self.break_run(); let e = self.ed.redo(); self.apply(e)?; self.show_cell() }
     fn break_run(&mut self) { self.ed.break_run(); }
-    pub fn receive(&mut self, file: &str) -> Result<()> {
+    /// The note as it now is, with changes from elsewhere in it: the cursors and the scrolling stay. False, with nothing
+    /// done, while an input method is composing: try again once it's finished.
+    pub fn receive(&mut self, file: &str) -> Result<bool> {
+        if self.composing || self.cell.as_ref().is_some_and(|c| c.view.composing) { return Ok(false); }
         let note = goby_core::note::load(file).map_err(|e| Error::new(E_INVALIDARG, e.0))?;
-        let e = self.ed.receive(note, &[self.selected()], None);
-        self.apply(e)
+        let edit = self.ed.receive(note, &self.spans(), None);
+        if edit.changes.is_empty() { return Ok(true); }
+        let first = self.character(self.bounds().left, self.bounds().top + 1.0);
+        let was = self.top(first);
+        let now = edit.changes.iter().fold(first, |at, c| c.map(at));
+        self.apply_and(edit, false)?;
+        if let (Some(was), Some(now)) = (was, self.top(now)) {
+            let mut at = POINT::default();
+            self.send(EM_GETSCROLLPOS, 0, &mut at as *mut _ as isize);
+            at.y = (at.y + ((now - was) * self.scale).round() as i32).max(0);
+            self.send(EM_SETSCROLLPOS, 0, &at as *const _ as isize);
+        }
+        self.show_cell()?;
+        Ok(true)
     }
-    pub fn typed(&mut self, text: &str) -> Result<()> { self.act(Input::Type { text: text.into(), kinds: None }) }
+    pub fn typed(&mut self, text: &str) -> Result<()> {
+        if self.narrow(Some(text)) { return Ok(()); }
+        self.act(Input::Type { text: text.into(), kinds: None })
+    }
 
     /// True when the key was Goby's to act on. RichEdit gets only what moves and selects; the rest does nothing.
     pub fn key(&mut self, key: VIRTUAL_KEY, m: &Mods) -> Result<bool> {
+        if matches!(key, VK_CONTROL | VK_SHIFT | VK_MENU | VK_LWIN | VK_RWIN) { return Ok(false); }
+        if let Some(c) = &mut self.cell && !m.ctrl && !m.alt && !c.view.list.rows.is_empty() && c.view.list_key(key)? { self.put_cell()?; return Ok(true); }
         if self.cell.is_some() && self.cell_key(key, m)? { return Ok(true); }
+        // A selected answer isn't text: Backspace and Delete only let go of it.
+        if self.answer_chosen.take().is_some() && matches!(key, VK_BACK | VK_DELETE | VK_ESCAPE) { return Ok(true); }
+        if self.list.picking.is_some() && !matches!(key, VK_UP | VK_DOWN | VK_RETURN | VK_TAB | VK_ESCAPE) {
+            if key == VK_BACK && !m.ctrl { if self.narrow(None) { return Ok(true); } }
+            // (Letters come as text, after their key.)
+            else if m.ctrl || m.alt || matches!(key, VK_BACK | VK_DELETE | VK_LEFT | VK_RIGHT | VK_HOME | VK_END | VK_PRIOR | VK_NEXT) { self.close_list(); }
+        }
+        if !self.extra.is_empty() && (key == VK_ESCAPE || (key == VK_A && m.ctrl)) {
+            self.extra.clear();
+            if key == VK_ESCAPE { return Ok(true); }
+        }
+        if !m.ctrl && !m.alt && self.list_key(key)? { return Ok(true); }
         let format = |k: &str| Input::ToggleFormat(k.into());
         let list = |k: &str| Input::ToggleList(k.into());
         let input = match (key, m.ctrl, m.shift, m.alt) {
@@ -412,6 +507,7 @@ impl View {
             (VK_L, true, true, false) => list("bullet"),
             (VK_O, true, true, false) => list("numbered"),
             (VK_Q, true, true, false) => list("quote"),
+            (VK_OEM_PERIOD, true, false, false) if self.cell.is_none() => { self.pick_operation(); return Ok(true); }
             (VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_HOME | VK_END | VK_PRIOR | VK_NEXT, _, _, false) | (VK_A, true, false, false) => { self.go(key, m)?; return Ok(true); }
             _ => return Ok(false),
         };
@@ -421,6 +517,13 @@ impl View {
 
     fn go(&mut self, key: VIRTUAL_KEY, m: &Mods) -> Result<()> {
         if let Some(c) = &mut self.cell { return c.view.go(key, m); }
+        let was = self.ends();
+        if self.extra.is_empty() { self.move_one(key, m)?; } else { self.move_all(key, m)?; }
+        // The list is about what's typed at the caret, so moving away from it puts it away.
+        if self.ends() != was { self.close_list(); }
+        Ok(())
+    }
+    pub(crate) fn move_one(&mut self, key: VIRTUAL_KEY, m: &Mods) -> Result<()> {
         let (from, was) = self.ends();
         // (RichEdit reads Shift and Ctrl off the keyboard; the checks press none, so extending is done here.)
         self.send(WM_KEYDOWN, key.0 as usize, 0);
@@ -431,15 +534,18 @@ impl View {
             (VK_LEFT, false) => if let Some(f) = self.folds.iter().find(|f| f.1 == was) { now = f.0; }
             _ => {}
         }
-        let to = self.settled(now, was, key == VK_LEFT);
+        let mut to = self.settled(now, was, key == VK_LEFT);
+        if !m.shift { to = self.ed.off_done_items(to, was); }
         self.ed.break_run();
         self.lit = true;
-        if key == VK_A { return self.select(0, self.ed.content.text.len()); }
-        self.select(if m.shift { from } else { to }, to)
+        let next = if key == VK_A { (0, self.ed.content.text.len()) } else { (if m.shift { from } else { to }, to) };
+        // (Only when it isn't there already, since it forgets the column it's going up or down in.)
+        if self.ends() != next { self.select(next.0, next.1)?; }
+        Ok(())
     }
 
     /// The nearest place to `at` a caret can be, coming from `was`: past a line's tabs, and beside what a fold hides.
-    fn settled(&self, at: usize, was: usize, left: bool) -> usize {
+    pub(crate) fn settled(&self, at: usize, was: usize, left: bool) -> usize {
         if let Some(f) = self.folds.iter().find(|f| at > f.0 && at < f.1) { return if was <= f.0 { f.1 } else { f.0 }; }
         let c = &self.ed.content;
         let k = c.line_of(at);
@@ -483,25 +589,44 @@ impl View {
         let back = Change { at: same, removed: typed.len(), text: core[same..same + gone].to_vec(), marks: vec![], objects: vec![], lines: vec![] };
         self.apply(Edit { changes: vec![back], ..Default::default() })?;
         let input = if typed.is_empty() { Input::DeleteSelection } else { Input::Type { text: String::from_utf16_lossy(&typed), kinds: None } };
-        let edit = self.ed.input(input, &[Span::new(same, gone)]);
+        let at = std::iter::once(Span::new(same, gone)).chain(self.extra.iter().map(|c| span(*c))).collect::<Vec<_>>();
+        let edit = self.ed.input(input, &at);
         self.apply(edit)
     }
 
-    pub fn copy(&self) -> String {
-        let v = self.cell.as_ref().map_or(self, |c| &c.view);
-        let s = v.selected();
-        // shortcut: plain text only; Goby's own format and Markdown come with the real editor.
-        String::from_utf16_lossy(&v.ed.content.text[s.location..s.location + s.length]).replace(['\n', '\u{2028}'], "\r\n")
+    /// What Copy puts on the clipboard: the selections, one a line, or the selected answer. (An answer has no note.)
+    pub fn copied(&self) -> Option<Copied> {
+        if let Some(c) = &self.cell { return c.view.copied(); }
+        if let Some(a) = self.answer_chosen.and_then(|at| self.answers.get(&at)) { return Some(Copied { note: Default::default(), markdown: a.text.clone(), plain: a.text.clone() }); }
+        let all = self.spans();
+        if all.iter().all(|s| s.length == 0) { return None; }
+        let (note, offset) = (self.ed.content.to_note(), self.ed.settings.utc_offset_minutes);
+        // shortcut: stamps in ISO format, until the stamp format setting reaches Windows.
+        Some(self.ed.copy(&all, note.get("id").and_then(|i| i.as_str()).unwrap_or(""), &|s| markdown::iso_stamp_text_at(s, offset), &|_| None))
     }
+    /// `note`: Goby's own format, everything kept. Otherwise the text, its Markdown made structure unless it's `plain`.
+    pub fn paste(&mut self, note: Option<&str>, text: Option<String>, plain: bool) -> Result<()> {
+        let note = note.filter(|_| !plain).and_then(|n| match serde_json::from_str(n) { Ok(serde_json::Value::Object(n)) => Some(n), _ => None });
+        // shortcut: images aren't pasted yet (they need the note's Images folder).
+        match (note, text) {
+            (Some(note), _) => self.act(Input::PasteNote { note }),
+            (None, Some(text)) if !text.is_empty() => self.act(Input::Paste { text, plain }),
+            _ => Ok(()),
+        }
+    }
+    pub fn set_smart_checklists(&mut self, choice: Option<bool>) -> Result<()> { let e = self.ed.set_smart_checklists(choice, &self.spans()); self.apply(e) }
 
     pub fn toggle_fold(&mut self, line: usize, recursive: bool) -> Result<()> {
-        let was = self.selected();
+        let (was, extra) = (self.selected(), self.extra.clone());
         let edit = self.ed.input(Input::ToggleFold { recursive }, &[Span::new(self.ed.content.start(line), 0)]);
         self.apply(edit)?;
         // The caret stays where it was, unless that's hidden now.
         let end = self.ed.content.end(line);
         let hidden = self.folds.iter().any(|f| was.location + was.length > f.0 && was.location < f.1);
-        if hidden { self.select(end, end) } else { self.select(was.location, was.location + was.length) }
+        if hidden { self.select(end, end)?; } else { self.select(was.location, was.location + was.length)?; }
+        // So do the others, less any it hides.
+        self.extra = extra.into_iter().filter(|c| !self.folds.iter().any(|f| c.0.max(c.1) > f.0 && c.0.min(c.1) < f.1)).collect();
+        Ok(())
     }
     pub fn is_hidden(&self, line: usize) -> bool { self.folds.iter().any(|f| self.ed.content.start(line) > f.0 && self.ed.content.end(line) <= f.1) }
 
@@ -524,7 +649,7 @@ impl View {
         self.focus(self.focused)
     }
     /// The cell's text changed: into the note with it.
-    fn put_cell(&mut self) -> Result<()> {
+    pub(crate) fn put_cell(&mut self) -> Result<()> {
         let Some(c) = &self.cell else { return Ok(()) };
         let (at, op) = (c.at, TableOp::SetCell { row: c.row, column: c.column, cell: c.view.ed.content.to_note() });
         let edit = self.ed.input(Input::Table { at, op }, &[Span::new(at, 0)]);
@@ -541,7 +666,8 @@ impl View {
     }
     fn cell_key(&mut self, key: VIRTUAL_KEY, m: &Mods) -> Result<bool> {
         let Some(c) = &self.cell else { return Ok(false) };
-        if key == VK_ESCAPE { self.leave_cell()?; return Ok(true); }
+        if key == VK_ESCAPE && c.view.extra.is_empty() { self.leave_cell()?; return Ok(true); }
+        if matches!(key, VK_ESCAPE | VK_A) && !c.view.extra.is_empty() { return self.cell.as_mut().unwrap().view.key(key, m); }
         if key != VK_TAB || m.ctrl || m.alt { return Ok(false); }
         let Some(t) = self.ed.table(c.at) else { return Ok(false) };
         let next = (c.row * t.columns() + c.column) as isize + if m.shift { -1 } else { 1 };
@@ -590,25 +716,66 @@ impl View {
         Some((x, if self.tables.contains_key(&at) { y - h + 4.0 } else { y }))
     }
     /// The character at a point, in points.
-    fn character(&self, x: f32, y: f32) -> usize {
+    pub(crate) fn character(&self, x: f32, y: f32) -> usize {
         let p = POINTL { x: px(x, self.scale), y: px(y, self.scale) };
         (self.send(EM_CHARFROMPOS, 0, &p as *const _ as isize).1.0.max(0) as usize).min(self.ed.content.text.len())
     }
-    fn bounds(&self) -> D2D_RECT_F {
+    pub(crate) fn bounds(&self) -> D2D_RECT_F {
         let (a, s) = (self.shared.area.get(), self.scale);
         rect(a.left as f32 / s, a.top as f32 / s, a.right as f32 / s, a.bottom as f32 / s)
     }
-    fn chip(&self, _at: usize, label: &str) -> Result<(windows::Win32::Graphics::DirectWrite::IDWriteTextLayout, f32, f32, f32)> {
-        let room = (self.bounds().right - self.bounds().left - 20.0).max(20.0);
-        let t = self.gfx.text(&label.encode_utf16().collect::<Vec<_>>(), self.look.size, false, 1e6)?;
+    fn bottom(&self, at: usize) -> Option<f32> {
+        let (mut x, mut y) = (0, 0);
+        unsafe { self.range(at, at).ok()?.GetPoint(tomConstants(tomStart.0 | tomClientCoord.0 | tomAllowOffClient.0 | TA_BOTTOM.0 as i32), &mut x, &mut y).ok()?; }
+        Some(y as f32 / self.scale)
+    }
+    /// The boxes a run of text takes up, one a line, where it's on screen.
+    pub(crate) fn boxes(&self, from: usize, to: usize) -> Vec<D2D_RECT_F> {
+        let b = self.bounds();
+        let (first, last) = (self.character(b.left, b.top + 1.0), self.character(b.right, b.bottom - 1.0) + 1);
+        let mut out: Vec<D2D_RECT_F> = vec![];
+        for at in from.max(first)..to.min(last) {
+            if self.folds.iter().any(|f| at >= f.0 && at < f.1) { continue; }
+            let (Some((x, _)), Some(top), Some(bottom)) = (self.point(at), self.top(at), self.bottom(at)) else { continue };
+            let (mut right, mut y) = (0, 0);
+            unsafe { if let Ok(r) = self.range(at, at + 1) { let _ = r.GetPoint(tomConstants(tomEnd.0 | tomClientCoord.0 | tomAllowOffClient.0), &mut right, &mut y); } }
+            // (A line's end shows as a little of a space.)
+            let right = if self.ed.content.text.get(at) == Some(&NEWLINE) { x + 5.0 } else { (right as f32 / self.scale).max(x) };
+            match out.last_mut() { Some(r) if r.top == top => r.right = r.right.max(right), _ => out.push(rect(x, top, right, bottom)) }
+        }
+        out
+    }
+    /// Where the answer after the character at `at` is.
+    pub fn answer_box(&self, at: usize) -> Option<D2D_RECT_F> {
+        let a = self.answers.get(&at)?;
+        if self.folds.iter().any(|f| at >= f.0 && at < f.1) { return None; }
+        let (x, _) = self.point(at + 1)?;
+        Some(rect(x + 6.0, self.top(at + 1)?, x + a.room as f32 - 2.0, self.bottom(at + 1)?))
+    }
+    /// What the object at `at` says.
+    pub fn label(&self, at: usize) -> String {
+        let c = &self.ed.content;
+        let Some(o) = c.objects.get(&at) else { return String::new() };
+        let k = c.line_of(at);
+        if let Some(s) = self.done.iter().find(|s| s.header == k && c.content_start(k) == at) { return format!("Done  {}", s.count); }
+        if o.list == "tables" { String::new() } else { label(o, self.widgets.get(&at)) }
+    }
+    /// An object's text, and its width, height and baseline.
+    fn chip(&self, at: usize) -> Result<(windows::Win32::Graphics::DirectWrite::IDWriteTextLayout, f32, f32, f32)> {
+        let line = (self.bounds().right - self.bounds().left - 20.0).max(40.0);
+        let o = &self.ed.content.objects[&at];
+        // shortcut: a copy's text is one line, cut short where it doesn't fit; wrap it when long items need it.
+        let (room, pad) = if is_faded(o) { ((line - 40.0).max(40.0), 2.0) } else { (line, 14.0) };
+        let t = self.gfx.text(&self.label(at).encode_utf16().collect::<Vec<_>>(), self.look.size, false, 1e6)?;
         let (w, h, ascent) = measure(&t);
+        if is_rule(o) { return Ok((t, line, h, ascent)); }
         if w > room { unsafe {
             use windows::Win32::Graphics::DirectWrite::*;
             t.SetMaxWidth(room)?;
             t.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
             t.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() }, &self.gfx.write.CreateEllipsisTrimmingSign(&t)?)?;
         } }
-        Ok((t, w.min(room).ceil() + 14.0, h, ascent))
+        Ok((t, w.min(room).ceil() + pad, h, ascent))
     }
     /// What's scrolled past, everything there is, and what shows, in points.
     fn scrolled(&self) -> (f32, f32, f32) {
@@ -617,21 +784,21 @@ impl View {
         (at as f32 / self.scale, all as f32 / self.scale, page as f32 / self.scale)
     }
 
-    /// A press at a point: true when it was Goby's (a chevron, a ⋯ or a table).
-    pub fn press(&mut self, x: f32, y: f32, all: bool) -> Result<bool> {
-        let k = self.ed.content.line_of(self.character(self.bounds().left.max(x), y));
-        let dots = |v: &View| v.folds.iter().find(|f| v.ed.content.line_of(f.0) == k).and_then(|f| v.point(f.0)).is_some_and(|(left, _)| x >= left && x < left + DOTS);
-        if self.foldable.contains(&k) && (x < self.bounds().left || dots(self)) { self.toggle_fold(k, all)?; return Ok(true); }
+    /// The button going down in a table: into the cell there, or out of the one being edited.
+    pub(crate) fn table_down(&mut self, x: f32, y: f32, clicks: u32, m: &Mods) -> Result<bool> {
         let hit = self.tables.iter().find_map(|(at, d)| { let (l, t) = self.corner(*at)?; Some((*at, d.hit(x - l, y - t)?)) });
-        if let Some((at, (row, column))) = hit {
-            if self.cell.as_ref().is_none_or(|c| (c.at, c.row, c.column) != (at, row, column)) { self.edit_cell(at, row, column)?; }
-            let v = self.editing().unwrap();
-            let to = v.character(x, y);
-            v.select(to, to)?;
-            return Ok(true);
-        }
-        if self.cell.is_some() { self.leave_cell()?; }
-        Ok(false)
+        let Some((at, (row, column))) = hit else { if self.cell.is_some() { self.leave_cell()?; } return Ok(false) };
+        if self.cell.as_ref().is_none_or(|c| (c.at, c.row, c.column) != (at, row, column)) { self.edit_cell(at, row, column)?; }
+        self.in_cell(|v| v.down(x, y, clicks, m))?;
+        Ok(true)
+    }
+    /// Does something in the cell being edited, and puts what it changed in the note.
+    pub(crate) fn in_cell(&mut self, act: impl FnOnce(&mut View) -> Result<()>) -> Result<()> {
+        let Some(c) = &mut self.cell else { return Ok(()) };
+        let was = c.view.ed.content.to_note();
+        act(&mut c.view)?;
+        if c.view.ed.content.to_note() != was { self.put_cell()?; }
+        Ok(())
     }
 
     // MARK: Drawing
@@ -658,6 +825,7 @@ impl View {
             let bottom = if k + 1 < c.line_count() { self.top(c.start(k + 1)) } else { self.point(c.end(*k)).map(|p| p.1 + size * 0.4) };
             if let (Some(top), Some(bottom)) = (self.top(c.content_start(*k)), bottom) { pen.fill(rect(x - MARKER / 2.0 - 1.5, top, x - MARKER / 2.0 + 1.5, bottom), faint); }
         }
+        for c in &self.extra { let s = span(*c); if s.length > 0 { for r in self.boxes(s.location, s.location + s.length) { pen.fill(r, self.look.selected()); } } }
         pen.points(false);
         crate::host::draw(&self.services, to, self.shared.area.get())?;
         pen.points(true);
@@ -665,7 +833,7 @@ impl View {
             let mid = (x - MARKER / 2.0 - 1.0, y - size * 0.27);
             match c.lines[k].name() {
                 "bullet" => pen.dot(mid.0, mid.1, 2.6, ink, true),
-                "checklist" => {
+                "checklist" if !self.is_done_header(k) => {
                     let done = self.runs(k)[0].2.faint;
                     if done { pen.dot(mid.0, mid.1, 6.5, faint, true); }
                     pen.dot(mid.0, mid.1, 6.5, if done { faint } else { ink }, false);
@@ -683,10 +851,25 @@ impl View {
                 let shape = if folded.is_some() { [(l - 2.0, m - 4.0), (l + 2.0, m), (l - 2.0, m + 4.0)] } else { [(l - 4.0, m - 2.0), (l, m + 2.0), (l + 4.0, m - 2.0)] };
                 pen.line(&shape, faint, 1.2);
             }
-            if let Some((x, y)) = folded.and_then(|f| self.point(f.0)) {
-                let m = y - self.look.at(c.lines[k].heading()) * 0.27;
-                pen.pill(rect(x + 5.0, m - 6.0, x + 27.0, m + 6.0), self.look.chip(""));
-                for n in 0..3 { pen.dot(x + 11.0 + 5.0 * n as f32, m, 1.4, faint, true); }
+            // A Done header's ⋯ is its menu, folded or not.
+            if (folded.is_some() || self.is_done_header(k)) && let Some(r) = self.dots(k) {
+                pen.pill(r, self.look.chip(""));
+                for n in 0..3 { pen.dot(r.left + 6.0 + 5.0 * n as f32, (r.top + r.bottom) / 2.0, 1.4, faint, true); }
+            }
+            if self.hovered == Some(k) && let Some(r) = self.cross(k) {
+                pen.line(&[(r.left + 3.0, r.top + 3.0), (r.right - 3.0, r.bottom - 3.0)], faint, 1.5);
+                pen.line(&[(r.right - 3.0, r.top + 3.0), (r.left + 3.0, r.bottom - 3.0)], faint, 1.5);
+            }
+            for t in self.terms.iter().filter(|t| t.location >= c.start(k) && t.location <= c.end(k)) {
+                // (None around one that wraps onto a second line.)
+                if let [r] = self.boxes(t.location, t.location + t.length)[..] { pen.ring(rect(r.left - 1.5, r.top + 0.5, r.right + 1.5, r.bottom), 3.0, (self.look.ink(), 0.25), 1.0); }
+            }
+            for (at, a) in self.answers.range(c.start(k)..=c.end(k)) {
+                let Some(r) = self.answer_box(*at) else { continue };
+                let chosen = self.answer_chosen == Some(*at);
+                if chosen { pen.round(r, 3.0, (self.look.selected(), 1.0)); }
+                let t = self.gfx.line(&a.text, w!("Segoe UI"), self.look.at(c.lines[k].heading()), 400, r.right - r.left - 4.0)?;
+                pen.text(&t, r.left + 4.0, y - measure(&t).2, if chosen { ink } else { self.look.answer() });
             }
             for (at, o) in c.objects.range(c.start(k)..=c.end(k)) {
                 let Some((x, y)) = self.point(*at) else { continue };
@@ -694,17 +877,24 @@ impl View {
                     let editing = self.cell.as_ref().filter(|e| e.at == *at).map(|e| (e.row, e.column));
                     if let Some((x, y)) = self.corner(*at) { d.draw(&pen, x, y, editing); }
                 } else {
-                    let (t, w, h, ascent) = self.chip(*at, &label(o, self.widgets.get(at)))?;
+                    let (t, w, h, ascent) = self.chip(*at)?;
+                    if is_rule(o) { let m = y - size * 0.27; pen.line(&[(x, m), (x + w, m)], faint, 1.0); continue; }
+                    if is_faded(o) { pen.text(&t, x, y - ascent, faint); continue; }
                     pen.pill(rect(x + 1.0, y - ascent + 0.5, x + w - 1.0, y - ascent + h - 0.5), self.look.chip(&o.list));
                     pen.text(&t, x + 7.0, y - ascent, ink);
                 }
             }
         }
-        if self.focused && self.lit && self.cell.is_none() && self.selected().length == 0 {
-            let (x, y, h) = self.shared.caret.get();
-            let after = self.folds.iter().any(|f| f.1 == self.selected().location);
-            let (x, y, h) = (x as f32 / self.scale + if after { DOTS } else { 0.0 }, y as f32 / self.scale, h as f32 / self.scale);
-            pen.fill(rect(x, y, x + 1.2, y + h), ink);
+        if self.focused && self.lit && self.cell.is_none() {
+            for (n, (from, at)) in self.cursors().into_iter().enumerate() {
+                if from != at || !self.has_caret(at) { continue; }
+                let place = if n == 0 { let (x, y, h) = self.shared.caret.get(); Some((x as f32 / self.scale, y as f32 / self.scale, (y + h) as f32 / self.scale)) }
+                    else { (|| Some((self.point(at)?.0, self.top(at)?, self.bottom(at)?)))() };
+                let Some((x, top, bottom)) = place else { continue };
+                // Past a folded line's ⋯: drawn after it.
+                let x = x + if self.folds.iter().any(|f| f.1 == at) { DOTS } else { 0.0 };
+                pen.fill(rect(x, top, x + 1.2, bottom), ink);
+            }
         }
         if !self.is_cell {
             let (at, all, page) = self.scrolled();
@@ -717,9 +907,19 @@ impl View {
         pen.points(false);
         let lit = self.lit;
         if let Some(c) = &mut self.cell { c.view.lit = lit; c.view.draw(to)?; }
-        Ok(())
+        // Over everything else, a cell's too.
+        if self.is_cell { return Ok(()); }
+        pen.points(true);
+        let done = self.cell.as_ref().map_or(self, |c| &c.view).draw_list(&pen, self.bounds());
+        pen.points(false);
+        done
     }
 }
+
+/// A line across the note.
+fn is_rule(o: &Placed) -> bool { o.list == "widgets" && o.json.get("kind").and_then(|v| v.as_str()) == Some("hr") }
+/// A Done header or a copy: faded text, not a chip.
+fn is_faded(o: &Placed) -> bool { o.list == "checklist" }
 
 /// Whether the character there is part of an emoji: U+1F000 to U+1FBFF, one asked for with U+FE0F after it, or what joins them.
 /// shortcut: ⭐, ✅, ⚡ and the other emoji below U+3000 without U+FE0F are black, as RichEdit won't have the font with colours

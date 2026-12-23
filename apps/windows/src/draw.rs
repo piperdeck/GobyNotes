@@ -48,6 +48,8 @@ impl Look {
     fn against(&self) -> Rgb { if self.dark { 0xFFFFFF } else { 0 } }
     pub fn ink(&self) -> Rgb { mix(self.paper, self.against(), if self.dark { 235 } else { 225 }) }
     pub fn faint(&self) -> Rgb { mix(self.paper, self.against(), if self.dark { 120 } else { 115 }) }
+    /// What math comes to: Windows' blue, dark or light enough to read on the paper.
+    pub fn answer(&self) -> Rgb { if self.dark { 0x7CC4FF } else { 0x004E8C } }
     pub fn selected(&self) -> Rgb { mix(self.paper, 0x3D7DD8, 90) }
     pub fn at(&self, level: usize) -> f32 { if level > 0 { self.size * SCALE[level - 1] } else { self.size } }
     pub fn highlight(&self, kind: &str) -> Option<Rgb> {
@@ -177,6 +179,7 @@ pub fn label(o: &Placed, widget: Option<&WidgetDisplay>) -> String {
         "tags" => format!("#{}", get("name")),
         "stamps" => stamp(get("date"), get("kind") == "today").unwrap_or_else(|| get("date").into()),
         "links" => (if get("title").is_empty() { get("url") } else { get("title") }).into(),
+        "checklist" => get("text").into(),
         "images" => format!("Image: {}", get("file")),
         "widgets" => match widget {
             None => get("kind").into(),
