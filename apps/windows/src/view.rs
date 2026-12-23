@@ -524,6 +524,7 @@ impl View {
     pub(crate) fn move_one(&mut self, key: VIRTUAL_KEY, m: &Mods) -> Result<()> {
         let (from, was) = self.ends();
         // (RichEdit reads Shift and Ctrl off the keyboard; the checks press none, so extending is done here.)
+        if m.shift && from != was && !crate::window::held(VK_SHIFT) { self.select(was, was)?; }
         self.send(WM_KEYDOWN, key.0 as usize, 0);
         let (_, mut now) = self.ends();
         // RichEdit takes a fold's two sides for one place.

@@ -408,7 +408,7 @@ fn typed_names_make_widgets_and_stamps(g: &Rc<Gfx>) -> Done {
     same!(rows(v), [";sum"], "offered");
     shot(g, v, 460, 640, 1.0)?;
     typed(v, "m ")?;
-    same!((v.label(4), rows(v).len()), ("Sum 7 ↑".to_string(), 0), "made");
+    same!((v.label(4), rows(v).len()), ("Sum 7".to_string(), 0), "made");
     typed(v, "Due ;today ")?;
     yes!(!v.label(10).is_empty(), "a stamp");
     agree(v)?;

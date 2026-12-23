@@ -113,7 +113,7 @@ impl View {
         if self.table_down(x, y, |v| v.down(x, y, clicks, m))? { return Ok(()); }
         let at = self.character(x, y);
         if m.alt { return self.add_cursor(at, clicks); }
-        let k = self.ed.content.line_of(at);
+        let k = self.line_at(x, y);
         let start = self.ed.content.start(k);
         let on = |r: Option<D2D_RECT_F>, much: f32| r.is_some_and(|r| x >= r.left - much && x < r.right + much && y >= r.top - much && y < r.bottom + much);
         let folded = self.folds.iter().any(|f| self.ed.content.line_of(f.0) == k);
@@ -134,6 +134,9 @@ impl View {
         let term = (clicks == 1 && !m.shift && !m.ctrl).then(|| self.terms.iter().copied().find(|t| self.boxes(t.location, t.location + t.length).into_iter().any(|r| on(Some(r), 0.0)))).flatten();
         self.press = Press::Text { before: self.ends(), term };
         self.mouse(if clicks == 2 { WM_LBUTTONDBLCLK } else { WM_LBUTTONDOWN }, x, y, true, m);
+        // (RichEdit takes the space after a word with it, and beside a word's end, what's after that.)
+        let (from, to) = self.word(at);
+        if clicks == 2 && from < to { self.select(from, to)?; }
         Ok(())
     }
     /// The right button: the caret goes where it's clicked, unless that's in what's selected.
@@ -157,7 +160,7 @@ impl View {
             Press::Text { .. } => { self.mouse(WM_MOUSEMOVE, x, y, true, m); self.lit = true; }
             _ => {}
         }
-        let k = self.ed.content.line_of(self.character(x, y));
+        let k = self.line_at(x, y);
         self.hovered = self.cross(k).filter(|r| y >= r.top && y < r.bottom).map(|_| k);
         Ok(())
     }
@@ -203,6 +206,19 @@ impl View {
         self.send(message, keys, ((y as u32) << 16 | (x as u32 & 0xFFFF)) as isize);
     }
 
+    /// The word a place is in or beside, with no space after it (an empty one: there's none).
+    fn word(&self, at: usize) -> Ends {
+        let c = &self.ed.content;
+        let k = c.line_of(at);
+        let is_word = |at: &usize| c.text.get(*at).is_some_and(|c| (0xD800..0xE000).contains(c) || *c == '_' as u16 || char::from_u32(*c as u32).is_some_and(char::is_alphanumeric));
+        ((c.start(k)..at).rev().take_while(is_word).last().unwrap_or(at), (at..c.end(k)).take_while(is_word).last().map_or(at, |a| a + 1))
+    }
+    /// The line at a point: the folded one, beside what it hides.
+    fn line_at(&self, x: f32, y: f32) -> usize {
+        let at = self.character(x, y);
+        self.ed.content.line_of(self.folds.iter().find(|f| at > f.0 && at <= f.1).map_or(at, |f| f.0))
+    }
+
     fn add_cursor(&mut self, at: usize, clicks: u32) -> Result<()> {
         self.ed.break_run();
         self.press = Press::Adding { from: None, before: vec![], dragged: false };
@@ -211,9 +227,7 @@ impl View {
         if clicks > 1 {
             // The word, or for a triple-click the paragraph, in place of the caret the first click added.
             let c = &self.ed.content;
-            let k = c.line_of(at);
-            let is_word = |at: &usize| c.text.get(*at).is_some_and(|c| (0xD800..0xE000).contains(c) || *c == '_' as u16 || char::from_u32(*c as u32).is_some_and(char::is_alphanumeric));
-            let added = if clicks == 2 { ((c.start(k)..at).rev().take_while(is_word).last().unwrap_or(at), (at..c.end(k)).take_while(is_word).last().map_or(at, |a| a + 1)) } else { (c.start(k), c.next(k)) };
+            let added = if clicks == 2 { self.word(at) } else { let k = c.line_of(at); (c.start(k), c.next(k)) };
             return self.set_cursors(&[&[added][..], &was].concat());
         }
         let at = self.settled(at, at, false);
@@ -226,7 +240,7 @@ impl View {
 
     /// Whether the pointer's over text there, rather than something to click.
     pub fn is_text(&self, x: f32, y: f32) -> bool {
-        let k = self.ed.content.line_of(self.character(x, y));
+        let k = self.line_at(x, y);
         let on = |r: Option<D2D_RECT_F>| r.is_some_and(|r| x >= r.left && x < r.right && y >= r.top && y < r.bottom);
         x >= self.bounds().left && self.list_hit(self.bounds(), x, y).is_none() && !on(self.circle(k)) && !on(self.cross(k))
             && !((self.is_done_header(k) || self.folds.iter().any(|f| self.ed.content.line_of(f.0) == k)) && on(self.dots(k)))
