@@ -620,6 +620,13 @@ class EditorTest {
             // Undo goes back a step at a time.
             e.undo()
             assertEquals(listOf(0 to "bullet", 1 to "bullet"), styles(e))
+            // An indented one loses its indentation first.
+            e.perform(uniffi.goby_core.EditInput.Indent)
+            assertEquals("milk\n\t(oats)", e.text.toString())
+            ic.deleteSurroundingText(1, 0)
+            assertEquals("milk\n(oats)", e.text.toString())
+            assertEquals(listOf(0 to "bullet", 1 to "bullet"), styles(e))
+            assertEquals(5, e.selectionStart)
         }
     }
 }

@@ -313,7 +313,7 @@ fn indenting_follows_the_notes_rule_with_hidden_lines_too() {
 #[test]
 fn a_line_that_isnt_an_item_splits_the_widget() {
     let split = |before: &str, input: Input, after: &str| { Note_::with(before).input(input).is(&format!("top\n{after}\nend")); };
-    split("{c}a\n{c}|b\n{x}\tc\n{x}d\n{c}e", Input::Backspace, "│{c}a\n|b\n{x}\tc\n│{x}d\n│{c}e");
+    split("{c}a\n{c}|b\n{x}\tc\n{x}d\n{c}e", Input::ToggleList("checklist".into()), "│{c}a\n|b\n{x}\tc\n│{x}d\n│{c}e");
     split("{c}|a\n{c}b", Input::Backspace, "|a\n│{c}b");
     split("{c}a\n{c}|b", Input::ToggleList("checklist".into()), "│{c}a\n|b");
     split("{c}a\n{c}|b", Input::ToggleList("bullet".into()), "│{c}a\n{b}|b");
@@ -324,27 +324,28 @@ fn a_line_that_isnt_an_item_splits_the_widget() {
     split("{c}a\n{b}\tb|\n{c}\tc", Input::Outdent, "│{c}a\n{b}b|\n{c}\tc");
     // Each part's Done is folded as the widget's was.
     let mut e = Note_::with("{c}a\n{c}|b\n{c}c");
-    e.input(Input::Backspace);
+    e.input(Input::ToggleList("checklist".into()));
     assert_eq!(e.ed.content.lines.iter().map(|l| l.folded).collect::<Vec<_>>(), [false, true, false, true, false]);
 }
 
 #[test]
-fn backspace_on_an_empty_item_goes_to_the_one_above() {
+fn backspace_outdents_then_goes_to_the_line_above() {
     let delete = |before: &str, after: &str| { Note_::with(before).input(Input::Backspace).list(after); };
     delete("{c}a\n{c}|", "{c}a|");
-    delete("{c}a\n{c}|\n{c}b", "{c}a|\n{c}b");
+    delete("{c}a\n{c}|b\n{c}c", "{c}a|b\n{c}c");
     delete("{c}a\n{c}\tb\n{c}|\n{c}\tc", "{c}a\n{c}\tb|\n{c}\tc");
     // What's Done between them stays, unseen.
     delete("{c}a\n{x}b\n{c}|\n{c}d", "{c}a|\n{x}b\n{c}d");
-    // A nested one becomes a line under its parent first, as in the note.
-    delete("{c}a\n{c}\t|", "{c}a\n\t|");
-    delete("{c}a\n\t|", "{c}a|");
-    // Typed away and undone, a step at a time.
-    let mut e = Note_::with("{c}a\n{c}b|");
+    // What's nested comes along, Done or not, and a line that gets to the top level is an item.
+    delete("{c}a\n{c}\t\t|b\n{x}\t\t\tc", "{c}a\n{c}\t|b\n{x}\t\tc");
+    delete("{c}a\n{c}\t|b\n{x}\t\tc", "{c}a\n{c}|b\n{x}\tc");
+    delete("{c}a\n\t|note\n{c}b", "{c}a\n{c}|note\n{c}b");
+    delete("{c}a\n{b}\t|note", "{c}a\n{c}|note");
+    // A step at a time, and undone so.
+    let mut e = Note_::with("{c}a\n{c}\tb|");
     let before = e.ed.content.clone();
-    e.types("⌫⌫").list("{c}a|");
-    e.ed.undo();
-    e.ed.undo();
+    e.types("⌫").list("{c}a\n{c}\t|").types("⌫").list("{c}a\n{c}|").types("⌫").list("{c}a|");
+    for _ in 0..3 { e.ed.undo(); }
     assert_eq!(e.ed.content, before);
 }
 

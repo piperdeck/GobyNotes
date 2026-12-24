@@ -342,6 +342,7 @@ impl Editor {
         let clamp = |s: &Span| { let a = s.location.min(len); Span::new(a, s.length.min(len - a)) };
         let selection = merged(&selection.iter().map(clamp).collect::<Vec<_>>());
         let Some(&sel) = selection.first() else { return Edit::default() };
+        let input = if input == Input::Backspace && self.outdents(&selection) { Input::Outdent } else { input };
         // What's about one place only goes back to the main cursor.
         let selection = if matches!(input, Input::MoveLinesUp | Input::MoveLinesDown | Input::DeleteLines | Input::ToggleCodeBlock | Input::Complete { .. } | Input::InsertOperation { .. })
             || matches!(&input, Input::SetTextStyle(to) if to == "codeBlock" || self.text_style(sel.location) == "codeBlock") { vec![sel] } else { selection };

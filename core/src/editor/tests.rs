@@ -321,8 +321,11 @@ fn line_breaks_stay_in_the_line() {
 #[test]
 fn backspace_at_the_start_of_a_line() {
     check("{h1}|Title", Input::Backspace, "|Title");
-    check("{b}\t|item", Input::Backspace, "\t|item");
+    // Its indentation goes first, a level at a time and with what's nested under it, then its style.
+    check("{b}\t\t|item", Input::Backspace, "{b}\t|item");
+    check("{b}\t|item\n{b}\t\tunder", Input::Backspace, "{b}|item\n{b}\tunder");
     check("\t|item", Input::Backspace, "|item");
+    check("{q}\t|item", Input::Backspace, "{q}|item");
     check("{b}|item", Input::Backspace, "|item");
     check("{b}one\n{c}|two", Input::Backspace, "{b}one\n|two");
     check("{b}one\n|two", Input::Backspace, "{b}one|two");

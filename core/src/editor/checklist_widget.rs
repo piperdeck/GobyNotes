@@ -716,7 +716,7 @@ impl Editor {
             let spots = cursors.iter().map(|s| (w.spot(s.location), w.spot(s.end()))).collect();
             return self.finish(w, &base, all, places, spots, cursors, Vec::new(), None);
         }
-        let delta = match input { Input::Tab | Input::Indent => 1, Input::Backtab | Input::Outdent => -1, _ => 0 };
+        let delta = match input { Input::Tab | Input::Indent => 1, Input::Backtab | Input::Outdent => -1, Input::Backspace if w.editor.outdents(&sels) => -1, _ => 0 };
         if delta != 0 {
             // On the whole list, so what's in Done goes with what it's nested under, by the note's own rule.
             let (all, places) = w.hidden.woven(rows(c));
@@ -737,6 +737,10 @@ impl Editor {
                 if show.next_if(|p| **p == k).is_some() { shifted.push(row); hidden.after.push(Vec::new()); }
                 else { hidden.after.last_mut().unwrap_or(&mut hidden.head).push(row); }
             }
+            // ⌫ keeps a line that gets to the top level in the list.
+            if input == Input::Backspace {
+                for k in sels.iter().map(|s| c.line_of(s.location)) { if shifted[k].is_out() { shifted[k].data = item(false); } }
+            }
             if shifted[0].indent() > 0 { return nothing(w, vec![Effect::Beep]); }
             let spot = |p: usize| {
                 let (line, column) = w.spot(p);
@@ -750,14 +754,7 @@ impl Editor {
 
         let moving = matches!(input, Input::MoveLinesUp | Input::MoveLinesDown).then(|| c.line_of(sels[0].location));
         let known = w.known();
-        // ⌫ that would take an empty line out of the list deletes it, for the end of the one above.
-        let above = |s: &Span| {
-            let k = c.line_of(s.location);
-            let leaves = c.indent(k) == 0 || (c.indent(k) == 1 && !c.lines[k].has_marker());
-            (s.length == 0 && k > 0 && leaves && c.is_content_empty(k)).then(|| Span::new(c.end(k - 1), 0))
-        };
-        let empty: Option<Vec<Span>> = if input == Input::Backspace { sels.iter().map(above).collect() } else { None };
-        let done = match empty { Some(lines) => w.editor.input(Input::Delete, &lines), None => w.editor.input(input, &sels) };
+        let done = w.editor.input(input, &sels);
         let moved = moving.map(|from| (from, w.editor.content.line_of(done.selection[0].location)));
         self.absorb(w, base, done, cursors, known, moved)
     }

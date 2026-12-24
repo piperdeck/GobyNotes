@@ -966,8 +966,8 @@ fn checklists_are_typed_in(g: &Rc<Gfx>) -> Done {
     let p = v.checklist_parts(0).ok_or("no box")?;
     click(v, (p.list.left + 40.0, p.list.top + 5.0), &NONE)?;
     yes!(v.inside() == Some(0), "a click goes in");
-    press(v, VK_DOWN, &NONE)?; press(v, VK_HOME, &NONE)?; press(v, VK_BACK, &NONE)?;
-    same!((text(v).as_str(), v.inside(), caret(v)), ("\u{FFFC}\ntwo\n\u{FFFC}\nafter", None, 2), "⌫ splits it");
+    press(v, VK_DOWN, &NONE)?; press(v, VK_L, &BOTH)?; press(v, VK_HOME, &NONE)?;
+    same!((text(v).as_str(), v.inside(), caret(v)), ("\u{FFFC}\ntwo\n\u{FFFC}\nafter", None, 2), "no longer an item, it splits it");
     same!((held(v, 0).as_str(), held(v, 6).as_str()), ("o one", "o three"), "in two");
     typed(v, "!")?;
     lists_agree(v)?;
