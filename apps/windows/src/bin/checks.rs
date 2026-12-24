@@ -1374,7 +1374,7 @@ fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
     check("Ctrl+Shift+M opens it for good", format!("{} {}", state(), w.borrow().kept.collapsed), "open high false");
 
     // Pinned notes and another program's window, which is over an unpinned one only once it's gone to.
-    unsafe { SetWindowPos(handle, Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE)?; }
+    unsafe { SetWindowPos(handle, Some(HWND_NOTOPMOST), 40, 40, 0, 0, SWP_NOSIZE)?; }
     let pinned = window::NoteWindow::open(editor(&note("pinned", "")), None, gfx.clone(), Some(false), goby_win32::places::Kept { at: Some((700, 60)), pinned: true, ..(300.0, 200.0).into() })?.borrow().handle;
     let mut other = std::process::Command::new(std::env::current_exe()?).arg("other").spawn()?;
     let mut found = HWND::default();
