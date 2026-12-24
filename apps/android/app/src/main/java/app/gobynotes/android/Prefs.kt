@@ -29,8 +29,8 @@ data class AppSettings(
     val stampFormat: StampFormat = StampFormat.ISO,
     /** Other names for each widget, as typed in Settings, by the name they stand for. */
     val widgetAliases: Map<String, String> = emptyMap(),
-    /** Checked items move to a Done section, in notes that don't say (features/smart-checklists.md). */
-    val smartChecklists: Boolean = false,
+    /** Giving lines the checklist style, or pasting them, makes a checklist widget (features/checklist-widget.md). */
+    val autoChecklistWidgets: Boolean = true,
 )
 
 private val Context.dataStore by preferencesDataStore("settings")
@@ -44,7 +44,7 @@ object Prefs {
     private val stickyHeadings = booleanPreferencesKey("stickyHeadings")
     private val stampFormat = stringPreferencesKey("stampFormat")
     private val widgetAliases = stringPreferencesKey("widgetAliases")
-    private val smartChecklists = booleanPreferencesKey("smartChecklists")
+    private val autoChecklistWidgets = booleanPreferencesKey("autoChecklistWidgets")
 
     private fun aliases(text: String?): Map<String, String> = text?.let {
         runCatching { Json.parseToJsonElement(it).jsonObject.mapValues { (_, v) -> v.jsonPrimitive.content } }.getOrNull()
@@ -61,7 +61,7 @@ object Prefs {
             stickyHeadings = p[stickyHeadings] ?: d.stickyHeadings,
             stampFormat = p[stampFormat]?.let { runCatching { StampFormat.valueOf(it) }.getOrNull() } ?: d.stampFormat,
             widgetAliases = aliases(p[widgetAliases]),
-            smartChecklists = p[smartChecklists] ?: d.smartChecklists,
+            autoChecklistWidgets = p[autoChecklistWidgets] ?: d.autoChecklistWidgets,
         )
     }
 
@@ -75,7 +75,7 @@ object Prefs {
                 p[color] ?: d.defaultColor, p[font] ?: d.defaultFont, p[size] ?: d.defaultFontSize,
                 p[autoPairs] ?: d.autoPairs, p[spellCheck] ?: d.spellCheck, p[stickyHeadings] ?: d.stickyHeadings,
                 p[stampFormat]?.let { runCatching { StampFormat.valueOf(it) }.getOrNull() } ?: d.stampFormat,
-                aliases(p[widgetAliases]), smartChecklists = p[smartChecklists] ?: d.smartChecklists,
+                aliases(p[widgetAliases]), autoChecklistWidgets = p[autoChecklistWidgets] ?: d.autoChecklistWidgets,
             )
             val new = change(now)
             before = now
@@ -87,7 +87,7 @@ object Prefs {
             p[spellCheck] = new.spellCheck
             p[stickyHeadings] = new.stickyHeadings
             p[stampFormat] = new.stampFormat.name
-            p[smartChecklists] = new.smartChecklists
+            p[autoChecklistWidgets] = new.autoChecklistWidgets
             p[widgetAliases] = JsonObject(new.widgetAliases.filterValues { it.isNotBlank() }.mapValues { JsonPrimitive(it.value) }).toString()
         }
         return before to after

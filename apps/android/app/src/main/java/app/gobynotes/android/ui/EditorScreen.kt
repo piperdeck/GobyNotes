@@ -16,6 +16,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FlexibleBottomAppBar
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.ModalBottomSheet
 import androidx.core.content.FileProvider
 import java.io.File
@@ -119,6 +120,7 @@ import app.gobynotes.android.AppSettings
 import app.gobynotes.android.Library
 import app.gobynotes.android.LinkFetcher
 import app.gobynotes.android.Prefs
+import app.gobynotes.android.editor.ChecklistView
 import app.gobynotes.android.editor.EditorColors
 import app.gobynotes.android.editor.NoteContent
 import app.gobynotes.android.editor.NoteEditText
@@ -133,13 +135,13 @@ import app.gobynotes.android.format.NoteLinkTarget
 import app.gobynotes.android.format.Obj
 import app.gobynotes.android.format.TagParser
 import app.gobynotes.android.format.json
-import app.gobynotes.android.format.bool
 import app.gobynotes.android.format.str
 import app.gobynotes.android.format.title
 import app.gobynotes.android.format.with
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
+import uniffi.goby_core.EditInput
 
 /** A note, full screen in its color. Archived and trashed notes open read-only, with Restore. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -176,6 +178,8 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
     var stampSheet by remember { mutableStateOf<ObjectSpan?>(null) }
     var imageSheet by remember { mutableStateOf<ObjectSpan?>(null) }
     var tableEditing by remember { mutableStateOf<ObjectSpan?>(null) }
+    var checklistOptions by remember { mutableStateOf<ChecklistView?>(null) }
+    var doneOptions by remember { mutableStateOf<ChecklistView?>(null) }
     val paper = Palette.note(current.color, dark)
     val ink = Palette.onNote(dark)
     val markdown = Markdown(settings.stampFormat, noteTitle = { t -> library.note(t.note)?.let { library.label(it.id) } })
@@ -195,6 +199,8 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
         }
     }
     val scroller = remember { NoteScroller(context, editor) }
+    // What's being typed in, which the toolbar acts on: the note's text, or a checklist widget's list.
+    var typing by remember { mutableStateOf(editor) }
 
     // The note as the editor last wrote it, which is what writing it again would give.
     val written = remember { arrayOfNulls<Note>(1) }
@@ -262,7 +268,9 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
         snapshotFlow { selection.intValue }.collect {
             val now = editor.text.toString()
             fun at(i: Int) = keptOffset(now, synced, i)
-            Sync.present(id, listOf(at(editor.selectionStart) until at(editor.selectionEnd)))
+            // Typing in a checklist widget is being at the widget.
+            val (a, b) = editor.editingChecklist?.at?.let { it to it + 1 } ?: (editor.selectionStart to editor.selectionEnd)
+            Sync.present(id, listOf(at(a) until at(b)))
         }
     }
     // Read again when the note changes elsewhere, since others' cursors moved with their own changes; not when it's
@@ -301,7 +309,10 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
         if (readOnly && keyListener != null) keyListener = null
         autoPairs = settings.autoPairs
         if (stickyHeadings != settings.stickyHeadings) stickyHeadings = settings.stickyHeadings
-        smartChecklists = current.json.bool("smartChecklists") ?: settings.smartChecklists
+        autoChecklistWidgets = settings.autoChecklistWidgets
+        onEditing = { typing = it; selection.intValue++ }
+        onChecklistOptions = { checklistOptions = it }
+        onDoneOptions = { doneOptions = it }
         stickyBackground = paper.toArgb()
         // Only set what changed: resetting the font, size or spacing lays the text out again, which ends a selection
         // and its handles, and this runs on every selection change.
@@ -344,6 +355,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
         stampFormat = settings.stampFormat
         aliases = Macro.aliases(settings.widgetAliases)
         onPasteURL = { span -> fetch(editor, span, scope) }
+        styleChecklists()
     }
     // What was shared to Goby for this note goes in at its end, as an edit that can be undone.
     val incoming by library.incoming.collectAsState()
@@ -358,12 +370,12 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
         }
         for (file in shared.images) { editor.moveToEnd(); editor.insertObject(Obj.Image(JsonObject(mapOf("file" to json(file), "alignment" to json("left"))))) }
     }
-    LaunchedEffect(settings.spellCheck) { editor.setSpellCheck(settings.spellCheck) }
+    LaunchedEffect(settings.spellCheck) { editor.setSpellCheck(settings.spellCheck); editor.styleChecklists() }
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         val file = library.addImage(context, uri) ?: return@rememberLauncherForActivityResult
-        editor.insertObject(Obj.Image(JsonObject(mapOf("file" to json(file), "alignment" to json("left")))))
+        typing.insertObject(Obj.Image(JsonObject(mapOf("file" to json(file), "alignment" to json("left")))))
     }
 
     Column(Modifier.fillMaxSize().background(paper).imePadding()) {
@@ -431,13 +443,9 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
                             }
                             item("Export…") { save(); dialog = "export" }
                             if (account != null) item("Share…") { save(); dialog = "share" }
-                            // This note's own choice, or the app's setting.
-                            label("Smart checklists")
-                            val own = current.json.bool("smartChecklists")
-                            for ((value, name) in listOf(null to "Use setting (${if (settings.smartChecklists) "on" else "off"})", true to "On", false to "Off")) {
-                                DropdownMenuItem(text = { Text(name) }, onClick = { save { it.with("smartChecklists" to value?.let(::json)) } },
-                                    trailingIcon = if (own == value) { { Icon(Icons.Filled.Check, "Current") } } else null)
-                            }
+                            val list = typing.checklist
+                            if (list != null) item("Dissolve checklist widget") { list.dissolve() }
+                            else item("Make checklist widget", enabled = editor.isInChecklist) { editor.perform(EditInput.MakeChecklist) }
                             HorizontalDivider()
                             item("Archive") { save { it.archived() }; back() }
                             item("Move to trash") { save { it.trashed() }; back() }
@@ -449,8 +457,8 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
         // Compose doesn't clip a view to its bounds: without this the note would show over the app bar as it scrolls.
         AndroidView({ scroller }, Modifier.weight(1f).fillMaxWidth().padding(end = 8.dp).clipToBounds())
         if (!readOnly) {
-            Suggestions(editor, selection) { TagSuggestions(editor, selection) }
-            Toolbar(editor, selection, linkDialog = { dialog = "link" }, image = {
+            Suggestions(typing, selection) { TagSuggestions(typing, selection) }
+            Toolbar(typing, selection, linkDialog = { dialog = "link" }, image = {
                 imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             })
         } else Box(Modifier.navigationBarsPadding())
@@ -476,7 +484,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
             }
         })
         "link" -> LinkDialog(null, { dialog = null }) { url, title ->
-            val span = editor.insertObject(Obj.Link(JsonObject(mapOf("url" to json(url), "title" to json(title)))))
+            val span = typing.insertObject(Obj.Link(JsonObject(mapOf("url" to json(url), "title" to json(title)))))
             if (title.isBlank() && span != null) fetch(editor, span, scope)
         }
         "pasteExplained" -> AlertDialog({ dialog = null }, title = { Text("Paste widget") },
@@ -487,18 +495,32 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
             dismissButton = { TextButton({ dialog = null }) { Text("Cancel") } })
     }
     tableEditing?.let { span -> TableEditor(editor, span, settings) { tableEditing = null } }
-    imageSheet?.let { ImageSheet(editor, it) { imageSheet = null } }
-    stampSheet?.let { StampSheet(editor, it, settings.stampFormat) { stampSheet = null } }
+    imageSheet?.let { ImageSheet(editor.owner(it), it) { imageSheet = null } }
+    checklistOptions?.let { view -> Actions("Checklist", { checklistOptions = null },
+        (if (view.hasDoneSection) "Remove the Done section" else "Show a Done section") to view::toggleDoneSection,
+        "Dissolve checklist widget" to view::dissolve) }
+    doneOptions?.let { view -> Actions("Done", { doneOptions = null }, "Uncheck all items" to view::uncheckAll, "Delete checked items" to view::deleteAll) }
+    stampSheet?.let { StampSheet(editor.owner(it), it, settings.stampFormat) { stampSheet = null } }
     widgetOptions?.let { WidgetOptionsSheet(editor, it) { widgetOptions = null } }
     editing?.let { span ->
         val obj = span.obj
-        if (obj is Obj.Link) LinkDialog(obj.json, { editing = null }, remove = { editor.remove(span) }) { url, title ->
-            editor.update(span, obj.json.with("url" to json(url), "title" to json(title)))
+        if (obj is Obj.Link) LinkDialog(obj.json, { editing = null }, remove = { editor.owner(span).remove(span) }) { url, title ->
+            editor.owner(span).update(span, obj.json.with("url" to json(url), "title" to json(title)))
         } else AlertDialog({ editing = null }, title = { Text(objectName(obj)) },
             text = { Text("Editing this comes in a later version of Goby for Android.") },
             confirmButton = { TextButton({ editing = null }) { Text("Done") } },
-            dismissButton = { TextButton({ editor.remove(span); editing = null }) { Text("Remove") } })
+            dismissButton = { TextButton({ editor.owner(span).remove(span); editing = null }) { Text("Remove") } })
     }
+}
+
+/** A sheet of things to do. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Actions(title: String, dismiss: () -> Unit, vararg actions: Pair<String, () -> Unit>) = ModalBottomSheet(dismiss) {
+    Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
+    for ((name, action) in actions) ListItem(headlineContent = { Text(name) },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent), modifier = Modifier.clickable { dismiss(); action() })
+    Box(Modifier.padding(bottom = 24.dp))
 }
 
 private fun objectName(o: Obj) = when (o) {
@@ -526,7 +548,7 @@ private fun fetch(editor: NoteEditText, span: ObjectSpan, scope: kotlinx.corouti
         val page = LinkFetcher.fetch(url)
         val json = span.obj.json
         if (page.title == null && page.icon == null) return@launch
-        editor.update(span, json.with(
+        editor.owner(span).update(span, json.with(
             "title" to (if ((json.str("title") ?: "").isBlank() && page.title != null) json(page.title) else json["title"]),
             "icon" to (page.icon?.let { json(it) } ?: json["icon"])), step = false)
     }
@@ -560,11 +582,13 @@ internal fun Toolbar(editor: NoteEditText, selection: IntState, linkDialog: () -
                         onClick = { editor.highlight = c; colors = false; editor.toggle("highlight") })
                 }
             }
-            IconButton(editor::toggleCode) { Icon(Icons.Filled.Code, "Code") }
-            IconButton(editor::cycleHeading) { Icon(Icons.Filled.Title, "Heading") }
+            // A checklist widget holds items, bullets and body text only.
+            val inList = editor.checklist != null
+            IconButton(editor::toggleCode, enabled = !inList) { Icon(Icons.Filled.Code, "Code") }
+            IconButton(editor::cycleHeading, enabled = !inList) { Icon(Icons.Filled.Title, "Heading") }
             IconButton({ editor.toggleMarker(Marker.BULLET) }) { Icon(Icons.AutoMirrored.Filled.FormatListBulleted, "Bulleted list") }
             IconButton({ editor.toggleMarker(Marker.UNCHECKED) }) { Icon(Icons.Filled.Checklist, "Checklist") }
-            IconButton({ editor.toggleMarker(Marker.QUOTE) }) { Icon(Icons.Filled.FormatQuote, "Quote") }
+            IconButton({ editor.toggleMarker(Marker.QUOTE) }, enabled = !inList) { Icon(Icons.Filled.FormatQuote, "Quote") }
             IconButton(linkDialog) { Icon(Icons.Filled.Link, "Link") }
             IconButton(image) { Icon(Icons.Outlined.Image, "Image") }
         }

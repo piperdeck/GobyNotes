@@ -135,3 +135,8 @@ Branch `cross-platform/smart-checklists/changes` in this worktree. Regular commi
 ## Changes
 
 - 2026-12-23 — Started: checklist widgets are to replace [smart checklists](../features/smart-checklists.md).
+- 2026-12-24 — Step 7, Android, is written: the widget is edited in the note, not on a screen of its own. `NotePage` holds the note's `NoteEditText` and each widget's `ChecklistView`, laid over its character, whose line is as tall as the view (`ObjectSpan.height`). The list is a nested `NoteEditText` on the core's list editor (`checklist`), Done another that can't be typed in (`doneOf`). A change only to what a widget holds changes its object in place (`takeChecklist`), so the note isn't laid out again.
+  - **What differs from the Mac:** no hovering, so each done item's ✕ and both ⋮ buttons always show; they open sheets. Make and Dissolve Checklist Widget are in the note's ⋮ menu. An arrow key into a list goes to its start or end, not the column the caret was in. Sums' numbers aren't highlighted (Android has no highlighting).
+  - The setting `autoChecklistWidgets` replaces the smart checklists switch and the note's own choice. Images as items have their box level with their top, in ordinary checklist lines too.
+  - **Checks:** `ChecklistWidgetTest` (13 device tests, one in a real window) replaces `EditorTest.smartChecklists`; tried in the app on the emulator with Gboard (autocorrection, ticking, both sheets, undo, a list longer than the screen, dark mode). Not tried: a phone, swiping words, holding Backspace, dictation, TalkBack.
+  - **Speed** (`TypingPerf`, debug build on the emulator): 10 to 15 ms a key in a 200-item list in a note of 37,000 characters; 8.7 and 12.5 ms in ordinary text of 19,000 and 44,000.

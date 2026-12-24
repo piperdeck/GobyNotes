@@ -159,6 +159,7 @@ class EditorTest {
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             val note = Note.new()
             val e = editor(note)
+            e.autoChecklistWidgets = false // checklist lines as lines (ChecklistWidgetTest has the widgets)
             type(e, "- milk\nbread\n\n-[eggs")
             assertEquals("milk\nbread\neggs", e.text.toString())
             assertEquals(listOf(0 to "bullet", 1 to "bullet", 2 to "checklist"), styles(e))
@@ -619,74 +620,6 @@ class EditorTest {
             // Undo goes back a step at a time.
             e.undo()
             assertEquals(listOf(0 to "bullet", 1 to "bullet"), styles(e))
-        }
-    }
-
-    /** Each line as the tests read it: its text (a Done header as "[Done]", a copy as "[copy of …]"), and its style. */
-    private fun shown(e: NoteEditText): List<String> {
-        val n = e.content(Note.new())
-        val starts = Note.lineStarts(n.text)
-        val styles = n.styles.associateBy { it.int("line") }
-        val marks = n.checklist.associateBy { it.int("location") }
-        return n.text.split("\n").mapIndexed { k, line ->
-            val at = starts[k] + line.takeWhile { it == '\t' }.length
-            val mark = marks[at]
-            val text = when (mark?.str("kind")) { "done" -> "[Done]"; "copy" -> "[copy of ${mark.str("text")}]"; else -> line.trim('\t') }
-            val st = styles[k]?.let { if (it.str("style") == "checklist") (if (it.bool("checked") == true) "[x] " else "[ ] ") else "" } ?: ""
-            "\t".repeat(line.takeWhile { it == '\t' }.length) + st + text
-        }.filter { it.isNotEmpty() }
-    }
-
-    /** Smart checklists: checked items move to a collapsed Done section, a nested one leaving a copy of its parent; unchecking
-     * brings them back; checking a copy checks its item; turning them off puts everything back. */
-    @Test fun smartChecklists() {
-        InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            val e = editor(note("Groceries\nmilk\neggs\nbread\n\tbrown", 1 to "checklist", 2 to "checklist", 3 to "checklist", 4 to "checklist"))
-            e.smartChecklists = true
-            fun line(text: String) = e.text.toString().indexOf(text).let { NoteContent.lineStart(e.text!!, it) }
-            e.toggleChecked(line("eggs"))
-            assertEquals(listOf("Groceries", "[ ] milk", "[ ] bread", "\t[ ] brown", "[Done]", "[x] eggs"), shown(e))
-            // A nested item leaves a copy of its parent.
-            e.toggleChecked(line("brown"))
-            assertEquals(listOf("Groceries", "[ ] milk", "[ ] bread", "[Done]", "[x] eggs", "[ ] [copy of bread]", "\t[x] brown"), shown(e))
-            val saved = e.content(Note.new())
-            assertEquals(listOf("done", "copy"), saved.checklist.map { it.str("kind") })
-            assertEquals(saved.checklist[1].str("id"), saved.styles.first { it.str("id") != null }.str("id"))
-            // Unchecking an item in the Done section brings it back to the end of the group.
-            e.toggleChecked(line("eggs"))
-            assertEquals(listOf("Groceries", "[ ] milk", "[ ] bread", "[ ] eggs", "[Done]", "[ ] [copy of bread]", "\t[x] brown"), shown(e))
-            // Checking the copy checks its item, which takes the copy's place.
-            e.toggleChecked(e.text.toString().indexOf("\uFFFC", e.text.toString().indexOf("\uFFFC") + 1).let { NoteContent.lineStart(e.text!!, it) })
-            assertEquals(listOf("Groceries", "[ ] milk", "[ ] eggs", "[Done]", "[x] bread", "\t[x] brown"), shown(e))
-            // A tap on the Done label closes its section and opens it again, and puts no caret there.
-            e.layoutParams = android.view.ViewGroup.LayoutParams(1080, 1200)
-            e.measure(android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY),
-                android.view.View.MeasureSpec.makeMeasureSpec(1200, android.view.View.MeasureSpec.EXACTLY))
-            e.layout(0, 0, 1080, 1200)
-            e.setSelection(2)
-            fun tapDone() {
-                val at = e.text.toString().indexOf("\uFFFC")
-                val l = e.layout!!
-                val x = l.getPrimaryHorizontal(at) + e.totalPaddingLeft + 20
-                val y = (l.getLineTop(l.getLineForOffset(at)) + l.getLineBottom(l.getLineForOffset(at))) / 2f + e.totalPaddingTop
-                for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP))
-                    android.view.MotionEvent.obtain(0, 50, action, x, y, 0).also { e.onTouchEvent(it); it.recycle() }
-            }
-            // (A Done section starts collapsed: specs/features/smart-checklists.md.)
-            assertEquals(listOf(3), e.content(Note.new()).collapsed)
-            tapDone()
-            assertEquals(emptyList<Int>(), e.content(Note.new()).collapsed)
-            assertEquals(2, e.selectionStart)
-            tapDone()
-            assertEquals(listOf(3), e.content(Note.new()).collapsed)
-            // Typing a new item keeps the caret where it's typing.
-            e.setSelection(e.text.toString().indexOf("eggs") + 4)
-            type(e, "\nbutter")
-            assertEquals(e.text.toString().indexOf("butter") + 6, e.selectionStart)
-            assertEquals(listOf("Groceries", "[ ] milk", "[ ] eggs", "[ ] butter", "[Done]", "[x] bread", "\t[x] brown"), shown(e))
-            // Off: everything goes back where it was.
-            e.smartChecklists = false
-            assertEquals(listOf("Groceries", "[ ] milk", "[ ] eggs", "[ ] butter", "[x] bread", "\t[x] brown"), shown(e))
         }
     }
 }

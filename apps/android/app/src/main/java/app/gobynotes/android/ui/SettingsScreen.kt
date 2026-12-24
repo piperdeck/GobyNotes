@@ -97,8 +97,8 @@ fun SettingsScreen(back: () -> Unit, openSync: () -> Unit) {
                     trailingContent = { Switch(s.stickyHeadings, { v -> update { it.copy(stickyHeadings = v) } }) })
             }
             item {
-                ListItem(headlineContent = { Text("Smart checklists") }, supportingContent = { Text("Checked items move to a Done section at the end of their list") },
-                    trailingContent = { Switch(s.smartChecklists, { v -> update { it.copy(smartChecklists = v) } }) })
+                ListItem(headlineContent = { Text("Automatically create checklist widgets") }, supportingContent = { Text("When you make a line a checklist item, or paste a checklist") },
+                    trailingContent = { Switch(s.autoChecklistWidgets, { v -> update { it.copy(autoChecklistWidgets = v) } }) })
             }
             item { Header("Date stamps") }
             item { Text("How date stamps are written when a note is exported or shared.", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp)) }

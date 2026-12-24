@@ -110,6 +110,7 @@ fun WidgetOptionsSheet(editor: NoteEditText, span: ObjectSpan, dismiss: () -> Un
                     val o = SumOptions.of(widget.obj("sum"))
                     toggle("Only the number that ends each line", o.endOfLine) { option("sum.endOfLine", json(it)) }
                     toggle("Leave out tables", o.ignoreTables) { option("sum.ignoreTables", json(it)) }
+                    toggle("Leave out checklist widgets", o.ignoreChecklistWidgets) { option("sum.ignoreChecklistWidgets", json(it)) }
                     toggle("Leave out code", o.ignoreCode) { option("sum.ignoreCode", json(it)) }
                     toggle("Leave out numbers in quotes", o.ignoreQuotes) { option("sum.ignoreQuotes", json(it)) }
                     toggle("Leave out headings", o.ignoreHeadings) { option("sum.ignoreHeadings", json(it)) }
@@ -146,6 +147,7 @@ fun WidgetOptionsSheet(editor: NoteEditText, span: ObjectSpan, dismiss: () -> Un
                     toggle("Leave out code", o.ignoreCode) { option("count.ignoreCode", json(it)) }
                     toggle("Leave out collapsed sections", o.ignoreCollapsed) { option("count.ignoreCollapsed", json(it)) }
                     toggle("Leave out tables", o.ignoreTables) { option("count.ignoreTables", json(it)) }
+                    toggle("Leave out checklist widgets", o.ignoreChecklistWidgets) { option("count.ignoreChecklistWidgets", json(it)) }
                 }
                 "paste" -> {
                     val overwrite = widget.obj("paste")?.let { it["overwrite"]?.toString() == "true" } == true
