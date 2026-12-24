@@ -1,6 +1,6 @@
 # The Rust core spike (step 1)
 
-Branch `cross-platform/rust-core/spike`, 2026-12-13. Step 1 of [initiatives/rust-core.md](../initiatives/rust-core.md): a `core/` crate, its bindings into the Mac and Android apps, a WebAssembly build, and how each fits its app's build.
+Branch `cross-platform/rust-core/spike`, 2026-12-13. Step 1 of [old/rust-core.md](../old/rust-core.md): a `core/` crate, its bindings into the Mac and Android apps, a WebAssembly build, and how each fits its app's build.
 
 ## What was built
 

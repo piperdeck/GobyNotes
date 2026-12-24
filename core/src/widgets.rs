@@ -1220,7 +1220,7 @@ pub mod expression {
     }
 }
 
-/// A widget's JSON with one of its options set (an action: specs/initiatives/rust-core.md, "Where the engine ends"):
+/// A widget's JSON with one of its options set (an action: core/README.md, "Where the engine ends"):
 /// `key` is `direction`, or an option as `<group>.<name>` (`sum.endOfLine`, `count.mode`, `paste.overwrite`…), and
 /// `value` its new value as JSON. The group's options are all written, as the apps' encoders write them, and keys this
 /// version doesn't know are kept (format/NoteFormat.md, "Unknown data"). The JSON as it was when `key` or `value` can't

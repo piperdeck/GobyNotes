@@ -1,6 +1,6 @@
 # The library is Automerge documents (rust-core step 7.5)
 
-Merged 2026-12-22 from `cross-platform/rust-core/changes-7`. The full record, with every choice and measurement, is in [initiatives/rust-core.md](../initiatives/rust-core.md) ("Step 7.5: the plan" and "Step 7.5: where it's got to").
+Merged 2026-12-22 from `cross-platform/rust-core/changes-7`. The full record, with every choice and measurement, is in [old/rust-core.md](../old/rust-core.md) ("Step 7.5: the plan" and "Step 7.5: where it's got to").
 
 ## What changed
 

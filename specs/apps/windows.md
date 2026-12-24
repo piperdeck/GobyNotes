@@ -1,6 +1,6 @@
 # Goby for Windows
 
-**Started 2026-12-16**, merged into `main` on 2026-12-20 (not released): one note's editor window on the core's edit API ([old/edit-api.md](../old/edit-api.md), its design and history). What's built is below; what's next is what's around the note: All Notes, settings, sync and the note window's own bar. Otherwise this spec is the design to build from: what's decided, what Piper still has to decide ("Decisions"), and a section per feature. It's [rust-core](../initiatives/rust-core.md)'s step 7, the roadmap's step 3 (`specs/project.md`). What this spec proposes, the shortcuts included, is Claude's suggestion until Piper confirms it.
+**Started 2026-12-16**, merged into `main` on 2026-12-20 (not released): one note's editor window on the core's edit API ([old/edit-api.md](../old/edit-api.md), its design and history). What's built is below; what's next is what's around the note: All Notes, settings, sync and the note window's own bar. Otherwise this spec is the design to build from: what's decided, what Piper still has to decide ("Decisions"), and a section per feature. It was [rust-core](../old/rust-core.md)'s step 7 (the initiative finished on 2026-12-23 with this still under way), and is the roadmap's step 3 (`specs/project.md`). What this spec proposes, the shortcuts included, is Claude's suggestion until Piper confirms it.
 
 ## What's built (2026-12-16)
 
@@ -18,7 +18,7 @@ The front end is Qt, on the Rust core, and is shared with [Linux](linux.md): thi
 ## Ground rules
 
 1. **Never lose data.** Anything in a note the app doesn't understand or can't show (unknown keys, unknown widget kinds, image formats it can't decode, the Mac's `frame`) is kept exactly and written back unchanged. This outranks everything else.
-2. **Meaning comes from the specs and the core, look from Windows.** What a note means and computes is the core's (`core/`): the model, parsers, widgets, sync. The front end draws and reports what the person did; it never changes a note's data except through the core ([rust-core.md](../initiatives/rust-core.md), "Where the engine ends and the front end begins"). Never copy a Mac look just because the Mac has it.
+2. **Meaning comes from the specs and the core, look from Windows.** What a note means and computes is the core's (`core/`): the model, parsers, widgets, sync. The front end draws and reports what the person did; it never changes a note's data except through the core ([core/README.md](../../core/README.md), "Where the engine ends and the front end begins"). Never copy a Mac look just because the Mac has it.
 3. **Ask the core, don't port.** C++ calls into Rust at almost no cost, unlike Swift and Kotlin, so the Windows app uses the core even for the one-line answers the Mac and Android keep native (a line's prefix, inline code and tag spans). The core exports them as functions of a text and its styles.
 
 ## Decisions
@@ -27,7 +27,7 @@ Grouped by when they're needed, and numbered so the sections below can refer to 
 
 ### Before any code
 
-1. **The editing rules and undo move into the core as part of the Windows work. Decided 2026-12-14.** The plan had them move at step 8, with iOS. Built in that order, the Windows editor would have ported Enter in lists, Tab, auto-pairing, break-out, the smart checklists' tidy, paste and undo to C++, only for the port to be thrown away a step later. Instead the core's edit API is built at the start of step 7, so Windows is its first user and iOS its second ([rust-core.md](../initiatives/rust-core.md)).
+1. **The editing rules and undo move into the core as part of the Windows work. Decided 2026-12-14.** The plan had them move at step 8, with iOS. Built in that order, the Windows editor would have ported Enter in lists, Tab, auto-pairing, break-out, the smart checklists' tidy, paste and undo to C++, only for the port to be thrown away a step later. Instead the core's edit API is built at the start of step 7, so Windows is its first user and iOS its second ([rust-core.md](../old/rust-core.md)).
 2. **Qt Widgets. Decided 2026-12-14.** Widgets' `QTextDocument` takes inline objects on U+FFFC (`QTextObjectInterface`), can hide whole paragraphs (for folding), and has mature text editing and input-method support; QML's `TextEdit` is weaker at all three. Note windows are custom-drawn.
 3. **The core is called from C++ through `cxx`. Decided 2026-12-14.** UniFFI doesn't generate C++, so a `cxx` bridge in the core declares what the Windows app uses, with a small hand-written C++ facade: async calls hand their results back to Qt's event loop through callbacks, and `SyncHost` and `NoteFiles` are C++ classes the core calls into. Calls cost next to nothing, which ground rule 3 relies on. The bridge is kept in step with the core by hand, as functions are added. Not `uniffi-bindgen-cpp`, which would have generated C++ from the UniFFI definitions Swift and Kotlin use: NordSecurity's supports UniFFI only up to 0.32 (the core is on 0.33) and no async functions (the core exports 30), and the one fork with async is a one-person project, also on 0.32. Not `cxx-qt` (Qt objects defined in Rust, more than is needed) or a plain C interface (the most glue by hand).
 4. **The LGPL, with Qt linked dynamically, on the current Qt 6 LTS. Decided 2026-12-14.** Qt's DLLs ship beside the app, which the LGPL allows. A commercial licence would only be needed for static linking or Qt's commercial-only modules, and Goby needs neither. The LTS is **Qt 6.12** (September 2026; 6.12.1 installed). Qt's long-term patches are for commercial licences only: under the LGPL a release gets open-source fixes for about six months, so Goby moves to each new Qt minor release about twice a year (6.13 next).
@@ -133,7 +133,7 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 
 **Design.** Shift+Enter inserts U+2028. The text style button names the line's style and picks another. Undo Ctrl+Z, redo Ctrl+Y or Ctrl+Shift+Z. Ctrl+Shift+K deletes a line with everything nested under it (as VS Code deletes a line). Find: Ctrl+F opens a find bar at the top of the note, F3 and Shift+F3 for next and previous. Dragging a selection moves it, holding Ctrl when dropping copies, as Windows does. Notes scroll past their last line, as on the Mac.
 
-**Implementation.** The editing rules and undo are the core's edit API (decision 1): the editor sends what was typed or pressed and applies the edit the core gives back. Text being composed in an input method stays the editor's until it's finished ([rust-core.md](../initiatives/rust-core.md), "Decided (2026-12-11)").
+**Implementation.** The editing rules and undo are the core's edit API (decision 1): the editor sends what was typed or pressed and applies the edit the core gives back. Text being composed in an input method stays the editor's until it's finished ([rust-core.md](../old/rust-core.md), "Decided (2026-12-11)").
 
 ### Formatting ([features/formatting.md](../features/formatting.md))
 
@@ -293,7 +293,7 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 
 - 2026-12-02 — Planned in [old/monorepo.md](../old/monorepo.md).
 - 2026-12-04 — Placeholder spec written in the specs reorganisation.
-- 2026-12-11 — Plan changed: Qt on the Rust core, shared with Linux ([initiatives/rust-core.md](../initiatives/rust-core.md)).
+- 2026-12-11 — Plan changed: Qt on the Rust core, shared with Linux ([old/rust-core.md](../old/rust-core.md)).
 - 2026-12-14 — The Windows VM for building: SSH by key, and the code pulled from the Mac's checkout through Parallels' shared folder, never pushed from Windows unless there's no other way.
 - 2026-12-14 — The spec written out: ground rules, 22 decisions for Piper (with recommendations), technology, storage, building in the VM, and a design for every feature with proposed shortcuts. Nothing decided or built yet. The VM turned out to be ARM64, and its shared folder isn't reachable over SSH yet.
 - 2026-12-14 — Decided: the editing rules and undo move into the core as part of the Windows work; Qt Widgets; the LGPL with Qt linked dynamically; `apps/desktop/`; ARM64 and x64; Windows 11 only. The name waits for Piper, before any tester installs the app. The VM pulls from the Mac over SSH (Git only) rather than through the shared folder.
@@ -313,3 +313,4 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 - 2026-12-21 — The VM's clone pulls from `~/Documents/GobyNotes`, where the Mac's checkout moved.
 - 2026-12-22 — The note is the core's library's (Automerge documents in `%LOCALAPPDATA%\Goby\Notes`), through `core/cxx`'s `Library`, each edit written as it's made; the scratch note is migrated at first launch. See [long/2026-12-22-automerge-library.md](../long/2026-12-22-automerge-library.md).
 - 2026-12-23 — `install.cmd`'s scheduled tasks start on battery too, and quitting closes only the installed copy (`quit.ps1`), not any other `goby.exe` (`windows/various/tweaks-2`).
+- 2026-12-23 — The rust-core initiative finished and moved to `old/`; Windows' remaining work is tracked here.

@@ -90,7 +90,7 @@ const migrations: (string | ((db: DB) => void))[] = [
     expires_at TEXT NOT NULL
   );
   `,
-  // Protocol 3 (step 7.6 of specs/initiatives/rust-core.md): the documents as the apps' library keeps them, in place
+  // Protocol 3 (step 7.6 of specs/old/rust-core.md): the documents as the apps' library keeps them, in place
   // of automerge-repo's chunks, which are kept as they were.
   (db) => migrateChunks(db),
 ]

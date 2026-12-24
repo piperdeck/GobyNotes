@@ -1,6 +1,6 @@
 //! Protocol 3's documents (`/api/ws`, format/SyncFormat.md): Automerge's own sync messages, one exchange per
 //! document, each WebSocket message a CBOR map. No sockets or threads here, so the server runs the same code through
-//! WebAssembly as the apps do natively (specs/initiatives/rust-core.md, "Step 7.6: the plan").
+//! WebAssembly as the apps do natively (specs/old/rust-core.md, "Step 7.6: the plan").
 
 use automerge::Automerge;
 use automerge::sync::{self, SyncDoc};

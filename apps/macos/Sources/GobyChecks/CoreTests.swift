@@ -4,7 +4,7 @@ import GobyRust
 import GobyCore
 @testable import GobyKit
 
-/// The Rust core (`core/`, specs/initiatives/rust-core.md).
+/// The Rust core (`core/`, specs/old/rust-core.md).
 let coreChecks: [(String, () throws -> Void)] = [
     ("CoreTests.documentsRoundTripThroughTheCore", {
         let made = noteDocument(text: "a😀b", author: "piper")

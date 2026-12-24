@@ -2,7 +2,7 @@
 
 A native Android app. On a phone, notes live in a grid and open full screen, rather than in windows. Notes **behave** exactly as the features describe (they hold the same things, compute the same answers, and round-trip byte for byte), but they **look** like native Android notes, built from Material 3, as if Goby had been designed for Android first. Wherever the Mac follows a macOS convention, Android follows Android's.
 
-Code in `apps/android/`. Build steps and folders in `apps/android/README.md`; user-visible changes in `apps/android/CHANGELOG.md`. What isn't built yet is in each feature's section below ("Not built", "Gaps"); what comes next for Android is in the roadmap (`specs/project.md`) and [initiatives/rust-core.md](../initiatives/rust-core.md).
+Code in `apps/android/`. Build steps and folders in `apps/android/README.md`; user-visible changes in `apps/android/CHANGELOG.md`. What isn't built yet is in each feature's section below ("Not built", "Gaps"); what comes next for Android is in the roadmap (`specs/project.md`) and [old/rust-core.md](../old/rust-core.md).
 
 ## Ground rules
 
@@ -278,7 +278,7 @@ A home screen widget (Glance) showing one chosen note, read-only, tapping to ope
 - 2026-12-13 — Note files are read and written by the Rust core; `AppleJson` and the Kotlin normalising are gone.
 - 2026-12-13 — The Rust core's library holds the notes and gives titles, previews, tags and search; links to notes with no title of their own show the note's title, as on the Mac (they read "Missing Note").
 - 2026-12-13 — The Android initiative moved to `old/` (`old/android-app-initiative.md`): its phases are done or tracked here. The All Notes title gap recorded under All Notes.
-- 2026-12-14 — Rust-core step 5's stages 1–3 and step 6 merged (Android 0.7): notes are formatVersion 2 in memory with line styles beside the text (`LineStyleMark`), the open note is mirrored in the core (`OpenNote`), whose code blocks, folds, quotes, numbering and widgets the editor uses (`FormatV2`, `FileOffsets`, `Folding.kt` and the Kotlin widget engine are gone), tags are objects, and typed first labels start numbered lists. See [initiatives/rust-core.md](../initiatives/rust-core.md).
+- 2026-12-14 — Rust-core step 5's stages 1–3 and step 6 merged (Android 0.7): notes are formatVersion 2 in memory with line styles beside the text (`LineStyleMark`), the open note is mirrored in the core (`OpenNote`), whose code blocks, folds, quotes, numbering and widgets the editor uses (`FormatV2`, `FileOffsets`, `Folding.kt` and the Kotlin widget engine are gone), tags are objects, and typed first labels start numbered lists. See [old/rust-core.md](../old/rust-core.md).
 - 2026-12-14 — Android 0.7.1 (`android/various/bugs-2`): smart checklists built; scrolling is a `ScrollView`'s (`NoteScroller`) rather than the editor's own; the caret is brought above the keyboard only when it covers it; changes from elsewhere merge in what was typed meanwhile before the diff; wide tables narrow to fit; list margins re-wrap their lines (`UpdateLayout`), which had let indented items run past the right edge after an edit.
 - 2026-12-14 — Tables, links, stamps, tags and checklist marks are normalised by the core as notes are read (rust-core step 4).
 - 2026-12-14 — Fenced code blocks are the core's everywhere (`CodeParser.fencedBlocks` asks an `OpenNote` made for the text); the editor's debug check compares only the mirror's text now.

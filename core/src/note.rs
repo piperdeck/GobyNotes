@@ -1,5 +1,5 @@
 //! A note's file (format/NoteFormat.md): reading one, in any format version, as the note formatVersion 2 describes,
-//! and writing one byte for byte as every Goby app writes it. Step 4 of the core (specs/initiatives/rust-core.md).
+//! and writing one byte for byte as every Goby app writes it. Step 4 of the core (specs/old/rust-core.md).
 //!
 //! A note is its file's JSON object, kept whole, so keys this version doesn't know are written back as they were
 //! ("Unknown data"). What the Mac's `Note` decoder and encoder do to a file (apps/macos/Sources/GobyCore: `Note`,

@@ -1,5 +1,5 @@
 //! The note open in an editor, as the core keeps it: its text and each paragraph's line style, kept up to date by the
-//! editor's edits (at most one call per keystroke, specs/initiatives/rust-core.md "API rules"), and what the editor asks
+//! editor's edits (at most one call per keystroke, core/README.md, "API rules"), and what the editor asks
 //! about its structure, worked out once per edit. Step 5 of the core.
 //!
 //! Paragraphs are as `NSString` has them: any line or paragraph separator (`\n`, `\r`, U+2028, U+2029) ends one, so a

@@ -1,4 +1,4 @@
-//! The library (specs/initiatives/rust-core.md, step 7.5): every note is its Automerge documents, a shared one and this
+//! The library (specs/old/rust-core.md, step 7.5): every note is its Automerge documents, a shared one and this
 //! person's personal one (format/SyncFormat.md), owned by the core and kept through the app's storage. Nothing else on
 //! disk holds a note. The core asks it by id for what lists show (`display`).
 //!

@@ -62,7 +62,7 @@ Version History (every change already says who made it), a web app, passkeys.
 - People need a way to check they're sharing with the right key (codes to compare, as in Signal).
 - The web app is the weak point: a compromised server could serve code that takes keys.
 - Who shares with whom, note sizes and timing stay visible to the server.
-The encryption would live in the Rust core ([initiatives/rust-core.md](../initiatives/rust-core.md)). The stopgap for hosting without it is encryption on the server's disks and an honest privacy policy. Syncing a raw library folder through Dropbox or iCloud ([old/folder-sync.md](../old/folder-sync.md)) is replaced by [P2P sync](p2p-sync.md) and [markdown folders](markdown-folders.md).
+The encryption would live in the Rust core (`core/`). The stopgap for hosting without it is encryption on the server's disks and an honest privacy policy. Syncing a raw library folder through Dropbox or iCloud ([old/folder-sync.md](../old/folder-sync.md)) is replaced by [P2P sync](p2p-sync.md) and [markdown folders](markdown-folders.md).
 
 ## Changes
 

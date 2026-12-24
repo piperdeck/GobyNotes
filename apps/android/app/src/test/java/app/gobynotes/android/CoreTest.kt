@@ -9,7 +9,7 @@ import uniffi.goby_core.noteDocument
 import uniffi.goby_core.noteDocumentSummary
 import uniffi.goby_core.serverAddress
 
-/** The Rust core (core/, specs/initiatives/rust-core.md) through UniFFI, on this computer. */
+/** The Rust core (core/, specs/old/rust-core.md) through UniFFI, on this computer. */
 class CoreTest {
     @Test fun documentsKeepUtf16LengthsAndTheirAuthor() {
         val summary = noteDocumentSummary(noteDocument("a😀b", "piper"))

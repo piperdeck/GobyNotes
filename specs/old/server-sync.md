@@ -1,4 +1,4 @@
-> **Old initiative (moved here 2026-12-14).** Finished: every app syncs through Stickler Server on the Rust core, and the server is deployed. What it left open is in other specs: finding servers and self-signed certificates in [features/sync.md](../features/sync.md); the "shared with you" notification in [features/sharing.md](../features/sharing.md); `:paste`'s `device` and `user` keys in [features/paste-widget.md](../features/paste-widget.md); Version History in features/sync.md and [apps/server.md](../apps/server.md); a fake-server test for the sync engine in [initiatives/rust-core.md](../initiatives/rust-core.md) (step 2). Sync's code and its rules are in features/sync.md, the app specs and the rust-core initiative.
+> **Old initiative (moved here 2026-12-14).** Finished: every app syncs through Stickler Server on the Rust core, and the server is deployed. What it left open is in other specs: finding servers and self-signed certificates in [features/sync.md](../features/sync.md); the "shared with you" notification in [features/sharing.md](../features/sharing.md); `:paste`'s `device` and `user` keys in [features/paste-widget.md](../features/paste-widget.md); Version History in features/sync.md and [apps/server.md](../apps/server.md); a fake-server test for the sync engine in [old/rust-core.md](rust-core.md) (step 2). Sync's code and its rules are in features/sync.md, the app specs and the rust-core initiative.
 
 # Initiative: sync through Stickler Server
 
@@ -29,8 +29,8 @@
 
 ## Step 5: Android
 
-1. First, `automerge-java` 0.0.9 can't give a change a commit message (`Transaction.commit()` takes none, down to its native layer), which `format/SyncFormat.md` ("Who made a change") requires. **Decided 2026-12-12:** rather than patching it, Android syncs through the Rust core's mapping ([rust-core](../initiatives/rust-core.md), steps 1–3), which uses the `automerge` crate directly.
-2. Then the engine, the API client, the core's `samod` on `/api/ws` instead of `org.automerge.repo` (decided 2026-12-13, [rust-core](../initiatives/rust-core.md)), `/api/live`, settings, the indicator, sharing, presence; WorkManager catch-up at most every 15 minutes in the background.
+1. First, `automerge-java` 0.0.9 can't give a change a commit message (`Transaction.commit()` takes none, down to its native layer), which `format/SyncFormat.md` ("Who made a change") requires. **Decided 2026-12-12:** rather than patching it, Android syncs through the Rust core's mapping ([rust-core](rust-core.md), steps 1–3), which uses the `automerge` crate directly.
+2. Then the engine, the API client, the core's `samod` on `/api/ws` instead of `org.automerge.repo` (decided 2026-12-13, [rust-core](rust-core.md)), `/api/live`, settings, the indicator, sharing, presence; WorkManager catch-up at most every 15 minutes in the background.
 3. Test the engine against an in-memory fake server that delays, drops and reorders messages and goes offline, as the Mac's `SyncEngineTests` do.
 
 ## Things to know

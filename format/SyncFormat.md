@@ -1,6 +1,6 @@
 # Goby sync format
 
-**Mapping version 2.** How a note ([NoteFormat.md](NoteFormat.md), formatVersion 2) is kept in Automerge documents for Goby Server (`specs/features/sync.md`; the server is `specs/apps/server.md`). The server reads notes back with this mapping too (for the admin panel and export) but never writes them. There's one implementation, in the Rust core (`core/`, `specs/initiatives/rust-core.md`), which every app and the server use. The fixtures in [`fixtures/sync/`](fixtures/sync) are its tests. When this document and the fixtures disagree, the fixtures win.
+**Mapping version 2.** How a note ([NoteFormat.md](NoteFormat.md), formatVersion 2) is kept in Automerge documents for Goby Server (`specs/features/sync.md`; the server is `specs/apps/server.md`). The server reads notes back with this mapping too (for the admin panel and export) but never writes them. There's one implementation, in the Rust core (`core/`, `specs/old/rust-core.md`), which every app and the server use. The fixtures in [`fixtures/sync/`](fixtures/sync) are its tests. When this document and the fixtures disagree, the fixtures win.
 
 **Lines are blocks.** Each line of the note starts with an Automerge **block** in the shared `text` that holds its style, the way Automerge's rich text keeps paragraphs. So a line's style is one value: two people changing it at once leave one of their choices, never stray characters, and a line's data goes with the line when text is typed or lines are joined (`specs/long/2026-12-05-automerge-storage-spike.md`).
 

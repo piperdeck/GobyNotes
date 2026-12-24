@@ -3,7 +3,7 @@ package app.gobynotes.android.format
 // Ports of the Mac's LineParser, CodeParser, HeadingParser and TagParser
 // (apps/macos/Sources/GobyCore), with the same names, so the two can be read side by side. What they answer about
 // a whole text (fenced code blocks) is the Rust core's; what they answer about one line stays here, where it costs less
-// than a call into the core (specs/initiatives/rust-core.md, step 5).
+// than a call into the core (specs/old/rust-core.md, step 5).
 // Ranges are Spans: UTF-16 location and length.
 
 /** A list marker or quote mark at the start of a line (after any indentation tabs). */
