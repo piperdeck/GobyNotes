@@ -674,7 +674,9 @@ impl View {
             _ => self.ed.is_applied(if kind == "highlight" { "highlight-yellow" } else { kind }, &[at]),
         }
     }
-    pub fn style(&self) -> String { self.cell.as_ref().map_or_else(|| self.ed.text_style(self.selected().location), |c| c.view.style()) }
+    pub fn line_style(&self) -> String { self.cell.as_ref().map_or_else(|| self.ed.text_style(self.selected().location), |c| c.view.line_style()) }
+    /// The font of a character, for the checks.
+    pub fn doc_font(&self, at: usize) -> Result<String> { unsafe { Ok(self.range(at, at + 1)?.GetFont()?.GetName()?.to_string()) } }
     /// The note's closed: its library writes its cache.
     pub fn let_go(&mut self) { self.bound = None; }
 

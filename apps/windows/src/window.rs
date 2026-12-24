@@ -71,7 +71,7 @@ pub enum Ask {
 }
 
 #[derive(Clone, PartialEq, Debug)]
-enum Command { Table(TableAct), Act(Input), Link, Key(&'static str, String), Resize(i32), Title, New, AllNotes, Star, Archive, Trash, Close, Undo, Redo, Cut, Copy, Paste, SelectAll, Smart(Option<bool>), Uncheck(usize), Delete(usize) }
+pub enum Command { Table(TableAct), Act(Input), Link, Key(&'static str, String), Resize(i32), Title, New, AllNotes, Star, Archive, Trash, Close, Undo, Redo, Cut, Copy, Paste, SelectAll, Smart(Option<bool>), Uncheck(usize), Delete(usize) }
 
 enum Row { Line, Do(String, Command, bool, bool), More(&'static str, Vec<Row>) }
 /// `can` it be done, and is it `ticked`.
@@ -222,7 +222,7 @@ impl NoteWindow {
             Button::Highlight => self.view.has("highlight"), Button::Archive => self.has_key("archivedAt"), _ => false,
         }
     }
-    pub fn style_name(&self) -> String { let s = self.view.style(); bar::STYLES.iter().find(|x| x.0 == s).map_or("Body", |x| x.1).into() }
+    pub fn style_name(&self) -> String { let s = self.view.line_style(); bar::STYLES.iter().find(|x| x.0 == s).map_or("Body", |x| x.1).into() }
     fn width(&self) -> f32 { self.size().0 as f32 / self.scale }
     /// Where a button is on the screen, if there's room for it.
     pub fn button_place(&self, b: Button) -> Option<RECT> {
@@ -393,7 +393,7 @@ impl NoteWindow {
     fn rows(&self, ask: Ask) -> Vec<Row> {
         let v = &self.view;
         let format = |name: &str, kind: &str| row(name, Command::Act(Input::ToggleFormat(kind.into())), true, v.has(kind.split('-').next().unwrap()));
-        let styles = || { let now = v.style(); bar::STYLES.iter().map(|(s, name, key)| row(&format!("{name}{key}"), Command::Act(Input::SetTextStyle(s.to_string())), true, *s == now)).collect::<Vec<_>>() };
+        let styles = || { let now = v.line_style(); bar::STYLES.iter().map(|(s, name, key)| row(&format!("{name}{key}"), Command::Act(Input::SetTextStyle(s.to_string())), true, *s == now)).collect::<Vec<_>>() };
         let formats = || vec![
             format("Bold\tCtrl+B", "bold"), format("Italic\tCtrl+I", "italic"), format("Strikethrough\tCtrl+Shift+X", "strikethrough"), row("Code\tCtrl+Shift+E", Command::Act(Input::ToggleCode), true, v.has("code")),
             Row::More("Highlight", [("Yellow\tCtrl+Shift+H", "yellow"), ("Green", "green"), ("Blue", "blue"), ("Pink", "pink"), ("Purple", "purple")].map(|(name, c)| row(name, Command::Act(Input::ToggleFormat(format!("highlight-{c}"))), true, false)).into()),
@@ -436,7 +436,7 @@ impl NoteWindow {
             }
         }
     }
-    fn command(&mut self, command: Command) -> Result<()> {
+    pub fn command(&mut self, command: Command) -> Result<()> {
         match command {
             Command::Act(input) => self.view.act(input)?,
             Command::Link => self.ask(Question::Link, "")?,

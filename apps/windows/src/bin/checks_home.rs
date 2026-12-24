@@ -339,6 +339,83 @@ fn perf(g: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
 
 // MARK: On the desktop
 
+/// What the note window's bar and menus do reaches the library, and never at the text's cost.
+fn the_bar_changes_the_note(g: &Rc<Gfx>) -> Done {
+    use goby_win32::{bar::{self, Button}, window::{Command, NoteWindow, PRESS}};
+    for width in [200.0, 300.0, 400.0, 900.0] {
+        let all = bar::places(width);
+        yes!(all.windows(2).all(|p| p[0].1.right <= p[1].1.left) && all[0].1.left >= 0.0 && all.last().unwrap().1.right <= width, "buttons over each other at {width}");
+        yes!(all.len() == 11 || width < 400.0, "a button's missing at {width}");
+        same!(all[all.len() - 3..].iter().map(|p| p.0).collect::<Vec<_>>(), [Button::Archive, Button::More, Button::Close], "always there");
+    }
+    let f = Folder::new("bar", vec![note(1, "one 日本 👍", ""), note(2, "", "")]);
+    let open = |n: usize| -> std::result::Result<_, Box<dyn std::error::Error>> {
+        let (ed, bound) = goby_core::editor::ffi::Bound::open(&f.1, id(n), window::settings())?;
+        let w = NoteWindow::open(ed, Some(bound), g.clone(), Some(false), (420.0, 400.0))?;
+        w.borrow_mut().belongs_to(f.1.clone(), id(n))?;
+        Ok(w)
+    };
+    let kept = |n: usize| -> serde_json::Value { serde_json::from_str(&f.1.note(id(n)).unwrap_or("null".into())).unwrap() };
+    let w = open(1)?;
+    let handle = w.borrow().handle;
+    let send = |m: u32, k: usize| unsafe { SendMessageW(handle, m, Some(WPARAM(k)), None); };
+    let typed = |t: &str| for c in t.encode_utf16() { send(WM_CHAR, c as usize); };
+    let end = || { let n = w.borrow().view.ed.content.text.len(); w.borrow().view.select(n, n) };
+    let font = |at: usize| w.borrow().view.doc_font(at);
+    end()?;
+    typed("a");
+    w.borrow_mut().command(Command::Key("color", "mint".into()))?;
+    typed("b");
+    w.borrow_mut().command(Command::Resize(1))?;
+    w.borrow_mut().command(Command::Key("font", "serif".into()))?;
+    typed("c");
+    same!((kept(1)["text"].as_str(), kept(1)["color"].as_str(), kept(1)["fontSize"].as_f64(), kept(1)["font"].as_str()), (Some("one 日本 👍abc"), Some("mint"), Some(15.0), Some("serif")), "typed between changes");
+    same!((font(0)?, font(7)?, font(9)?), ("Georgia".into(), "Segoe UI Emoji".into(), "Georgia".into()), "fonts");
+    yes!(!["Georgia", "Segoe UI Emoji"].contains(&font(4)?.as_str()), "日 in {}", font(4)?);
+    w.borrow_mut().command(Command::Undo)?;
+    yes!(kept(1)["color"] == "mint" && !kept(1)["text"].as_str().unwrap().ends_with('c'), "undo's the text's only: {}", kept(1));
+    // A title, by the keyboard.
+    send(WM_KEYDOWN, VK_F2.0 as usize); typed("Plans"); send(WM_KEYDOWN, VK_RETURN.0 as usize); send(WM_CHAR, 13);
+    same!(kept(1)["customTitle"].as_str(), Some("Plans"), "F2");
+    let mut name = [0; 32];
+    let n = unsafe { GetWindowTextW(handle, &mut name) } as usize;
+    same!(String::from_utf16_lossy(&name[..n]), "Plans", "the window's name");
+    // The bar by the keyboard: Space presses, and types nothing.
+    let text = kept(1)["text"].clone();
+    end()?;
+    send(WM_SYSKEYDOWN, VK_F10.0 as usize); send(WM_KEYDOWN, VK_RIGHT.0 as usize);
+    same!(w.borrow().bar_focus, Some(Button::Italic), "F10 and Right");
+    send(WM_KEYDOWN, VK_SPACE.0 as usize); typed(" ");
+    yes!(w.borrow().lit(Button::Italic) && !w.borrow().lit(Button::Bold), "italic's lit");
+    same!(kept(1)["text"], text, "Space in the bar");
+    send(WM_KEYDOWN, VK_ESCAPE.0 as usize); typed("!");
+    yes!(w.borrow().bar_focus.is_none() && kept(1)["italic"].as_array().is_some_and(|i| i.len() == 1), "italic typed: {}", kept(1));
+    // Archiving closes it, but not one that's in the archive already.
+    send(PRESS, Button::Archive as usize);
+    window::settle();
+    yes!(kept(1)["archivedAt"].is_string() && !unsafe { IsWindow(Some(handle)) }.as_bool(), "archived and closed");
+    let w = open(1)?;
+    let handle = w.borrow().handle;
+    yes!(w.borrow().lit(Button::Archive), "lit in the archive");
+    w.borrow_mut().command(Command::Archive)?;
+    window::settle();
+    yes!(kept(1)["archivedAt"].is_null() && unsafe { IsWindow(Some(handle)) }.as_bool(), "out of the archive, and open");
+    w.borrow_mut().command(Command::Trash)?;
+    window::settle();
+    yes!(kept(1)["trashedAt"].is_string() && kept(1)["text"].as_str().unwrap().ends_with('!') && !unsafe { IsWindow(Some(handle)) }.as_bool(), "in the trash, with its text");
+    Ok(())
+}
+
+/// A note left blank goes when it's closed, and no other does.
+fn blank_notes_go(g: &Rc<Gfx>) -> Done {
+    let f = Folder::new("blank", vec![note(1, "", ""), note(2, "words", ""), note(3, "￼", &tagged(&["home"]))]);
+    let it = Home::hidden(f.1.clone(), g.clone(), Some(false), (980.0, 640.0))?;
+    for n in 1..=3 { open_note(it, id(n)); }
+    for w in it.borrow().open_notes() { unsafe { SendMessageW(w, WM_CLOSE, None, None); } }
+    same!(f.1.ids(), [id(2), id(3)], "what's left");
+    Ok(())
+}
+
 /// Storage that won't take a file for a while loses nothing: not what's written then, nor the older chunks it replaces.
 fn what_cant_be_saved_is_kept(_: &Rc<Gfx>) -> Done {
     let f = Folder::new("unsaved", vec![]);
@@ -667,7 +744,7 @@ fn main() -> Done {
     let checks: &[(&str, fn(&Rc<Gfx>) -> Done)] = &[
         ("starred_come_first_then_the_newest", starred_come_first_then_the_newest), ("tags_and_search_narrow", tags_and_search_narrow), ("the_search_box_edits", the_search_box_edits),
         ("notes_are_chosen_as_in_explorer", notes_are_chosen_as_in_explorer), ("everything_has_the_keyboard", everything_has_the_keyboard), ("notes_change_state_and_keep_it", notes_change_state_and_keep_it),
-        ("a_new_note_is_made_and_opened", a_new_note_is_made_and_opened), ("cards_look_like_their_notes", cards_look_like_their_notes), ("anything_done_agrees_with_the_library", anything_done_agrees_with_the_library), ("what_cant_be_saved_is_kept", what_cant_be_saved_is_kept), ("one_copy_runs_and_saves", one_copy_runs_and_saves),
+        ("a_new_note_is_made_and_opened", a_new_note_is_made_and_opened), ("cards_look_like_their_notes", cards_look_like_their_notes), ("anything_done_agrees_with_the_library", anything_done_agrees_with_the_library), ("the_bar_changes_the_note", the_bar_changes_the_note), ("blank_notes_go", blank_notes_go), ("what_cant_be_saved_is_kept", what_cant_be_saved_is_kept), ("one_copy_runs_and_saves", one_copy_runs_and_saves),
     ];
     let mut failed = 0;
     let only = args.first().map_or("", |a| a);

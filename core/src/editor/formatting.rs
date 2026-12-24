@@ -53,7 +53,7 @@ impl Editor {
     }
 
     /// The inline code span `sel` is in: a selection within it, backticks and all, or a caret inside it.
-    pub(super) fn code_around(&self, sel: Span) -> Option<Span> {
+    pub fn code_around(&self, sel: Span) -> Option<Span> {
         self.inline_code(self.content.line_of(sel.location)).into_iter().find(|s| sel.location >= s.location && sel.end() <= s.end()
             && (sel.length > 0 || (sel.location > s.location && sel.location < s.end())))
     }
@@ -63,7 +63,7 @@ impl Editor {
     }
 
     /// Whether every character of text in `ranges` (leaving out indents and line breaks) has `kind`.
-    pub(super) fn is_applied(&self, kind: &str, ranges: &[Span]) -> bool {
+    pub fn is_applied(&self, kind: &str, ranges: &[Span]) -> bool {
         let c = &self.content;
         let mut saw_text = false;
         for r in ranges {
