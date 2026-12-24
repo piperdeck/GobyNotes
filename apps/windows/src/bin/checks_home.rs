@@ -416,7 +416,7 @@ fn windows_are_kept(g: &Rc<Gfx>) -> Done {
     same!(shutting((600, 1000), 38, Some(800)), [(600, 1000), (800, 1000), (800, 838)], "back to where it was");
     same!(shutting((100, 500), 38, None).last().unwrap(), &(100, 138), "shut");
 
-    let f = Folder::new("places", vec![note(1, "Milk\nand the rest", ""), note(2, "two", r#","pinned":true,"collapsedToBar":true,"frame":[[1,2],[3,4]]"#)]);
+    let f = Folder::new("places", vec![note(1, "Milk\\nand the rest", ""), note(2, "two", r#","pinned":true,"collapsedToBar":true,"frame":[[1,2],[3,4]]"#)]);
     for n in 1..=2 { places::forget(&id(n)); }
     let it = Home::hidden(f.1.clone(), g.clone(), Some(false), (980.0, 640.0))?;
     let open = |n: usize| { open_note(it, id(n)); let h = *it.borrow().open_notes().last().unwrap(); (h, window::of(h).unwrap()) };

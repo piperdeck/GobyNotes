@@ -932,9 +932,11 @@ fn shots(gfx: &Rc<Gfx>, dir: &str) -> Done {
         save(gfx, &w.borrow_mut().picture()?, &format!(r"{dir}\{name}-bar.png"))?;
         unsafe { DestroyWindow(w.borrow().handle)?; }
         for (over, file) in [(false, "strip"), (true, "strip-bar")] {
-            let kept = goby_win32::places::Kept { pinned: true, collapsed: true, ..(420.0, 200.0).into() };
+            let kept = goby_win32::places::Kept { pinned: true, ..(420.0, 200.0).into() };
             let w = window::NoteWindow::open(editor(&note("Shopping", r#","color":"coral""#)), None, gfx.clone(), Some(dark), kept)?;
             w.borrow_mut().refresh()?;
+            w.borrow_mut().command(window::Command::Collapse)?;
+            while w.borrow().gliding() { wait(10); }
             if over { w.borrow_mut().focus_bar(Some(goby_win32::bar::Button::Collapse))?; }
             save(gfx, &w.borrow_mut().picture()?, &format!(r"{dir}\{name}-{file}.png"))?;
             unsafe { DestroyWindow(w.borrow().handle)?; }
@@ -1056,7 +1058,10 @@ fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
     wait(400);
     let send = |all: &[INPUT]| -> Done {
         // Only ever into this window.
-        yes!(unsafe { GetForegroundWindow() } == handle, "the check's window isn't in front");
+        let front = unsafe { GetForegroundWindow() };
+        let mut class = [0; 64];
+        let n = unsafe { GetClassNameW(front, &mut class) } as usize;
+        yes!(front == handle, "the check's window isn't in front: {} is", String::from_utf16_lossy(&class[..n]));
         yes!(unsafe { SendInput(all, size_of::<INPUT>() as i32) } == all.len() as u32, "Windows took no keys");
         wait(40);
         Ok(())
