@@ -6,7 +6,7 @@ use crate::field::Field;
 use crate::host::FOCUS_ME;
 use crate::view::{MARGIN, Mods, View};
 use goby_core::editor::ffi::Bound;
-use goby_core::editor::{Editor, Input, Settings};
+use goby_core::editor::{ChecklistOp, Editor, Input, Settings};
 use std::cell::RefCell;
 use std::rc::Rc;
 use windows::Win32::Foundation::*;
@@ -35,7 +35,7 @@ pub fn settings() -> Settings {
     let mut zone = TIME_ZONE_INFORMATION::default();
     // 2: it's summer time.
     let extra = if unsafe { GetTimeZoneInformation(&mut zone) } == 2 { zone.DaylightBias } else { zone.StandardBias };
-    Settings { utc_offset_minutes: -(zone.Bias + extra), ..Default::default() }
+    Settings { utc_offset_minutes: -(zone.Bias + extra), auto_checklist_widgets: true, ..Default::default() }
 }
 
 /// What the box at the top of the note asks for.
@@ -58,10 +58,13 @@ pub enum Ask {
     Menu(i32, i32),
     /// The menu of the Done section whose header line starts there.
     Done(usize),
+    /// The menu of the checklist widget there, and its Done's.
+    Checklist(usize),
+    ChecklistDone(usize),
 }
 
 #[derive(Clone, PartialEq, Debug)]
-enum Command { Table(TableAct), None, Undo, Redo, Cut, Copy, Paste, SelectAll, Smart(Option<bool>), Uncheck(usize), Delete(usize) }
+enum Command { Table(TableAct), None, Undo, Redo, Cut, Copy, Paste, SelectAll, MakeChecklist, Checklist(usize, Input), Uncheck(usize), Delete(usize) }
 
 /// Before anything else on the thread.
 pub fn start() -> Result<Rc<Gfx>> {
@@ -235,22 +238,37 @@ impl NoteWindow {
     }
     fn cut(&mut self) -> Result<()> { if self.view.answer_chosen.is_none() && self.copy(false)? { self.view.act(Input::DeleteSelection)?; } Ok(()) }
 
-    /// A menu's rows: what each says, what it does, whether it can and whether it's ticked. (`None` does nothing: a line,
-    /// or with a name, the menu the rows after it that are `Smart` go in.)
+    /// A menu's rows: what each says, what it does, whether it can and whether it's ticked. (`None` does nothing: a line.)
     fn rows(&self, ask: Ask) -> Vec<(&'static str, Command, bool, bool)> {
         let v = &self.view;
-        let Ask::Menu(..) = ask else { let Ask::Done(at) = ask else { return vec![] }; return vec![("Uncheck All Items", Command::Uncheck(at), true, false), ("Delete Checked Items", Command::Delete(at), true, false)] };
+        let line = ("", Command::None, true, false);
+        let checklist = |at: usize| {
+            let on = v.has_done(at);
+            vec![("Done Section", Command::Checklist(at, Input::Checklist { at, op: ChecklistOp::SetDone { on: !on } }), true, on), line.clone(),
+                ("Dissolve Checklist Widget", Command::Checklist(at, Input::DissolveChecklist { at }), true, false)]
+        };
+        let done = |at: usize| vec![("Uncheck All Items", Command::Checklist(at, Input::Checklist { at, op: ChecklistOp::UncheckDone }), true, false),
+            ("Delete Checked Items", Command::Checklist(at, Input::Checklist { at, op: ChecklistOp::DeleteDone }), true, false)];
+        match ask {
+            Ask::Menu(..) => {}
+            Ask::Done(at) => return vec![("Uncheck All Items", Command::Uncheck(at), true, false), ("Delete Checked Items", Command::Delete(at), true, false)],
+            Ask::Checklist(at) => return checklist(at),
+            Ask::ChecklistDone(at) => return done(at),
+        }
         let (table, only) = v.table_menu();
         let table = table.into_iter().map(|row| match row { Some((name, act, can, ticked)) => (name, Command::Table(act), can, ticked), None => ("", Command::None, true, false) });
         if only { return table.collect(); }
         let selected = v.copied().is_some();
-        let choice = v.ed.content.smart_checklists();
         let mut rows = vec![
             ("Undo\tCtrl+Z", Command::Undo, v.ed.can_undo(), false), ("Redo\tCtrl+Y", Command::Redo, v.ed.can_redo(), false), ("", Command::None, true, false),
             ("Cut\tCtrl+X", Command::Cut, selected && v.answer_chosen.is_none(), false), ("Copy\tCtrl+C", Command::Copy, selected, false), ("Paste\tCtrl+V", Command::Paste, clip::has(), false), ("", Command::None, true, false),
-            ("Smart Checklists", Command::None, true, false), ("Use Setting", Command::Smart(None), true, choice.is_none()), ("On", Command::Smart(Some(true)), true, choice == Some(true)), ("Off", Command::Smart(Some(false)), true, choice == Some(false)), ("", Command::None, true, false),
-            ("Select All\tCtrl+A", Command::SelectAll, true, false),
+            ("Select All\tCtrl+A", Command::SelectAll, true, false), line.clone(),
         ];
+        // (The keyboard's way to a checklist's buttons.)
+        match v.inside() {
+            Some(at) => { if v.done_count(at) > 0 { rows.extend(done(at)); } rows.extend(checklist(at)); }
+            None => rows.push(("Make Checklist Widget", Command::MakeChecklist, v.can_make_checklist(), false)),
+        }
         if table.len() > 0 { rows.push(("", Command::None, true, false)); rows.extend(table); }
         rows
     }
@@ -265,7 +283,8 @@ impl NoteWindow {
             Command::Copy => { self.copy(false)?; }
             Command::Paste => self.paste(false)?,
             Command::SelectAll => { self.view.key(VK_A, &Mods { ctrl: true, ..Default::default() })?; }
-            Command::Smart(choice) => self.view.set_smart_checklists(choice)?,
+            Command::MakeChecklist => self.view.act(Input::MakeChecklist)?,
+            Command::Checklist(at, input) => self.view.act_on_checklist(at, input)?,
             Command::Uncheck(at) => self.view.act(Input::UncheckDone { at })?,
             Command::Delete(at) => self.view.act(Input::DeleteDone { at })?,
         }
@@ -278,6 +297,8 @@ impl NoteWindow {
             Ask::Menu(x, y) if (x, y) != (-1, -1) => return POINT { x, y },
             // From the keyboard: under the caret.
             Ask::Menu(..) => { let (x, y, h) = self.view.caret_place(); POINT { x, y: y + h } }
+            Ask::Checklist(at) | Ask::ChecklistDone(at) => self.view.checklist_parts(at).map(|p| if ask == Ask::Checklist(at) { p.dots } else { p.header.map_or(p.dots, |h| h.1) })
+                .map_or(POINT::default(), |r| POINT { x: (r.left * self.scale) as i32, y: ((r.bottom + 2.0) * self.scale) as i32 }),
             Ask::Done(at) => self.view.dots(self.view.ed.content.line_of(at)).map_or(POINT::default(), |r| POINT { x: (r.left * self.scale) as i32, y: ((r.bottom + 2.0) * self.scale) as i32 }),
         };
         unsafe { let _ = ClientToScreen(self.handle, &mut at); }
@@ -478,20 +499,16 @@ pub(crate) fn mods() -> Mods { Mods { ctrl: held(VK_CONTROL), shift: held(VK_SHI
 fn answer(it: &RefCell<NoteWindow>, ask: Ask) -> Result<()> {
     let (rows, at, handle) = { let w = it.borrow(); (w.rows(ask), w.menu_place(ask), w.handle) };
     let picked = unsafe {
-        let (menu, inner) = (CreatePopupMenu()?, CreatePopupMenu()?);
+        let menu = CreatePopupMenu()?;
         for (n, (name, command, can, ticked)) in rows.iter().enumerate() {
             let how = if *can { MF_ENABLED } else { MF_GRAYED } | if *ticked { MF_CHECKED } else { MF_UNCHECKED };
             match command {
-                Command::None if name.is_empty() => AppendMenuW(menu, MF_SEPARATOR, 0, None)?,
-                Command::None => AppendMenuW(menu, MF_POPUP, inner.0 as usize, &HSTRING::from(*name))?,
-                Command::Smart(_) => AppendMenuW(inner, how, n + 1, &HSTRING::from(*name))?,
+                Command::None => AppendMenuW(menu, MF_SEPARATOR, 0, None)?,
                 _ => AppendMenuW(menu, how, n + 1, &HSTRING::from(*name))?,
             }
         }
         let picked = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, None, handle, None).0 as usize;
         DestroyMenu(menu)?;
-        // (Its own menu goes with the one it's in.)
-        if !rows.iter().any(|r| matches!(r.1, Command::Smart(_))) { DestroyMenu(inner)?; }
         picked
     };
     if picked > 0 { it.borrow_mut().command(rows[picked - 1].1.clone())?; }

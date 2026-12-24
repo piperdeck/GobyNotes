@@ -44,7 +44,7 @@ impl View {
     fn listed(&mut self) -> Vec<(String, String)> {
         let operations = |query: &str| operations(query).into_iter().map(|(put, name)| (format!("{put}   {name}"), name.to_string())).collect();
         if let Some(filter) = &self.list.picking { return operations(filter); }
-        if self.cell.is_some() || !self.extra.is_empty() || self.selected().length > 0 { return vec![]; }
+        if self.cell.is_some() || self.inside.is_some() || !self.rows.is_empty() || !self.extra.is_empty() || self.selected().length > 0 { return vec![]; }
         let at = self.ends().1;
         let Some(c) = self.ed.completion(at) else { return vec![] };
         if self.list.dismissed.is_some() && self.list.dismissed == self.completion_key() { return vec![]; }

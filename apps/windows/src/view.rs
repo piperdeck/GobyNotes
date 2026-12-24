@@ -9,6 +9,7 @@ use crate::host::{Shared, services};
 use crate::list::List;
 use crate::pointer::{Ends, Press, span};
 use crate::cells::{Cell, Chosen};
+use crate::checklist::{Checklist, is_checklist};
 use crate::table::{Drawn, Hit};
 use goby_core::editor::content::{Change, LINE_BREAK, NEWLINE, Placed};
 use goby_core::editor::ffi::{Bound, structure};
@@ -55,6 +56,11 @@ pub struct Answer { pub text: String, room: i32 }
 pub struct View {
     // In this order: they're let go of from the top, and RichEdit crashes if what's its own outlives it.
     pub(crate) cell: Option<Cell>,
+    /// Checklist widgets, by where each is; and the one whose list the keyboard's in.
+    pub(crate) checklists: BTreeMap<usize, Checklist>,
+    pub(crate) inside: Option<usize>,
+    /// Those to put back in while a change is applied, where they are after it, and what `inside` is then (none: what it was).
+    pub(crate) held: Option<(Vec<(usize, Checklist)>, Option<Option<usize>>)>,
     selection: ITextSelection2,
     faces: HashMap<Face, ITextFont>,
     places: HashMap<(Place, i32), ITextPara>,
@@ -69,7 +75,15 @@ pub struct View {
     pub(crate) scale: f32,
     /// How much of `scale` RichEdit doesn't get from the screen's own. It scales text by it, but not indents.
     zoom: f32,
+    /// A table's cell, or a checklist's list or Done: no chevrons, scrollbar or tables of its own.
     pub(crate) is_cell: bool,
+    /// A checklist's list, whose inputs wait here for the note's view to do.
+    pub(crate) is_list: bool,
+    pub(crate) wanted: Vec<Input>,
+    /// A checklist's Done: each line's in the whole list, and whether it's only there for those nested under it.
+    pub(crate) rows: Vec<(usize, bool)>,
+    /// The note's top and bottom, in points, past which none of a list shows.
+    pub(crate) within: Option<(f32, f32)>,
     pub focused: bool,
     /// The caret's in the on half of its blink.
     pub lit: bool,
@@ -123,9 +137,9 @@ impl View {
         unsafe { services.OnTxInPlaceActivate(&mut { area })?; services.OnTxUIActivate()?; }
         let selection = unsafe { doc.GetSelection2()? };
         let mut v = View {
-            services, _host: host, shared, doc, selection, ed, bound, gfx, look, scale, zoom: 1.0, is_cell, focused: false, lit: true, composing: false, by_emoji: false,
+            services, _host: host, shared, doc, selection, ed, bound, gfx, look, scale, zoom: 1.0, is_cell, is_list: false, wanted: vec![], rows: vec![], within: None, focused: false, lit: true, composing: false, by_emoji: false,
             faces: HashMap::new(), places: HashMap::new(), sizes: BTreeMap::new(), folds: vec![], foldable: BTreeSet::new(),
-            labels: HashMap::new(), widgets: HashMap::new(), tables: BTreeMap::new(), chosen: None, menu_for: None, cell: None,
+            labels: HashMap::new(), widgets: HashMap::new(), tables: BTreeMap::new(), chosen: None, menu_for: None, cell: None, checklists: BTreeMap::new(), inside: None, held: None,
             extra: vec![], goals: vec![], press: Press::None, done: vec![], hovered: None, answers: BTreeMap::new(), terms: vec![], answer_chosen: None, list: List::default(), ask: None, say: None,
         };
         v.send(EM_SETUNDOLIMIT, 0, 0);
@@ -162,11 +176,12 @@ impl View {
         self.shared.ink.set(bgr(self.look.ink()));
         self.shared.selected.set(bgr(self.look.selected()));
         let had = self.text()?.len();
+        self.held = Some((std::mem::take(&mut self.checklists).into_iter().collect(), Some(self.inside)));
         let whole = Change { at: 0, removed: had, text: self.ed.content.text.clone(), marks: vec![], objects: vec![], lines: vec![] };
         self.apply(Edit { changes: vec![whole], selection: vec![was], ..Default::default() })
     }
 
-    fn changing(&mut self, changes: &[Change]) -> Result<()> {
+    pub(crate) fn changing(&mut self, changes: &[Change]) -> Result<()> {
         self.shared.applying.set(true);
         unsafe { let _ = self.doc.Freeze(); }
         let done = self.put_in(changes);
@@ -186,10 +201,13 @@ impl View {
         }
         if !edit.selection.is_empty() {
             let all: Vec<Ends> = edit.selection.iter().map(|s| (s.location, s.location + s.length)).collect();
+            // (RichEdit would scroll to the bottom of a checklist, which scrolls itself to the caret in it.)
+            let was = self.beside_checklist(all[0].1).map(|_| self.scroll_at());
             // (Not only when it's elsewhere: RichEdit's may have been left anywhere in what changed.)
             self.select(all[0].0, all[0].1)?;
             self.set_cursors(&all)?;
-            if scroll { self.send(EM_SCROLLCARET, 0, 0); }
+            match was { Some(was) => self.scroll_to(was), None => if scroll { self.send(EM_SCROLLCARET, 0, 0); } }
+            self.settle_beside()?;
         }
         self.goals.clear();
         self.list.picking = None;
@@ -220,12 +238,17 @@ impl View {
             self.tables = std::mem::take(&mut self.tables).into_iter().filter_map(|(at, d)| Some((table(at)?, d))).collect();
             self.cell = self.cell.take().and_then(|mut cell| { cell.at = table(cell.at)?; Some(cell) });
             self.chosen = self.chosen.and_then(|s| Some(Chosen { at: table(s.at)?, ..s }));
+            let list = |at: usize| if !gone(at) { Some(c.map(at)) } else { c.objects.iter().any(|(o, p)| c.at + o == at && is_checklist(p)).then_some(at) };
+            self.checklists = std::mem::take(&mut self.checklists).into_iter().filter_map(|(at, l)| Some((list(at)?, l))).collect();
+            self.inside = self.inside.and_then(list);
         }
+        if let Some((lists, inside)) = self.held.take() { self.checklists.extend(lists); if let Some(inside) = inside { self.inside = inside; } }
         let c = &self.ed.content;
         let mut dirty: BTreeSet<usize> = touched.iter().flat_map(|(a, b)| c.line_of(*a)..=c.line_of(*b)).collect();
 
         let now = structure(&self.ed);
-        self.foldable = now.foldable.iter().map(|at| c.line_of(*at as usize)).collect();
+        // (Nothing in a checklist folds.)
+        self.foldable = if self.is_cell { BTreeSet::new() } else { now.foldable.iter().map(|at| c.line_of(*at as usize)).collect() };
         self.labels = now.numbers.into_iter().map(|n| (c.line_of(n.location as usize), n.label)).collect();
         self.widgets = now.widgets.into_iter().map(|w| (w.location as usize, w)).collect();
         let mut folds: Vec<(usize, usize)> = vec![];
@@ -257,6 +280,8 @@ impl View {
 
         // The room for each object that's new or another size.
         self.tables.retain(|at, _| c.objects.get(at).is_some_and(|o| o.list == "tables"));
+        self.checklists.retain(|at, _| c.objects.get(at).is_some_and(is_checklist));
+        self.inside = self.inside.filter(|at| self.checklists.contains_key(at));
         for at in c.objects.keys().copied().collect::<Vec<_>>() {
             let (w, h, ascent) = match self.ed.table(at) {
                 Some(t) => {
@@ -266,6 +291,7 @@ impl View {
                     let (w, h) = self.tables.get_mut(&at).unwrap().fit(most);
                     (w, h, h)
                 }
+                None if is_checklist(&self.ed.content.objects[&at]) => { let (w, h) = self.fit_checklist(at)?; (w, h, h) }
                 None => { let (_, w, h, ascent) = self.chip(at)?; (w, h, ascent) }
             };
             let size = (w.ceil() as i32, h.ceil() as i32);
@@ -292,11 +318,15 @@ impl View {
         Ok(())
     }
 
+    pub fn is_checked(&self, k: usize) -> bool {
+        let l = &self.ed.content.lines[k];
+        l.is_checkbox() && l.style.as_ref().and_then(|s| s.get("checked")).and_then(|v| v.as_bool()) == Some(true)
+    }
     /// The looks of line `k`'s runs, in order, up to the start of the next line.
     pub fn runs(&self, k: usize) -> Vec<(usize, usize, Face)> {
         let c = &self.ed.content;
         let (start, text, next) = (c.start(k), c.content_start(k), c.end(k) + 1);
-        let done = c.lines[k].is_checkbox() && c.lines[k].style.as_ref().and_then(|s| s.get("checked")).and_then(|v| v.as_bool()) == Some(true);
+        let done = self.is_checked(k) || !self.rows.is_empty();
         let plain = Face { level: c.lines[k].heading(), bold: c.lines[k].heading() > 0, faint: done, ..Default::default() };
         let mut cuts = BTreeSet::from([start, text, next]);
         let mut found = vec![];
@@ -401,6 +431,7 @@ impl View {
     pub fn paint_with(&mut self, look: Look) -> Result<()> {
         self.look = look;
         if let Some(c) = &mut self.cell { c.view.paint_with(look)?; }
+        for l in self.checklists.values_mut() { l.list.paint_with(look)?; if let Some(d) = &mut l.done { d.paint_with(look)?; } }
         self.reload()
     }
 
@@ -422,6 +453,10 @@ impl View {
 
     pub fn act(&mut self, input: Input) -> Result<()> { self.answer_chosen = None; self.act_at(input, self.spans()) }
     pub(crate) fn act_at(&mut self, input: Input, at: Vec<Span>) -> Result<()> {
+        if self.is_list { self.wanted.push(input); return Ok(()); }
+        // (Its editor is only what's looked at.)
+        if !self.rows.is_empty() { return Ok(()); }
+        if let Some(at) = self.inside { return self.act_in_checklist(at, input); }
         if self.chosen.is_some() { return self.act_on_cells(input); }
         if self.several() { return self.act_at_spots(input); }
         if self.cell.is_some() {
@@ -432,7 +467,11 @@ impl View {
         let edit = self.ed.input(input, &at);
         // A table just made is gone into.
         let table = if makes { edit.changes.iter().flat_map(|c| c.objects.iter().filter(|(_, o)| o.list == "tables").map(|(at, _)| c.at + at)).next() } else { None };
+        let list = edit.selection.first().map(|s| s.location).filter(|_| !edit.cells.is_empty());
+        let cursors: Vec<Ends> = edit.cells.iter().map(|c| (c.span.location, c.span.location + c.span.length)).collect();
         self.apply(edit)?;
+        // Into a checklist just made, or one that a line beside it was deleted from.
+        if let Some(at) = list { self.enter_list(at, &cursors)?; }
         if let Some(at) = table && self.ed.table(at).is_some() { self.edit_cell(at, 0, 0)?; }
         Ok(())
     }
@@ -442,11 +481,15 @@ impl View {
     /// The note as it now is, with changes from elsewhere in it: the cursors and the scrolling stay. False, with nothing
     /// done, while an input method is composing: try again once it's finished.
     pub fn receive(&mut self, file: &str) -> Result<bool> {
-        if self.composing || self.cell.as_ref().is_some_and(|c| c.view.composing) { return Ok(false); }
+        if self.composing || self.inner().is_some_and(|v| v.composing) { return Ok(false); }
         let note = goby_core::note::load(file).map_err(|e| Error::new(E_INVALIDARG, e.0))?;
         let (spots, selection) = (self.spots(), self.spans());
-        let at: Vec<CellCursor> = spots.iter().map(|s| CellCursor { row: s.0, column: s.1, span: span(s.2) }).collect();
-        let edit = self.ed.receive(note, &selection, self.cell.as_ref().map(|c| (c.at, &at[..])));
+        let listed = self.inside.and(self.inner()).map(|v| v.cursors());
+        let at: Vec<CellCursor> = match &listed {
+            Some(all) => all.iter().map(|e| CellCursor { row: 0, column: 0, span: span(*e) }).collect(),
+            None => spots.iter().map(|s| CellCursor { row: s.0, column: s.1, span: span(s.2) }).collect(),
+        };
+        let edit = self.ed.receive(note, &selection, self.cell.as_ref().map(|c| c.at).or(self.inside).map(|t| (t, &at[..])));
         if edit.changes.is_empty() { return Ok(true); }
         // (What's being dragged may be somewhere else now.)
         if matches!(self.press, Press::Table { .. } | Press::Spots { .. }) { self.press = Press::None; }
@@ -461,6 +504,19 @@ impl View {
             self.send(EM_GETSCROLLPOS, 0, &mut at as *mut _ as isize);
             at.y = (at.y + ((now - was) * self.scale).round() as i32).max(0);
             self.send(EM_SETSCROLLPOS, 0, &at as *const _ as isize);
+        }
+        if let Some(was) = listed {
+            // (Gone, or the cursors' places in it are: back in the note.)
+            match table.filter(|at| !cells.is_empty() && self.inside == Some(*at)) {
+                Some(at) => {
+                    let back = |k: usize| cells.len() == was.len() && was[k].1 < was[k].0;
+                    let next: Vec<Ends> = cells.iter().enumerate().map(|(k, c)| { let (a, b) = (c.span.location, c.span.location + c.span.length); if back(k) { (b, a) } else { (a, b) } }).collect();
+                    self.checklists.get_mut(&at).unwrap().list.set_cursors(&next)?;
+                }
+                None if self.inside.is_some() => self.leave_checklist()?,
+                None => self.focus(self.focused)?,
+            }
+            return Ok(true);
         }
         if spots.is_empty() { self.show_cell()?; return Ok(true); }
         match table {
@@ -485,6 +541,10 @@ impl View {
         if matches!(key, VK_CONTROL | VK_SHIFT | VK_MENU | VK_LWIN | VK_RWIN) { return Ok(false); }
         if let Some(c) = &mut self.cell && !m.ctrl && !m.alt && !c.view.list.rows.is_empty() && c.view.list_key(key)? { self.put_cell()?; return Ok(true); }
         if self.cell.is_some() && self.cell_key(key, m)? { return Ok(true); }
+        if self.inside.is_some() {
+            if !m.ctrl && !m.alt && !self.inner().unwrap().list.rows.is_empty() && self.inner_mut().unwrap().list_key(key)? { self.take_wanted()?; return Ok(true); }
+            if self.checklist_key(key, m)? { return Ok(true); }
+        }
         if self.chosen.is_some() && self.chosen_key(key, m)? { return Ok(true); }
         // A selected answer isn't text: Backspace and Delete only let go of it.
         if self.answer_chosen.take().is_some() && matches!(key, VK_BACK | VK_DELETE | VK_ESCAPE) { return Ok(true); }
@@ -528,7 +588,7 @@ impl View {
             (VK_L, true, true, false) => list("bullet"),
             (VK_O, true, true, false) => list("numbered"),
             (VK_Q, true, true, false) => list("quote"),
-            (VK_OEM_PERIOD, true, false, false) if self.cell.is_none() && self.chosen.is_none() => { self.pick_operation(); return Ok(true); }
+            (VK_OEM_PERIOD, true, false, false) if self.cell.is_none() && self.chosen.is_none() && self.inside.is_none() => { self.pick_operation(); return Ok(true); }
             (VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_HOME | VK_END | VK_PRIOR | VK_NEXT, _, _, false) | (VK_A, true, false, false) => { self.go(key, m)?; return Ok(true); }
             _ => return Ok(false),
         };
@@ -536,8 +596,9 @@ impl View {
         Ok(true)
     }
 
-    fn go(&mut self, key: VIRTUAL_KEY, m: &Mods) -> Result<()> {
+    pub(crate) fn go(&mut self, key: VIRTUAL_KEY, m: &Mods) -> Result<()> {
         if let Some(c) = &mut self.cell { return c.view.go(key, m); }
+        if self.inside.is_some() { return self.go_in_list(key, m); }
         let was = self.ends();
         if self.extra.is_empty() { self.move_one(key, m)?; } else { self.move_all(key, m)?; }
         // The list is about what's typed at the caret, so moving away from it puts it away.
@@ -572,7 +633,7 @@ impl View {
         match key { VK_LEFT => at == 0, VK_RIGHT => at == end, VK_UP => self.top(at) == self.top(0), _ => self.top(at) == self.top(end) }
     }
     /// The caret's left, top and height, in pixels: a cell's, when one's being edited.
-    pub fn caret_place(&self) -> (i32, i32, i32) { self.cell.as_ref().map_or(self, |c| &*c.view).shared.caret.get() }
+    pub fn caret_place(&self) -> (i32, i32, i32) { self.inner().unwrap_or(self).shared.caret.get() }
     pub(crate) fn show_caret(&self) { self.send(EM_SCROLLCARET, 0, 0); }
 
     /// The nearest place to `at` a caret can be, coming from `was`: past a line's tabs, and beside what a fold hides.
@@ -597,6 +658,12 @@ impl View {
         if let Some(c) = &mut self.cell && matches!(message, WM_IME_STARTCOMPOSITION..=WM_IME_KEYLAST | WM_IME_SETCONTEXT..=WM_IME_KEYUP) {
             let out = c.view.composed(message, w, l)?;
             if let Some(input) = c.view.stray()? { self.act(input)?; }
+            return Ok(out);
+        }
+        if self.inside.is_some() && matches!(message, WM_IME_STARTCOMPOSITION..=WM_IME_KEYLAST | WM_IME_SETCONTEXT..=WM_IME_KEYUP) {
+            let v = self.inner_mut().unwrap();
+            let out = v.composed(message, w, l)?;
+            if let Some(input) = v.stray()? { self.act(input)?; }
             return Ok(out);
         }
         if message == WM_IME_STARTCOMPOSITION && self.chosen.is_some() { self.enter_first()?; return self.message(message, w, l); }
@@ -637,9 +704,9 @@ impl View {
     /// What Copy puts on the clipboard: the selections, one a line, or the selected answer. (An answer has no note.)
     pub fn copied(&self) -> Option<Copied> {
         if self.chosen.is_some() || self.several() { return self.copied_cells(); }
-        if let Some(c) = &self.cell { return c.view.copied(); }
+        if let Some(v) = self.inner() { return v.copied(); }
         if let Some(a) = self.answer_chosen.and_then(|at| self.answers.get(&at)) { return Some(Copied { note: Default::default(), markdown: a.text.clone(), plain: a.text.clone() }); }
-        let all = self.spans();
+        let all: Vec<Span> = self.cursors().into_iter().map(|e| span(self.whole(e))).collect();
         if all.iter().all(|s| s.length == 0) { return None; }
         let (note, offset) = (self.ed.content.to_note(), self.ed.settings.utc_offset_minutes);
         // shortcut: stamps in ISO format, until the stamp format setting reaches Windows.
@@ -656,7 +723,6 @@ impl View {
             _ => Ok(()),
         }
     }
-    pub fn set_smart_checklists(&mut self, choice: Option<bool>) -> Result<()> { let e = self.ed.set_smart_checklists(choice, &self.spans()); self.apply(e) }
 
     pub fn toggle_fold(&mut self, line: usize, recursive: bool) -> Result<()> {
         let (was, extra) = (self.selected(), self.extra.clone());
@@ -685,7 +751,7 @@ impl View {
     pub fn for_show(&mut self) { self.foldable.clear(); self.is_cell = true; }
     pub fn focus_all(&mut self, on: bool) -> Result<()> {
         self.focused = on;
-        if let Some(c) = &mut self.cell { return c.view.focus(on); }
+        if let Some(v) = self.inner_mut() { return v.focus(on); }
         self.focus(on)
     }
 
@@ -698,7 +764,7 @@ impl View {
         unsafe { self.range(at, at).ok()?.GetPoint(how, &mut x, &mut y).ok()?; }
         Some((x as f32 / self.scale, y as f32 / self.scale))
     }
-    fn top(&self, at: usize) -> Option<f32> {
+    pub(crate) fn top(&self, at: usize) -> Option<f32> {
         let (mut x, mut y) = (0, 0);
         unsafe { self.range(at, at).ok()?.GetPoint(tomConstants(tomStart.0 | tomClientCoord.0 | tomAllowOffClient.0), &mut x, &mut y).ok()?; }
         Some(y as f32 / self.scale)
@@ -712,14 +778,21 @@ impl View {
         let (a, s) = (self.shared.area.get(), self.scale);
         rect(a.left as f32 / s, a.top as f32 / s, a.right as f32 / s, a.bottom as f32 / s)
     }
-    fn bottom(&self, at: usize) -> Option<f32> {
+    pub(crate) fn bottom(&self, at: usize) -> Option<f32> {
         let (mut x, mut y) = (0, 0);
         unsafe { self.range(at, at).ok()?.GetPoint(tomConstants(tomStart.0 | tomClientCoord.0 | tomAllowOffClient.0 | TA_BOTTOM.0 as i32), &mut x, &mut y).ok()?; }
         Some(y as f32 / self.scale)
     }
+    /// How tall all of its text is.
+    pub(crate) fn height(&self) -> f32 { self.bottom(self.ed.content.text.len()).unwrap_or(0.0) - self.top(0).unwrap_or(0.0) }
+    /// The part of it on screen.
+    pub(crate) fn showing(&self) -> D2D_RECT_F {
+        let b = self.bounds();
+        self.within.map_or(b, |(top, bottom)| rect(b.left, b.top.max(top), b.right, b.bottom.min(bottom)))
+    }
     /// The boxes a run of text takes up, one a line, where it's on screen.
     pub fn boxes(&self, from: usize, to: usize) -> Vec<D2D_RECT_F> {
-        let b = self.bounds();
+        let b = self.showing();
         let (first, last) = (self.character(b.left, b.top + 1.0), self.character(b.right, b.bottom - 1.0) + 1);
         let mut out: Vec<D2D_RECT_F> = vec![];
         for at in from.max(first)..to.min(last) {
@@ -785,9 +858,11 @@ impl View {
 
     pub fn draw(&mut self, to: &ID2D1RenderTarget) -> Result<()> {
         self.place_cell()?;
+        self.place_checklists()?;
         let pen = Pen::new(to, self.scale)?;
         let c = &self.ed.content;
-        let b = self.bounds();
+        let b = self.showing();
+        if b.bottom <= b.top { return Ok(()); }
         let (ink, faint, size) = (self.look.ink(), self.look.faint(), self.look.size);
         // The lines on screen, each with where its text starts.
         let mut lines = vec![];
@@ -809,14 +884,28 @@ impl View {
         }
         for c in &self.extra { let s = span(*c); if s.length > 0 { for r in self.boxes(s.location, s.location + s.length) { pen.fill(r, self.look.selected()); } } }
         pen.points(false);
-        crate::host::draw(&self.services, to, self.shared.area.get())?;
+        // Of a selection from one item to another, what RichEdit doesn't show of the lines it takes whole.
+        if self.is_list && self.focused {
+            let (own, all) = (self.ends(), self.whole(self.ends()));
+            if own != all { let s = span(all); pen.points(true); for r in self.boxes(s.location, s.location + s.length) { pen.fill(r, self.look.selected()); } pen.points(false); }
+        }
+        // (Alone in the selection, a checklist would get RichEdit's handles for resizing it.)
+        let s = self.selected();
+        let alone = s.length == 1 && self.checklists.contains_key(&s.location);
+        self.shared.drawing.set(true);
+        if alone { self.send(EM_HIDESELECTION, 1, 0); }
+        let drawn = crate::host::draw(&self.services, to, self.shared.area.get(), self.within.map(|w| (px(w.0, self.scale), px(w.1, self.scale))));
+        if alone { self.send(EM_HIDESELECTION, 0, 0); }
+        self.shared.drawing.set(false);
+        drawn?;
         pen.points(true);
+        let mut boxes = vec![];
         for &(k, x, y) in &lines {
             let mid = (x - MARKER / 2.0 - 1.0, y - size * 0.27);
             match c.lines[k].name() {
                 "bullet" => pen.dot(mid.0, mid.1, 2.6, ink, true),
                 "checklist" if !self.is_done_header(k) => {
-                    let done = self.runs(k)[0].2.faint;
+                    let done = self.is_checked(k);
                     circle(&pen, mid.0, mid.1, done, self.look);
                 }
                 "numbered" => {
@@ -853,6 +942,7 @@ impl View {
                 pen.text(&t, r.left + 4.0, y - measure(&t).2, if chosen { ink } else { self.look.answer() });
             }
             for (at, o) in c.objects.range(c.start(k)..=c.end(k)) {
+                if self.checklists.contains_key(at) { boxes.push(*at); continue; }
                 let Some((x, y)) = self.point(*at) else { continue };
                 if let Some(d) = self.tables.get(at) {
                     if let Some((x, y)) = self.table_place(*at) { pen.from(x, y); d.draw(&self.gfx, &pen, &self.shown(*at))?; pen.points(true); }
@@ -865,7 +955,7 @@ impl View {
                 }
             }
         }
-        if self.focused && self.lit && self.cell.is_none() && self.chosen.is_none() {
+        if self.focused && self.lit && self.cell.is_none() && self.chosen.is_none() && self.inside.is_none() {
             for (n, (from, at)) in self.cursors().into_iter().enumerate() {
                 if from != at || !self.has_caret(at) { continue; }
                 let place = if n == 0 { let (x, y, h) = self.shared.caret.get(); Some((x as f32 / self.scale, y as f32 / self.scale, (y + h) as f32 / self.scale)) }
@@ -883,8 +973,11 @@ impl View {
                 pen.fill(rect(b.right + 9.0, b.top + h * at / all, b.right + 11.0, b.top + h * (at + page) / all), faint);
             }
         }
-        unsafe { to.PopAxisAlignedClip(); }
         pen.points(false);
+        // (Each has its own part of the note's clip.)
+        let drawn = boxes.into_iter().try_for_each(|at| self.draw_checklist(to, &pen, at));
+        unsafe { to.PopAxisAlignedClip(); }
+        drawn?;
         let lit = self.lit;
         if let Some(clip) = self.cell_clip() && let Some(c) = &mut self.cell {
             pen.points(true);
@@ -902,7 +995,7 @@ impl View {
         // Over everything else, a cell's too.
         if self.is_cell { return Ok(()); }
         pen.points(true);
-        let done = self.cell.as_ref().map_or(&*self, |c| &*c.view).draw_list(&pen, self.bounds());
+        let done = self.inner().unwrap_or(&*self).draw_list(&pen, self.bounds());
         pen.points(false);
         done
     }

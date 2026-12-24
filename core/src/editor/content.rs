@@ -210,7 +210,7 @@ impl Content {
 
     /// Whether a checklist widget's list has a Done section: its widget's choice, kept with its content once it's read
     /// (`content_in`) and never written there.
-    pub(super) fn has_done(&self) -> bool { self.rest.get(DONE_SECTION) != Some(&Json::Bool(false)) }
+    pub fn has_done(&self) -> bool { self.rest.get(DONE_SECTION) != Some(&Json::Bool(false)) }
     pub(super) fn set_has_done(&mut self, on: bool) {
         if on { self.rest.remove(DONE_SECTION); } else { self.rest.insert(DONE_SECTION.into(), false.into()); }
     }

@@ -36,6 +36,8 @@ pub struct Shared {
     pub applying: Cell<bool>,
     /// The text changed when it wasn't.
     pub strayed: Cell<bool>,
+    /// Being drawn: what RichEdit says changed isn't drawn again for.
+    pub drawing: Cell<bool>,
     pub ink: Cell<u32>,
     pub selected: Cell<u32>,
     /// One line of plain text (`Field`), which RichEdit edits itself.
@@ -66,11 +68,13 @@ pub fn send(to: &ITextServices2, message: u32, w: usize, l: isize) -> (HRESULT, 
 
 /// Draws RichEdit in its `area`. It lays text out in the screen's pixels, but draws it in the target's units, so the two
 /// have to be the same: Goby's targets are always at 96 to the inch, whatever the screen.
-pub fn draw(it: &ITextServices2, to: &ID2D1RenderTarget, mut area: RECT) -> Result<()> {
+/// `within`: only what's between these heights.
+pub fn draw(it: &ITextServices2, to: &ID2D1RenderTarget, area: RECT, within: Option<(i32, i32)>) -> Result<()> {
+    let mut part = within.map_or(area, |(top, bottom)| RECT { top: area.top.max(top), bottom: area.bottom.min(bottom), ..area });
     unsafe {
         let dpi = screen_dpi() as f32;
         to.SetDpi(dpi, dpi);
-        let done = it.TxDrawD2D(to, &mut RECTL { left: area.left, top: area.top, right: area.right, bottom: area.bottom }, &mut area, 0);
+        let done = it.TxDrawD2D(to, &mut RECTL { left: area.left, top: area.top, right: area.right, bottom: area.bottom }, &mut part, 0);
         to.SetDpi(96.0, 96.0);
         done
     }
@@ -178,7 +182,7 @@ impl ITextHost2_Impl for Host_Impl {
 }
 
 impl Host {
-    fn redraw(&self) { if let Some(h) = self.window() { unsafe { let _ = InvalidateRect(Some(h), None, false); } } }
+    fn redraw(&self) { if self.0.drawing.get() { return; } if let Some(h) = self.window() { unsafe { let _ = InvalidateRect(Some(h), None, false); } } }
 }
 
 type Query = unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT;
