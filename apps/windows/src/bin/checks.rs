@@ -1351,7 +1351,7 @@ fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
     let pinned = window::NoteWindow::open(editor(&note("pinned", "")), None, gfx.clone(), Some(false), goby_win32::places::Kept { at: Some((700, 60)), pinned: true, ..(300.0, 200.0).into() })?.borrow().handle;
     let mut other = std::process::Command::new(std::env::current_exe()?).arg("other").spawn()?;
     let mut found = HWND::default();
-    for _ in 0..40 { wait(50); if let Ok(o) = unsafe { FindWindowW(w!("GobyOther"), None) } { found = o; break; } }
+    for _ in 0..40 { wait(50); if let Ok(o) = unsafe { FindWindowW(windows::core::w!("GobyOther"), None) } { found = o; break; } }
     let above = |a: HWND, b: HWND| { let mut n = a; loop { n = match unsafe { GetWindow(n, GW_HWNDNEXT) } { Ok(n) => n, Err(_) => return false }; if n == b { return true; } } };
     let press = |h: HWND| -> Done {
         let mut r = RECT::default();
@@ -1424,8 +1424,8 @@ fn main() -> Done {
         ["other"] => {
             unsafe extern "system" fn plain(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT { unsafe { DefWindowProcW(h, m, w, l) } }
             unsafe {
-                RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(plain), lpszClassName: w!("GobyOther"), ..Default::default() });
-                CreateWindowExW(WINDOW_EX_STYLE(0), w!("GobyOther"), w!("Other"), WS_OVERLAPPEDWINDOW | WS_VISIBLE, 650, 300, 500, 400, None, None, None, None)?;
+                RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(plain), lpszClassName: windows::core::w!("GobyOther"), ..Default::default() });
+                CreateWindowExW(WINDOW_EX_STYLE(0), windows::core::w!("GobyOther"), windows::core::w!("Other"), WS_OVERLAPPEDWINDOW | WS_VISIBLE, 650, 300, 500, 400, None, None, None, None)?;
             }
             wait(20_000);
             return Ok(());

@@ -421,7 +421,7 @@ fn windows_are_kept(g: &Rc<Gfx>) -> Done {
     let it = Home::hidden(f.1.clone(), g.clone(), Some(false), (980.0, 640.0))?;
     let open = |n: usize| { open_note(it, id(n)); let h = *it.borrow().open_notes().last().unwrap(); (h, window::of(h).unwrap()) };
     let rect = |h: HWND| { let mut r = RECT::default(); unsafe { let _ = GetWindowRect(h, &mut r); } r };
-    let still = |w: &RefCell<window::NoteWindow>| for _ in 0..100 { window::settle(); if !w.borrow().gliding() { break; } std::thread::sleep(std::time::Duration::from_millis(10)); };
+    let still = |w: &std::cell::RefCell<window::NoteWindow>| for _ in 0..100 { window::settle(); if !w.borrow().gliding() { break; } std::thread::sleep(std::time::Duration::from_millis(10)); };
     let (h, w) = open(1);
     unsafe { SetWindowPos(h, None, 120, 90, 500, 400, SWP_NOZORDER)?; }
     w.borrow_mut().command(Command::Pin)?;
