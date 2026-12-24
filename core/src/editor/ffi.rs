@@ -761,7 +761,7 @@ pub fn structure(ed: &Editor) -> NoteStructure {
     };
     let numbered = c.lines.iter().any(|l| l.name() == "numbered");
     let widgets: Vec<WidgetInput> = c.objects.iter().filter(|(_, o)| o.list == "widgets")
-        .map(|(at, o)| WidgetInput { location: *at as u32, json: Json::Object(o.json.clone()).to_string() }).collect();
+        .map(|(at, o)| WidgetInput { location: *at as u32, json: Json::Object(o.json.clone()).to_string(), done_folded: c.lines[c.line_of(*at)].folded }).collect();
     if !numbered && widgets.is_empty() { return out; }
     let string = |o: &serde_json::Map<String, Json>, key: &str, or: &str| o.get(key).and_then(Json::as_str).unwrap_or(or).to_string();
     let format = |f: &serde_json::Map<String, Json>| NumberFormat {
@@ -996,7 +996,7 @@ mod tests {
             "styles": [{"line": 0, "style": "numbered"}, {"line": 1, "style": "bullet"}, {"line": 2, "style": "numbered"}],
             "widgets": [{"location": 9, "kind": "sum", "direction": "up"}]}"#;
         let settings = EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
-            widget_char: String::new(), widget_aliases: vec![], smart_checklists: false };
+            widget_char: String::new(), widget_aliases: vec![], smart_checklists: false, auto_checklist_widgets: false };
         let s = structure(&NoteEditor::new(file.into(), settings).unwrap().ed());
         assert_eq!(s.foldable, [0]);
         assert_eq!(s.folded, [FoldedLine { location: 0, hidden: TextSpan { location: 2, length: 3 } }]);

@@ -9,7 +9,7 @@
 pub mod content;
 pub use folding::FoldSection;
 mod checklist_widget;
-pub use checklist_widget::{ChecklistEdit, ChecklistEditor, ChecklistOp, DoneRows};
+pub use checklist_widget::{ChecklistEdit, ChecklistEditor, ChecklistOp, DoneRows, whole_items};
 pub(crate) use checklist_widget::{list_lines, opened_note};
 mod checklists;
 mod cursors;

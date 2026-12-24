@@ -298,15 +298,13 @@ impl ChecklistEditor {
     pub fn content(&self) -> &Content { &self.editor.content }
     /// For what only reads: completions, what typing gets, copying.
     pub fn editor(&self) -> &Editor { &self.editor }
-    /// Its editor changed places with `ed`, which a bridge keeps where its other calls find it.
-    pub(super) fn swap(&mut self, ed: &mut Editor) { std::mem::swap(&mut self.editor, ed); }
+    /// Its editor changed places with `ed`, which a front end or a bridge keeps where the rest of it finds it.
+    pub fn swap(&mut self, ed: &mut Editor) { std::mem::swap(&mut self.editor, ed); }
 
     /// A selection as it is in a list: in one line, any of its text; from one line to another, both and every line
     /// between, whole.
     pub fn selection(&self, sel: Span) -> Span {
-        let c = &self.editor.content;
-        let Some((first, last)) = whole_lines(c, sel) else { return sel };
-        Span::new(c.start(first), c.next(last) - c.start(first))
+        whole_items(&self.editor.content, sel)
     }
 
     /// What copying the selections gives.
@@ -363,6 +361,11 @@ fn whole_lines(c: &Content, sel: Span) -> Option<(usize, usize)> {
     let (first, last) = (c.line_of(sel.location), c.line_of(sel.end()));
     if first == last { return None; }
     Some((first, if c.start(last) == sel.end() { last - 1 } else { last }))
+}
+
+/// A selection as it is in a list, whose text is `c` (`ChecklistEditor::selection`).
+pub fn whole_items(c: &Content, sel: Span) -> Span {
+    whole_lines(c, sel).map_or(sel, |(first, last)| Span::new(c.start(first), c.next(last) - c.start(first)))
 }
 
 fn parted_content(full: &Content) -> (Content, Hidden) {
