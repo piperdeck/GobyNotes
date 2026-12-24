@@ -622,6 +622,8 @@ impl NoteWindow {
                 unsafe { (*(l.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: p(200.0), y: if self.kept.collapsed { self.strip_height() } else { p(120.0) } }; }
                 DONE
             }
+            // (Windows would keep a strip from being lower than a window with a title bar can be, whatever it's asked.)
+            WM_WINDOWPOSCHANGING if self.kept.collapsed => DONE,
             WM_ENTERSIZEMOVE => { self.moving = true; None }
             WM_EXITSIZEMOVE => { self.moving = false; self.keep(); None }
             // Dragged, a collapsed note is its strip, where its bar is.

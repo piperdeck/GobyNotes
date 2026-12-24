@@ -430,7 +430,7 @@ fn windows_are_kept(g: &Rc<Gfx>) -> Done {
     w.borrow_mut().command(Command::Collapse)?;
     still(w);
     let r = rect(h);
-    yes!(w.borrow().strip() && (r.left, r.top, r.right) == (120, 90, 620) && r.bottom - r.top < 100, "a strip at {r:?}");
+    yes!(w.borrow().strip() && (r.left, r.top, r.right) == (120, 90, 620) && (r.bottom - r.top) as f32 / unsafe { GetDpiForWindow(h) } as f32 * 96.0 < 40.0, "a strip at {r:?}");
     same!(f.1.note(id(1)), before, "the note isn't changed by either");
     // A key opens it, and isn't typed.
     unsafe { SendMessageW(h, WM_KEYDOWN, Some(WPARAM(VK_SPACE.0 as usize)), None); }

@@ -937,7 +937,6 @@ fn shots(gfx: &Rc<Gfx>, dir: &str) -> Done {
             w.borrow_mut().refresh()?;
             w.borrow_mut().command(window::Command::Collapse)?;
             while w.borrow().gliding() { wait(10); }
-            { let (mut r, mut c) = (RECT::default(), RECT::default()); unsafe { GetWindowRect(w.borrow().handle, &mut r)?; GetClientRect(w.borrow().handle, &mut c)?; println!("strip: window {} by {}, inside {} by {}, least {} edge {}+{}", r.right - r.left, r.bottom - r.top, c.right, c.bottom, GetSystemMetrics(SM_CYMINTRACK), GetSystemMetrics(SM_CYSIZEFRAME), GetSystemMetrics(SM_CXPADDEDBORDER)); } }
             if over { w.borrow_mut().focus_bar(Some(goby_win32::bar::Button::Collapse))?; }
             save(gfx, &w.borrow_mut().picture()?, &format!(r"{dir}\{name}-{file}.png"))?;
             unsafe { DestroyWindow(w.borrow().handle)?; }
@@ -1335,22 +1334,22 @@ fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
 
     // Collapsed, with a real pointer: it opens under it, shuts without it, stays open once it's used, and is dragged shut.
     let high = || { let mut r = RECT::default(); unsafe { let _ = GetWindowRect(handle, &mut r); } (r.bottom - r.top) as f32 };
-    let state = || { let s = unsafe { GetDpiForWindow(handle) } as f32 / 96.0; format!("{} {}", if w.borrow().strip() { "strip" } else { "open" }, if high() < 60.0 * s { "low" } else { "high" }) };
+    let state = || { let s = unsafe { GetDpiForWindow(handle) } as f32 / 96.0; format!("{} {}", if w.borrow().strip() { "strip" } else { "open" }, if high() < 40.0 * s { "low" } else { "high" }) };
     let point = |x: f32, y: f32| -> Done { let s = unsafe { GetDpiForWindow(handle) } as f32 / 96.0; let mut p = POINT { x: (x * s) as i32, y: (y * s) as i32 }; unsafe { let _ = ClientToScreen(handle, &mut p); SetCursorPos(p.x, p.y)?; } Ok(()) };
     point(200.0, 200.0)?; wait(100);
     chord(&[VK_CONTROL, VK_SHIFT, VK_M])?; wait(500);
     check("Ctrl+Shift+M collapses it", state(), "strip low");
-    point(200.0, 15.0)?; wait(700);
+    point(340.0, 15.0)?; wait(700);
     check("the pointer rests on it", state(), "open high");
     point(200.0, 700.0)?; wait(900);
     check("and leaves it", state(), "strip low");
-    point(200.0, 15.0)?; wait(700);
+    point(340.0, 15.0)?; wait(700);
     click(200.0, 200.0, &both)?;
     point(200.0, 700.0)?; wait(900);
     check("clicked in, it stays", state(), "open high");
     let corner = || { let mut r = RECT::default(); unsafe { let _ = GetWindowRect(handle, &mut r); } (r.left, r.top) };
     let was = corner();
-    point(200.0, 15.0)?; wait(60);
+    point(340.0, 15.0)?; wait(60);
     yes!(unsafe { GetForegroundWindow() } == handle, "not in front to be dragged");
     // (From another thread: Windows has this one until the window's let go.)
     let its = handle.0 as isize;
@@ -1366,10 +1365,10 @@ fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
     });
     while !hand.is_finished() { wait(20); }
     let during = hand.join().map_err(|_| "panicked")? as f32;
-    check("dragged, it shuts", format!("{}", during < 60.0 * unsafe { GetDpiForWindow(handle) } as f32 / 96.0), "true");
+    check("dragged, it shuts", format!("{}", during < 40.0 * unsafe { GetDpiForWindow(handle) } as f32 / 96.0), "true");
     wait(600);
     check("and stays shut where it's put", format!("{} {}", state(), corner() != was), "strip low true");
-    click(200.0, 15.0, &both)?; wait(500);
+    click(340.0, 15.0, &both)?; wait(500);
     check("a click opens it", state(), "open high");
     chord(&[VK_CONTROL, VK_SHIFT, VK_M])?; wait(500);
     check("Ctrl+Shift+M opens it for good", format!("{} {}", state(), w.borrow().kept.collapsed), "open high false");
