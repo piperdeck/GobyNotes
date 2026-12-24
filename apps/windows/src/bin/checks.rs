@@ -1273,6 +1273,44 @@ fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
     chord(&[VK_ESCAPE])?; chord(&[VK_DELETE])?;
     chord(&[VK_CONTROL, VK_A])?; chord(&[VK_BACK])?; unicode("éà'")?;
 
+    // The note's bar: it comes with the pointer and goes with it, its buttons press, and they have menus.
+    use goby_win32::bar::{self, Button};
+    let middle = |b: Button| -> std::result::Result<(f32, f32), Box<dyn std::error::Error>> {
+        let mut c = RECT::default();
+        unsafe { GetClientRect(handle, &mut c)?; }
+        let scale = unsafe { GetDpiForWindow(handle) } as f32 / 96.0;
+        let p = bar::places(c.right as f32 / scale).into_iter().find(|p| p.0 == b).ok_or("no such button")?.1;
+        Ok(((p.left + p.right) / 2.0, (p.top + p.bottom) / 2.0))
+    };
+    let shows = || w.borrow().bar_shows();
+    click(200.0, 200.0, &[])?;
+    check("the bar's away from the pointer", shows().to_string(), "false");
+    let (_, high) = middle(Button::Color)?;
+    // (Between Color and Archive, or as near as this narrow window has: where it's dragged by.)
+    click((middle(Button::Color)?.0 + middle(Button::Archive)?.0) / 2.0, high, &[])?;
+    check("the pointer brings it, where the window's dragged by", shows().to_string(), "true");
+    let (x, y) = middle(Button::Bold)?;
+    chord(&[VK_CONTROL, VK_A])?;
+    click(x, y, &both)?;
+    check("its Bold presses", format!("{:?} {}", w.borrow().view.ed.content.marks.get("bold").map(|s| s[0].length), w.borrow().lit(Button::Bold)), "Some(3) true");
+    let (x, y) = middle(Button::Color)?;
+    click(x, y, &[])?;
+    let mut menu = vec![mouse(MOUSEEVENTF_LEFTDOWN), mouse(MOUSEEVENTF_LEFTUP)];
+    for k in [VK_DOWN, VK_DOWN, VK_RETURN] { menu.extend([one(k, 0, 0), one(k, 0, 2)]); }
+    send(&menu)?; wait(200);
+    check("its Color's menu", w.borrow().keys["color"].to_string(), "\"coral\"");
+    chord(&[VK_CONTROL, VK_OEM_PLUS])?; chord(&[VK_CONTROL, VK_OEM_PLUS])?; chord(&[VK_CONTROL, VK_OEM_MINUS])?;
+    check("Ctrl+= twice and Ctrl+-", w.borrow().view.look.size.to_string(), "15");
+    chord(&[VK_CONTROL, VK_0])?;
+    check("Ctrl+0", w.borrow().view.look.size.to_string(), "14");
+    click(200.0, 200.0, &[])?; wait(100);
+    check("and it goes with the pointer", shows().to_string(), "false");
+    chord(&[VK_F10])?;
+    check("F10 brings it", format!("{} {:?}", shows(), w.borrow().bar_focus), "true Some(Bold)");
+    chord(&[VK_ESCAPE])?;
+    chord(&[VK_F2])?; unicode("Plans")?; chord(&[VK_RETURN])?;
+    check("F2 sets the title", w.borrow().keys["customTitle"].to_string(), "\"Plans\"");
+
     // What a screen reader is told (asked from another thread, as one would).
     let window = handle.0 as isize;
     let reader = std::thread::spawn(move || -> windows::core::Result<String> { unsafe {
@@ -1280,12 +1318,21 @@ fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
         let automation: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL)?;
         let it = automation.ElementFromHandle(HWND(window as _))?;
         let has = automation.CreatePropertyCondition(UIA_IsTextPatternAvailablePropertyId, &true.into())?;
+        let buttons = it.FindAll(TreeScope_Children, &automation.CreatePropertyCondition(UIA_ControlTypePropertyId, &UIA_ButtonControlTypeId.0.into())?)?;
+        let mut names = vec![];
+        for n in 0..buttons.Length()? { names.push(buttons.GetElement(n)?.CurrentName()?.to_string()); }
+        let bold = buttons.GetElement(0)?;
+        let switch: IUIAutomationTogglePattern = bold.GetCurrentPatternAs(UIA_TogglePatternId)?;
+        let was = switch.CurrentToggleState()?;
+        switch.Toggle()?;
+        std::thread::sleep(Duration::from_millis(200));
+        let states = format!("{} then {}", was.0, switch.CurrentToggleState()?.0);
         let it = it.FindFirst(TreeScope_Subtree, &has)?;
         let text: IUIAutomationTextPattern = it.GetCurrentPatternAs(UIA_TextPatternId)?;
-        Ok(text.DocumentRange()?.GetText(-1)?.to_string())
+        Ok(format!("{}; {}; {states}", text.DocumentRange()?.GetText(-1)?, names.join(", ")))
     } });
     while !reader.is_finished() { wait(20); }
-    check("a screen reader finds the text", format!("{:?}", reader.join().map_err(|_| "panicked")?), r#"Ok("éà'")"#);
+    check("a screen reader finds the text and the bar", format!("{:?}", reader.join().map_err(|_| "panicked")?), r#"Ok("éà'; Bold, Italic, Strikethrough, Code, Highlight, Text Style: Body, Font, Color, Archive, More, Close; 1 then 0")"#);
 
     let mut area = RECT::default();
     unsafe {

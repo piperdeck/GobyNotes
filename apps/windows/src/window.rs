@@ -205,7 +205,7 @@ impl NoteWindow {
     fn show_bar(&self, to: &ID2D1RenderTarget, w: i32) -> Result<()> {
         let (pen, l, width) = (Pen::new(to, self.scale)?, self.view.look, w as f32 / self.scale);
         pen.points(true);
-        if self.over_bar || self.bar_focus.is_some() {
+        if self.bar_shows() {
             bar::draw(&pen, &self.gfx, l, width, &|b| self.lit(b), &self.style_name(), self.hover, self.bar_focus)?;
         } else if let Some(title) = self.title() {
             let t = self.gfx.line(title, w!("Segoe UI Variable Text"), 12.0, 600, width - 2.0 * MARGIN)?;
@@ -223,6 +223,7 @@ impl NoteWindow {
         }
     }
     pub fn style_name(&self) -> String { let s = self.view.line_style(); bar::STYLES.iter().find(|x| x.0 == s).map_or("Body", |x| x.1).into() }
+    pub fn bar_shows(&self) -> bool { self.over_bar || self.bar_focus.is_some() }
     fn width(&self) -> f32 { self.size().0 as f32 / self.scale }
     /// Where a button is on the screen, if there's room for it.
     pub fn button_place(&self, b: Button) -> Option<RECT> {
