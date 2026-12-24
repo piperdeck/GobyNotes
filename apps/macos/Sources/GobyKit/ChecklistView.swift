@@ -261,6 +261,9 @@ final class ChecklistView: NSView {
         note.needsDisplay = true
     }
 
+    /// Whether the whole list's first item is done.
+    var startsDone: Bool { rows.first.map { $0.line == 0 && !$0.context } ?? false }
+
     /// The line of `done` that `prefix` is.
     private func row(_ prefix: LinePrefix) -> DoneRow? {
         let line = done.ns.substring(to: prefix.start).utf16.filter { $0 == 0x0A }.count
@@ -413,6 +416,8 @@ extension NoteTextView {
         // Laid out all at once first: asking about each line by itself has TextKit set every line after an edit again.
         if hasChecklists, let container = textContainer { noteLayoutManager.ensureLayout(for: container) }
         let settings = ChecklistView.settings(of: self)
+        let hasNewSettings = settings != checklistSettings
+        checklistSettings = settings
         var kept = Set<ObjectIdentifier>()
         var resized: [NSRange] = []
         for (index, attachment) in found {
@@ -420,7 +425,7 @@ extension NoteTextView {
             guard kept.insert(id).inserted else { continue }
             if isCurrent {
                 if let view = checklistViews[id] {
-                    view.takeSettings(settings)
+                    if hasNewSettings { view.takeSettings(settings) }
                     view.update(at: index)
                 } else if let view = ChecklistView(block: attachment.block, at: index, in: self) {
                     addSubview(view, positioned: .below, relativeTo: chevronView)
@@ -463,7 +468,6 @@ extension NoteTextView {
     func take(checklists: [(WidgetBlock, String)]) {
         for (block, json) in checklists { block.take(checklist: json) }
         positionTables()
-        updateClipboardWatch()
         NotificationCenter.default.post(name: NSText.didChangeNotification, object: self)
         if widgetAttachments.contains(where: { [.sum, .count].contains($0.attachment.block.kind) }) { refreshWidgets() }
     }

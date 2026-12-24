@@ -297,18 +297,36 @@ pub struct WidgetResults {
 }
 
 /// What every widget shows in text read by `lines`: the core's records for `widgets::evaluate`'s results.
+/// A widget read from its JSON, and that JSON without a checklist's list.
+type ReadWidget = std::rc::Rc<(widgets::Widget, serde_json::Value)>;
+
+thread_local! {
+    /// The widgets `widget_results` was last given, by their JSON.
+    static READ: std::cell::RefCell<std::collections::HashMap<String, ReadWidget>> = Default::default();
+}
+
 fn widget_results(lines: &dyn widgets::Lines, widgets: Vec<WidgetInput>, tables: Vec<TableCells>, folded: Vec<TextSpan>, objects: Vec<ObjectText>) -> WidgetResults {
-    let jsons: Vec<serde_json::Value> = widgets.iter().map(|w| serde_json::from_str(&w.json).unwrap_or(serde_json::Value::Null)).collect();
-    let found: Vec<widgets::Widget> = widgets.iter().map(|w| {
-        widgets::Widget { done_folded: w.done_folded, ..widgets::Widget::from_json(w.location as usize, &serde_json::from_str(&w.json).unwrap_or(serde_json::Value::Null)) }
-    }).collect();
+    // Read again only when its JSON has changed: checklist widgets hold whole lists, and a keystroke changes one at most.
+    let read: Vec<ReadWidget> = READ.with(|last| {
+        let mut last = last.borrow_mut();
+        let read: Vec<ReadWidget> = widgets.iter().map(|w| last.get(&w.json).cloned().unwrap_or_else(|| {
+            let mut json = serde_json::from_str(&w.json).unwrap_or(serde_json::Value::Null);
+            let widget = widgets::Widget::from_json(0, &json);
+            if let Some(json) = json.as_object_mut() { json.remove("content"); }
+            std::rc::Rc::new((widget, json))
+        })).collect();
+        *last = widgets.iter().zip(&read).map(|(w, read)| (w.json.clone(), read.clone())).collect();
+        read
+    });
+    let found: Vec<widgets::Widget> = widgets.iter().zip(&read)
+        .map(|(w, read)| widgets::Widget { location: w.location as usize, done_folded: w.done_folded, ..read.0.clone() }).collect();
     let tables: std::collections::BTreeMap<usize, Vec<Vec<String>>> = tables.into_iter().map(|t| (t.location as usize, t.cells)).collect();
     let folded: Vec<Span> = folded.iter().map(|f| Span::new(f.location as usize, f.length as usize)).collect();
     let r = widgets::evaluate(lines, &found, &tables, &folded);
     let sums = |v: &[usize]| v.iter().map(|x| *x as u32).collect::<Vec<u32>>();
     let headings = if found.iter().any(|w| w.kind == widgets::Kind::Toc) { headings(lines, &objects) } else { Vec::new() };
     WidgetResults {
-        displays: found.iter().zip(&jsons).map(|(w, json)| display(w, json, &r, &headings)).collect(),
+        displays: found.iter().zip(&read).map(|(w, read)| display(w, &read.1, &r, &headings)).collect(),
         values: r.values.iter().map(|(location, text)| WidgetValue { location: *location as u32, text: text.clone() }).collect(),
         highlights: r.highlights.iter().map(|h| WidgetHighlight { range: h.range.into(), sums: sums(&h.sums) }).collect(),
         table_highlights: r.table_highlights.iter().map(|(spot, s)| WidgetTableHighlight {

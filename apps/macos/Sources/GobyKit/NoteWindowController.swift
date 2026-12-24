@@ -191,18 +191,39 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     var liveTitle: String {
         let custom = note.customTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard custom.isEmpty else { return custom }
-        // The title comes from the first lines, so it's read from growing slices of the top of
-        // the note rather than from the whole note on every keystroke.
-        let storage = textView.ownedStorage
+        return Self.title(of: textView)
+    }
+
+    /// The title a text gives itself: read from growing slices of its top rather than from all of it on every
+    /// keystroke, stopping at a checklist widget to ask its list, which reads less than the widget does.
+    private static func title(of view: NoteTextView) -> String {
+        let storage = view.ownedStorage
         let ns = storage.string as NSString
-        var end = 0
-        repeat {
-            end = min(ns.length, max(end * 4, 2000))
+        var start = 0, size = 200
+        while start < ns.length {
+            var end = min(ns.length, start + size)
             if end < ns.length { end = NSMaxRange(ns.lineRange(for: NSRange(location: end, length: 0))) }
-            let top = storage.attributedSubstring(from: NSRange(location: 0, length: end))
-            let slice = NoteDocument.content(of: top)
-            if end == ns.length || !slice.displayLines.isEmpty { return slice.title }
-        } while true
+            let slice = NSRange(location: start, length: end - start)
+            var list: (Int, WidgetBlock)?
+            storage.enumerateAttribute(.attachment, in: slice) { value, range, stop in
+                guard let block = (value as? WidgetAttachment)?.block, block.kind == .checklist else { return }
+                list = (range.location, block)
+                stop.pointee = true
+            }
+            let top = storage.attributedSubstring(from: NSRange(location: start, length: (list?.0 ?? end) - start))
+            if top.length > 0, let line = NoteDocument.content(of: top).displayLines.first { return line }
+            if let (at, block) = list {
+                // (An item that's done isn't in the list's view, so the first being one means reading the widget.)
+                let view = view.checklistViews[ObjectIdentifier(block)].flatMap { $0.startsDone ? nil : $0.list }
+                let title = view.map(title) ?? block.items?.title ?? ""
+                if !title.isEmpty { return title }
+                end = at + 1
+            }
+            start = end
+            size *= 4
+        }
+        // A note of nothing but tags is titled by them.
+        return ns.length > 0 ? NoteDocument.content(of: storage).title : ""
     }
 
     private func updateTitle() {

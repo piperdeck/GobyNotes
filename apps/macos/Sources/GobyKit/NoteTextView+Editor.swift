@@ -245,7 +245,9 @@ extension NoteTextView {
         guard c.length == 1, c.text == "\u{FFFC}", c.marks.isEmpty, c.objects.count == 1, c.lines.count == 1, c.objects[0].list == "widgets", at < ns.length,
               let old = ownedStorage.attribute(.attachment, at: at, effectiveRange: nil) as? WidgetAttachment, old.block.kind == .checklist,
               // (A quote in the list's own text is escaped.)
-              c.objects[0].json.contains("\"kind\":\"checklist\""),
+              c.objects[0].json.utf8.withContiguousStorageIfAvailable({ json in
+                  "\"kind\":\"checklist\"".utf8CString.withUnsafeBytes { memmem(json.baseAddress, json.count, $0.baseAddress, $0.count - 1) != nil }
+              }) ?? c.objects[0].json.contains("\"kind\":\"checklist\""),
               case let para = ns.paragraphRange(for: NSRange(location: at, length: 0)), isCollapsed(para) == c.lines[0].folded,
               Self.lineStyle(c.lines[0]) == ownedStorage.lineStyle(atParagraph: para.location) ?? .body else { return nil }
         return (old.block, c.objects[0].json)

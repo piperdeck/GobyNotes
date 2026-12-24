@@ -117,7 +117,10 @@ extension NoteTextView {
     /// Recomputes sums, word counts and answers, and the highlights on the numbers sums see.
     /// Runs after every edit, since a widget can see the whole note.
     func refreshWidgets() {
-        let found = widgetAttachments
+        // (Looked for once: it goes over the whole note.)
+        let attachments = ownedStorage.attachments(NSTextAttachment.self)
+        let found = attachments.compactMap { location, attachment in (attachment as? WidgetAttachment).map { (location: location, attachment: $0) } }
+        let tables = attachments.compactMap { location, attachment in (attachment as? TableAttachment).map { (location, $0.block) } }
         guard !found.isEmpty || hasWidgetDecorations else { return }
         if selectedAnswer != nil { selectedAnswer = nil }
         syncCore()
@@ -125,10 +128,7 @@ extension NoteTextView {
         // Tables of contents read the objects in headings by their text, which only the editor knows.
         var objects: [Int: String] = [:]
         if !tocs.isEmpty {
-            ownedStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: ownedStorage.length), options: []) { value, run, _ in
-                guard let text = HeadingLinks.objectText(value) else { return }
-                for i in run.location..<NSMaxRange(run) { objects[i] = text }
-            }
+            for (location, attachment) in attachments { objects[location] = HeadingLinks.objectText(attachment) }
         }
         // (Checklists are only there for sums and counts to look in.)
         let looksInside = found.contains { [.sum, .count].contains($0.1.block.kind) }
@@ -136,9 +136,9 @@ extension NoteTextView {
             WidgetEngine.Widget(location: $0.0, kind: $0.1.block.kind, direction: $0.1.block.direction,
                                 count: $0.1.block.count, math: $0.1.block.math, sum: $0.1.block.sum, json: $0.1.block.json,
                                 doneFolded: $0.1.block.kind == .checklist && ownedStorage.attribute(.stCollapsed, at: $0.0, effectiveRange: nil) != nil)
-        }, tables: Dictionary(tableAttachments.map { ($0.0, $0.1.block.content.cells) },
+        }, tables: Dictionary(tables.map { ($0.0, $0.1.content.cells) },
                               uniquingKeysWith: { a, _ in a }),
-           headingCells: Dictionary(tableAttachments.map { ($0.0, $0.1.block.content.headingCells) }, uniquingKeysWith: { a, _ in a }),
+           headingCells: Dictionary(tables.map { ($0.0, $0.1.content.headingCells) }, uniquingKeysWith: { a, _ in a }),
            folded: foldedRanges, objects: objects)
 
         var changed: [Int] = []
@@ -210,7 +210,7 @@ extension NoteTextView {
         let oldHover = noteLayoutManager.hoveredSum
         noteLayoutManager.hoveredSum = hoveredSum.flatMap { sum in found.first { $0.1.block === sum }?.0 }
         updateSystemMathCompletion()
-        updateClipboardWatch()
+        updateClipboardWatch(known: found.filter { $0.1.block.kind == .paste }.count + tables.reduce(0) { $0 + $1.1.content.pasteWidgets.count })
         refreshChecklistHighlights()
 
         // A chip whose value changed may have changed width.

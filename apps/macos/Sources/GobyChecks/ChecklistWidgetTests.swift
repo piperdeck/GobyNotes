@@ -314,6 +314,32 @@ struct ChecklistWidgetTests {
         expect(count == counting)
     }
 
+    /// What lists of notes show and look through has the widgets' items in it, done or not, and so does a window's title.
+    func titlesSearchAndTags() throws {
+        let c = ChecklistNote(["[x] tea", "[ ] oat milk", "after"])
+        var note = NoteDocument.content(of: c.note.ownedStorage)
+        expect(note.title == "tea" && note.previewLines == ["tea", "oat milk", "after"], "\(note.title) \(note.previewLines)")
+        expect(note.matches(["oat", "after"]) && note.matches(["tea"]) && !note.matches(["coffee"]))
+
+        c.focus()
+        try c.type(" #shop")
+        c.list.insertTag("shop")
+        note = NoteDocument.content(of: c.note.ownedStorage)
+        expect(note.tags == ["shop"] && note.matches(["#sho"]) && note.previewLines.contains("oat milk #shop"), "\(note.tags) \(note.previewLines)")
+
+        let store = noteStore(FileManager.default.temporaryDirectory.appendingPathComponent("goby-list-title-\(UUID().uuidString)"))
+        store.load()
+        store.save(note)
+        let controller = NoteWindowController(note: note, store: store)
+        defer { controller.close() }
+        expect(controller.liveTitle == "tea", controller.liveTitle)
+        let view = try require(controller.textView.checklistViews.values.first)
+        controller.textView.perform(.toggleChecklistItem(at: UInt32(view.at), line: 0))
+        view.focus([NSRange(location: view.list.linePrefix(containing: 0).contentStart, length: 0)])
+        view.list.insertText("green ", replacementRange: NSRange(location: NSNotFound, length: 0))
+        expect(controller.liveTitle == "green tea" && controller.window?.title == "green tea", "\(controller.liveTitle) \(controller.window?.title ?? "")")
+    }
+
     /// In a note's window, with its library: the setting makes one, the title bar styles its text, and it's saved.
     func inANotesWindow() throws {
         let app = AppTests()
@@ -372,5 +398,5 @@ let checklistWidgetChecks: [(String, () throws -> Void)] = {
             ("arrowsGoInAndOut", t.arrowsGoInAndOut), ("leavingAndSplitting", t.leavingAndSplitting),
             ("selectionsAcrossItemsAreWhole", t.selectionsAcrossItemsAreWhole), ("formattingAndDissolving", t.formattingAndDissolving),
             ("inputMethods", t.inputMethods), ("foldsAndSaves", t.foldsAndSaves), ("twoWidgetsAndTypingAbove", t.twoWidgetsAndTypingAbove),
-            ("sumsAndExport", t.sumsAndExport), ("inANotesWindow", t.inANotesWindow), ("picture", t.picture)].map { ("ChecklistWidgetTests.\($0.0)", $0.1) }
+            ("sumsAndExport", t.sumsAndExport), ("titlesSearchAndTags", t.titlesSearchAndTags), ("inANotesWindow", t.inANotesWindow), ("picture", t.picture)].map { ("ChecklistWidgetTests.\($0.0)", $0.1) }
 }()

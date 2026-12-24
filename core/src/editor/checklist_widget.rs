@@ -550,7 +550,10 @@ fn pieces_change(c: &Content, at: usize, pieces: Vec<Piece>) -> (Change, Vec<Pla
 
 impl Editor {
     /// The list of the checklist widget at `at`: all of it, in order, Done or not.
-    pub fn checklist(&self, at: usize) -> Option<Content> { self.content.objects.get(&at).filter(|o| is_checklist(o)).map(content_in) }
+    pub fn checklist(&self, at: usize) -> Option<Content> {
+        let object = self.content.objects.get(&at).filter(|o| is_checklist(o))?;
+        Some(self.lists.borrow_mut().entry(at).or_insert_with(|| content_in(object)).clone())
+    }
 
     /// Where the note's checklist widgets are.
     pub fn checklists(&self) -> Vec<usize> { self.content.objects.iter().filter(|(_, o)| is_checklist(o)).map(|(at, _)| *at).collect() }

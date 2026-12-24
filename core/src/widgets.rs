@@ -168,7 +168,7 @@ pub struct Widget {
     pub math: MathOptions,
     pub sum: SumOptions,
     /// A checklist widget's lines, and whether each is in Done.
-    pub list: Vec<(Vec<u16>, bool)>,
+    pub list: std::rc::Rc<Vec<(Vec<u16>, bool)>>,
     /// A checklist widget's Done is folded.
     pub done_folded: bool,
 }
@@ -179,7 +179,7 @@ fn flag(o: Option<&Json>, key: &str, default: bool) -> bool { o.and_then(|o| o.g
 
 impl Widget {
     pub fn new(location: usize, kind: Kind, direction: Direction) -> Widget {
-        Widget { location, kind, direction, count: CountOptions::default(), math: MathOptions::default(), sum: SumOptions::default(), list: Vec::new(), done_folded: false }
+        Widget { location, kind, direction, count: CountOptions::default(), math: MathOptions::default(), sum: SumOptions::default(), list: Default::default(), done_folded: false }
     }
 
     /// A widget as a note file has it (format/NoteFormat.md, "Widget"), at `location`. A count was `:wc` before it
@@ -226,7 +226,7 @@ impl Widget {
             ignore_tables: flag(count, "ignoreTables", d.ignore_tables),
             ignore_checklist_widgets: flag(count, "ignoreChecklistWidgets", d.ignore_checklist_widgets),
         };
-        if kind == Kind::Checklist && let Some(json) = json.as_object() { w.list = crate::editor::list_lines(json); }
+        if kind == Kind::Checklist && let Some(json) = json.as_object() { w.list = crate::editor::list_lines(json).into(); }
         w
     }
 }
@@ -522,9 +522,14 @@ pub fn count(source: &dyn Lines, range: Span, options: &CountOptions, tables: &B
             // Widgets, images and links aren't matches. A pattern can span lines, so it reads them all at once.
             let text = lines.join("\n").replace(OBJECT_CHAR, " ");
             if options.pattern.is_empty() { return None; }
-            let regex = Regex::new(&format!("(?m{}){}", if options.ignore_case { "i" } else { "" }, options.pattern)).ok()?;
-            // Empty matches (`a*` between letters) aren't anything to count.
-            regex.find_iter(&text).map_while(Result::ok).filter(|m| m.end() > m.start()).count()
+            let pattern = format!("(?m{}){}", if options.ignore_case { "i" } else { "" }, options.pattern);
+            REGEXES.with(|cache| {
+                let mut cache = cache.borrow_mut();
+                if cache.len() > 100 { cache.clear(); }
+                // Empty matches (`a*` between letters) aren't anything to count.
+                let regex = cache.entry(pattern).or_insert_with_key(|p| Regex::new(p).ok()).as_ref()?;
+                Some(regex.find_iter(&text).map_while(Result::ok).filter(|m| m.end() > m.start()).count())
+            })?
         }
     })
 }
@@ -532,6 +537,8 @@ pub fn count(source: &dyn Lines, range: Span, options: &CountOptions, tables: &B
 thread_local! {
     /// What `count` has counted in a line, by its mode (and for characters, its options) and the line's text.
     static LINE_COUNTS: std::cell::RefCell<HashMap<u64, usize>> = std::cell::RefCell::new(HashMap::new());
+    /// The patterns `count` has compiled (none: it doesn't compile), which takes longer than most searches with them.
+    static REGEXES: std::cell::RefCell<HashMap<String, Option<Regex>>> = std::cell::RefCell::new(HashMap::new());
     /// The numbers in a line's text, where they are counted from its start (`numbers::find`), by its text.
     static LINE_NUMBERS: std::cell::RefCell<HashMap<u64, Vec<numbers::Found>>> = std::cell::RefCell::new(HashMap::new());
 }

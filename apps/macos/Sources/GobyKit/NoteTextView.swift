@@ -46,6 +46,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     weak var doneOf: ChecklistView?
     /// Each checklist widget's view, by its block, and whether the text has any (`positionChecklists`).
     var checklistViews: [ObjectIdentifier: ChecklistView] = [:]
+    /// What those views' lists were last told to go by (`ChecklistView.settings`).
+    var checklistSettings: [AnyHashable] = []
     var hasChecklists = false
     var isAskingAppKit = false
     /// The settings the core was last given.

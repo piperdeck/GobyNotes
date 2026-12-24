@@ -424,3 +424,30 @@ public struct NoteWidget: Codable, Equatable {
     }
 
 }
+
+// MARK: - What a checklist widget holds
+
+extension NoteWidget {
+    private var content: [String: JSONValue]? {
+        guard kind == .checklist, case .object(let content)? = extras.values["content"] else { return nil }
+        return content
+    }
+
+    /// A checklist's items, done or not, as a note of their own.
+    public var items: Note? {
+        guard var content else { return nil }
+        content["id"] = .string(UUID().uuidString)
+        content["formatVersion"] = .int(2)
+        if content["tags"] == nil { content["tags"] = .array([]) }
+        return (try? JSONEncoder().encode(content)).flatMap { try? NoteStore.decoder.decode(Note.self, from: $0) }
+    }
+
+    /// The names of the tags on a checklist's items, in order. (Read without its items: every note's are asked for at once.)
+    var listTags: [String] {
+        guard case .array(let tags)? = content?["tags"] else { return [] }
+        return tags.compactMap { tag -> (Int, String)? in
+            guard case .object(let tag) = tag, case .int(let location)? = tag["location"], case .string(let name)? = tag["name"] else { return nil }
+            return (location, name)
+        }.sorted { $0.0 < $1.0 }.map(\.1)
+    }
+}

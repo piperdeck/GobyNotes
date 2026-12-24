@@ -96,14 +96,7 @@ final class WidgetBlock: NSObject {
     }
 
     /// A checklist's items, as a note of their own.
-    var items: Note? {
-        guard kind == .checklist, let data = json.data(using: .utf8), let widget = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              var content = widget["content"] as? [String: Any] else { return nil }
-        content.merge(["id": UUID().uuidString, "formatVersion": 2]) { $1 }
-        if content["tags"] == nil { content["tags"] = [] }
-        guard let note = try? JSONSerialization.data(withJSONObject: content) else { return nil }
-        return try? NoteStore.decoder.decode(Note.self, from: note)
-    }
+    var items: Note? { noteWidget(at: 0).items }
 
     /// Makes a checklist what the core says it is now.
     func take(checklist json: String) { (given, savedJSON) = (json, json); revision += 1 }

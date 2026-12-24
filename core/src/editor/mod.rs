@@ -231,6 +231,8 @@ pub struct Editor {
     is_checklist: bool,
     /// What math works out (`math`), kept until a change.
     worked_out: std::cell::RefCell<Option<crate::widgets::Results>>,
+    /// The checklist widgets read since the last change, by where they are: an edit in one reads it several times.
+    lists: std::cell::RefCell<std::collections::BTreeMap<usize, Content>>,
     /// Closers put in by pairing, which typing the closer steps over.
     closers: BTreeSet<usize>,
     /// Where bullets made by typing `- ` left their carets: `[` typed there makes one a checklist item.
@@ -318,7 +320,7 @@ impl Editor {
 impl Editor {
     pub fn new(content: Content, settings: Settings) -> Editor {
         Editor {
-            content, settings, is_cell: false, is_checklist: false, worked_out: Default::default(), closers: BTreeSet::new(), dash_bullets: Vec::new(), typing: None, undo: Vec::new(), redo: Vec::new(),
+            content, settings, is_cell: false, is_checklist: false, worked_out: Default::default(), lists: Default::default(), closers: BTreeSet::new(), dash_bullets: Vec::new(), typing: None, undo: Vec::new(), redo: Vec::new(),
             run_broken: false, output: Vec::new(), pending: Vec::new(), step_before: Vec::new(), effects: Vec::new(),
             guarded: Vec::new(), refused: false, several: false, held: None, trigger_changes: 0, cell_cursors: None, entering: Vec::new(),
             journal: Journal::default(), receiving: false,
@@ -525,6 +527,7 @@ impl Editor {
             if let Some(before) = before { self.check_documents(before, c); }
         }
         *self.worked_out.borrow_mut() = None;
+        self.lists.borrow_mut().clear();
         let end = c.at + c.removed;
         self.closers = std::mem::take(&mut self.closers).into_iter()
             .filter(|p| *p < c.at || *p >= end).map(|p| c.map(p)).collect();
