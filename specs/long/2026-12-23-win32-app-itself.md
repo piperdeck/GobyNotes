@@ -18,7 +18,7 @@ Step 2 of "Next" in [apps/windows.md](../apps/windows.md): the library, one runn
 
 ## Installing
 
-`apps\windows\scripts\install.cmd` puts it in `%LOCALAPPDATA%\Programs\Goby-test`, as "Goby-test" in the Start menu, beside the Qt app. **It hasn't been run yet.**
+`apps\windows\scripts\install.cmd` puts it in `%LOCALAPPDATA%\Programs\Goby-test`, as "Goby-test" in the Start menu, beside the Qt app. Run in the VM on 2026-12-23, first with nothing there and then over the running copy, which it quit and replaced.
 
 ## Checked
 
