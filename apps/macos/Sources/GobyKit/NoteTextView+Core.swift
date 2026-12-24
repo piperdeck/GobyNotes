@@ -2,7 +2,7 @@ import AppKit
 import GobyCore
 import GobyRust
 
-// A note's structure, from the Rust core (`OpenNote`, core/src/open_note.rs; specs/initiatives/rust-core.md, step 5):
+// A note's structure, from the Rust core (`OpenNote`, core/src/open_note.rs; specs/old/rust-core.md, step 5):
 // its fenced code blocks, folds, quote runs and numbered items.
 //
 // The open note's editor keeps one up to date: every edit to its text storage, its characters and its paragraphs' line

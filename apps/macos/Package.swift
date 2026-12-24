@@ -10,7 +10,7 @@ let package = Package(
     dependencies: [.package(url: "https://github.com/sparkle-project/Sparkle", from: "2.6.0")],
     targets: [
         // The note model, parsers and engines, with nothing but Foundation, to share with an iOS app.
-        // The Rust core (core/, specs/initiatives/rust-core.md): `core/scripts/build.sh mac` builds the XCFramework and
+        // The Rust core (core/, specs/old/rust-core.md): `core/scripts/build.sh mac` builds the XCFramework and
         // generates GobyRust's Swift.
         .binaryTarget(name: "GobyCoreFFI", path: "../../core/build/apple/GobyCoreFFI.xcframework"),
         .target(name: "GobyRust", dependencies: ["GobyCoreFFI"], swiftSettings: settings),

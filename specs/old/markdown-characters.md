@@ -1,8 +1,8 @@
-> **Old spec (moved here 2026-12-13).** Finished: the Mac keeps line styles beside its text, and formatVersion 2 is merged into `main` and released in 0.6. Android's editor and sync mapping 2 carry on in [initiatives/rust-core.md](../initiatives/rust-core.md).
+> **Old spec (moved here 2026-12-13).** Finished: the Mac keeps line styles beside its text, and formatVersion 2 is merged into `main` and released in 0.6. Android's editor and sync mapping 2 carry on in [old/rust-core.md](rust-core.md).
 
 # Initiative: Markdown characters out of the text
 
-**Decided 2026-12-12:** this initiative ends with the Mac. Android isn't usable yet, so its editor waits until it's built on the [Rust core](../initiatives/rust-core.md), and sync mapping 2 is written once, in the core (its step 2), instead of in Swift, Kotlin and the server first. See rust-core.md, "Taken over from Markdown characters".
+**Decided 2026-12-12:** this initiative ends with the Mac. Android isn't usable yet, so its editor waits until it's built on the [Rust core](rust-core.md), and sync mapping 2 is written once, in the core (its step 2), instead of in Swift, Kotlin and the server first. See rust-core.md, "Taken over from Markdown characters".
 
 **Goal:** a note's text holds only what's shown. Line styles (headings, quotes, bullets, checklist items, numbered items) are stored beside the text rather than as characters in it, as [features/formatting.md](../features/formatting.md), "Markdown characters", describes. Code's backticks and fences stay in the text.
 
@@ -51,9 +51,9 @@ The spike ([long/2026-12-05-automerge-storage-spike.md](../long/2026-12-05-autom
 | 1 | The rule in the feature specs, and this plan | Done 2026-12-05 |
 | 1.5 | Storage spike: Automerge-only storage against JSON, blocks in both bindings | Done 2026-12-05 (`cross-platform/formatting/spike`) |
 | 2 | formatVersion 2 files: `format/`, and both apps reading and writing it, converting at the file | Done 2026-12-05 (`cross-platform/formatting/changes-2`) |
-| 3 | Editors keep styles beside their text. Typed Markdown characters thrown away, no hidden heading marks, Plain Copy without them | Mac done 2026-12-06 (`cross-platform/formatting/markdown-phase-out`, unmerged). Android's moved to the [Rust core](../initiatives/rust-core.md) |
+| 3 | Editors keep styles beside their text. Typed Markdown characters thrown away, no hidden heading marks, Plain Copy without them | Mac done 2026-12-06 (`cross-platform/formatting/markdown-phase-out`, unmerged). Android's moved to the [Rust core](rust-core.md) |
 | 4 | ~~The Mac's automerge-swift fork reading blocks~~ | Dropped 2026-12-12: the Mac moves to the core's mapping instead |
-| 5 | Sync mapping 2 (blocks) and protocol 2 | Moved 2026-12-12 to the [Rust core](../initiatives/rust-core.md), step 2, with the two skipped server tests |
+| 5 | Sync mapping 2 (blocks) and protocol 2 | Moved 2026-12-12 to the [Rust core](rust-core.md), step 2, with the two skipped server tests |
 | 6 | Merge the branches below into `main`, `specs/apps/macos.md` updated, and release the Mac. Android keeps converting at the file, and sync stays on mapping 1, so no app is cut off | Merged 2026-12-12 (with `cross-platform/tags/changes`), released in 0.6 (2026-12-13) |
 
 ## Step 2: what was built

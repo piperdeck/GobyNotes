@@ -2,7 +2,7 @@ import Foundation
 import GobyCore
 import GobyRust
 
-// What every widget shows comes from the Rust core (core/src/widgets.rs; specs/initiatives/rust-core.md, step 6): the
+// What every widget shows comes from the Rust core (core/src/widgets.rs; specs/old/rust-core.md, step 6): the
 // open editor asks its own `OpenNote`, and other text gets one made for it.
 
 extension WidgetEngine {

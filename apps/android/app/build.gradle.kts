@@ -22,7 +22,7 @@ android {
         versionCode = 1
         versionName = gobyVersion
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        // The Rust core is built for 64-bit only (specs/initiatives/rust-core.md, decided 2026-12-13).
+        // The Rust core is built for 64-bit only (specs/old/rust-core.md, decided 2026-12-13).
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
 
@@ -30,7 +30,7 @@ android {
     testOptions { unitTests.isReturnDefaultValues = true }
     // The shared format fixtures, for the instrumented editor tests.
     sourceSets["androidTest"].assets.directories += "../../../format/fixtures/notes"
-    // The Rust core (core/, specs/initiatives/rust-core.md), built by buildRustCore below: its .so files and Kotlin bindings.
+    // The Rust core (core/, specs/old/rust-core.md), built by buildRustCore below: its .so files and Kotlin bindings.
     sourceSets["main"].jniLibs.directories += "build/rust/jniLibs"
     sourceSets["main"].kotlin.directories += "build/rust/kotlin"
 }

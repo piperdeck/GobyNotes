@@ -1,6 +1,6 @@
 # Sync on the Rust core (2026-12-13)
 
-Branch `cross-platform/sync/changes-2`: step 2 of [the Rust core](../initiatives/rust-core.md). Every app and the server now sync through one implementation in `core/`, speaking sync mapping 2 and protocol 2 (`format/SyncFormat.md`).
+Branch `cross-platform/sync/changes-2`: step 2 of [the Rust core](../old/rust-core.md). Every app and the server now sync through one implementation in `core/`, speaking sync mapping 2 and protocol 2 (`format/SyncFormat.md`).
 
 ## What changed
 

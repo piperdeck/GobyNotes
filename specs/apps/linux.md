@@ -4,7 +4,7 @@
 
 ## Plan
 
-- A Qt front end on the Rust core ([initiatives/rust-core.md](../initiatives/rust-core.md)), shared with [Windows](windows.md).
+- A Qt front end on the Rust core ([core/README.md](../../core/README.md)), shared with [Windows](windows.md).
 - Notes are windows, as on the Mac, so [pinning](../features/pinning.md) and [collapsed notes](../features/collapsed-notes.md) apply where the desktop allows. Floating above other windows depends on the window manager (X11 and Wayland compositors differ), which the spec needs to settle; Qt can't override it on Wayland.
 - Follows the desktop's conventions for look and interaction, as far as Qt allows.
 - Syncs through Goby Server like the other apps.
@@ -17,5 +17,5 @@ None built.
 
 - 2026-12-02 — Planned in [old/monorepo.md](../old/monorepo.md).
 - 2026-12-04 — Added as a future platform, with this placeholder spec.
-- 2026-12-11 — Plan changed: Qt on the Rust core, shared with Windows ([initiatives/rust-core.md](../initiatives/rust-core.md)).
+- 2026-12-11 — Plan changed: Qt on the Rust core, shared with Windows ([old/rust-core.md](../old/rust-core.md)).
 - 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).

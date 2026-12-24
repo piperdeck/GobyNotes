@@ -1,4 +1,4 @@
-> **Old initiative (moved here 2026-12-13).** Its phases are done or tracked elsewhere: sync shipped in 0.6 ([old/server-sync.md](server-sync.md), step 5); the gaps and features not built are in each feature's section of [apps/android.md](../apps/android.md); the polish is that spec's last section; what's next for Android is in the roadmap (`specs/project.md`) and [initiatives/rust-core.md](../initiatives/rust-core.md).
+> **Old initiative (moved here 2026-12-13).** Its phases are done or tracked elsewhere: sync shipped in 0.6 ([old/server-sync.md](server-sync.md), step 5); the gaps and features not built are in each feature's section of [apps/android.md](../apps/android.md); the polish is that spec's last section; what's next for Android is in the roadmap (`specs/project.md`) and [old/rust-core.md](rust-core.md).
 
 # Initiative: Stickler for Android
 

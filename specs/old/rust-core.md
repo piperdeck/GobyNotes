@@ -1,3 +1,5 @@
+> **Old initiative (moved here 2026-12-23).** Finished: every app (Mac, Android, Windows) and the server run on the Rust core in `core/`, with the note model, parsers, widgets, the editing rules and undo, the library of Automerge documents and sync (protocol 3) written once, released in 0.9. Piper called it done with Windows still being built and iOS not started. What it left open is in other specs: the core's design rules in [core/README.md](../../core/README.md) ("Design"); Windows' All Notes, settings, sync and note window in [apps/windows.md](../apps/windows.md); iOS (step 8) in [apps/ios.md](../apps/ios.md); the web client in [apps/web.md](../apps/web.md) and Linux in [apps/linux.md](../apps/linux.md); the stuck "Connecting…" in [apps/macos.md](../apps/macos.md). Read this for the plan, the decisions and how each step went.
+
 # Initiative: one engine in Rust, native front ends
 
 ## Steps
@@ -27,32 +29,9 @@ Extract, don't rewrite. Each step moves one piece into `core/`, replacing Androi
 
 **State (2026-12-20):** steps 1, 2, 4, 5 and 6 are done, in `main` and released (the last of them in the Mac's 0.7.2 and Android's 0.7.3) and pushed. **Windows (step 7) is under way:** the edit API is finished (all five phases: the rules and undo in the core, and Windows, the Mac and Android on it), merged into `main` on 2026-12-20 and released in the Mac's 0.7.3 and Android's 0.7.4 ([edit-api.md](../old/edit-api.md)). Windows' Qt app has a note's editor but nothing around it yet (All Notes, settings, sync: [windows.md](../apps/windows.md), "What's built"). Step 3 is decided (Automerge documents as the library with a JSON copy beside each, and the links table for [Linked from](../features/linked-from.md); "Decided (2026-12-14)") and is built as step 7.5, after Windows and before iOS (step 8), as the roadmap in `specs/project.md` orders them. The initiative took over [markdown-characters](../old/markdown-characters.md)'s last steps (see "Taken over from Markdown characters").
 
-## The shape
+## The shape, the engine's boundary and the API rules
 
-- **`core/`**, one Rust crate (or a few), with bindings:
-  - **UniFFI** for Swift (Mac, iOS) and Kotlin (Android).
-  - **`cxx`** for Qt (Windows, Linux), since UniFFI doesn't generate C++ (decided 2026-12-14, [windows.md](../apps/windows.md), decision 3).
-  - **wasm-bindgen** for the browser ([web](../apps/web.md)) and for the server, which runs on Node.
-- **Native front ends** on the Mac (AppKit), iOS (UIKit) and Android (the custom `EditText`), because the editor is the product. Text input, keyboards, accessibility and the platform's look are where cross-platform toolkits fall short, and worst on phones.
-- **Windows and Linux** share one Qt front end ([Windows](../apps/windows.md), [Linux](../apps/linux.md)). Qt isn't used on the Mac, phones or the web.
-- **The web** is the core built to WebAssembly, with a browser editor ([web.md](../apps/web.md)).
-- **The format's fixtures** (`format/fixtures`) are the core's conformance tests. The format's rules don't change: unknown data is kept and written back unchanged.
-
-## Where the engine ends and the front end begins
-
-The engine decides **what** the note is and what an edit does. The front end decides **how** it looks, and reports what the person did.
-
-- **Engine:** the note model and its JSON, parsing, widget evaluation (sum, count, math, variables, the table of contents, the graph's data), tracking what each widget depends on, and the editing rules. The editing rules are "given this text, selection and key, here's the edit", covering things like Enter in a list, auto-pairing, indenting and breaking out.
-- **Engine → front end:** a **display model** for each object, with no pixels in it: its kind, label, value text, state (such as an error) and colour *roles* (not colours). After each edit, the engine also says which widgets changed.
-- **Front end:** the text view, fonts, input and the keyboard (IME), and the U+FFFC attachments and spans that draw the display model, measured and drawn natively. Also selection, dark mode, accessibility labels, hit-testing, popovers and sheets.
-- **Front end → engine:** **actions**, such as tapping a widget, changing its options or pasting. Each returns new object JSON or an edit to apply. The front end never changes a note's data itself.
-- **No images or HTML from the engine.** Images break fonts, dark mode, screen resolution and accessibility. HTML would force a web view into every editor.
-
-### API rules
-
-- **Positions are UTF-16 offsets**, as in the format and `/api/live`. Swift's `NSString`, Kotlin and JavaScript count in UTF-16, while Rust counts in UTF-8 bytes, so the core converts in one place.
-- **Front ends send edits, not the whole note**, once per keystroke at most. UniFFI copies data across the boundary, so many small calls, or the whole note on each keystroke, would show up in typing speed.
-- **Performance isn't the reason for this initiative.** Typing speed is mostly text layout and drawing, which stay native. Widget maths takes microseconds in any language. Redrawing only the widgets that changed comes from dependency tracking, which could be added to the current apps too. Measure with the Mac's `TypingPerf` before and after each step.
+Moved to [core/README.md](../../core/README.md) ("Design") on 2026-12-23, when the initiative finished: they're the core's rules, still current.
 
 ## How each step went
 
@@ -74,7 +53,7 @@ Piper decided (2026-12-21):
 - Builds and checks only: nothing is installed from it.
 - The merge is done there too, when Piper asks, and the worktree is removed afterwards.
 - The apps are installed from `main` after the merge.
-- It's several sessions' work, with `specs/initiatives/rust-core.md` updated at the end of each one.
+- It's several sessions' work, with `specs/old/rust-core.md` updated at the end of each one.
 
 #### Design
 
@@ -152,7 +131,7 @@ Piper decided (2026-12-21):
 
 This plan file isn't seen by later sessions, so the plan is kept in the repository.
 
-- **First commit in the worktree:** this plan goes into `specs/initiatives/rust-core.md` as "Step 7.5: the plan" (the decisions above, the design and the order of work). Under it goes "Step 7.5: where it's got to", which stays empty until the first handover. The step's row in the table points to both.
+- **First commit in the worktree:** this plan goes into `specs/old/rust-core.md` as "Step 7.5: the plan" (the decisions above, the design and the order of work). Under it goes "Step 7.5: where it's got to", which stays empty until the first handover. The step's row in the table points to both.
 - **"Prepare for handover"** (Piper, at a session's end):
   - Everything is committed on the branch, with no work left uncommitted and nothing half-done that hasn't been committed or written down.
   - "Where it's got to" is updated: the worktree and branch, the date, and what's done, with the commits.
@@ -160,7 +139,7 @@ This plan file isn't seen by later sessions, so the plan is kept in the reposito
   - Which tests pass and which fail, with the command that runs them.
   - The choices made without asking, and anything learned that the next session would otherwise rediscover.
   - The initiative's changes list gets an entry. The handover's update is committed on the branch, so it's in the worktree's copy of `rust-core.md`.
-- **"Continue rust-core.md":** read `specs/project.md`, then `specs/initiatives/rust-core.md` **from the worktree** (`.worktrees/rust-core-7.5`, since `main`'s copy doesn't have the progress), then the specs it names. Check the branch and `git status` match the handover, run the tests it lists, and carry on from "Next".
+- **"Continue rust-core.md":** read `specs/project.md`, then `specs/old/rust-core.md` **from the worktree** (`.worktrees/rust-core-7.5`, since `main`'s copy doesn't have the progress), then the specs it names. Check the branch and `git status` match the handover, run the tests it lists, and carry on from "Next".
 - Both phrases go in Claude's memory as a feedback memory, so they're understood in any session.
 
 #### Order of work (a commit or more each)
@@ -592,3 +571,4 @@ The questions it set out with:
 - 2026-12-23 — Fixes after 7.5, found trying 7.6 by hand (`cross-platform/rust-core/bugs-2`): an editor open on a note at its first sync went on from the personal document `adopt` replaced (`write_edit` takes that document's heads when the editor's aren't in it), where every edit had failed with "invalid hash"; and the Mac opened a note's editor with smart checklists off, so opening a note took its Done sections apart and put them back, which doubled lines when two devices did it at once (one real note gained about 80 duplicated lines). Plus the Mac fixes in `specs/apps/macos.md`.
 - 2026-12-22 — Step 7.6 decided and started: the protocol in the core on both ends (the server through WebAssembly), the server's documents in a new layout, and a cut-over to protocol 3. See "Step 7.6: the plan".
 - 2026-12-23 — Step 7.6 done and merged (`cross-platform/rust-core/changes-8`), released in 0.9: protocol 3, Goby's own, with the core on both ends; the server on the core's WebAssembly `SyncServer`, its documents migrated once. See [long/2026-12-23-protocol-3.md](../long/2026-12-23-protocol-3.md).
+- 2026-12-23 — Finished and moved to `old/`; the design rules moved to `core/README.md`.

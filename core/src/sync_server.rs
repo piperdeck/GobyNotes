@@ -1,7 +1,7 @@
 //! The server's side of protocol 3 (`/api/ws`), run by Goby Server through WebAssembly (`wasm::SyncServer`): its
 //! documents in memory and each connection's sync states. It never reaches out: the server hands in a document's
 //! stored chunks before it's used (`needs`, `load`) and the permission each message is checked against, and each call
-//! gives back what to send, which documents changed and what to store (specs/initiatives/rust-core.md, step 7.6).
+//! gives back what to send, which documents changed and what to store (specs/old/rust-core.md, step 7.6).
 //!
 //! A document is stored as the apps' library stores one: `snapshot/<n>` and the `incremental/<n>` chunks written
 //! after it, folded into a new snapshot every `COMPACT_AT` chunks, `n` only ever rising.

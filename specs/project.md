@@ -67,9 +67,9 @@ Every spec file ends with a `## Changes` section: a list, newest last, of what c
 Decided 2026-12-12. The goal is **four people using Goby every day**, who between them need sync (on a self-hosted server), Android, Windows and iOS. Their use will show which way to go next, so nothing beyond this is planned.
 
 1. ~~**Finish [Markdown characters](old/markdown-characters.md) on the Mac**, and merge it.~~ Done 2026-12-13. Android's editor and sync mapping 2 wait for the Rust core (decided 2026-12-12: Android isn't usable yet, and the core's mapping replaces the Swift and Kotlin ones).
-2. ~~**Android with sync**~~ Done 2026-12-13, on the Rust core (with the Mac moved onto it too). For Piper and their best friend: the [Rust core](initiatives/rust-core.md)'s spike, mapping version 2 and storage (steps 1–3), then Android's sync on them ([server-sync](old/server-sync.md), step 5).
-3. **Windows**: the core's model (steps 4–6, done 2026-12-14), tried on Android first, then the editing rules and undo in the core and a Qt front end on them (step 7). The edit API is done and merged (2026-12-20): every editing rule and undo are in the core, the Mac and Android edit through it, and Windows has a first editor window on it ([old/edit-api.md](old/edit-api.md)). Then (2026-12-22) every app's notes became the core's library of Automerge documents (rust-core step 7.5). Next, Windows' All Notes, settings, sync and note window.
-4. **iOS**: on the core (step 8), using the editing rules and undo Windows moved into it.
+2. ~~**Android with sync**~~ Done 2026-12-13, on the Rust core (with the Mac moved onto it too). For Piper and their best friend: the [Rust core](old/rust-core.md)'s spike, mapping version 2 and storage (steps 1–3), then Android's sync on them ([server-sync](old/server-sync.md), step 5).
+3. **Windows**: the core's model (steps 4–6, done 2026-12-14), tried on Android first, then the editing rules and undo in the core and a Qt front end on them (step 7). The edit API is done and merged (2026-12-20): every editing rule and undo are in the core, the Mac and Android edit through it, and Windows has a first editor window on it ([old/edit-api.md](old/edit-api.md)). Then (2026-12-22) every app's notes became the core's library of Automerge documents, and (2026-12-23, in 0.9) sync became Goby's own protocol 3 with the core on both ends; that finished the [Rust core](old/rust-core.md) initiative. Next, Windows' All Notes, settings, sync and note window ([apps/windows.md](apps/windows.md)).
+4. **iOS**: on the core, using the editing rules and undo Windows moved into it ([apps/ios.md](apps/ios.md)).
 
 Each step leaves every app building and shippable. Not on the roadmap: the web app, hosted Goby Sync and end-to-end encryption (needed before hosting), Linux. **Aspirational, if there's ever a team:** [P2P sync](features/p2p-sync.md) and [Markdown folders](features/markdown-folders.md) through [Goby Monitor](apps/monitor.md).
 
@@ -123,7 +123,7 @@ apps/
   android/            the Android app (Kotlin, Compose, a custom EditText)
   server/             Goby Server (TypeScript on Node, in Docker)
   ios/, windows/, linux/, web/, monitor/   later
-core/                 the Rust core every app is moving onto (initiatives/rust-core.md)
+core/                 the Rust core every app is built on (core/README.md)
 spikes/automerge/     the Automerge spike and the multi-client sync simulation
 scripts/
   check-all.sh        every app's tests and the format checks
@@ -138,7 +138,7 @@ Changing the note format, the sync mapping, the protocol or the synced settings 
 
 ### Shared code
 
-The plan ([initiatives/rust-core.md](initiatives/rust-core.md)) is one Rust core in `core/` for every app, holding a note's logic, the sync mapping and sync itself, the editing rules and undo. Front ends are native on the Mac, iOS and Android, Qt on Windows and Linux, and the browser on the web. It started on 2026-12-13: `core/` builds for the Mac, Android and WebAssembly (`core/README.md`), and since 2026-12-13 every app and the server sync through it; everything else is still written in each platform's own language, sharing the format and the fixtures. Building the Mac and Android apps needs the Rust toolchain.
+One Rust core in `core/` for every app, holding a note's logic: loading and writing notes, the parsers, widgets, the editing rules and undo, the library of Automerge documents, the sync mapping and sync itself (protocol 3, on both ends: the server runs it through WebAssembly). Front ends are native on the Mac, iOS and Android, Qt on Windows and Linux, and the browser on the web; they draw and report what the person did, and never change a note except through the core. Its design rules and how to build it are in `core/README.md`; how it came about in [old/rust-core.md](old/rust-core.md) (finished 2026-12-23, released in 0.9). Building any app needs the Rust toolchain.
 
 ## Versions
 
@@ -158,8 +158,8 @@ Merge only when Piper asks. Always `git merge --no-ff` (even when asked to fast-
 - 2026-12-04 — The specs library: `specs/` reorganised into features, apps, initiatives, long and old, with the specs as the source of truth instead of the Mac app, and branches named `<platform>/<feature>/<kind>`. See [long/2026-12-04-specs-reorg.md](long/2026-12-04-specs-reorg.md).
 - 2026-12-04 — Working rules moved here from Claude's memory: worktrees, not rewording pushed commits, pushing, merging only when asked, and saying what's ready.
 - 2026-12-04 — Linux added as a future platform ([apps/linux.md](apps/linux.md)).
-- 2026-12-11 — A Rust core for every app proposed ([initiatives/rust-core.md](initiatives/rust-core.md)); not decided.
-- 2026-12-11 — Shared code: the Rust core with native front ends is the plan for every app ([initiatives/rust-core.md](initiatives/rust-core.md)).
+- 2026-12-11 — A Rust core for every app proposed ([old/rust-core.md](old/rust-core.md)); not decided.
+- 2026-12-11 — Shared code: the Rust core with native front ends is the plan for every app ([old/rust-core.md](old/rust-core.md)).
 - 2026-12-12 — Planned: P2P sync, Markdown folders, and Stickler Monitor as an app of its own.
 - 2026-12-12 — A roadmap: Markdown characters, Android with sync, Windows, iOS, for four daily users; P2P and Stickler Monitor aspirational; a checklist for getting builds to testers.
 - 2026-12-12 — Roadmap: Markdown characters ends with the Mac; Android's editor without markers and sync mapping 2 move into the Rust core.
@@ -167,7 +167,7 @@ Merge only when Piper asks. Always `git merge --no-ff` (even when asked to fast-
 - 2026-12-13 — The Rust core started: `core/` in the repository, built by the Mac's and Android's builds and by `scripts/check-all.sh`.
 - 2026-12-13 — Roadmap step 1 done: Markdown characters finished, its initiative moved to `old/`.
 - 2026-12-14 — Windows code signing put off until paying customers are near.
-- 2026-12-14 — The server-sync initiative finished and moved to `old/` (Android with sync and the server deployed); what it left open is in features/sync.md, sharing.md, paste-widget.md and initiatives/rust-core.md.
+- 2026-12-14 — The server-sync initiative finished and moved to `old/` (Android with sync and the server deployed); what it left open is in features/sync.md, sharing.md, paste-widget.md and old/rust-core.md.
 - 2026-12-14 — Planned: updates that reach testers by themselves, before the first beta tester ([initiatives/ota-updates.md](initiatives/ota-updates.md)).
 - 2026-12-14 — Android's device tests run on the `stickler` emulator instead of Piper's Pixel, started at the start of Android work and shut down when it's merged; the updated build is still installed on the Pixel.
 - 2026-12-14 — Roadmap step 3: the core's model for Windows (rust-core steps 4–6) done; the Qt front end (step 7) is next.
@@ -180,3 +180,4 @@ Merge only when Piper asks. Always `git merge --no-ff` (even when asked to fast-
 - 2026-12-21 — The host of the server's deployment is no longer named in the specs.
 - 2026-12-21 — The rename to Goby finished; its initiative moved to `old/`, with the name check that's left in "Getting it to testers".
 - 2026-12-21 — Testers get releases, not `main`: the Mac testers' script that built `main` is gone, and pushing ships nothing.
+- 2026-12-23 — The Rust core initiative finished and moved to `old/` (every app and the server on the core, released in 0.9), with Windows still under way and iOS not started; the core's design rules moved to `core/README.md`.

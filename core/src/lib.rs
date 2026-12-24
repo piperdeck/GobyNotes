@@ -1,4 +1,4 @@
-//! Goby's core: a note's logic, written once for every app (specs/initiatives/rust-core.md).
+//! Goby's core: a note's logic, written once for every app (specs/old/rust-core.md).
 //! The apps call it through UniFFI (sync: `ffi`); the server through WebAssembly (`wasm`).
 
 use automerge::transaction::{CommitOptions, Transactable};

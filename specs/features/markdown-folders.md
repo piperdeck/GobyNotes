@@ -16,7 +16,7 @@ A folder of Markdown files, such as an Obsidian vault, kept in step with Goby no
 - **Round trips are stable:** Goby → Markdown → Goby leaves a note unchanged, and Markdown → Goby → Markdown leaves a file unchanged once Monitor has written it once. Without this, Monitor and Goby would keep rewriting each other's work. Every fixture checks it.
 - Changes reach the person's other devices through whichever [sync](sync.md) they use. Monitor is a device of its own: signed in to Goby Server, or a [P2P](p2p-sync.md) peer.
 - **One Monitor per folder.** A folder that's itself synced (Dropbox, iCloud Drive, Obsidian Sync) and watched by Monitor on two computers would apply every edit twice. Monitor marks the folder as its own, and refuses a folder another Monitor already has.
-- On Mac, Windows and Linux. Not on Android or iOS. Goby apps watch only their own notes' JSON files (planned: [rust-core](../initiatives/rust-core.md), "Decided (2026-12-14)"), never Markdown folders.
+- On Mac, Windows and Linux. Not on Android or iOS. Goby apps never watch Markdown folders; since 2026-12-21 notes have no JSON copy to watch either (they're the core's Automerge documents), so plain-text editing of notes comes back only through Monitor.
 
 ## Questions to settle
 
@@ -31,3 +31,4 @@ A folder of Markdown files, such as an Obsidian vault, kept in step with Goby no
 - 2026-12-12 — Set aside as aspirational, until there's a team.
 - 2026-12-14 — Stickler apps will watch their own notes' JSON files (rust-core, decided 2026-12-14); Markdown folders stay Monitor's.
 - 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).
+- 2026-12-23 — Corrected: the apps don't watch their notes' JSON files (that plan was dropped on 2026-12-21, with the JSON copy).

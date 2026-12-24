@@ -1,11 +1,38 @@
 # Goby's core
 
-A note's logic, written once in Rust, for every app: see [specs/initiatives/rust-core.md](../specs/initiatives/rust-core.md). So far:
+A note's logic, written once in Rust, for every app, on which every app's front end is built (how it came about: [specs/old/rust-core.md](../specs/old/rust-core.md)). What's in it:
 
 - `src/sync.rs`: the note ↔ Automerge mapping (`format/SyncFormat.md`, mapping version 2), which the server reads through the WebAssembly build.
 - Syncing with Goby Server (not in the WebAssembly build): `src/api.rs` (the HTTP API), `src/engine.rs` (each note's documents, synced over `src/connection.rs` with protocol 3, `src/protocol.rs`), `src/live.rs` (`/api/live`) and `src/session.rs` (a signed-in device: status, presence, notices, pausing, synced settings, signing out). An app supplies `Host`: its notes, images and storage, and it's told what changed.
 - `src/ffi.rs`: sync as the apps call it through UniFFI (`Server`, `startSync`, `SyncClient`, with `Host` as a foreign trait), on a Tokio runtime the core owns. `src/lib.rs` keeps step 1's small API too.
 - TLS everywhere trusts what the device trusts (`rustls-platform-verifier`). On Android, the app must hand it a JNI context first (rust-core step 2).
+
+## Design
+
+- **`core/`**, one Rust crate (or a few), with bindings:
+  - **UniFFI** for Swift (Mac, iOS) and Kotlin (Android).
+  - **`cxx`** for Qt (Windows, Linux), since UniFFI doesn't generate C++ (decided 2026-12-14, [windows.md](../specs/apps/windows.md), decision 3).
+  - **wasm-bindgen** for the browser ([web](../specs/apps/web.md)) and for the server, which runs on Node.
+- **Native front ends** on the Mac (AppKit), iOS (UIKit) and Android (the custom `EditText`), because the editor is the product. Text input, keyboards, accessibility and the platform's look are where cross-platform toolkits fall short, and worst on phones.
+- **Windows and Linux** share one Qt front end ([Windows](../specs/apps/windows.md), [Linux](../specs/apps/linux.md)). Qt isn't used on the Mac, phones or the web.
+- **The web** is the core built to WebAssembly, with a browser editor ([web.md](../specs/apps/web.md)).
+- **The format's fixtures** (`format/fixtures`) are the core's conformance tests. The format's rules don't change: unknown data is kept and written back unchanged.
+
+### Where the engine ends and the front end begins
+
+The engine decides **what** the note is and what an edit does. The front end decides **how** it looks, and reports what the person did.
+
+- **Engine:** the note model and its JSON, parsing, widget evaluation (sum, count, math, variables, the table of contents, the graph's data), tracking what each widget depends on, and the editing rules. The editing rules are "given this text, selection and key, here's the edit", covering things like Enter in a list, auto-pairing, indenting and breaking out.
+- **Engine → front end:** a **display model** for each object, with no pixels in it: its kind, label, value text, state (such as an error) and colour *roles* (not colours). After each edit, the engine also says which widgets changed.
+- **Front end:** the text view, fonts, input and the keyboard (IME), and the U+FFFC attachments and spans that draw the display model, measured and drawn natively. Also selection, dark mode, accessibility labels, hit-testing, popovers and sheets.
+- **Front end → engine:** **actions**, such as tapping a widget, changing its options or pasting. Each returns new object JSON or an edit to apply. The front end never changes a note's data itself.
+- **No images or HTML from the engine.** Images break fonts, dark mode, screen resolution and accessibility. HTML would force a web view into every editor.
+
+### API rules
+
+- **Positions are UTF-16 offsets**, as in the format and `/api/live`. Swift's `NSString`, Kotlin and JavaScript count in UTF-16, while Rust counts in UTF-8 bytes, so the core converts in one place.
+- **Front ends send edits, not the whole note**, once per keystroke at most. UniFFI copies data across the boundary, so many small calls, or the whole note on each keystroke, would show up in typing speed.
+- **Performance isn't why there is a core.** Typing speed is mostly text layout and drawing, which stay native. Widget maths takes microseconds in any language. Redrawing only the widgets that changed comes from dependency tracking, which could be added to the current apps too. Measure with the Mac's `TypingPerf` before and after each step.
 
 ## Setup (once)
 

@@ -1,6 +1,6 @@
 # Linked from
 
-**The core's half is built** (2026-12-22, with the core's note library, [rust-core](../initiatives/rust-core.md) step 7.5): the links table, `NoteLibrary.linked_from(id)` and the `links_changed` notice. **No app shows the list or acts on `links_changed` yet** (the Mac passes it on as `noteLinksDidChange`, which nothing observes; Android's and Windows' hosts ignore it).
+**The core's half is built** (2026-12-22, with the core's note library, [rust-core](../old/rust-core.md) step 7.5): the links table, `NoteLibrary.linked_from(id)` and the `links_changed` notice. **No app shows the list or acts on `links_changed` yet** (the Mac passes it on as `noteLinksDidChange`, which nothing observes; Android's and Windows' hosts ignore it).
 
 Each note knows which notes link to it, so it can list them, and links to it stay current as the note changes.
 

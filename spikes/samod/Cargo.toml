@@ -1,4 +1,4 @@
-# Does samod (Rust automerge-repo) sync with Stickler Server? specs/initiatives/rust-core.md, step 2. Run: ./run.sh
+# Does samod (Rust automerge-repo) sync with Stickler Server? specs/old/rust-core.md, step 2. Run: ./run.sh
 [package]
 name = "samod-check"
 version = "0.0.0"
