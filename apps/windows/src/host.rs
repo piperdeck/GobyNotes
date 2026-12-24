@@ -36,8 +36,6 @@ pub struct Shared {
     pub applying: Cell<bool>,
     /// The text changed when it wasn't.
     pub strayed: Cell<bool>,
-    /// Being drawn: what RichEdit says changed isn't drawn again for.
-    pub drawing: Cell<bool>,
     pub ink: Cell<u32>,
     pub selected: Cell<u32>,
     /// One line of plain text (`Field`), which RichEdit edits itself.
@@ -182,7 +180,7 @@ impl ITextHost2_Impl for Host_Impl {
 }
 
 impl Host {
-    fn redraw(&self) { if self.0.drawing.get() { return; } if let Some(h) = self.window() { unsafe { let _ = InvalidateRect(Some(h), None, false); } } }
+    fn redraw(&self) { if let Some(h) = self.window() { unsafe { let _ = InvalidateRect(Some(h), None, false); } } }
 }
 
 type Query = unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT;

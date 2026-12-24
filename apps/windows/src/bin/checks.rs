@@ -1177,6 +1177,11 @@ fn shots(gfx: &Rc<Gfx>, dir: &str) -> Done {
         save(gfx, &shot(gfx, v, 460, 400, 2.0)?, &format!(r"{dir}\{name}-checklist-items.png"))?;
         press(v, VK_ESCAPE, &NONE)?;
         save(gfx, &shot(gfx, v, 460, 400, 2.0)?, &format!(r"{dir}\{name}-checklist-whole.png"))?;
+        // As a card in All Notes has it.
+        let v = &mut view(gfx, &note("Shopping\\n\u{FFFC}", &widget(9, "o Milk|\to Oat|o Eggs|x Bread", "")), 190, 200, 2.0, dark)?;
+        v.focus_all(false)?;
+        v.for_show();
+        save(gfx, &shot(gfx, v, 190, 200, 2.0)?, &format!(r"{dir}\{name}-checklist-card.png"))?;
 
         // Several cursors, math with its list, and a Done section.
         let v = &mut view(gfx, &note("one two\\nthree\\n\\n\u{FFFC}\\ncats := 4\\ncats * 3 =\\n", r#","widgets":[{"location":15,"kind":"math","direction":"both"}]"#), 460, 400, 2.0, dark)?;
@@ -1186,6 +1191,39 @@ fn shots(gfx: &Rc<Gfx>, dir: &str) -> Done {
         v.set_cursors(&[(end, end)])?;
         typed(v, "ca")?;
         save(gfx, &shot(gfx, v, 460, 400, 2.0)?, &format!(r"{dir}\{name}-math.png"))?;
+    }
+    Ok(())
+}
+
+/// Typing in a 200-item checklist, at its start and its end, with its Done folded and open. Drawn into a picture, so it runs over SSH.
+fn lists_perf(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
+    let items = (0..200).map(|k| format!("{} item {k} of the list", if k % 5 == 4 { "x" } else { "o" })).collect::<Vec<_>>().join("|");
+    let prose = vec!["note paper list window hello thing ".repeat(10); 60].join("\\n");
+    let picture = unsafe { gfx.wic.CreateBitmap(920, 1280, &GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad)? };
+    let how = D2D1_RENDER_TARGET_PROPERTIES { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96.0, dpiY: 96.0, ..Default::default() };
+    let to = unsafe { gfx.d2d.CreateWicBitmapRenderTarget(&picture, &how)? };
+    for open in [false, true] {
+        let folded = if open { "" } else { r#","collapsed":[0]"# };
+        let v = &mut view(gfx, &note(&format!("\u{FFFC}\\n{prose}"), &(widget(0, &items, "") + folded)), 460, 640, 2.0, false)?;
+        for (name, below) in [("first item", false), ("last item", true)] {
+            v.leave_checklist()?;
+            v.select(2, 2)?;
+            press(v, VK_UP, &NONE)?;
+            if !below { press(v, VK_HOME, &CTRL)?; }
+            yes!(v.inside() == Some(0), "in the list");
+            for what in ["letter", "Return, then undo"] {
+                let mut times = vec![];
+                for n in 0..120 {
+                    let clock = Instant::now();
+                    if what == "letter" { v.typed("x")?; } else { if n % 2 == 0 { press(v, VK_RETURN, &NONE)?; } else { press(v, VK_Z, &CTRL)?; } }
+                    let typed = clock.elapsed();
+                    unsafe { window::draw(v, &to, 2.0, 920)?; }
+                    if n >= 20 { times.push((clock.elapsed().as_secs_f64() * 1000.0, typed.as_secs_f64() * 1000.0)); }
+                }
+                times.sort_by(|a, b| a.0.total_cmp(&b.0));
+                out.push(format!("200 items, Done {}, {name:<10} {what:<23} median {:.2} ms ({:.2} before drawing), 95% {:.2}", if open { "open  " } else { "folded" }, times[50].0, times[50].1, times[95].0));
+            }
+        }
     }
     Ok(())
 }
@@ -1248,6 +1286,7 @@ fn perf(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
         drop(library);
         std::fs::remove_dir_all(&folder)?;
     }
+    lists_perf(gfx, out)?;
     let rows = (0..30).map(|r| format!("[{}]", (0..9).map(|c| format!("\"row {r}, {c}\"")).collect::<Vec<_>>().join(","))).collect::<Vec<_>>().join(",");
     let w = window::NoteWindow::open(editor(&note("\u{FFFC}\\nafter", &format!(r#","tables":[{{"location":0,"cells":[{rows}],"frozenRows":1}}]"#))), None, gfx.clone(), Some(false), (460.0, 640.0))?;
     let mut w = w.borrow_mut();
@@ -1468,15 +1507,15 @@ fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
     clear()?;
 
     // The mouse, a menu, the clipboard and the box for a link's address, in a table.
-    let held = || cells(&w.borrow().view);
+    let rows_held = || cells(&w.borrow().view);
     // (Backspace again, since it's still a bullet.)
     chord(&[VK_CONTROL, VK_A])?; chord(&[VK_BACK])?; chord(&[VK_BACK])?;
     unicode(";table a")?;
     check("a table named", now(), "\u{FFFC}\n");
     chord(&[VK_TAB])?; unicode("b")?; chord(&[VK_RETURN])?; unicode("c")?;
-    check("a table typed", held(), "a|b/c|");
+    check("a table typed", rows_held(), "a|b/c|");
     chord(&[VK_MENU, VK_RETURN])?; unicode("d")?;
-    check("Alt+Enter adds a row", held(), "a|b/c|/d|");
+    check("Alt+Enter adds a row", rows_held(), "a|b/c|/d|");
     let at = |r, c| cell_at(&w.borrow().view, r, c);
     let (from, to) = (at(0, 0)?, at(1, 1)?);
     click(from.0, from.1, &both)?;
@@ -1488,7 +1527,7 @@ fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
     let (x, y) = at(2, 1)?;
     click(x, y, &both)?;
     chord(&[VK_CONTROL, VK_V])?;
-    check("copied and pasted", held(), "a|b/c|/d|b/|");
+    check("copied and pasted", rows_held(), "a|b/c|/d|b/|");
     let (x, y) = w.borrow().view.handle_place(0, Hit::Row(0)).ok_or("no handle")?;
     click(x, y, &[])?;
     // (All at once: the menu has the keys until it's gone.)
@@ -1496,14 +1535,33 @@ fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
     let mut menu = vec![mouse(MOUSEEVENTF_RIGHTDOWN), mouse(MOUSEEVENTF_RIGHTUP)];
     for k in [VK_DOWN, VK_DOWN, VK_DOWN, VK_RETURN] { menu.extend([one(k, 0, 0), one(k, 0, 2)]); }
     send(&menu)?;
-    check("a row's menu deletes it", held(), "c|/d|b");
+    check("a row's menu deletes it", rows_held(), "c|/d|b");
     let (x, y) = at(0, 1)?;
     click(x, y, &both)?;
     chord(&[VK_CONTROL, VK_K])?; unicode("goby.example")?; chord(&[VK_RETURN])?;
     check("Ctrl+K puts a link in", format!("{:?}", w.borrow().view.ed.table(0).unwrap().cells[0][1].text.objects.first().map(|o| o.1.json["url"].to_string())), r#"Some("\"goby.example\"")"#);
     agree(&w.borrow().view)?;
     chord(&[VK_ESCAPE])?; chord(&[VK_DELETE])?;
-    chord(&[VK_CONTROL, VK_A])?; chord(&[VK_BACK])?; unicode("éà'")?;
+
+    // A checklist: typed, an item ticked, a drag from one to another, and its menu from the keyboard.
+    chord(&[VK_CONTROL, VK_A])?; chord(&[VK_BACK])?;
+    unicode("-[ one")?; chord(&[VK_RETURN])?; unicode("two")?; chord(&[VK_RETURN])?; unicode("three")?;
+    check("a checklist typed", held(&w.borrow().view, 0), "o one|o two|o three");
+    let in_list = |at: usize| -> Result<(f32, f32), Box<dyn std::error::Error>> { let w = w.borrow(); Ok(beside(w.view.list_at(0).ok_or("no list")?, at)) };
+    let (from, to) = (in_list(1)?, in_list(6)?);
+    click(from.0, from.1, &both[..1])?; click(to.0, to.1 - 2.0, &[])?; click(to.0, to.1, &both[1..])?;
+    check("a drag selects items whole", format!("{:?}", w.borrow().view.list_at(0).map(|l| l.ends())), "Some((0, 8))");
+    let (x, y) = { let w = w.borrow(); at_circle(w.view.list_at(0).ok_or("no list")?, 0) };
+    click(x, y, &both)?;
+    check("a circle ticks it", held(&w.borrow().view, 0), "x one|o two|o three");
+    let (x, y) = middle(w.borrow().view.checklist_parts(0).map(|p| p.dots))?;
+    click(x, y, &[])?;
+    let mut menu = vec![mouse(MOUSEEVENTF_LEFTDOWN), mouse(MOUSEEVENTF_LEFTUP)];
+    for k in [VK_DOWN, VK_DOWN, VK_RETURN] { menu.extend([one(k, 0, 0), one(k, 0, 2)]); }
+    send(&menu)?;
+    check("its menu dissolves it", now(), "one\ntwo\nthree");
+    agree(&w.borrow().view)?;
+    chord(&[VK_CONTROL, VK_A])?; chord(&[VK_BACK])?; chord(&[VK_BACK])?; unicode("éà'")?;
 
     // What a screen reader is told (asked from another thread, as one would).
     let window = handle.0 as isize;
@@ -1540,6 +1598,7 @@ fn main() -> Done {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["shots", dir] => return shots(&gfx, dir),
+        ["lists"] => { let mut out = vec![]; lists_perf(&gfx, &mut out)?; println!("{}", out.join("\n")); return Ok(()); }
         [what @ ("live" | "ime" | "perf"), log] => {
             // (A crash would leave nothing to read.)
             let crashed = log.to_string();

@@ -103,7 +103,7 @@ Branch `cross-platform/smart-checklists/changes` in this worktree. Regular commi
 5. **Conversion**, with the two-device test, tried on a copy of the real library (`core/tests/real_notes.rs`).
 6. **Mac:** `ChecklistView` (nested editor and Done container), menus, setting, export. Delete `SmartChecklists.swift`, `NoteTextView+SmartChecklists.swift` and `ChecklistMark.swift`. **Piper tries it here, before the other apps start.**
 7. **Android:** tables there open a full-screen editor, which is wrong for a checklist, so it needs its own spike: a nested `NoteEditText` over the line.
-8. **Windows:** a nested `NoteEdit`, laid over as `TableView.cpp` is.
+8. **Windows:** in the Win32 app, not the Qt one it replaces: a nested `View`, as a table's cell has.
 9. **Finish:** old core code and app remnants gone, specs (new `checklist-widget.md`; `smart-checklists.md` to `old/`), changelogs. Merge only when Piper asks.
 
 ## Verification
@@ -142,3 +142,9 @@ Branch `cross-platform/smart-checklists/changes` in this worktree. Regular commi
   - **Speed** (`TypingPerf`, debug build on the emulator): 10 to 15 ms a key in a 200-item list in a note of 37,000 characters; 8.7 and 12.5 ms in ordinary text of 19,000 and 44,000.
 - 2026-12-24 — Android, after Piper tried it on the Pixel: the nearest box within 24 dp of a finger takes the whole touch (`NoteEditText.boxAt`, `pressBox`), from outside the list too, however long it's held, and the text never sees it, so ticking leaves the caret, selection, focus and keyboard alone. The same goes for ordinary checklist lines and Done's ✕. A dragged selection handle pulses only when the selection has changed, not for every character passed.
 - 2026-12-24 — Android: the widget's ⋮ sheet has a Done section switch and a Dissolve button, in place of a list of actions.
+- 2026-12-24 — Step 8, Windows, is written, on `windows/various/changes-2`, which this branch now sits on: in the Win32 app (`apps/windows/`) only. The Qt app shows the widget as one it doesn't know. `checklist.rs` holds it: the list has a `View` of its own on the core's list editor, laid over the room RichEdit keeps for the widget, and Done another that's only looked at. The list's view never acts by itself: what it's asked waits in `View::wanted` for the note's to do through `input_at_checklist`, so undo is the note's.
+  - **How it's used:** the widget's ⋯ and Done's are menus. The right-click menu, which the keyboard can open, has the same choices in a list, and Make Checklist Widget outside one; it lost its Smart Checklists menu. Escape selects the whole widget. ↑ and ↓ keep the column going in and out. `autoChecklistWidgets` is always on, until the Win32 app has settings.
+  - **Not there:** Done's text can't be selected; images as items show as images do elsewhere in the app, as a chip.
+  - **RichEdit:** it draws the picture it keeps the room with very slowly when that's tall (17 ms for 200 items), so it's only asked to draw what's above and below checklists.
+  - **Checks:** seven in `checks.rs`, one of them 1,200 random steps compared with the core. The live run has a checklist part (a real drag, a tick, the ⋯ menu) that **hasn't been run yet**, as Piper was using the VM. Nobody has tried it by hand, or with an input method or a screen reader.
+  - **Speed** (`checks.exe lists`, 200 items with 60 paragraphs below, drawn into a picture): 4 to 5 ms a letter, 8 to 9 ms for Return or undo.

@@ -495,8 +495,8 @@ impl View {
     }
     pub(crate) fn scroll_at(&self) -> POINT {
         let mut p = POINT::default();
-        self.send(EM_GETSCROLLPOS, 0, &mut p as *mut _ as isize);
+        let _ = self.send(EM_GETSCROLLPOS, 0, &mut p as *mut _ as isize);
         p
     }
-    pub(crate) fn scroll_to(&self, p: POINT) { self.send(EM_SETSCROLLPOS, 0, &p as *const _ as isize); }
+    pub(crate) fn scroll_to(&self, p: POINT) { let _ = self.send(EM_SETSCROLLPOS, 0, &p as *const _ as isize); }
 }

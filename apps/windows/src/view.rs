@@ -889,15 +889,24 @@ impl View {
             let (own, all) = (self.ends(), self.whole(self.ends()));
             if own != all { let s = span(all); pen.points(true); for r in self.boxes(s.location, s.location + s.length) { pen.fill(r, self.look.selected()); } pen.points(false); }
         }
-        // (Alone in the selection, a checklist would get RichEdit's handles for resizing it.)
-        let s = self.selected();
-        let alone = s.length == 1 && self.checklists.contains_key(&s.location);
-        self.shared.drawing.set(true);
-        if alone { self.send(EM_HIDESELECTION, 1, 0); }
-        let drawn = crate::host::draw(&self.services, to, self.shared.area.get(), self.within.map(|w| (px(w.0, self.scale), px(w.1, self.scale))));
-        if alone { self.send(EM_HIDESELECTION, 0, 0); }
-        self.shared.drawing.set(false);
-        drawn?;
+        // What's beside checklists: what RichEdit keeps their room with is slow to draw when it's tall, and would get its
+        // handles for resizing it when it's selected.
+        let mut bands = vec![];
+        let mut top = self.within.map(|w| w.0);
+        for at in self.checklists.keys().copied() {
+            if self.checklist_parts(at).is_none() { continue; }
+            let (Some(above), Some(below)) = (self.top(at), self.bottom(at)) else { continue };
+            if below < b.top || above > b.bottom { continue; }
+            bands.push(Some((top.unwrap_or(b.top), above)));
+            top = Some(below);
+        }
+        bands.push(match (top, self.within) { (None, _) => None, (Some(top), w) => Some((top, w.map_or(b.bottom, |w| w.1))) });
+        for band in bands {
+            // (A pixel off its line, or it's drawn as well.)
+            let band = band.map(|(top, bottom)| (px(top, self.scale) + 1, px(bottom, self.scale) - 1));
+            if band.is_some_and(|b| b.1 <= b.0) { continue; }
+            crate::host::draw(&self.services, to, self.shared.area.get(), band)?;
+        }
         pen.points(true);
         let mut boxes = vec![];
         for &(k, x, y) in &lines {
