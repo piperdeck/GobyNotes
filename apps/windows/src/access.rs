@@ -126,7 +126,7 @@ impl IRawElementProviderFragmentRoot_Impl for Root_Impl {
 impl IRawElementProviderWindowlessSite_Impl for Site_Impl {
     fn GetAdjacentFragment(&self, to: NavigateDirection) -> Result<IRawElementProviderFragment> {
         if to == NavigateDirection_Parent { return Ok(self.root.clone()); }
-        match self.window { Some(window) if to == NavigateDirection_NextSibling => Ok(Press { window, button: Button::Bold, root: self.root.clone() }.into()), _ => nothing() }
+        match self.window { Some(window) if to == NavigateDirection_NextSibling => Ok(Press { window, button: Button::ALL[0], root: self.root.clone() }.into()), _ => nothing() }
     }
     fn GetRuntimeIdPrefix(&self) -> Result<*mut SAFEARRAY> { runtime_id(1) }
 }

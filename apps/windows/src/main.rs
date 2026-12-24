@@ -2,7 +2,7 @@
 //! `samples` and a note file have a library of their own each, never the real one.
 #![windows_subsystem = "windows"]
 use goby_core::library::NoteLibrary;
-use goby_win32::{app::{self, App}, files::Files, home::Home, samples, window};
+use goby_win32::{app::{self, App}, files::Files, home::Home, places, samples, window};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -20,6 +20,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         else if Path::new(&what).is_file() { what = Path::new(&what).canonicalize()?.to_string_lossy().into_owned(); trial("goby-richedit-trial") }
         else { app::notes_folder()? };
     std::fs::create_dir_all(&folder)?;
+    if !samples && std::env::var_os("GOBY_NOTES_DIR").is_none() { let _ = places::KEY.set("Goby-test"); }
     let name = app::name(&folder)?;
     if !app::first(&name, &what)? { return Ok(()); }
 

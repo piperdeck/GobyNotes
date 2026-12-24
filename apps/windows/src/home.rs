@@ -11,6 +11,7 @@ use goby_core::editor::{Editor, content::Content};
 use goby_core::library::NoteLibrary;
 use serde_json::Value as Json;
 use std::cell::{Cell, RefCell};
+use crate::{places, stack};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -39,7 +40,7 @@ const GAP: f32 = 10.0;
 const APART: f32 = 16.0;
 const BLINK: usize = 0x60B1;
 const TICK: usize = 0x60B2;
-const NEW_NOTE_SIZE: (f32, f32) = (400.0, 440.0);
+const NEW_NOTE_SIZE: (f32, f32) = (420.0, 440.0);
 const TEXT: PCWSTR = w!("Segoe UI Variable Text");
 const ICONS: PCWSTR = w!("Segoe Fluent Icons");
 
@@ -405,7 +406,7 @@ impl Home {
     /// For good: only after asking.
     pub fn delete(&mut self) {
         let ids: Vec<String> = self.chosen.iter().filter(|id| self.items[*id].place == Place::Trash).cloned().collect();
-        for id in &ids { self.library.delete(id.clone()); }
+        for id in &ids { self.library.delete(id.clone()); places::forget(id); }
         self.reload(&ids);
     }
 
@@ -987,7 +988,7 @@ fn answer(home: &'static RefCell<Home>, ask: Ask) {
             let (library, gfx, dark, already) = { let h = home.borrow(); (h.library.clone(), h.gfx.clone(), h.fixed_theme.then_some(h.theme.dark), h.opened.get(&id).copied()) };
             if let Some(w) = already && unsafe { IsWindow(Some(w)).as_bool() } { unsafe { if IsIconic(w).as_bool() { let _ = ShowWindow(w, SW_RESTORE); } let _ = SetForegroundWindow(w); } continue; }
             let made = Bound::open(&library, id.clone(), window::settings()).map_err(|e| e.to_string())
-                .and_then(|(ed, bound)| NoteWindow::open(ed, Some(bound), gfx, dark, NEW_NOTE_SIZE).map_err(|e| e.to_string()));
+                .and_then(|(ed, bound)| NoteWindow::open(ed, Some(bound), gfx, dark, places::read(&id).unwrap_or(NEW_NOTE_SIZE.into())).map_err(|e| e.to_string()));
             match made {
                 Ok(w) => {
                     let (note, id_too) = (w.borrow().handle, id.clone());
@@ -996,7 +997,7 @@ fn answer(home: &'static RefCell<Home>, ask: Ask) {
                     w.borrow_mut().closing = Some(Box::new(move || {
                         library.touch(id_too.clone(), now());
                         library.ids();
-                        if library.summary(id_too.clone()).is_some_and(|s| s.is_blank) { library.delete(id_too); }
+                        if library.summary(id_too.clone()).is_some_and(|s| s.is_blank) { places::forget(&id_too); library.delete(id_too); }
                     }));
                     let mut h = home.borrow_mut();
                     h.opened.insert(id, note);
@@ -1014,6 +1015,7 @@ extern "system" fn procedure(handle: HWND, message: u32, w: WPARAM, l: LPARAM) -
     unsafe {
         if message == FOCUS_ME { let _ = SetFocus(Some(handle)); return LRESULT(0); }
         window::finish_word(handle, message);
+        stack::hear(handle, message, w);
         let it = GetWindowLongPtrW(handle, GWLP_USERDATA) as *const RefCell<Home>;
         if it.is_null() { return DefWindowProcW(handle, message, w, l); }
         let it: &'static RefCell<Home> = &*it;

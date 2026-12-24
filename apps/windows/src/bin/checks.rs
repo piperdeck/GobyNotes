@@ -931,6 +931,14 @@ fn shots(gfx: &Rc<Gfx>, dir: &str) -> Done {
         w.borrow_mut().focus_bar(Some(goby_win32::bar::Button::Italic))?;
         save(gfx, &w.borrow_mut().picture()?, &format!(r"{dir}\{name}-bar.png"))?;
         unsafe { DestroyWindow(w.borrow().handle)?; }
+        for (over, file) in [(false, "strip"), (true, "strip-bar")] {
+            let kept = goby_win32::places::Kept { pinned: true, collapsed: true, ..(420.0, 200.0).into() };
+            let w = window::NoteWindow::open(editor(&note("Shopping", r#","color":"coral""#)), None, gfx.clone(), Some(dark), kept)?;
+            w.borrow_mut().refresh()?;
+            if over { w.borrow_mut().focus_bar(Some(goby_win32::bar::Button::Collapse))?; }
+            save(gfx, &w.borrow_mut().picture()?, &format!(r"{dir}\{name}-{file}.png"))?;
+            unsafe { DestroyWindow(w.borrow().handle)?; }
+        }
 
         // Tables: one with everything a cell can hold and cells selected, and one that's scrolled under its frozen cells.
         let v = &mut view(gfx, &note("Costs\\n\u{FFFC}\\nand after", r#","styles":[{"line":0,"style":"heading","level":2}],"tables":[{"location":6,"cells":[["Item","Cost","Notes"],["tea \u2028(hot)","3","see"],["milk","12.50","a quote that's long enough to go over several lines of its cell"],["","",""]],"styles":[[{"style":"heading","level":2},{},{}],[{"style":"checklist","checked":true},{},{}],[{"style":"checklist","checked":false},{},{"style":"quote"}],[{},{},{}]],"frozenRows":1}]"#), 460, 400, 2.0, dark)?;
@@ -1306,10 +1314,67 @@ fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
     click(200.0, 200.0, &[])?; wait(100);
     check("and it goes with the pointer", shows().to_string(), "false");
     chord(&[VK_F10])?;
-    check("F10 brings it", format!("{} {:?}", shows(), w.borrow().bar_focus), "true Some(Bold)");
+    check("F10 brings it", format!("{} {:?}", shows(), w.borrow().bar_focus), "true Some(Pin)");
     chord(&[VK_ESCAPE])?;
     chord(&[VK_F2])?; unicode("Plans")?; chord(&[VK_RETURN])?;
     check("F2 sets the title", w.borrow().keys["customTitle"].to_string(), "\"Plans\"");
+
+    // Collapsed, with a real pointer: it opens under it, shuts without it, stays open once it's used, and is dragged shut.
+    let high = || { let mut r = RECT::default(); unsafe { let _ = GetWindowRect(handle, &mut r); } (r.bottom - r.top) as f32 };
+    let state = || { let s = unsafe { GetDpiForWindow(handle) } as f32 / 96.0; format!("{} {}", if w.borrow().strip() { "strip" } else { "open" }, if high() < 60.0 * s { "low" } else { "high" }) };
+    let point = |x: f32, y: f32| -> Done { let s = unsafe { GetDpiForWindow(handle) } as f32 / 96.0; let mut p = POINT { x: (x * s) as i32, y: (y * s) as i32 }; unsafe { let _ = ClientToScreen(handle, &mut p); SetCursorPos(p.x, p.y)?; } Ok(()) };
+    point(200.0, 200.0)?; wait(100);
+    chord(&[VK_CONTROL, VK_SHIFT, VK_M])?; wait(500);
+    check("Ctrl+Shift+M collapses it", state(), "strip low");
+    point(200.0, 15.0)?; wait(700);
+    check("the pointer rests on it", state(), "open high");
+    point(200.0, 700.0)?; wait(900);
+    check("and leaves it", state(), "strip low");
+    point(200.0, 15.0)?; wait(700);
+    click(200.0, 200.0, &both)?;
+    point(200.0, 700.0)?; wait(900);
+    check("clicked in, it stays", state(), "open high");
+    let corner = || { let mut r = RECT::default(); unsafe { let _ = GetWindowRect(handle, &mut r); } (r.left, r.top) };
+    let was = corner();
+    click(200.0, 15.0, &both[..1])?;
+    for n in 1..=6 { let mut p = POINT::default(); unsafe { GetCursorPos(&mut p)?; SetCursorPos(p.x + 5, p.y + 3 * (n % 2))?; } wait(50); }
+    check("dragged, it shuts", state(), "strip low");
+    send(&[mouse(MOUSEEVENTF_LEFTUP)])?; wait(600);
+    check("and stays shut where it's put", format!("{} {}", state(), corner() != was), "strip low true");
+    click(200.0, 15.0, &both)?; wait(500);
+    check("a click opens it", state(), "open high");
+    chord(&[VK_CONTROL, VK_SHIFT, VK_M])?; wait(500);
+    check("Ctrl+Shift+M opens it for good", format!("{} {}", state(), w.borrow().kept.collapsed), "open high false");
+
+    // Pinned notes and another program's window, which is over an unpinned one only once it's gone to.
+    unsafe { SetWindowPos(handle, Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE)?; }
+    let pinned = window::NoteWindow::open(editor(&note("pinned", "")), None, gfx.clone(), Some(false), goby_win32::places::Kept { at: Some((700, 60)), pinned: true, ..(300.0, 200.0).into() })?.borrow().handle;
+    let mut other = std::process::Command::new(std::env::current_exe()?).arg("other").spawn()?;
+    let mut found = HWND::default();
+    for _ in 0..40 { wait(50); if let Ok(o) = unsafe { FindWindowW(w!("GobyOther"), None) } { found = o; break; } }
+    let above = |a: HWND, b: HWND| { let mut n = a; loop { n = match unsafe { GetWindow(n, GW_HWNDNEXT) } { Ok(n) => n, Err(_) => return false }; if n == b { return true; } } };
+    let press = |h: HWND| -> Done {
+        let mut r = RECT::default();
+        unsafe { GetWindowRect(h, &mut r)?; SetCursorPos(r.right - 60, r.bottom - 60)?; }
+        wait(60);
+        yes!(unsafe { WindowFromPoint({ let mut p = POINT::default(); GetCursorPos(&mut p)?; p }) } == h, "something's over the window to click");
+        unsafe { SendInput(&[mouse(MOUSEEVENTF_LEFTDOWN), mouse(MOUSEEVENTF_LEFTUP)], size_of::<INPUT>() as i32); }
+        wait(300);
+        Ok(())
+    };
+    let stacked = (|| -> std::result::Result<Vec<String>, Box<dyn std::error::Error>> {
+        let mut got = vec![];
+        press(handle)?;
+        got.push(format!("used {}", above(handle, pinned)));
+        press(found)?;
+        got.push(format!("left: pinned {}, other over the note {}", above(pinned, found), above(found, handle)));
+        press(handle)?;
+        got.push(format!("back {}", above(handle, pinned)));
+        Ok(got)
+    })();
+    let _ = other.kill(); let _ = other.wait(); wait(200);
+    unsafe { DestroyWindow(pinned)?; }
+    check("pinned notes stack", format!("{stacked:?}"), r#"Ok(["used true", "left: pinned true, other over the note true", "back true"])"#);
 
     // What a screen reader is told (asked from another thread, as one would).
     let window = handle.0 as isize;
@@ -1321,7 +1386,7 @@ fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
         let buttons = it.FindAll(TreeScope_Children, &automation.CreatePropertyCondition(UIA_ControlTypePropertyId, &UIA_ButtonControlTypeId.0.into())?)?;
         let mut names = vec![];
         for n in 0..buttons.Length()? { names.push(buttons.GetElement(n)?.CurrentName()?.to_string()); }
-        let bold = buttons.GetElement(0)?;
+        let bold = buttons.GetElement(2)?;
         let switch: IUIAutomationTogglePattern = bold.GetCurrentPatternAs(UIA_TogglePatternId)?;
         let was = switch.CurrentToggleState()?;
         switch.Toggle()?;
@@ -1332,7 +1397,7 @@ fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
         Ok(format!("{}; {}; {states}", text.DocumentRange()?.GetText(-1)?, names.join(", ")))
     } });
     while !reader.is_finished() { wait(20); }
-    check("a screen reader finds the text and the bar", format!("{:?}", reader.join().map_err(|_| "panicked")?), r#"Ok("éà'; Bold, Italic, Strikethrough, Code, Highlight, Text Style: Body, Font, Color, Archive, More, Close; 1 then 0")"#);
+    check("a screen reader finds the text and the bar", format!("{:?}", reader.join().map_err(|_| "panicked")?), r#"Ok("éà'; Pin, Collapse, Bold, Italic, Strikethrough, Code, Highlight, Text Style: Body, Font, Color, Archive, More, Close; 1 then 0")"#);
 
     let mut area = RECT::default();
     unsafe {
@@ -1355,6 +1420,16 @@ fn main() -> Done {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["shots", dir] => return shots(&gfx, dir),
+        // Another program's window, for the live checks. (It goes by itself if nothing stops it.)
+        ["other"] => {
+            unsafe extern "system" fn plain(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT { unsafe { DefWindowProcW(h, m, w, l) } }
+            unsafe {
+                RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(plain), lpszClassName: w!("GobyOther"), ..Default::default() });
+                CreateWindowExW(WINDOW_EX_STYLE(0), w!("GobyOther"), w!("Other"), WS_OVERLAPPEDWINDOW | WS_VISIBLE, 650, 300, 500, 400, None, None, None, None)?;
+            }
+            wait(20_000);
+            return Ok(());
+        }
         [what @ ("live" | "ime" | "perf"), log] => {
             // (A crash would leave nothing to read.)
             let crashed = log.to_string();

@@ -345,7 +345,7 @@ fn the_bar_changes_the_note(g: &Rc<Gfx>) -> Done {
     for width in [200.0, 300.0, 400.0, 900.0] {
         let all = bar::places(width);
         yes!(all.windows(2).all(|p| p[0].1.right <= p[1].1.left) && all[0].1.left >= 0.0 && all.last().unwrap().1.right <= width, "buttons over each other at {width}");
-        yes!(all.len() == 11 || width < 400.0, "a button's missing at {width}");
+        yes!(all.len() == 13 || width < 400.0, "a button's missing at {width}");
         same!(all[all.len() - 3..].iter().map(|p| p.0).collect::<Vec<_>>(), [Button::Archive, Button::More, Button::Close], "always there");
     }
     let f = Folder::new("bar", vec![note(1, "one 日本 👍", ""), note(2, "", "")]);
@@ -383,7 +383,7 @@ fn the_bar_changes_the_note(g: &Rc<Gfx>) -> Done {
     // The bar by the keyboard: Space presses, and types nothing.
     let text = kept(1)["text"].clone();
     end()?;
-    send(WM_SYSKEYDOWN, VK_F10.0 as usize); send(WM_KEYDOWN, VK_RIGHT.0 as usize);
+    send(WM_SYSKEYDOWN, VK_F10.0 as usize); for _ in 0..3 { send(WM_KEYDOWN, VK_RIGHT.0 as usize); }
     same!(w.borrow().bar_focus, Some(Button::Italic), "F10 and Right");
     send(WM_KEYDOWN, VK_SPACE.0 as usize); typed(" ");
     yes!(w.borrow().lit(Button::Italic) && !w.borrow().lit(Button::Bold), "italic's lit");
@@ -403,6 +403,63 @@ fn the_bar_changes_the_note(g: &Rc<Gfx>) -> Done {
     w.borrow_mut().command(Command::Trash)?;
     window::settle();
     yes!(kept(1)["trashedAt"].is_string() && kept(1)["text"].as_str().unwrap().ends_with('!') && !unsafe { IsWindow(Some(handle)) }.as_bool(), "in the trash, with its text");
+    Ok(())
+}
+
+/// A collapsed note opens and shuts by its edges, and it and its place come back as they were.
+fn windows_are_kept(g: &Rc<Gfx>) -> Done {
+    use goby_win32::{places::{self, Kept}, window::{Command, opening, shutting}};
+    // Room below; not enough, so it goes up the rest of the way; not enough at all.
+    same!(opening((100, 138), 400, (0, 1000)), [(100, 138), (100, 500)], "down");
+    same!(opening((800, 838), 400, (0, 1000)), [(800, 838), (800, 1000), (600, 1000)], "then up");
+    same!(opening((800, 838), 1400, (0, 1000)), [(800, 838), (800, 1000), (0, 1400)], "no higher than the screen");
+    same!(shutting((600, 1000), 38, Some(800)), [(600, 1000), (800, 1000), (800, 838)], "back to where it was");
+    same!(shutting((100, 500), 38, None).last().unwrap(), &(100, 138), "shut");
+
+    let f = Folder::new("places", vec![note(1, "Milk\nand the rest", ""), note(2, "two", r#","pinned":true,"collapsedToBar":true,"frame":[[1,2],[3,4]]"#)]);
+    for n in 1..=2 { places::forget(&id(n)); }
+    let it = Home::hidden(f.1.clone(), g.clone(), Some(false), (980.0, 640.0))?;
+    let open = |n: usize| { open_note(it, id(n)); let h = *it.borrow().open_notes().last().unwrap(); (h, window::of(h).unwrap()) };
+    let rect = |h: HWND| { let mut r = RECT::default(); unsafe { let _ = GetWindowRect(h, &mut r); } r };
+    let still = |w: &RefCell<window::NoteWindow>| for _ in 0..100 { window::settle(); if !w.borrow().gliding() { break; } std::thread::sleep(std::time::Duration::from_millis(10)); };
+    let (h, w) = open(1);
+    unsafe { SetWindowPos(h, None, 120, 90, 500, 400, SWP_NOZORDER)?; }
+    w.borrow_mut().command(Command::Pin)?;
+    yes!(goby_win32::stack::floats(h), "pinned floats");
+    let before = f.1.note(id(1));
+    w.borrow_mut().command(Command::Collapse)?;
+    still(w);
+    let r = rect(h);
+    yes!(w.borrow().strip() && (r.left, r.top, r.right) == (120, 90, 620) && r.bottom - r.top < 100, "a strip at {r:?}");
+    same!(f.1.note(id(1)), before, "the note isn't changed by either");
+    // A key opens it, and isn't typed.
+    unsafe { SendMessageW(h, WM_KEYDOWN, Some(WPARAM(VK_SPACE.0 as usize)), None); }
+    still(w);
+    yes!(!w.borrow().strip() && w.borrow().kept.collapsed && rect(h).bottom == 490, "open for now: {:?}", rect(h));
+    same!(f.1.note(id(1)), before, "Space typed");
+    unsafe { SendMessageW(h, WM_CLOSE, None, None); }
+    let kept = places::read(&id(1)).ok_or("nothing kept")?;
+    same!((kept.at, kept.pinned, kept.collapsed), (Some((120, 90)), true, true), "kept");
+    let (h, w) = open(1);
+    w.borrow_mut().command(Command::Collapse)?;
+    still(w);
+    let r = rect(h);
+    yes!(goby_win32::stack::floats(h) && (r.left, r.top, r.right, r.bottom) == (120, 90, 620, 490), "back, and open for good: {r:?}");
+    w.borrow_mut().command(Command::Pin)?;
+    yes!(!goby_win32::stack::floats(h), "unpinned");
+    // Somewhere there's no screen any more.
+    unsafe { SendMessageW(h, WM_CLOSE, None, None); }
+    places::write(&id(1), &Kept { at: Some((-30000, 50)), ..kept });
+    let (h, _) = open(1);
+    yes!(rect(h).left > -1000, "off the screen: {:?}", rect(h));
+    unsafe { SendMessageW(h, WM_CLOSE, None, None); }
+    // The Mac's own are neither followed nor changed.
+    let (h, w) = open(2);
+    yes!(!w.borrow().kept.pinned && !w.borrow().kept.collapsed, "the Mac's");
+    unsafe { SendMessageW(h, WM_CLOSE, None, None); }
+    let n: serde_json::Value = serde_json::from_str(&f.1.note(id(2)).unwrap())?;
+    yes!(n["pinned"] == true && n["collapsedToBar"] == true && n["frame"][1][0] == 3, "changed: {n}");
+    for n in 1..=2 { places::forget(&id(n)); }
     Ok(())
 }
 
@@ -744,7 +801,7 @@ fn main() -> Done {
     let checks: &[(&str, fn(&Rc<Gfx>) -> Done)] = &[
         ("starred_come_first_then_the_newest", starred_come_first_then_the_newest), ("tags_and_search_narrow", tags_and_search_narrow), ("the_search_box_edits", the_search_box_edits),
         ("notes_are_chosen_as_in_explorer", notes_are_chosen_as_in_explorer), ("everything_has_the_keyboard", everything_has_the_keyboard), ("notes_change_state_and_keep_it", notes_change_state_and_keep_it),
-        ("a_new_note_is_made_and_opened", a_new_note_is_made_and_opened), ("cards_look_like_their_notes", cards_look_like_their_notes), ("anything_done_agrees_with_the_library", anything_done_agrees_with_the_library), ("the_bar_changes_the_note", the_bar_changes_the_note), ("blank_notes_go", blank_notes_go), ("what_cant_be_saved_is_kept", what_cant_be_saved_is_kept), ("one_copy_runs_and_saves", one_copy_runs_and_saves),
+        ("a_new_note_is_made_and_opened", a_new_note_is_made_and_opened), ("cards_look_like_their_notes", cards_look_like_their_notes), ("anything_done_agrees_with_the_library", anything_done_agrees_with_the_library), ("the_bar_changes_the_note", the_bar_changes_the_note), ("windows_are_kept", windows_are_kept), ("blank_notes_go", blank_notes_go), ("what_cant_be_saved_is_kept", what_cant_be_saved_is_kept), ("one_copy_runs_and_saves", one_copy_runs_and_saves),
     ];
     let mut failed = 0;
     let only = args.first().map_or("", |a| a);

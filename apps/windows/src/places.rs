@@ -1,0 +1,34 @@
+//! What this device keeps of each note's window (decision 15): where it is, whether it's pinned, whether it's collapsed.
+//! In the registry by note ID, never in the note.
+use serde_json::{Value, json};
+use std::sync::OnceLock;
+use windows::Win32::Foundation::ERROR_SUCCESS;
+use windows::Win32::System::Registry::*;
+use windows::core::*;
+
+/// The app's own key; the checks, and an app on a folder of its own, have another.
+pub static KEY: OnceLock<&'static str> = OnceLock::new();
+fn key() -> HSTRING { HSTRING::from(format!(r"Software\{}\Notes", KEY.get().unwrap_or(&"Goby-checks"))) }
+
+/// `at`: in the screen's pixels (none: wherever Windows puts it). `size`: in points, and open even if it's collapsed.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Kept { pub at: Option<(i32, i32)>, pub size: (f32, f32), pub pinned: bool, pub collapsed: bool }
+impl From<(f32, f32)> for Kept { fn from(size: (f32, f32)) -> Kept { Kept { at: None, size, pinned: false, collapsed: false } } }
+
+pub fn read(id: &str) -> Option<Kept> {
+    let mut text = [0u16; 512];
+    let mut size = size_of_val(&text) as u32;
+    if unsafe { RegGetValueW(HKEY_CURRENT_USER, &key(), &HSTRING::from(id), RRF_RT_REG_SZ, None, Some(text.as_mut_ptr() as _), Some(&mut size)) } != ERROR_SUCCESS { return None; }
+    let v: Value = serde_json::from_str(String::from_utf16_lossy(&text[..size as usize / 2]).trim_end_matches('\0')).ok()?;
+    let side = |k: &str| v[k].as_f64().filter(|s| (1.0..=20000.0).contains(s)).map(|s| s as f32);
+    let at = |k: &str| v[k].as_i64().and_then(|n| i32::try_from(n).ok());
+    Some(Kept { at: at("x").zip(at("y")), size: (side("width")?, side("height")?), pinned: v["pinned"] == true, collapsed: v["collapsed"] == true })
+}
+pub fn write(id: &str, k: &Kept) {
+    let v = json!({ "x": k.at.map(|a| a.0), "y": k.at.map(|a| a.1), "width": k.size.0, "height": k.size.1, "pinned": k.pinned, "collapsed": k.collapsed });
+    let text = HSTRING::from(v.to_string());
+    let bytes = (text.len() + 1) * 2;
+    let done = unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &key(), &HSTRING::from(id), REG_SZ.0, Some(text.as_ptr() as _), bytes as u32) };
+    if done != ERROR_SUCCESS { eprintln!("Goby: a window's place wasn't kept: {done:?}"); }
+}
+pub fn forget(id: &str) { unsafe { let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &key(), &HSTRING::from(id)); } }
