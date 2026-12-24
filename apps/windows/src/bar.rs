@@ -76,9 +76,9 @@ fn icon(gfx: &Gfx, b: Button, on: bool) -> Result<IDWriteTextLayout> {
     gfx.line(shape, w!("Segoe Fluent Icons"), if matches!(b, Style | Close | Collapse) { 10.0 } else { 14.0 }, 400, 40.0)
 }
 /// Only its icon.
-pub fn badge(pen: &Pen, gfx: &Gfx, b: Button, r: D2D_RECT_F, on: bool, ink: Ink) -> Result<()> {
+pub fn badge(pen: &Pen, gfx: &Gfx, b: Button, r: D2D_RECT_F, on: bool, ink: Rgb) -> Result<()> {
     let icon = icon(gfx, b, on)?;
-    let (w, h) = measure(&icon);
+    let (w, h, _) = measure(&icon);
     pen.text(&icon, (r.left + r.right - w) / 2.0, (r.top + r.bottom - h) / 2.0, ink);
     Ok(())
 }
