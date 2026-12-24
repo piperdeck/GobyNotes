@@ -104,6 +104,7 @@ Links, images, widgets, tables, stamps and tags, and smart checklists' Done head
 - Every line with no indentation is a `checklist` line. Lines nested under one are `checklist`, `bullet` or body text. There are no headings, quotes, code blocks, images, tables or widgets. A reader shows whatever it finds, since two people editing at once can leave a line otherwise.
 - **Done isn't stored.** A line is in Done when it, or a line it's nested under, is a checklist item, and every checklist item in that one's subtree is checked. The rest are in the list. The order is the text's.
 - The widget's own line is in the note's `collapsed` while its Done is folded.
+- `doneSection` (beside `content`; missing: `true`) is `false` for a widget with no Done section: nothing is in Done, and checked items stay in the list.
 - Keys an app doesn't know in `content` are kept.
 
 **Table**: `{location, cells, formatting?, styles?, images?, links?, widgets?, stamps?, columnWidths?, rowHeights?, frozenRows?, frozenColumns?}`.

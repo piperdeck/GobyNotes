@@ -13,6 +13,7 @@ final class ChecklistView: NSView {
     let list: NoteTextView
     let done: NoteTextView
     let header = DoneHeaderView()
+    let menuButton = BarButton(symbol: "ellipsis", label: "Checklist Options")
     /// Where the widget is in the note, and what of it shows.
     private(set) var at: Int
     private var shown: Int?
@@ -58,6 +59,9 @@ final class ChecklistView: NSView {
         list.checklist = self
         done.doneOf = self
         header.checklist = self
+        menuButton.target = self
+        menuButton.action = #selector(showOptions(_:))
+        addSubview(menuButton)
         list.bind(to: editor)
         list.onTypingAttributesChange = { [weak note] in note?.onTypingAttributesChange?() }
         list.onChipChange = { [weak note] in note?.onChipChange?() }
@@ -124,6 +128,7 @@ final class ChecklistView: NSView {
             view.palette = note.palette
         }
         header.font = note.style.regular
+        needsDisplay = true
     }
 
     /// What a list takes from its note.
@@ -138,6 +143,7 @@ final class ChecklistView: NSView {
         settings = now
         list.isEditable = note.isEditable
         done.isEditable = false
+        menuButton.isHidden = !note.isEditable
         for view in [list, done] { view.noteID = note.noteID }
         list.otherNotesTags = { [weak note] in note?.otherNotesTags() ?? [] }
         list.autoPairsEnabled = note.autoPairsEnabled
@@ -149,27 +155,34 @@ final class ChecklistView: NSView {
         takeStyle()
     }
 
-    /// Lays it out `width` wide (the text, without the margin), giving its height.
-    func layOut(width: CGFloat) -> CGFloat {
-        if let laidOut, laidOut.width == width { return laidOut.height }
+    /// Lays it out `width` wide, giving its height.
+    func layOut(width full: CGFloat) -> CGFloat {
+        if let laidOut, laidOut.width == full { return laidOut.height }
+        // Inside the border: Done's chevron to the left of the text, and the ⋯ button to its right.
+        let font = note.style.regular, button = NoteTitleBar.buttonSize
+        let pad = WidgetCell.metrics(for: font).padX, left = pad + Self.margin
+        let width = max(40, full - left - button.width - pad)
         func place(_ view: NoteTextView, at y: CGFloat) -> CGFloat {
             if view.frame.width != width { view.setFrameSize(NSSize(width: width, height: view.frame.height)) }
             guard let container = view.textContainer else { return y }
             view.noteLayoutManager.ensureLayout(for: container)
             let used = view.noteLayoutManager.usedRect(for: container)
             let height = max(used.maxY, view.noteLayoutManager.extraLineFragmentRect.maxY).rounded(.up)
-            let frame = NSRect(x: Self.margin, y: y, width: width, height: height)
+            let frame = NSRect(x: left, y: y, width: width, height: height)
             if view.frame != frame { view.frame = frame }
             return y + height
         }
-        var y = place(list, at: 0)
+        menuButton.frame = NSRect(x: full - button.width - 3, y: pad + ((ceil(font.ascender - font.descender) - button.height) / 2).rounded(),
+                                  width: button.width, height: button.height)
+        var y = place(list, at: pad)
         if !header.isHidden {
             let height = header.preferredHeight
-            header.frame = NSRect(x: 0, y: y, width: width + Self.margin, height: height)
+            header.frame = NSRect(x: pad, y: y, width: width + Self.margin, height: height)
             y += height
             if !done.isHidden { y = place(done, at: y) }
         }
-        laidOut = (width, y)
+        y += pad
+        laidOut = (full, y)
         return y
     }
 
@@ -303,7 +316,34 @@ final class ChecklistView: NSView {
         act(.dissolveChecklist(at: UInt32(at)), "Dissolve Checklist Widget")
     }
 
+    // MARK: Options
+
+    /// The ⋯ button's menu.
+    var optionsMenu: NSMenu {
+        let menu = NSMenu()
+        let section = menu.addItem(withTitle: "Done Section", action: #selector(toggleDoneSection(_:)), keyEquivalent: "")
+        section.state = hasDoneSection ? .on : .off
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Dissolve Checklist Widget", action: #selector(dissolve(_:)), keyEquivalent: "")
+        for item in menu.items { item.target = self }
+        return menu
+    }
+
+    /// Whether checked items go in a Done section, for everyone with the note.
+    var hasDoneSection: Bool { block.extras.values["doneSection"] != .bool(false) }
+
+    @objc private func showOptions(_ sender: NSView) {
+        optionsMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.isFlipped ? sender.bounds.maxY + 2 : -2), in: sender)
+    }
+
+    @objc func toggleDoneSection(_ sender: Any?) {
+        act(.setChecklistDone(at: UInt32(at), on: !hasDoneSection), hasDoneSection ? "Hide Done Section" : "Show Done Section")
+    }
+
     // MARK: Hovering and drawing
+
+    /// A click inside the border, beside the text, is one in the list.
+    override func mouseDown(with event: NSEvent) { list.mouseDown(with: event) }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -317,11 +357,7 @@ final class ChecklistView: NSView {
     override func mouseExited(with event: NSEvent) { header.isHovered = false }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard isSelectedAsObject else { return }
-        let outline = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 4, yRadius: 4)
-        outline.lineWidth = 2
-        NSColor.controlAccentColor.setStroke()
-        outline.stroke()
+        WidgetCell.drawBox(bounds, font: note.style.regular, isSelected: isSelectedAsObject)
     }
 }
 
@@ -446,8 +482,11 @@ extension NoteTextView {
             guard let view = checklistViews[ObjectIdentifier(attachment.block)] else { continue }
             view.isHidden = noteLayoutManager.isFolded(index)
             let line = rect(forCharacterAt: index)
-            let frame = NSRect(x: line.minX - ChecklistView.margin, y: line.minY, width: checklistWidth(at: index) + ChecklistView.margin, height: attachment.block.height)
-            if view.frame != frame { view.frame = frame }
+            let frame = NSRect(x: line.minX, y: line.minY, width: checklistWidth(at: index), height: attachment.block.height)
+            if view.frame != frame {
+                if view.frame.size != frame.size { view.needsDisplay = true }
+                view.frame = frame
+            }
         }
         for (id, view) in checklistViews where !kept.contains(id) {
             if editingChecklist === view { window?.makeFirstResponder(self) }
@@ -457,7 +496,7 @@ extension NoteTextView {
         refreshChecklistHighlights()
     }
 
-    /// How wide the text on the widget's line can be.
+    /// How wide the widget is.
     private func checklistWidth(at index: Int) -> CGFloat {
         let glyph = noteLayoutManager.glyphIndexForCharacter(at: index)
         guard glyph < noteLayoutManager.numberOfGlyphs else { return 40 }

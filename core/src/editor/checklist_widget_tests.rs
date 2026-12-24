@@ -1,6 +1,7 @@
 //! Checklist widgets' tests (specs/features/checklist-widget.md), in the notation of `tests.rs`: a list is written as its
 //! lines are, all of them, Done or not, and in a note each of a widget's lines starts with `│`.
 
+use super::checklist_widget::list_lines;
 use super::content::Content;
 use super::tests::{note, replays, show, ty};
 use super::*;
@@ -194,6 +195,80 @@ fn done_is_worked_out_from_the_checks() {
     e.op(ChecklistOp::Delete { line: 3 }).list("{c}a|\n{x}b\n{c}p\n{c}\td\n{x}\te");
     e.op(ChecklistOp::DeleteDone).list("{c}a|\n{c}p\n{c}\td");
     e.check(1).op(ChecklistOp::UncheckDone).list("{c}a|\n{c}p\n{c}\td");
+}
+
+#[test]
+fn a_widget_can_have_no_done_section() {
+    let shown = |e: &Note_| String::from_utf16_lossy(&e.ed.checklist_editor(4).unwrap().content().text);
+    let mut e = Note_::with("{c}a|\n{x}b\n{c}c");
+    e.op(ChecklistOp::SetDone { on: false }).list("{c}a|\n{x}b\n{c}c");
+    assert!(e.done().is_empty());
+    assert_eq!(shown(&e), "a\nb\nc");
+    // The list's editor takes it in as it does any change from outside it, and checked items stay where they are.
+    e.list = e.ed.checklist_editor(4);
+    e.check(0).list("{x}a|\n{x}b\n{c}c");
+    e.types("!").list("{x}a!|\n{x}b\n{c}c");
+    assert_eq!(shown(&e), "a!\nb\nc");
+    let json = &e.ed.content.objects[&4].json;
+    assert!(json["doneSection"] == json!(false) && json["content"].get("doneSection").is_none(), "{json:?}");
+    e.op(ChecklistOp::SetDone { on: true });
+    assert!(e.ed.content.objects[&4].json.get("doneSection").is_none());
+    assert_eq!((shown(&e).as_str(), e.done().len()), ("c", 2));
+}
+
+#[test]
+fn widgets_left_next_to_each_other_become_one() {
+    let two = |one: &str, between: &str, two: &str| {
+        let widget = |at: usize, s: &str| json!({"location": at, "kind": "checklist", "direction": "down", "content": Json::Object(note(s).0.to_widget_content())});
+        let n = json!({"text": format!("\u{FFFC}\n{between}\u{FFFC}\nend"), "collapsed": [0], "widgets": [widget(0, one), widget(2 + between.len(), two)]});
+        Note_ { ed: Editor::new(Content::from_note(crate::note::normalize(n.as_object().unwrap().clone())), auto()), list: None, sel: Span::new(2, 0) }
+    };
+    let count = |e: &Note_| e.ed.content.objects.len();
+    let text = |e: &Note_| list_lines(&e.ed.content.objects[&0].json).into_iter().map(|(t, done)| String::from_utf16_lossy(&t) + if done { " ✓" } else { "" }).collect::<Vec<_>>();
+    // The line between them goes, and the caret is where they join.
+    let mut e = two("{c}a|\n{x}b", "\n", "{x}c\n{c}d|");
+    let before = e.ed.content.clone();
+    e.input(Input::Backspace);
+    assert_eq!((count(&e), text(&e)), (1, vec!["a".into(), "b ✓".into(), "c ✓".into(), "d".to_string()]));
+    e.types("!");
+    assert_eq!(text(&e)[0], "a!");
+    // In one step, that undoes both.
+    e.ed.undo();
+    e.ed.undo();
+    assert_eq!(e.ed.content, before);
+    // An item made right under one, or right above one, goes in it, with the caret.
+    let mut e = two("{c}a|", "x\n", "{c}b|");
+    e.sel = Span::new(2, 1);
+    e.input(Input::ToggleList("checklist".into()));
+    assert_eq!((count(&e), text(&e)), (1, vec!["a".into(), "x".into(), "b".to_string()]));
+    assert_eq!((e.sel, e.list.is_some()), (Span::new(2, 1), true));
+    // An empty one adds no item, and those not equally indented stay apart.
+    let mut e = two("{c}|", "\n", "{c}b|");
+    e.input(Input::Backspace);
+    assert_eq!(text(&e), ["b"]);
+    let mut e = two("{c}a|", "\n\t", "{c}b|");
+    e.sel = Span::new(2, 0);
+    e.input(Input::Backspace);
+    assert_eq!(count(&e), 2);
+    // One that's there already, from two people's edits, waits until it's edited: typing elsewhere leaves it.
+    let mut e = two("{c}a|", "", "{c}b|");
+    e.sel = Span::new(6, 0);
+    e.types("!");
+    assert_eq!(count(&e), 2);
+}
+
+#[test]
+fn an_option_changed_while_someone_types_is_kept() {
+    let e = Note_::with("{c}a|\n{c}b");
+    let was = e.ed.content.objects[&4].clone();
+    let mut mine = was.clone();
+    mine.json.insert("doneSection".into(), json!(false));
+    let mut other = Note_::with("{c}a|\n{c}b");
+    other.types("!");
+    let theirs = other.ed.content.objects[&4].clone();
+    let (a, b) = super::checklist_widget::settle_lists((&was, &mine), (&was, &theirs)).unwrap();
+    assert_eq!(a, b);
+    assert!(a.json["doneSection"] == json!(false) && a.json["content"]["text"] == json!("a!\nb"), "{a:?}");
 }
 
 #[test]

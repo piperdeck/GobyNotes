@@ -357,6 +357,8 @@ impl Editor {
         let pasted = matches!(input, Input::Paste { .. } | Input::PasteNote { .. } | Input::PasteRich { .. });
         let makes_widgets = self.settings.auto_checklist_widgets && !smart && !self.is_cell && !self.is_checklist
             && matches!(input, Input::Type { .. } | Input::ToggleList(_) | Input::SetTextStyle(_) | Input::Paste { plain: false, .. } | Input::PasteNote { .. } | Input::PasteRich { .. });
+        let merges_widgets = !self.is_cell && !self.is_checklist
+            && !matches!(input, Input::Checklist { .. } | Input::DissolveChecklist { .. } | Input::ToggleFold { .. } | Input::Table { .. } | Input::Reveal);
         // Tab goes between the numbers of a math area.
         let term = match (&input, &selection[..]) {
             (Input::Tab | Input::Backtab, [sel]) => self.next_math_term(*sel, input == Input::Tab),
@@ -391,6 +393,7 @@ impl Editor {
         // Putting the checklists in order is part of the edit's own step.
         let done = done.map(|(after, run)| (merged(&if smart && edited { self.tidy(after, pasted) } else { after }), run));
         let done = done.map(|(after, run)| (if makes_widgets { self.widgets_of_new_items(after) } else { after }, run));
+        let done = done.map(|(after, run)| (if merges_widgets && edited { self.merge_checklists(after) } else { after }, run));
         let cells = std::mem::take(&mut self.entering);
         if !cells.is_empty() { self.cell_cursors = Some((Vec::new(), cells.clone())); }
         let selection = match done {

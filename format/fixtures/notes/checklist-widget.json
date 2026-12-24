@@ -132,6 +132,7 @@
         "text" : "from a newer Goby"
       },
       "direction" : "down",
+      "doneSection" : false,
       "kind" : "checklist",
       "location" : 10
     },

@@ -134,6 +134,9 @@ impl PartialEq for BlockCache {
     fn eq(&self, _: &Self) -> bool { true }
 }
 
+/// A checklist widget's key for whether checked items go in a Done section.
+pub(super) const DONE_SECTION: &str = "doneSection";
+
 impl Content {
     /// Plain text with no formatting, objects or styles, in a note of its own.
     pub fn plain(text: &str) -> Content {
@@ -199,7 +202,18 @@ impl Content {
     pub fn to_note(&self) -> Note { note::normalize(self.raw_note()) }
 
     /// A checklist widget's `content`, when this is one's.
-    pub(super) fn to_widget_content(&self) -> Note { note::normalize_content(self.raw_note()) }
+    pub(super) fn to_widget_content(&self) -> Note {
+        let mut note = self.raw_note();
+        note.remove(DONE_SECTION);
+        note::normalize_content(note)
+    }
+
+    /// Whether a checklist widget's list has a Done section: its widget's choice, kept with its content once it's read
+    /// (`content_in`) and never written there.
+    pub(super) fn has_done(&self) -> bool { self.rest.get(DONE_SECTION) != Some(&Json::Bool(false)) }
+    pub(super) fn set_has_done(&mut self, on: bool) {
+        if on { self.rest.remove(DONE_SECTION); } else { self.rest.insert(DONE_SECTION.into(), false.into()); }
+    }
 
     fn raw_note(&self) -> Note {
         let mut note = self.rest.clone();

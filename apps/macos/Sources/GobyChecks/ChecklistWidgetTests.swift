@@ -156,6 +156,54 @@ struct ChecklistWidgetTests {
         c.check()
     }
 
+    func optionsInItsMenu() throws {
+        let c = ChecklistNote(["[ ] a", "[x] b", "[ ] c", "after"])
+        // The button's inside the border, clear of the text.
+        let button = c.view.menuButton.frame
+        expect(c.view.bounds.contains(button) && button.minX >= c.list.frame.maxX && c.list.frame.minX > 0 && c.list.frame.minY > 0, "\(button) \(c.list.frame) \(c.view.bounds)")
+        func choose(_ title: String) throws {
+            let item = try require(c.view.optionsMenu.items.first { $0.title == title })
+            NSApp.sendAction(try require(item.action), to: item.target, from: item)
+        }
+        expect(c.view.optionsMenu.items[0].state == .on)
+        try choose("Done Section")
+        expect(c.listed == ["[ ] a", "[x] b", "[ ] c"] && c.view.header.isHidden && c.view.optionsMenu.items[0].state == .off, "\(c.listed)")
+        try c.tick(c.list, line: 0)
+        expect(c.listed == ["[x] a", "[x] b", "[ ] c"], "\(c.listed)")
+        c.check()
+        try choose("Done Section")
+        expect(c.listed == ["[ ] c"] && c.view.header.count == 2, "\(c.listed)")
+        c.undo.undo()
+        expect(c.listed.count == 3 && c.view.header.isHidden)
+        c.check()
+        try choose("Dissolve Checklist Widget")
+        expect(c.views.isEmpty && c.note.string.contains("a\nb\nc\nafter"), c.note.string)
+        // Not for someone who can only look.
+        let shut = ChecklistNote(["[ ] a", "after"])
+        shut.note.isEditable = false
+        shut.note.positionTables()
+        expect(shut.view.menuButton.isHidden)
+    }
+
+    func neighborsMerge() throws {
+        let c = ChecklistNote(["[ ] a", "between", "[ ] b", "after"])
+        expect(c.views.count == 2, "\(c.views.count)")
+        c.window.makeFirstResponder(c.note)
+        let line = (c.note.string as NSString).range(of: "between")
+        c.note.setSelectedRange(line)
+        c.note.deleteBackward(nil)
+        c.note.deleteBackward(nil)
+        expect(c.views.count == 1 && c.listed == ["[ ] a", "[ ] b"], "\(c.views.count) \(c.listed)")
+        // The caret's in the list, where they join.
+        expect(c.window.firstResponder === c.list)
+        try c.type("!")
+        expect(c.listed == ["[ ] a!", "[ ] b"], "\(c.listed)")
+        c.check()
+        c.undo.undo()
+        c.undo.undo()
+        expect(c.views.count == 2, "\(c.views.count)")
+    }
+
     func deletingDoneItems() throws {
         let c = ChecklistNote(["[x] a", "[x] b", "[x] c", "[ ] d"])
         c.view.toggleFold()
@@ -394,7 +442,7 @@ struct ChecklistWidgetTests {
 let checklistWidgetChecks: [(String, () throws -> Void)] = {
     let t = ChecklistWidgetTests()
     return [("typingInTheList", t.typingInTheList), ("theStyleMakesAWidget", t.theStyleMakesAWidget), ("byItsName", t.byItsName),
-            ("doneIsWorkedOut", t.doneIsWorkedOut), ("deletingDoneItems", t.deletingDoneItems), ("allDoneLeavesALineToTypeIn", t.allDoneLeavesALineToTypeIn),
+            ("doneIsWorkedOut", t.doneIsWorkedOut), ("optionsInItsMenu", t.optionsInItsMenu), ("neighborsMerge", t.neighborsMerge), ("deletingDoneItems", t.deletingDoneItems), ("allDoneLeavesALineToTypeIn", t.allDoneLeavesALineToTypeIn),
             ("arrowsGoInAndOut", t.arrowsGoInAndOut), ("leavingAndSplitting", t.leavingAndSplitting),
             ("selectionsAcrossItemsAreWhole", t.selectionsAcrossItemsAreWhole), ("formattingAndDissolving", t.formattingAndDissolving),
             ("inputMethods", t.inputMethods), ("foldsAndSaves", t.foldsAndSaves), ("twoWidgetsAndTypingAbove", t.twoWidgetsAndTypingAbove),

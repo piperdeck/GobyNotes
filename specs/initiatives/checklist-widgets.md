@@ -27,7 +27,7 @@ A checklist becomes a **widget**: one object on one line of the note, with an ed
   - Backspace at the start of a top-level item splits the widget. In a widget of one empty item, it removes the widget.
   - Outdenting a nested body or bullet line to the top level splits the widget there.
 - The first item can't be indented.
-- Two widgets that end up next to each other stay separate.
+- **Two widgets that end up next to each other become one** (Piper, 2026-12-23), in the undo step of the edit that brought them together: the line between them deleted, one moved or pasted beside the other, or an item made next to a widget. The first keeps its options and fold, and takes the second's items after its own. An empty one adds nothing. Two that aren't equally indented stay apart, and so do two left next to each other by a change from another device, until one of their lines is edited in the note (if every device merged them, the items would be there twice).
 - Arrow keys go in and out at the edges, as with tables.
 
 **Selecting**
@@ -41,6 +41,11 @@ A checklist becomes a **widget**: one object on one line of the note, with an ed
 - Done shows items in list order, under faded parents where a parent isn't done. Those parents are drawn, never stored. Checking one checks the real item.
 - Unchecking puts an item back where it was. ✕, Uncheck All and Delete All stay.
 - Done starts folded. Folding stays personal, as the widget line's own entry in `collapsed`.
+
+**Border and options** (Piper, 2026-12-23)
+- The whole widget is in a border with an inner margin, drawn as other widgets' boxes are.
+- A ⋯ button at its top right has **Done Section** (on or off) and **Dissolve Checklist Widget**. Someone who can only view the note doesn't have it.
+- With its Done section off, checked items stay in their places in the list. It's the widget's own choice, for everyone with the note, and can be undone (`doneSection`, beside `content`; `true` when missing).
 
 **Dissolving** puts every item back as ordinary lines, in order, at the widget's indentation, with their checks.
 
@@ -122,6 +127,7 @@ Branch `cross-platform/smart-checklists/changes` in this worktree. Regular commi
 - 2026-12-23 — Step 6, the Mac, is written and waits for Piper to try it: `ChecklistView` (its list a nested `NoteTextView`, Done another that can't be edited), making and dissolving, the setting (`autoChecklistWidgets`), Ignore Checklist Widgets, and export. `ChecklistWidgetTests` replaces `SmartChecklistTests` and the spike's checks. `SmartChecklists.swift`, `ChecklistMark.swift` and the display of old Done headers stay until step 9, for viewers of notes nobody has converted.
   - **Speed** (`typing-perf`, release, budget 8 ms a keystroke): 6.2 to 7.9 ms in a long note with 60 checklist widgets (about 1 ms less without them), and 7.0 to 8.0 ms in a widget of 200 items or a table's cell. On a busy Mac each is 1 to 1.5 ms more, which is over. What made the difference: the core reads a widget again only when its JSON has changed, and `:count` keeps its compiled regexes; the title no longer reads a whole list. Keeping the folds between edits was tried, and was slower.
   - **Known limits:** ⌘F in the note doesn't look inside lists; arrowing out of a widget goes to the start or end of the next line, not the same column (as with tables); renaming or deleting a tag everywhere, from All Notes, leaves it on items in lists; a viewer sees an old Done section until an editor's or the owner's device converts it; when two devices convert a note that differs between them, one's list wins, so every device should sync before updating.
+- 2026-12-23 — Border, ⋯ button, the Done section option and merging, in the core and on the Mac. `swift run GobyChecks fixtures` writes the Markdown fixtures with this Mac's own widget character, so restore those when it isn't `:`.
 
 ## Changes
 

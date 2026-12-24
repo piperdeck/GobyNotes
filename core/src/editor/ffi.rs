@@ -66,6 +66,8 @@ pub enum EditInput {
     /// Unchecks everything in the widget's Done, or deletes it.
     UncheckChecklistDone { at: u32 },
     DeleteChecklistDone { at: u32 },
+    /// Gives the widget a Done section, or none: checked items then stay in the list.
+    SetChecklistDone { at: u32, on: bool },
 }
 
 /// What an input did in a checklist widget's list: to the note, and to the list. `inside`: the cursors are in the widget
@@ -896,6 +898,7 @@ impl From<EditInput> for Input {
             EditInput::ToggleChecklistItem { at, line } => Input::Checklist { at: at as usize, op: ChecklistOp::Toggle { line: line as usize } },
             EditInput::DeleteChecklistItem { at, line } => Input::Checklist { at: at as usize, op: ChecklistOp::Delete { line: line as usize } },
             EditInput::UncheckChecklistDone { at } => Input::Checklist { at: at as usize, op: ChecklistOp::UncheckDone },
+            EditInput::SetChecklistDone { at, on } => Input::Checklist { at: at as usize, op: ChecklistOp::SetDone { on } },
             EditInput::DeleteChecklistDone { at } => Input::Checklist { at: at as usize, op: ChecklistOp::DeleteDone },
             EditInput::PasteRich { note } => Input::PasteRich { note: object(&note).unwrap_or_default() },
             EditInput::PasteNote { note } => Input::PasteNote {

@@ -8,7 +8,7 @@
 //! everything else is the note's. A line at the top level that isn't an item goes out into the note, splitting the
 //! widget (`replace_checklist`).
 
-use super::content::{Change, Content, Fragment, LineData, NEWLINE, OBJECT, Placed, TAB};
+use super::content::{DONE_SECTION, Change, Content, Fragment, LineData, NEWLINE, OBJECT, Placed, TAB};
 use super::editing::tabs;
 use super::indentation::MAX_INDENT;
 use super::markdown::FirstLine;
@@ -30,6 +30,8 @@ pub enum ChecklistOp {
     UncheckDone,
     /// Deletes everything in Done.
     DeleteDone,
+    /// Whether it has a Done section: without one, checked items stay in the list.
+    SetDone { on: bool },
 }
 
 /// What a widget's Done shows: a note of its lines, and for each, its line in the widget's list and whether it's only
@@ -149,6 +151,9 @@ fn done_lines(rows: &[Row]) -> Vec<bool> {
     }
     done
 }
+
+/// `done_lines` for the lines of a widget's list, which may have no Done section.
+fn done_in(c: &Content, rows: &[Row]) -> Vec<bool> { if c.has_done() { done_lines(rows) } else { vec![false; rows.len()] } }
 
 /// Checks the items on `lines` with everything under them, if any of them is unchecked; otherwise unchecks them, with
 /// the checked items they're nested in, and with `nested`, what's under them.
@@ -356,7 +361,7 @@ fn whole_lines(c: &Content, sel: Span) -> Option<(usize, usize)> {
 
 fn parted_content(full: &Content) -> (Content, Hidden) {
     let all = rows(full);
-    let done = done_lines(&all);
+    let done = done_in(full, &all);
     let (shown, hidden) = parted(all, &done);
     let mut c = content_of(&Content::plain(""), &shown);
     c.cells = true;
@@ -461,6 +466,7 @@ impl Editor {
 fn content_in(o: &Placed) -> Content {
     let mut c = Content::from_note(o.json.get("content").and_then(Json::as_object).cloned().unwrap_or_default());
     if c.text.is_empty() && c.lines[0].style.is_none() { c.lines[0] = item(false); }
+    c.set_has_done(o.json.get(DONE_SECTION) != Some(&Json::Bool(false)));
     c
 }
 
@@ -504,8 +510,9 @@ pub(super) fn holding(text: &Fragment, lines: &[LineData]) -> Option<Note> {
 
 /// Each line of a widget's list, from its JSON, and whether it's in Done: for sums and counts.
 pub(crate) fn list_lines(widget: &Note) -> Vec<(Vec<u16>, bool)> {
-    let all = rows(&content_in(&Placed { list: "widgets".into(), json: widget.clone() }));
-    let done = done_lines(&all);
+    let c = content_in(&Placed { list: "widgets".into(), json: widget.clone() });
+    let all = rows(&c);
+    let done = done_in(&c, &all);
     all.into_iter().zip(done).map(|(mut r, done)| { r.text.text.pop(); (r.text.text, done) }).collect()
 }
 
@@ -575,7 +582,7 @@ impl Editor {
     pub fn done_rows(&self, at: usize) -> Option<DoneRows> {
         let c = self.checklist(at)?;
         let all = rows(&c);
-        let done = done_lines(&all);
+        let done = done_in(&c, &all);
         let mut lines: Vec<(usize, bool)> = Vec::new();
         for k in 0..all.len() {
             if !done[k] { continue; }
@@ -626,9 +633,18 @@ impl Editor {
     /// Changes the widget at `at` as `op` says, with the cursors elsewhere.
     pub(super) fn change_checklist(&mut self, at: usize, op: ChecklistOp) -> Option<Run> {
         let base = self.checklist(at)?;
+        if let ChecklistOp::SetDone { on } = op {
+            if on == base.has_done() { return None; }
+            let mut json = self.content.objects[&at].json.clone();
+            if on { json.remove(DONE_SECTION); } else { json.insert(DONE_SECTION.into(), false.into()); }
+            let (change, _) = pieces_change(&self.content, at, vec![Piece::Widget(json, base.line_count())]);
+            self.change(change);
+            return Some(Run::Alone);
+        }
         let mut all = rows(&base);
-        let done = done_lines(&all);
+        let done = done_in(&base, &all);
         match op {
+            ChecklistOp::SetDone { .. } => {}
             ChecklistOp::Toggle { line } => {
                 if !all.get(line)?.data.is_checkbox() { return None; }
                 toggle(&mut all, &[line], false);
@@ -801,7 +817,7 @@ impl Editor {
             Place::In(at, _) => {
                 let list = self.checklist(at).expect("the widget's there");
                 let (shown, hidden) = parted_content(&list);
-                let done = done_lines(&rows(&list));
+                let done = done_in(&list, &rows(&list));
                 if split { w.editor.undo.clear(); }
                 w.at = at;
                 changes.extend(w.set(shown, hidden));
@@ -891,6 +907,63 @@ impl Editor {
         sels
     }
 
+    /// Makes one checklist widget of any two the edit has left next to each other, equally indented: the first, with the
+    /// second's items after its own. (Never for a change from elsewhere: every device would, and each item would be
+    /// there twice.)
+    pub(super) fn merge_checklists(&mut self, mut sels: Vec<Span>) -> Vec<Span> {
+        let mut touched: BTreeSet<usize> = BTreeSet::new();
+        for Made { change, inverse, line } in &self.pending {
+            let (old, now) = (inverse.lines.len(), change.lines.len());
+            touched = touched.into_iter().filter(|k| *k < *line || *k >= line + old).map(|k| if k < *line { k } else { k + now - old }).collect();
+            touched.extend(*line..line + now);
+        }
+        // From the last, so that more than two in a row all go into the first.
+        for k in (0..self.content.line_count().saturating_sub(1)).rev() {
+            let c = &self.content;
+            if !(touched.contains(&k) || touched.contains(&(k + 1))) || !self.is_checklist_line(k) || !self.is_checklist_line(k + 1) || c.indent(k) != c.indent(k + 1) { continue; }
+            let (a, b) = (c.content_start(k), c.content_start(k + 1));
+            let (Some(one), Some(two)) = (self.checklist(a), self.checklist(b)) else { continue };
+            let entered = |at: usize| !self.entering.is_empty() && sels.first().is_some_and(|s| s.location == at);
+            let (mut all, mut more) = (rows(&one), rows(&two));
+            let is_empty = |rows: &[Row]| matches!(rows, [r] if r.len() == 0 && !is_checked(&r.data));
+            // An empty one adds nothing, unless it's what's being typed in.
+            if is_empty(&more) && !entered(b) { more.clear(); } else if is_empty(&all) && !entered(a) { all.clear(); }
+            let joint = all.len();
+            all.append(&mut more);
+            let list = content_of(&one, &all);
+            // Where a place in one of the two lists is in this one's.
+            let (done, shown) = (done_in(&list, &all), parted_content(&list).0);
+            let place = |row: usize, column: usize| {
+                let line = done[..row.min(done.len())].iter().filter(|d| !**d).count();
+                if done.get(row) == Some(&false) { (shown.start(line) + column).min(shown.end(line)) }
+                else if line > 0 { shown.end(line - 1) } else { shown.content_start(0) }
+            };
+            let moved = |from: &Content, first: usize, p: usize| {
+                let old = rows(from);
+                let part = parted_content(from).0;
+                let line = part.line_of(p.min(part.text.len()));
+                let row = done_in(from, &old).iter().enumerate().filter(|(_, d)| !**d).nth(line).map_or(old.len(), |(row, _)| row);
+                place(first + row, p.min(part.text.len()) - part.start(line))
+            };
+            let cursors = |from: &Content, first: usize| -> Vec<Span> {
+                self.entering.iter().map(|s| { let p = moved(from, first, s.span.location); Span::new(p, moved(from, first, s.span.end()).saturating_sub(p)) }).collect()
+            };
+            let within = if entered(a) { cursors(&one, 0) } else if entered(b) { cursors(&two, joint) }
+                else if self.entering.is_empty() && matches!(sels[..], [s] if s.length == 0 && (a..=b + 1).contains(&s.location)) {
+                    // The caret was between them: it's between their items.
+                    vec![Span::new(if joint > 0 { place(joint - 1, usize::MAX / 2) } else { place(0, 0) }, 0)]
+                } else { Vec::new() };
+            let mut placed = c.objects[&a].clone();
+            placed.json.insert("content".into(), Json::Object(list.to_widget_content()));
+            let change = Change { at: a, removed: b + 1 - a, text: vec![OBJECT], marks: Vec::new(), objects: vec![(0, placed)], lines: vec![c.lines[k].clone()] };
+            if within.is_empty() {
+                sels = sels.into_iter().map(|s| { let (a, b) = (change.map(s.location), change.map(s.end())); Span::new(a, b.saturating_sub(a)) }).collect();
+            } else { sels = vec![Span::new(a, 0)]; self.entering = carets(&within); }
+            self.change(change);
+        }
+        sels
+    }
+
     pub(super) fn make_checklist(&mut self, sels: &[Span]) -> Option<(Vec<Span>, Run)> {
         let c = &self.content;
         let mut lines = self.all_selected_lines(sels);
@@ -963,10 +1036,18 @@ pub(super) fn settle_lists(mine: (&Placed, &Placed), theirs: (&Placed, &Placed))
     };
     let (mut m, mut t) = (steps(mine.0, mine.1), steps(theirs.0, theirs.1));
     for theirs in &mut t { for mine in &mut m { if !super::received::pass(mine, theirs) { return None; } } }
+    // Its options are taken from whoever changed them.
+    let mut options = theirs.1.json.clone();
+    for key in mine.0.json.keys().chain(mine.1.json.keys()).filter(|k| *k != "content") {
+        let (was, now) = (mine.0.json.get(key), mine.1.json.get(key));
+        if was == now { continue; }
+        if theirs.1.json.get(key) != theirs.0.json.get(key) && theirs.1.json.get(key) != now { return None; }
+        match now { Some(v) => { options.insert(key.clone(), v.clone()); } None => { options.remove(key); } }
+    }
     let made = |on: &Placed, steps: &[Made]| {
         let mut c = content_in(on);
         for s in steps { c.apply(&s.change); }
-        let mut out = on.clone();
+        let mut out = Placed { list: on.list.clone(), json: options.clone() };
         out.json.insert("content".into(), Json::Object(c.to_widget_content()));
         out
     };

@@ -313,6 +313,20 @@ final class WidgetCell: NSTextAttachmentCell {
         draw(cellFrame, font: Self.font(at: charIndex, in: layoutManager), in: controlView)
     }
 
+    /// The box a widget is in, in `rect`; outlined in the accent color when it's selected.
+    static func drawBox(_ rect: NSRect, font: NSFont, isSelected: Bool = false) {
+        let box = rect.insetBy(dx: isSelected ? 1 : 0.5, dy: isSelected ? 1 : 0.5)
+        // As round as a one-line chip, whatever its height.
+        let oneLine = ceil(font.ascender - font.descender) + metrics(for: font).padY * 2 - 1
+        let radius = min(box.height / 2, oneLine / 2, font.pointSize * 0.45)
+        let shape = NSBezierPath(roundedRect: box, xRadius: radius, yRadius: radius)
+        NSColor.labelColor.withAlphaComponent(0.07).setFill()
+        shape.fill()
+        (isSelected ? NSColor.controlAccentColor : NSColor.labelColor.withAlphaComponent(0.16)).setStroke()
+        shape.lineWidth = isSelected ? 2 : 1
+        shape.stroke()
+    }
+
     private func draw(_ rect: NSRect, font: NSFont, in controlView: NSView?) {
         guard block.kind != .checklist else { return }
         let m = Self.metrics(for: font)
@@ -346,16 +360,7 @@ final class WidgetCell: NSTextAttachmentCell {
             return
         }
 
-        let box = rect.insetBy(dx: 0.5, dy: 0.5)
-        // As round as a one-line chip, whatever its height.
-        let oneLine = ceil(font.ascender - font.descender) + m.padY * 2 - 1
-        let radius = min(box.height / 2, oneLine / 2, font.pointSize * 0.45)
-        let shape = NSBezierPath(roundedRect: box, xRadius: radius, yRadius: radius)
-        NSColor.labelColor.withAlphaComponent(0.07).setFill()
-        shape.fill()
-        NSColor.labelColor.withAlphaComponent(0.16).setStroke()
-        shape.lineWidth = 1
-        shape.stroke()
+        Self.drawBox(rect, font: font)
 
         if block.kind == .toc {
             if let controlView { drawnFrame = (rect, ObjectIdentifier(controlView)) }

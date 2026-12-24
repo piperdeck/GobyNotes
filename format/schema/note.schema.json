@@ -164,6 +164,7 @@
         "description": "Only kinds this version knows: a kind it doesn't is kept exactly as it is, so nothing past location and kind is checked",
         "properties": {
           "direction": { "enum": ["down", "up", "both", "left", "right"] },
+          "doneSection": { "type": "boolean", "description": "checklist: whether checked items go in a Done section" },
           "content": {
             "type": "object",
             "description": "checklist: its text, in the form a note's is; each list only when it holds something",

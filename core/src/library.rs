@@ -1247,7 +1247,7 @@ mod tests {
         use crate::editor::ffi::EditInput;
         use crate::open_note::TextSpan;
         const A: &str = "0D0B8E1A-6A54-4B5E-9A39-2A1F6D7C9E09";
-        let note = serde_json::json!({"id": A, "formatVersion": 2, "tags": [{"location": 5, "name": "x"}], "text": "top\na\u{FFFC}\n\u{FFFC}\nb\nend",
+        let note = serde_json::json!({"id": A, "formatVersion": 2, "createdAt": "2026-12-22T10:00:00Z", "tags": [{"location": 5, "name": "x"}], "text": "top\na\u{FFFC}\n\u{FFFC}\nb\nend",
             "styles": [{"line": 1, "style": "checklist", "checked": false}, {"line": 3, "style": "checklist", "checked": true}],
             "checklist": [{"location": 7, "kind": "done"}], "collapsed": [2], "smartChecklists": true});
         let (mut s, mut p) = (sync::new_shared_document(), sync::new_personal_document());
