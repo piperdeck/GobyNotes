@@ -496,9 +496,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
     }
     tableEditing?.let { span -> TableEditor(editor, span, settings) { tableEditing = null } }
     imageSheet?.let { ImageSheet(editor.owner(it), it) { imageSheet = null } }
-    checklistOptions?.let { view -> Actions("Checklist", { checklistOptions = null },
-        (if (view.hasDoneSection) "Remove the Done section" else "Show a Done section") to view::toggleDoneSection,
-        "Dissolve checklist widget" to view::dissolve) }
+    checklistOptions?.let { ChecklistOptionsSheet(it) { checklistOptions = null } }
     doneOptions?.let { view -> Actions("Done", { doneOptions = null }, "Uncheck all items" to view::uncheckAll, "Delete checked items" to view::deleteAll) }
     stampSheet?.let { StampSheet(editor.owner(it), it, settings.stampFormat) { stampSheet = null } }
     widgetOptions?.let { WidgetOptionsSheet(editor, it) { widgetOptions = null } }
