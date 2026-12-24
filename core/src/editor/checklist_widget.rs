@@ -750,7 +750,14 @@ impl Editor {
 
         let moving = matches!(input, Input::MoveLinesUp | Input::MoveLinesDown).then(|| c.line_of(sels[0].location));
         let known = w.known();
-        let done = w.editor.input(input, &sels);
+        // ⌫ that would take an empty line out of the list deletes it, for the end of the one above.
+        let above = |s: &Span| {
+            let k = c.line_of(s.location);
+            let leaves = c.indent(k) == 0 || (c.indent(k) == 1 && !c.lines[k].has_marker());
+            (s.length == 0 && k > 0 && leaves && c.is_content_empty(k)).then(|| Span::new(c.end(k - 1), 0))
+        };
+        let empty: Option<Vec<Span>> = if input == Input::Backspace { sels.iter().map(above).collect() } else { None };
+        let done = match empty { Some(lines) => w.editor.input(Input::Delete, &lines), None => w.editor.input(input, &sels) };
         let moved = moving.map(|from| (from, w.editor.content.line_of(done.selection[0].location)));
         self.absorb(w, base, done, cursors, known, moved)
     }

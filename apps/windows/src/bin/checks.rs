@@ -815,7 +815,7 @@ fn anything_done_in_a_table_agrees(g: &Rc<Gfx>) -> Done {
             }
             v.ask = None;
             let last = || format!("round {round}, after {}", did[did.len().saturating_sub(6)..].join(", "));
-            agree(v).map_err(|e| format!("{}: {e}", last()))?;
+            agree(v).and_then(|()| caret_agrees(v)).map_err(|e| format!("{}: {e}", last()))?;
             if let (Some((r, c)), Some(at)) = (v.active(), v.ed.tables().first().copied()) {
                 let held = v.ed.cell_editor(at, r, c).ok_or_else(|| format!("{}: the cell's gone", last()))?.content.text;
                 let shown = text(v.editing().unwrap());
@@ -858,6 +858,7 @@ fn anything_done_agrees(g: &Rc<Gfx>) -> Done {
                 _ => { let k = random.below(v.ed.content.line_count()); what = format!("fold {k}"); if v.foldable.contains(&k) && !v.is_hidden(k) { v.toggle_fold(k, random.below(2) == 0)?; } }
             }
             agree(v)?;
+            caret_agrees(v)?;
             if n % 50 == 0 { shot(g, v, 460, 640, 1.0)?; }
             Ok(())
         })();
@@ -893,6 +894,20 @@ fn list_caret(v: &View) -> usize { v.inside().and_then(|at| v.list_at(at)).map_o
 /// (Its places in a list are from the last time it was laid out: `lists_agree` does that too.)
 fn at_circle(v: &View, k: usize) -> (f32, f32) { let (x, y) = v.point(v.ed.content.content_start(k)).unwrap(); (x - 14.0, y - 4.0) }
 
+/// The caret's drawn where the cursor is, in the note, a cell or a list.
+fn caret_agrees(v: &mut View) -> Done {
+    let (x, y, h) = v.caret_place();
+    let l = match v.inside() { Some(at) => v.list_at(at).unwrap(), None if v.active().is_some() => &*v.editing().unwrap(), None => v };
+    let at = caret(l);
+    if l.cursors().len() > 1 || l.ends().0 != at { return Ok(()); }
+    let near = |(px, py): (f32, f32)| (x as f32 - px).abs() < 3.0 && (y as f32) < py && (y + h) as f32 > py - 4.0;
+    // (End leaves it at the end of a wrapped line, which is also the start of the next.)
+    let wrapped = at > 0 && l.point(at - 1).is_some_and(|(_, py)| (y as f32) < py && (y + h) as f32 > py - 4.0) && l.point(at).is_some_and(|p| p.1 > l.point(at - 1).unwrap().1);
+    let p = l.point(at).ok_or("no caret")?;
+    yes!(near(p) || wrapped, "the caret's drawn at {x}, {y} ({h} tall), but is at {p:?}, {at} in {:?}", text(l));
+    Ok(())
+}
+
 /// The widgets' views show what the core has in them, in the room the note keeps for it.
 fn lists_agree(v: &mut View) -> Done {
     agree(v)?;
@@ -911,6 +926,7 @@ fn lists_agree(v: &mut View) -> Done {
             yes!(p.frame.top < p.list.top && p.list.bottom < p.frame.bottom && end > -10000.0, "the list's in its box at {at}");
         }
     }
+    caret_agrees(v)?;
     let c = &v.ed.content;
     if v.inside().is_none() && v.active().is_none() {
         let (a, b) = v.ends();
@@ -936,6 +952,14 @@ fn checklists_are_typed_in(g: &Rc<Gfx>) -> Done {
     while v.ed.can_undo() { v.undo()?; lists_agree(v)?; }
     same!((text(v).as_str(), v.inside()), ("", None), "all undone");
     while v.ed.can_redo() { v.redo()?; lists_agree(v)?; }
+    // ⌫ until an item's gone: to the end of the one above, the caret drawn there.
+    let v = &mut view(g, &note("\u{FFFC}\\nafter", &widget(0, "o one|\to ab|o c", "")), 460, 640, 1.0, false)?;
+    v.enter_checklist(0, false, None)?;
+    press(v, VK_BACK, &NONE)?; caret_agrees(v)?;
+    press(v, VK_BACK, &NONE)?; caret_agrees(v)?;
+    same!((held(v, 0).as_str(), v.inside(), list_caret(v)), ("o one|\to ab", Some(0), 7), "⌫ on an empty item");
+    press(v, VK_TAB, &SHIFT)?; caret_agrees(v)?;
+    same!((held(v, 0).as_str(), list_caret(v)), ("o one|o ab", 6), "Shift+Tab");
     // A line that isn't an item goes out into the note, and splits it.
     let v = &mut view(g, &note("\u{FFFC}\\nafter", &widget(0, "o one|o two|o three", "")), 460, 640, 1.0, false)?;
     v.focus_all(true)?;

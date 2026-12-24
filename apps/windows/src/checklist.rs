@@ -232,7 +232,7 @@ impl View {
         match self.beside_checklist(to) { Some((at, before)) if from == to => self.enter_checklist(at, before, None), _ => Ok(()) }
     }
     /// Goes into a list, to its start or its end; `x`: where the caret was, when it went up or down.
-    pub(crate) fn enter_checklist(&mut self, at: usize, from_above: bool, x: Option<f32>) -> Result<()> {
+    pub fn enter_checklist(&mut self, at: usize, from_above: bool, x: Option<f32>) -> Result<()> {
         self.place_checklists()?;
         let Some(v) = self.list_at(at) else { return Ok(()) };
         let mut to = if from_above { v.ed.content.content_start(0) } else { v.ed.content.text.len() };

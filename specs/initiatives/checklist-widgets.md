@@ -25,7 +25,7 @@ A checklist becomes a **widget**: one object on one line of the note, with an ed
 - **Taking the checklist style off a top-level line splits the widget** into one above and one below, with that line between them as an ordinary line of the note. What's nested under the line goes out with it. No empty widget is left when it was the first or last line.
 - Everything else that would leave a top-level line without the style follows that rule:
   - Return on an empty top-level item leaves the widget at the end, or splits it in the middle.
-  - Backspace at the start of a top-level item splits the widget. In a widget of one empty item, it removes the widget.
+  - Backspace at the start of a top-level item splits the widget, unless the item's empty: then it's deleted, and the caret goes to the end of the one above. In a widget of one empty item, it removes the widget.
   - Outdenting a nested body or bullet line to the top level splits the widget there.
 - The first item can't be indented.
 - **Two widgets that end up next to each other become one** (Piper, 2026-12-23), in the undo step of the edit that brought them together: the line between them deleted, one moved or pasted beside the other, or an item made next to a widget. The first keeps its options and fold, and takes the second's items after its own. An empty one adds nothing. Two that aren't equally indented stay apart, and so do two left next to each other by a change from another device, until one of their lines is edited in the note (if every device merged them, the items would be there twice).
@@ -148,3 +148,4 @@ Branch `cross-platform/smart-checklists/changes` in this worktree. Regular commi
   - **RichEdit:** it draws the picture it keeps the room with very slowly when that's tall (17 ms for 200 items), so it's only asked to draw what's above and below checklists.
   - **Checks:** seven in `checks.rs`, one of them 1,200 random steps compared with the core. The live run has a checklist part (a real drag, a tick, the ⋯ menu) that **hasn't been run yet**, as Piper was using the VM. Nobody has tried it by hand, or with an input method or a screen reader.
   - **Speed** (`checks.exe lists`, 200 items with 60 paragraphs below, drawn into a picture): 4 to 5 ms a letter, 8 to 9 ms for Return or undo.
+- 2026-12-24 — After Piper tried Windows: ⌫ on an empty item with one above it deletes it and goes to the end of that one, in place of splitting the widget (in the core, so on every platform; Android and the Mac get it at their next build). On Windows, the caret is no longer left behind after deletes and outdents: RichEdit doesn't always say where it went, so `View::caret` works it out when what RichEdit last said doesn't fit, in ordinary text and tables too.

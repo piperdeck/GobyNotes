@@ -633,7 +633,25 @@ impl View {
         match key { VK_LEFT => at == 0, VK_RIGHT => at == end, VK_UP => self.top(at) == self.top(0), _ => self.top(at) == self.top(end) }
     }
     /// The caret's left, top and height, in pixels: a cell's, when one's being edited.
-    pub fn caret_place(&self) -> (i32, i32, i32) { self.inner().unwrap_or(self).shared.caret.get() }
+    pub fn caret_place(&self) -> (i32, i32, i32) { self.inner().unwrap_or(self).caret() }
+    /// The caret's place and height, in pixels: what RichEdit last said, unless that's from before a change it didn't speak
+    /// up about, or before its box moved.
+    pub(crate) fn caret(&self) -> (i32, i32, i32) {
+        let said = self.shared.caret.get();
+        let at = self.ends().1;
+        let (Some(p), Some(top), Some(bottom)) = (self.point(at), self.top(at), self.bottom(at)) else { return said };
+        if self.composing { return said; }
+        let (x, y) = (said.0 as f32 / self.scale, (said.1 as f32 + said.2 as f32 / 2.0) / self.scale);
+        if (x - p.0).abs() < 2.0 && y > top && y < bottom { return said; }
+        // At the end of a wrapped line, which is also the start of the next.
+        if at > 0 && let (Some(b), Some(t), Some(l)) = (self.point(at - 1), self.top(at - 1), self.bottom(at - 1)) && t < top - 1.0 && y > t && y < l && x >= b.0 { return said; }
+        let now = (px(p.0, self.scale), px(top, self.scale), px(bottom - top, self.scale));
+        self.shared.caret.set(now);
+        // (Where input methods and screen readers look for it.)
+        if self.focused && !self.shared.window.get().is_invalid() { unsafe { let _ = SetCaretPos(now.0, now.1); } }
+        now
+    }
+
     pub(crate) fn show_caret(&self) { self.send(EM_SCROLLCARET, 0, 0); }
 
     /// The nearest place to `at` a caret can be, coming from `was`: past a line's tabs, and beside what a fold hides.
@@ -967,7 +985,7 @@ impl View {
         if self.focused && self.lit && self.cell.is_none() && self.chosen.is_none() && self.inside.is_none() {
             for (n, (from, at)) in self.cursors().into_iter().enumerate() {
                 if from != at || !self.has_caret(at) { continue; }
-                let place = if n == 0 { let (x, y, h) = self.shared.caret.get(); Some((x as f32 / self.scale, y as f32 / self.scale, (y + h) as f32 / self.scale)) }
+                let place = if n == 0 { let (x, y, h) = self.caret(); Some((x as f32 / self.scale, y as f32 / self.scale, (y + h) as f32 / self.scale)) }
                     else { (|| Some((self.point(at)?.0, self.top(at)?, self.bottom(at)?)))() };
                 let Some((x, top, bottom)) = place else { continue };
                 // Past a folded line's ⋯: drawn after it.

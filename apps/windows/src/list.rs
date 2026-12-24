@@ -109,7 +109,7 @@ impl View {
     fn list_place(&self, frame: D2D_RECT_F) -> Option<(D2D_RECT_F, usize)> {
         let n = self.list.rows.len();
         if n == 0 { return None; }
-        let (x, y, h) = self.shared.caret.get();
+        let (x, y, h) = self.caret();
         let (x, y, h) = (x as f32 / self.scale, y as f32 / self.scale, h as f32 / self.scale);
         let widest = self.list.rows.iter().filter_map(|(t, _)| Some(measure(&self.gfx.line(t, windows::core::w!("Segoe UI"), 13.0, 400, 1e4).ok()?).0)).fold(0.0, f32::max);
         let (w, tall) = ((widest + 24.0).clamp(180.0, (frame.right - frame.left).max(180.0)), n.min(MOST) as f32 * ROW + 8.0);

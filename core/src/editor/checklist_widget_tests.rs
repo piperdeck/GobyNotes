@@ -329,6 +329,26 @@ fn a_line_that_isnt_an_item_splits_the_widget() {
 }
 
 #[test]
+fn backspace_on_an_empty_item_goes_to_the_one_above() {
+    let delete = |before: &str, after: &str| { Note_::with(before).input(Input::Backspace).list(after); };
+    delete("{c}a\n{c}|", "{c}a|");
+    delete("{c}a\n{c}|\n{c}b", "{c}a|\n{c}b");
+    delete("{c}a\n{c}\tb\n{c}|\n{c}\tc", "{c}a\n{c}\tb|\n{c}\tc");
+    // What's Done between them stays, unseen.
+    delete("{c}a\n{x}b\n{c}|\n{c}d", "{c}a|\n{x}b\n{c}d");
+    // A nested one becomes a line under its parent first, as in the note.
+    delete("{c}a\n{c}\t|", "{c}a\n\t|");
+    delete("{c}a\n\t|", "{c}a|");
+    // Typed away and undone, a step at a time.
+    let mut e = Note_::with("{c}a\n{c}b|");
+    let before = e.ed.content.clone();
+    e.types("⌫⌫").list("{c}a|");
+    e.ed.undo();
+    e.ed.undo();
+    assert_eq!(e.ed.content, before);
+}
+
+#[test]
 fn a_selection_across_items_takes_them_whole() {
     let list = "{c}one\n{c}t«wo\n{x}done\n{c}thr»ee\n{c}four";
     let e = Note_::with(list);
