@@ -2372,8 +2372,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         guard let incoming = NoteDocument.read(from: pboard, type: type) else { return false }
         // Nothing but images: each goes on a line of its own, as a pasted image does.
         let blocks = Self.imageBlocks(in: incoming)
-        // (A checklist widget holds none.)
-        if host == nil, !blocks.isEmpty, Self.isOnlyImages(incoming) {
+        if !blocks.isEmpty, Self.isOnlyImages(incoming) {
             insertImages(blocks, actionName: blocks.count == 1 ? "Paste Image" : "Paste Images")
             return true
         }

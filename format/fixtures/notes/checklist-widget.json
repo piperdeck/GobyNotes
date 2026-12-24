@@ -43,6 +43,14 @@
             "green"
           ]
         ],
+        "images" : [
+          {
+            "alignment" : "left",
+            "file" : "0123456789abcdef0123456789abcdef.png",
+            "location" : 62,
+            "maxWidth" : 240
+          }
+        ],
         "links" : [
           {
             "location" : 40,
@@ -87,6 +95,11 @@
             "checked" : true,
             "line" : 5,
             "style" : "checklist"
+          },
+          {
+            "checked" : false,
+            "line" : 6,
+            "style" : "checklist"
           }
         ],
         "tags" : [
@@ -95,7 +108,7 @@
             "name" : "shop"
           }
         ],
-        "text" : "Buy milk ￼\n\tthe oat one\nPack\n\tpassport\n\t￼ tickets\nCall ￼ by ￼"
+        "text" : "Buy milk ￼\n\tthe oat one\nPack\n\tpassport\n\t￼ tickets\nCall ￼ by ￼\n￼"
       },
       "direction" : "down",
       "kind" : "checklist",

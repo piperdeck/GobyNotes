@@ -594,12 +594,13 @@ async fn watch(weak: Weak<Inner>, id: String, mut changes: impl futures::Stream 
     }
 }
 
-/// The images a note uses, its tables' cells' included.
+/// The images a note uses, its tables' cells' and checklist widgets' included.
 fn images(n: &Note) -> Vec<String> {
     let files = |v: Option<&serde_json::Value>| v.and_then(|v| v.as_array()).into_iter().flatten()
         .filter_map(|i| i.get("file")?.as_str().map(String::from)).collect::<Vec<_>>();
     let mut out = files(n.get("images"));
     for t in n.get("tables").and_then(|t| t.as_array()).into_iter().flatten() { out.extend(files(t.get("images"))); }
+    for w in n.get("widgets").and_then(|w| w.as_array()).into_iter().flatten() { out.extend(files(w.get("content").and_then(|c| c.get("images")))); }
     out
 }
 

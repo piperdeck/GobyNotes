@@ -510,3 +510,72 @@ fn old_done_sections_become_widgets() {
     // Without a Done section, a checklist stays as it is.
     assert!(converted(&note("{c}a\n{c}b|").0.to_note()).is_none());
 }
+
+#[test]
+fn images_can_be_items() {
+    let image = |file: &str| json!({"file": file, "alignment": "left"}).as_object().unwrap().clone();
+    let files = |e: &Note_| -> Vec<(usize, String)> {
+        let json = &e.ed.content.objects.values().find(|o| o.json.get("kind") == Some(&json!("checklist"))).unwrap().json;
+        json["content"].get("images").and_then(Json::as_array).into_iter().flatten().map(|i| (i["location"].as_u64().unwrap() as usize, i["file"].as_str().unwrap().into())).collect()
+    };
+    let text = |e: &Note_| e.ed.content.objects.values().find(|o| o.json.get("kind") == Some(&json!("checklist"))).unwrap().json["content"].clone();
+    // Styled as items with the lines around it, an image is one of the widget's.
+    let n = json!({"text": "a\n\u{FFFC}\nb\nend", "images": [{"location": 2, "file": "x.png", "alignment": "left"}]});
+    let mut e = Note_ { ed: Editor::new(Content::from_note(crate::note::normalize(n.as_object().unwrap().clone())), auto()), list: None, sel: Span::new(0, 5) };
+    e.input(Input::ToggleList("checklist".into()));
+    assert_eq!(e.ed.content.objects.len(), 1);
+    assert_eq!((text(&e)["text"].clone(), files(&e)), (json!("a\n\u{FFFC}\nb"), vec![(2, "x.png".into())]));
+    assert_eq!(text(&e)["styles"].as_array().unwrap().len(), 3);
+    // On its own too, and dissolving puts it back.
+    let mut e = Note_ { ed: Editor::new(Content::from_note(crate::note::normalize(n.as_object().unwrap().clone())), auto()), list: None, sel: Span::new(2, 1) };
+    e.input(Input::ToggleList("checklist".into()));
+    assert_eq!((text(&e)["text"].clone(), files(&e)), (json!("\u{FFFC}"), vec![(0, "x.png".into())]));
+    e.ed.input(Input::DissolveChecklist { at: 2 }, &[Span::new(2, 0)]);
+    assert!(e.ed.content.objects[&2].list == "images" && e.ed.content.lines[1].is_checkbox());
+    // Put in a list, it's on a line of its own, wherever the cursor is.
+    let put = |list: &str| { let mut e = Note_::with(list); e.input(Input::InsertObject { list: "images".into(), json: image("y.png") }); (text(&e)["text"].as_str().unwrap().to_string(), text(&e)["styles"].as_array().unwrap().len(), e) };
+    for (list, now) in [("{c}|", "\u{FFFC}"), ("{c}ab|", "ab\n\u{FFFC}"), ("{c}|ab", "\u{FFFC}\nab"), ("{c}a|b", "a\n\u{FFFC}\nb"), ("{c}a\n{c}\tb|c", "a\n\tb\n\t\u{FFFC}\n\tc")] {
+        let list = if list.contains("{c}\t") { list.replace("{c}\t", "\t") } else { list.to_string() };
+        let (is, _, e) = put(&list);
+        assert_eq!(is, now, "{list}");
+        assert_eq!(e.ed.content.objects.len(), 1, "{list}: it split");
+    }
+    // Typing beside it starts an item.
+    let (_, _, mut e) = put("{c}|");
+    e.types("z");
+    assert_eq!((text(&e)["text"].clone(), text(&e)["styles"].as_array().unwrap().len()), (json!("\u{FFFC}\nz"), 2));
+    assert_eq!(e.ed.content.objects.len(), 1);
+    // Checked, it's in Done.
+    e.op(ChecklistOp::Toggle { line: 0 });
+    assert_eq!(e.done(), ["\u{FFFC}"]);
+}
+
+#[test]
+fn deleting_the_line_above_goes_into_the_list() {
+    for (input, sel) in [(Input::Delete, Span::new(4, 0)), (Input::Delete, Span::new(0, 5)), (Input::Backspace, Span::new(4, 1)), (Input::DeleteWordForward, Span::new(4, 0))] {
+        let mut e = Note_::with("{x}a\n{c}b|");
+        e.ed.input(Input::Return, &[Span::new(3, 0)]);
+        let before = e.ed.content.clone();
+        (e.list, e.sel) = (None, sel);
+        e.input(input.clone());
+        assert!(e.list.is_some() && e.sel == Span::new(0, 0), "{input:?} {sel:?}: {:?}", e.sel);
+        e.ed.undo();
+        assert_eq!(e.ed.content, before);
+    }
+}
+
+#[test]
+fn deleting_the_line_below_goes_into_the_list() {
+    // (The checked last item isn't in the list that shows.)
+    let mut e = Note_::with("{c}a\n{c}bc|\n{x}d");
+    e.ed.input(Input::Return, &[Span::new(6, 0)]);
+    let before = e.ed.content.clone();
+    (e.list, e.sel) = (None, Span::new(6, 0));
+    e.input(Input::Backspace);
+    assert!(e.list.is_some() && e.sel == Span::new(4, 0), "{:?}", e.sel);
+    assert_eq!(String::from_utf16_lossy(&e.ed.content.text), "top\n\u{FFFC}\nend");
+    e.types("!").list("{c}a\n{c}bc!|\n{x}d");
+    e.ed.undo();
+    e.ed.undo();
+    assert_eq!(e.ed.content, before);
+}

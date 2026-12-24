@@ -408,6 +408,11 @@ extension NoteTextView {
             let cell = lm.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
             centerY = DoneCell.labelCenterY(inCell: cell, font: WidgetCell.font(at: prefix.contentStart, in: lm))
         }
+        if ownedStorage.attribute(.attachment, at: min(prefix.contentStart, ownedStorage.length - 1), effectiveRange: nil) is ImageAttachment,
+           let box = lm.markerRect(for: prefix) {
+            // Beside an image, it's level with the marker, at the image's top.
+            centerY = box.midY
+        }
         // Left of the marker, which, kept beside the text, is drawn a marker's width before it.
         var x = line.minX + at.x - size - Self.chevronGap - (prefix.marker != nil && prefix.markerLength == 0 ? style.markerWidth : 0)
         let depth = lm.threadDepth(ofParagraph: para)

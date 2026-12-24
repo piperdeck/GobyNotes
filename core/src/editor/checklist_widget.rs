@@ -19,6 +19,9 @@ use crate::parse::Span;
 use serde_json::{Value as Json, json};
 use std::collections::BTreeSet;
 
+/// The objects a widget's lines can hold, by their lists.
+const HELD: [&str; 4] = ["links", "tags", "stamps", "images"];
+
 /// A change to a checklist widget. Lines are counted in the widget's whole list (`Editor::done_rows` gives them).
 #[derive(Debug, Clone, PartialEq)]
 pub enum ChecklistOp {
@@ -96,11 +99,14 @@ impl Row {
     /// Whether it can't be in a widget: a line at the top level that isn't an item.
     fn is_out(&self) -> bool { self.indent() == 0 && !self.data.is_checkbox() }
 
-    /// Made a line a widget can hold: an item, a bullet or body text, and no object but a link, tag or stamp.
+    /// Whether it's an image's.
+    fn is_image(&self) -> bool { self.text.objects.iter().any(|(_, o)| o.list == "images") }
+
+    /// Made a line a widget can hold: an item, a bullet or body text, and no object but those in `HELD`.
     fn fitted(mut self) -> Row {
         if !matches!(self.data.name(), "checklist" | "bullet") { self.data.style = None; }
         self.data = self.data.style_only();
-        while let Some(k) = self.text.objects.iter().position(|(_, o)| !matches!(o.list.as_str(), "links" | "tags" | "stamps")) {
+        while let Some(k) = self.text.objects.iter().position(|(_, o)| !HELD.contains(&o.list.as_str())) {
             let at = self.text.objects[k].0;
             let mut rest = Content::plain("");
             rest.apply(&Change { at: 0, removed: 0, text: std::mem::take(&mut self.text.text), marks: std::mem::take(&mut self.text.marks),
@@ -378,6 +384,10 @@ fn checklist_input(input: Input) -> Option<Input> {
         Input::SetTextStyle(s) if !matches!(s.as_str(), "body" | "checklist" | "bullet") => return None,
         Input::SetHeading(0) => Input::SetTextStyle("body".into()),
         Input::InsertObject { list, json } if matches!(list.as_str(), "links" | "stamps" | "tags") => Input::InsertObject { list, json },
+        Input::InsertObject { list, mut json } if list == "images" => {
+            json.insert("location".into(), 0.into());
+            Input::PasteNote { note: json!({"text": "\u{FFFC}", "images": [json]}).as_object().cloned().unwrap() }
+        }
         Input::SetHeading(_) | Input::ToggleCodeBlock | Input::DeleteDoneItem { .. } | Input::UncheckDone { .. } | Input::DeleteDone { .. }
             | Input::ToggleFold { .. } | Input::Reveal | Input::InsertOperation { .. } | Input::InsertObject { .. } | Input::Table { .. }
             | Input::MakeChecklist | Input::DissolveChecklist { .. } | Input::Checklist { .. } => return None,
@@ -428,6 +438,7 @@ impl Editor {
                     text.append(Fragment { text: vec![NEWLINE], ..Default::default() });
                     lines.push((nested(Row { text, data: LineData::default() }.fitted()), true));
                 },
+                Some(o) if o.list == "images" => lines.push((row.fitted(), false)),
                 Some(_) => {}
                 None if p.is_fence(k) && p.is_in_code(k) => {}
                 None => {
@@ -446,13 +457,24 @@ impl Editor {
         let at_start = sel.length == 0 && sel.location <= c.content_start(line);
         let line_empty = c.is_content_empty(line);
         let least = lines.iter().map(|(r, _)| r.indent()).min().unwrap_or(0);
-        let above = ends_line && at_start && !line_empty;
+        let above = at_start && !line_empty && (ends_line || lines.last().is_some_and(|(r, _)| r.is_image()));
         for (k, (row, other)) in lines.iter_mut().enumerate() {
             if row.indent() > least || (base > 0 && !*other) { continue; }
             if *other { if k > 0 { row.set_indent(least + 1); } }
             else if !row.data.is_checkbox() { row.data = item(false); }
         }
         let mut all: Vec<Row> = lines.into_iter().map(|(r, _)| r).collect();
+        // An image keeps to a line of its own: what's before it on the line stays there, and what's after goes on the next.
+        let (before, after) = (sel.location > c.content_start(line), sel.end() < c.end(c.line_of(sel.end())));
+        let own_line = |text: Vec<u16>| Row { text: Fragment { text, ..Default::default() }, data: super::lists::continued(&c.lines[line]) };
+        if !above && after && all.last().is_some_and(Row::is_image) {
+            // (Deeper by one together, since an empty line with no tabs isn't taken to the line's level.)
+            for r in &mut all { r.set_indent(r.indent() + 1); }
+            let mut next = own_line(vec![NEWLINE]);
+            next.set_indent(least + 1);
+            all.push(next);
+        }
+        if !above && before && all[0].is_image() { all.insert(0, own_line(vec![NEWLINE])); }
         if !above { return (content_of(&Content::plain(""), &all), sel, if line_empty { FirstLine::Convert } else { mode }); }
         // Whole lines go in above the line they're pasted at the start of.
         let mut own = Row::empty_item();
@@ -498,7 +520,7 @@ pub(super) fn holding(text: &Fragment, lines: &[LineData]) -> Option<Note> {
     let base = list[0].indent();
     for r in &mut list {
         let fits = r.data.style.is_none() || matches!(r.data.name(), "checklist" | "bullet");
-        if !fits || r.indent() < base || r.text.objects.iter().any(|(_, o)| !matches!(o.list.as_str(), "links" | "tags" | "stamps")) { return None; }
+        if !fits || r.indent() < base || r.text.objects.iter().any(|(_, o)| !HELD.contains(&o.list.as_str())) { return None; }
         r.data = r.data.style_only();
         r.set_indent(r.indent() - base);
         if r.is_out() { return None; }
@@ -863,12 +885,12 @@ impl Editor {
         let code = self.code_lines();
         let mut runs: Vec<(usize, usize)> = Vec::new();
         for &k in &items {
-            if runs.last().is_some_and(|r| k <= r.1) || code[k] || c.has_line_object(k) { continue; }
+            if runs.last().is_some_and(|r| k <= r.1) || code[k] || c.has_unheld_object(k) { continue; }
             let base = c.indent(k);
             let mut end = k;
             while end + 1 < c.line_count() {
                 let j = end + 1;
-                if code[j] || c.has_line_object(j) || !(c.indent(j) > base || (c.indent(j) == base && items.contains(&j))) { break; }
+                if code[j] || c.has_unheld_object(j) || !(c.indent(j) > base || (c.indent(j) == base && items.contains(&j))) { break; }
                 end = j;
             }
             runs.push((k, end));
@@ -970,7 +992,7 @@ impl Editor {
         if let [Span { location, length: 0 }] = sels {
             // The list the caret's in: from its line, up and down through items and what's nested under them.
             let line = c.line_of(*location);
-            let part = |k: usize| !c.has_line_object(k) && !self.is_blank(k) && (c.lines[k].is_checkbox() || c.indent(k) > 0);
+            let part = |k: usize| !c.has_unheld_object(k) && !self.is_blank(k) && (c.lines[k].is_checkbox() || c.indent(k) > 0);
             let (mut a, mut b) = (line, line);
             while a > 0 && part(a) && part(a - 1) { a -= 1; }
             while b + 1 < c.line_count() && part(b) && part(b + 1) { b += 1; }
@@ -999,6 +1021,20 @@ impl Editor {
         Some((Span::new(at, 0), Run::Alone))
     }
 
+    /// Deleting the line above or below a widget leaves the caret on the widget's line, where it can't type: it goes to
+    /// the start of the first item instead, or the end of the last.
+    pub(super) fn enter_after_deleting(&mut self, sels: &mut [Span]) {
+        let &mut [Span { location: at, length: 0 }] = sels else { return };
+        let line = self.content.line_of(at);
+        let widget = self.content.content_start(line);
+        let below = at == widget + 1 && at == self.content.end(line);
+        if !self.entering.is_empty() || !(at == widget || below) { return; }
+        let Some(list) = self.checklist(widget) else { return };
+        let shown = parted_content(&list).0;
+        self.entering = carets(&[Span::new(if below { shown.text.len() } else { shown.content_start(0) }, 0)]);
+        if below { sels[0] = Span::new(widget, 0); }
+    }
+
     /// `cursors` in the list `old`, where they are now the widget at `at` holds something else.
     pub(super) fn moved_in_checklist(&self, old: &Content, at: usize, cursors: &[CellCursor]) -> Option<Vec<CellCursor>> {
         let mut ed = Editor::new(parted_content(old).0, Default::default());
@@ -1014,9 +1050,9 @@ impl ChecklistEditor {
 }
 
 impl Content {
-    /// Whether line `line` holds an object that keeps to a line of its own.
-    fn has_line_object(&self, line: usize) -> bool {
-        self.objects.range(self.start(line)..self.end(line)).any(|(_, o)| is_line_object(o))
+    /// Whether line `line` holds an object a checklist widget can't: a table or another widget.
+    fn has_unheld_object(&self, line: usize) -> bool {
+        self.objects.range(self.start(line)..self.end(line)).any(|(_, o)| is_line_object(o) && !HELD.contains(&o.list.as_str()))
     }
 }
 

@@ -242,7 +242,7 @@ fn a_checklist_widgets_content_is_text() {
     let content = |n: &mut Note| n["widgets"][0]["content"]["text"].as_str().unwrap().to_string();
     let typed = content(&mut note).replacen("milk", "milky", 1);
     note["widgets"][0]["content"]["text"] = typed.into();
-    for list in ["tags", "links", "stamps"] {
+    for list in ["tags", "links", "images", "stamps"] {
         for o in note["widgets"][0]["content"][list].as_array_mut().unwrap() { o["location"] = (o["location"].as_u64().unwrap() + 1).into(); }
     }
     note["widgets"][0]["content"]["highlights"][0][0] = (note["widgets"][0]["content"]["highlights"][0][0].as_u64().unwrap() + 1).into();

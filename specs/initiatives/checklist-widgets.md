@@ -20,7 +20,8 @@ A checklist becomes a **widget**: one object on one line of the note, with an ed
 - A whole widget copied from Goby pastes as a widget, whatever the setting. Items copied out of one paste as checklist Markdown does.
 
 **Inside**
-- **Top-level lines are always checklist items.** Body text and bullets can only be nested under an item. All can have formatting, links, tags and stamps. No headings, quotes, code blocks, images, tables or widgets: those inputs do nothing, and pasted ones become plain nested lines.
+- **Top-level lines are always checklist items.** Body text and bullets can only be nested under an item. All can have formatting, links, tags and stamps. No headings, quotes, code blocks, tables or widgets: those inputs do nothing, and pasted ones become plain nested lines.
+- **An image can be an item**, or nested under one, on a line of its own (Piper, 2026-12-24). Images styled as checklist items go in with the lines around them, and one can be pasted or dropped into a list. Typing beside one starts a new item.
 - **Taking the checklist style off a top-level line splits the widget** into one above and one below, with that line between them as an ordinary line of the note. What's nested under the line goes out with it. No empty widget is left when it was the first or last line.
 - Everything else that would leave a top-level line without the style follows that rule:
   - Return on an empty top-level item leaves the widget at the end, or splits it in the middle.
@@ -29,6 +30,7 @@ A checklist becomes a **widget**: one object on one line of the note, with an ed
 - The first item can't be indented.
 - **Two widgets that end up next to each other become one** (Piper, 2026-12-23), in the undo step of the edit that brought them together: the line between them deleted, one moved or pasted beside the other, or an item made next to a widget. The first keeps its options and fold, and takes the second's items after its own. An empty one adds nothing. Two that aren't equally indented stay apart, and so do two left next to each other by a change from another device, until one of their lines is edited in the note (if every device merged them, the items would be there twice).
 - Arrow keys go in and out at the edges, as with tables.
+- Deleting the line above a widget (with ⌦, say) puts the caret at the start of its first item, and deleting an empty line below it with ⌫ at the end of its last. The caret is never beside the widget.
 
 **Selecting**
 - Within one item, a selection is ordinary text.
@@ -128,6 +130,7 @@ Branch `cross-platform/smart-checklists/changes` in this worktree. Regular commi
   - **Speed** (`typing-perf`, release, budget 8 ms a keystroke): 6.2 to 7.9 ms in a long note with 60 checklist widgets (about 1 ms less without them), and 7.0 to 8.0 ms in a widget of 200 items or a table's cell. On a busy Mac each is 1 to 1.5 ms more, which is over. What made the difference: the core reads a widget again only when its JSON has changed, and `:count` keeps its compiled regexes; the title no longer reads a whole list. Keeping the folds between edits was tried, and was slower.
   - **Known limits:** ⌘F in the note doesn't look inside lists; arrowing out of a widget goes to the start or end of the next line, not the same column (as with tables); renaming or deleting a tag everywhere, from All Notes, leaves it on items in lists; a viewer sees an old Done section until an editor's or the owner's device converts it; when two devices convert a note that differs between them, one's list wins, so every device should sync before updating.
 - 2026-12-23 — Border, ⋯ button, the Done section option and merging, in the core and on the Mac. `swift run GobyChecks fixtures` writes the Markdown fixtures with this Mac's own widget character, so restore those when it isn't `:`.
+- 2026-12-24 — Images in lists, in the core, on the Mac, and wherever a note's image files are listed (the Mac's cleanup of unused ones, sync, the server's sharing and export, Android's downloads). On the Mac, an image's marker is level with its top; the other apps are to do the same. Android and Windows don't show lists yet. An image item is an empty item in Markdown, which leaves images out. Speed: a widget of 200 items is now 7.9 to 8.15 ms a keystroke, at the 8 ms budget with nothing to spare.
 
 ## Changes
 

@@ -176,6 +176,7 @@
               "strikethrough": { "$ref": "#/properties/strikethrough" },
               "highlights": { "$ref": "#/properties/highlights" },
               "links": { "$ref": "#/properties/links" },
+              "images": { "$ref": "#/properties/images" },
               "stamps": { "$ref": "#/properties/stamps" },
               "tags": { "$ref": "#/properties/tags" },
               "styles": { "$ref": "#/properties/styles" }

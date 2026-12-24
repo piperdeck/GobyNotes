@@ -5,6 +5,7 @@
 //! What starts the list of widgets (and tables, numbered items and stamps) is `Settings::widget_char`, `;` unless the
 //! person chose another (widgets.md, "Planned: the widget character").
 
+use super::editing::tabs;
 use super::content::{Change, LineData, NEWLINE, OBJECT, Placed};
 use super::{Editor, Run, style};
 use crate::note::Note;
@@ -249,13 +250,18 @@ impl Editor {
         let len = self.content.text.len();
         let line_end = at == len || self.content.text[at] == NEWLINE;
         let line_start = at == 0 || self.content.text[at - 1] == NEWLINE;
+        // In a checklist widget, the new line is an item as the image is.
+        let line = self.content.line_of(at);
+        let (indent, new) = if self.is_checklist { (self.content.indent(line), super::lists::continued(&self.content.lines[line])) } else { (0, LineData::default()) };
         if at > 0 && self.is_line_object_at(at - 1) && line_end {
-            let caret = self.insert(sel, &[NEWLINE], Some(Vec::new()), LineData::default());
+            let mut text = vec![NEWLINE];
+            text.extend(tabs(indent));
+            let caret = self.insert(sel, &text, Some(Vec::new()), new);
             return Span::new(caret, 0);
         }
         if at < len && self.is_line_object_at(at) && line_start {
             let data = self.content.lines[self.content.line_of(at)].clone();
-            self.change(Change { at, removed: 0, text: vec![NEWLINE], marks: Vec::new(), objects: Vec::new(), lines: vec![LineData::default(), data] });
+            self.change(Change { at, removed: 0, text: vec![NEWLINE], marks: Vec::new(), objects: Vec::new(), lines: vec![new, data] });
             return Span::new(at, 0);
         }
         sel

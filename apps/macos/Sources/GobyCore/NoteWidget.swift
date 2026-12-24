@@ -442,6 +442,12 @@ extension NoteWidget {
         return (try? JSONEncoder().encode(content)).flatMap { try? NoteStore.decoder.decode(Note.self, from: $0) }
     }
 
+    /// The files of the images in a checklist, read as `listTags` are.
+    var listImages: [String] {
+        guard case .array(let images)? = content?["images"] else { return [] }
+        return images.compactMap { if case .object(let image) = $0, case .string(let file)? = image["file"] { file } else { nil } }
+    }
+
     /// The names of the tags on a checklist's items, in order. (Read without its items: every note's are asked for at once.)
     var listTags: [String] {
         guard case .array(let tags)? = content?["tags"] else { return [] }

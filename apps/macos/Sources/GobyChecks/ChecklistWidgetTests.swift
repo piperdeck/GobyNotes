@@ -185,6 +185,74 @@ struct ChecklistWidgetTests {
         expect(shut.view.menuButton.isHidden)
     }
 
+    func deletingTheLineBeside() throws {
+        let c = ChecklistNote(["above", "", "[ ] a", "[ ] b", "after"])
+        c.window.makeFirstResponder(c.note)
+        c.note.setSelectedRange(NSRange(location: 6, length: 0))
+        c.note.deleteForward(nil)
+        expect(c.window.firstResponder === c.list && c.list.selectedRange() == NSRange(location: 0, length: 0), "\(c.note.selectedRange()) \(c.list.selectedRange())")
+        try c.type("z")
+        expect(c.listed == ["[ ] za", "[ ] b"], "\(c.listed)")
+        c.check()
+        // And the line below, from its start, goes to the end of the last.
+        let d = ChecklistNote(["[ ] a", "[ ] b", "", "after"])
+        d.window.makeFirstResponder(d.note)
+        d.note.setSelectedRange(NSRange(location: d.view.at + 2, length: 0))
+        d.note.deleteBackward(nil)
+        expect(d.window.firstResponder === d.list && d.list.selectedRange() == NSRange(location: d.list.ns.length, length: 0), "\(d.note.selectedRange()) \(d.list.selectedRange())")
+        try d.type("z")
+        expect(d.listed == ["[ ] a", "[ ] bz"] && d.note.string.hasSuffix("\nafter"), "\(d.listed) \(d.note.string)")
+        d.check()
+    }
+
+    func imagesAsItems() throws {
+        let file = try require(ImageStore.shared.add(ImageTests.png(width: 120, height: 80), type: .png))
+        let c = ChecklistNote(["a", "b", "after"], widgets: false)
+        c.note.setSelectedRange(NSRange(location: 1, length: 0))
+        c.note.insertImages([ImageBlock(file: file)], actionName: "Paste Image")
+        expect(c.note.string.hasPrefix("a\n\u{FFFC}\n"), c.note.string)
+        c.note.setSelectedRange(NSRange(location: 0, length: (c.note.string as NSString).range(of: "b").location + 1))
+        c.note.toggleChecklist(nil)
+        expect(c.views.count == 1 && c.list.images.map(\.file) == [file] && c.view.block.items?.images.count == 1, "\(c.listed) \(c.views.count)")
+        c.check()
+        // In use, so it isn't cleaned up.
+        let saved = try NoteStore.decoder.decode(Note.self, from: Data(NoteTextView.noteJSON(c.note.ownedStorage).utf8))
+        expect(saved.imageFiles == [file], "\(saved.imageFiles)")
+        // Its checkbox is level with its top.
+        let at = try require(c.list.ownedStorage.attachments(ImageAttachment.self).first).location
+        let attachment = try require(c.list.ownedStorage.attribute(.attachment, at: at, effectiveRange: nil) as? ImageAttachment)
+        let hit = try require(c.list.image(at: NSPoint(x: c.list.rect(forCharacterAt: at).minX + 30, y: c.list.rect(forCharacterAt: at).midY)))
+        let box = try require(c.list.noteLayoutManager.markerRect(for: c.list.linePrefix(containing: at)))
+        expect(abs(box.minY - hit.rect.minY) <= 1 && box.maxX <= hit.rect.minX, "\(box) \(hit.rect)")
+        // Made smaller, the widget takes less room, and it's the note's to undo.
+        let height = c.view.frame.height
+        c.list.updateImage(at: at, actionName: "Resize Image") { $0.maxWidth = 60 }
+        expect(c.view.block.items?.images.first?.maxWidth == 60 && c.view.frame.height < height, "\(c.view.frame.height) \(height)")
+        c.check()
+        c.undo.undo()
+        expect(c.view.block.items?.images.first?.maxWidth == attachment.block.maxWidth.map(Double.init) && c.view.frame.height == height, "\(c.view.frame.height) \(height)")
+        // Another goes in at the caret, as an item.
+        c.focus(0, c.list.ns.length)
+        c.list.insertImages([ImageBlock(file: file)], actionName: "Paste Image")
+        expect(c.views.count == 1 && c.list.images.count == 2 && c.note.images.isEmpty, "\(c.listed)")
+        try c.type("z")
+        expect(c.views.count == 1 && c.listed.last == "[ ] z", "\(c.listed)")
+        c.check()
+        // Moved to the top by dragging.
+        let last = try require(c.list.ownedStorage.attachments(ImageAttachment.self).last).location
+        _ = c.list.startDrag(of: NSRange(location: last, length: 1))
+        c.list.dropFragment(NSMutableAttributedString(attributedString: c.list.ownedStorage.attributedSubstring(from: NSRange(location: last, length: 1))),
+                            from: c.list, at: 0, copying: false)
+        expect(c.views.count == 1 && c.list.ownedStorage.attachments(ImageAttachment.self).first?.location == 0 && c.list.images.count == 2, "\(c.listed)")
+        c.check()
+        // Checked, it shows in Done, level there too.
+        try c.tick(c.list, line: 0)
+        expect(c.list.images.count == 1 && c.view.header.count == 1)
+        c.view.toggleFold()
+        expect(c.view.done.images.count == 1)
+        c.check()
+    }
+
     func neighborsMerge() throws {
         let c = ChecklistNote(["[ ] a", "between", "[ ] b", "after"])
         expect(c.views.count == 2, "\(c.views.count)")
@@ -428,6 +496,9 @@ struct ChecklistWidgetTests {
         guard let path = ProcessInfo.processInfo.environment["CHECKLIST_PNG"] else { return }
         let c = ChecklistNote(["Packing for the trip", "[ ] Clothes", "\t[x] Socks", "\t[ ] Shirts, enough to last the whole week and one to spare", "\tthe blue one too", "[x] Passport", "[ ] Charger", "And after it"])
         c.window.appearance = NSAppearance(named: .aqua)
+        let file = try require(ImageStore.shared.add(ImageTests.png(width: 200, height: 90, color: .systemTeal), type: .png))
+        c.focus()
+        c.list.insertImages([ImageBlock(file: file)], actionName: "Paste Image")
         c.view.toggleFold()
         c.view.header.isHovered = true
         c.note.drawsBackground = true
@@ -442,7 +513,7 @@ struct ChecklistWidgetTests {
 let checklistWidgetChecks: [(String, () throws -> Void)] = {
     let t = ChecklistWidgetTests()
     return [("typingInTheList", t.typingInTheList), ("theStyleMakesAWidget", t.theStyleMakesAWidget), ("byItsName", t.byItsName),
-            ("doneIsWorkedOut", t.doneIsWorkedOut), ("optionsInItsMenu", t.optionsInItsMenu), ("neighborsMerge", t.neighborsMerge), ("deletingDoneItems", t.deletingDoneItems), ("allDoneLeavesALineToTypeIn", t.allDoneLeavesALineToTypeIn),
+            ("doneIsWorkedOut", t.doneIsWorkedOut), ("optionsInItsMenu", t.optionsInItsMenu), ("neighborsMerge", t.neighborsMerge), ("imagesAsItems", t.imagesAsItems), ("deletingTheLineBeside", t.deletingTheLineBeside), ("deletingDoneItems", t.deletingDoneItems), ("allDoneLeavesALineToTypeIn", t.allDoneLeavesALineToTypeIn),
             ("arrowsGoInAndOut", t.arrowsGoInAndOut), ("leavingAndSplitting", t.leavingAndSplitting),
             ("selectionsAcrossItemsAreWhole", t.selectionsAcrossItemsAreWhole), ("formattingAndDissolving", t.formattingAndDissolving),
             ("inputMethods", t.inputMethods), ("foldsAndSaves", t.foldsAndSaves), ("twoWidgetsAndTypingAbove", t.twoWidgetsAndTypingAbove),

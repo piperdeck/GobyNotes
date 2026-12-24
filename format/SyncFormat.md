@@ -85,7 +85,7 @@ Read back, each list is sorted by location (then by key).
 
 ```
 text      Text   the content's text, a block starting each line, with marks, as the note's own ("Lines", "Formatting")
-objects   Map    "<list>/<key>" → Map: its links, tags and stamps, placed by marks in this text ("Objects")
+objects   Map    "<list>/<key>" → Map: its links, images, tags and stamps, placed by marks in this text ("Objects")
 props     Map    every other key of the content → its JSON value
 ```
 

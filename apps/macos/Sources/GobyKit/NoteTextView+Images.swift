@@ -22,6 +22,7 @@ extension NoteTextView {
             tableDidChange(attachment.block, notify: false)
         }
         if changed {
+            listImagesResized()
             positionTables()
             updateImageAnimation()
             needsDisplay = true
@@ -417,7 +418,7 @@ extension NoteTextView {
     /// paragraphs (`target` is the start of one), as whole lines.
     private func insertDropped(_ fragment: NSMutableAttributedString, at target: Int, actionName: String) {
         let target = min(target, ns.length)
-        if fragment.holdsLineObjects {
+        if fragment.holdsLineObjects, checklist == nil {
             let attrs = attributesForInsertion(at: NSRange(location: target, length: 0))
             if !fragment.string.hasSuffix("\n") { fragment.append(NSAttributedString(string: "\n", attributes: attrs)) }
             if target == ns.length, ns.length > 0, ns.character(at: ns.length - 1) != 0x0A {
@@ -489,7 +490,15 @@ extension NoteTextView {
         let range = NSRange(location: index, length: 1)
         noteLayoutManager.invalidateLayout(forCharacterRange: range, actualCharacterRange: nil)
         if let container = textContainer { noteLayoutManager.ensureLayout(for: container) }
+        listImagesResized()
         needsDisplay = true
+    }
+
+    /// In a checklist widget, the note makes room for an image that's changed size with no edit to go by.
+    private func listImagesResized() {
+        guard let view = checklist ?? doneOf else { return }
+        view.setNeedsLayingOut()
+        host?.positionTables()
     }
 
     /// Changes an image's settings as one undoable step, leaving it selected.
@@ -515,8 +524,7 @@ extension NoteTextView {
     /// Pastes the images on `pboard`, if it holds images rather than text.
     @discardableResult
     func pasteImages(from pboard: NSPasteboard) -> Bool {
-        // (A checklist widget holds none.)
-        guard isEditable, host == nil else { return false }
+        guard isEditable else { return false }
         let items = ImagePasteboard.images(from: pboard)
         guard !items.isEmpty else { return false }
         insertImageItems(items, actionName: items.count == 1 ? "Paste Image" : "Paste Images")
@@ -549,6 +557,16 @@ extension NoteTextView {
         attrs[.stStrikethrough] = nil
         let prefix = LineParser.parse(ownedStorage, paragraphContaining: range.location)
         let out = NSMutableAttributedString()
+        if checklist != nil {
+            // In a checklist widget they're items, which the core makes of them.
+            for (n, block) in blocks.enumerated() {
+                if n > 0 { out.append(NSAttributedString(string: "\n")) }
+                out.append(ImageAttachment.string(for: block, attributes: [:]))
+            }
+            insertPasted(out, isNote: true)
+            undoManager?.setActionName(actionName)
+            return
+        }
         if range.location > prefix.contentStart { out.append(NSAttributedString(string: "\n", attributes: attrs)) }
         for block in blocks {
             out.append(ImageAttachment.string(for: block, attributes: attrs))
@@ -601,8 +619,8 @@ extension NoteTextView {
     /// images from another app. Nil for anything else (which NSTextView handles as usual).
     func dropTarget(for info: NSDraggingInfo) -> DropTarget? {
         guard isEditable else { return nil }
-        // A checklist widget holds text only.
-        if host != nil, draggedFragment(info).map(\.holdsLineObjects) ?? ImagePasteboard.mayHoldImages(info.draggingPasteboard) { return nil }
+        // A checklist widget holds no tables.
+        if host != nil, draggedFragment(info)?.attachments(TableAttachment.self).isEmpty == false { return nil }
         let point = convert(info.draggingLocation, from: nil)
         if let fragment = draggedFragment(info) {
             if fragment.holdsLineObjects { return dropSlot(at: point).map(DropTarget.gap) }
@@ -700,7 +718,6 @@ extension NoteTextView {
     /// apps (like Photos) only promise, once they've been written out.
     @discardableResult
     func dropImages(from pboard: NSPasteboard, at index: Int) -> Bool {
-        guard host == nil else { return false }
         let items = ImagePasteboard.images(from: pboard)
         if !items.isEmpty {
             setSelectedRange(NSRange(location: min(index, ns.length), length: 0))
