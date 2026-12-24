@@ -937,6 +937,7 @@ fn shots(gfx: &Rc<Gfx>, dir: &str) -> Done {
             w.borrow_mut().refresh()?;
             w.borrow_mut().command(window::Command::Collapse)?;
             while w.borrow().gliding() { wait(10); }
+            { let (mut r, mut c) = (RECT::default(), RECT::default()); unsafe { GetWindowRect(w.borrow().handle, &mut r)?; GetClientRect(w.borrow().handle, &mut c)?; println!("strip: window {} by {}, inside {} by {}, least {} edge {}+{}", r.right - r.left, r.bottom - r.top, c.right, c.bottom, GetSystemMetrics(SM_CYMINTRACK), GetSystemMetrics(SM_CYSIZEFRAME), GetSystemMetrics(SM_CXPADDEDBORDER)); } }
             if over { w.borrow_mut().focus_bar(Some(goby_win32::bar::Button::Collapse))?; }
             save(gfx, &w.borrow_mut().picture()?, &format!(r"{dir}\{name}-{file}.png"))?;
             unsafe { DestroyWindow(w.borrow().handle)?; }
@@ -1074,7 +1075,13 @@ fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
         send(&keys.iter().map(|k| one(*k, 0, far(k))).chain(keys.iter().rev().map(|k| one(*k, 0, far(k) | 2))).collect::<Vec<_>>())
     };
     let unicode = |t: &str| -> Done { for c in t.encode_utf16() { send(&[one(VIRTUAL_KEY(0), c, 4), one(VIRTUAL_KEY(0), c, 6)])?; } Ok(()) };
-    let mut check = |what: &str, got: String, wanted: &str| out.push(if got == wanted { format!("ok    {what}: {got:?}") } else { format!("FAIL  {what}: {got:?}, wanted {wanted:?}") });
+    // (Written as it goes too: a run that sticks says where.)
+    let progress = std::env::current_exe()?.with_file_name("live-progress.txt");
+    let _ = std::fs::remove_file(&progress);
+    let mut check = |what: &str, got: String, wanted: &str| {
+        out.push(if got == wanted { format!("ok    {what}: {got:?}") } else { format!("FAIL  {what}: {got:?}, wanted {wanted:?}") });
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&progress) { let _ = std::io::Write::write_all(&mut f, format!("{}\n", out.last().unwrap()).as_bytes()); }
+    };
     let now = || text(&w.borrow().view);
 
     for k in [&[VK_OEM_MINUS][..], &[VK_SPACE], &[VK_SHIFT, VK_M], &[VK_I], &[VK_RETURN], &[VK_TAB], &[VK_A]] { chord(k)?; }
