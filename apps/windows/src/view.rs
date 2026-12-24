@@ -403,13 +403,15 @@ impl View {
         self.shared.cf.set(Shared::format(look.size, look.ink(), look.face));
         unsafe { self.services.OnTxPropertyBitsChange(TXTBIT_CHARFORMATCHANGE, TXTBIT_CHARFORMATCHANGE)?; }
         if let Some(c) = &mut self.cell { c.view.paint_with(look)?; }
+        let (from, to) = self.ends();
         // The text goes in again in the new font, so that RichEdit picks one itself for each script that font hasn't got.
         if was.face != look.face {
             self.shared.applying.set(true);
             unsafe { self.range(0, self.text()?.len())?.SetText2(0, &BSTR::new())?; self.range(0, 0)?.GetFont()?.SetName(&BSTR::from(look.face))?; }
             self.shared.applying.set(false);
         }
-        self.reload()
+        self.reload()?;
+        self.select(from, to)
     }
 
     // MARK: Input
