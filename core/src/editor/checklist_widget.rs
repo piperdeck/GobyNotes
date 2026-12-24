@@ -603,6 +603,8 @@ impl Editor {
     /// What Done shows of the widget at `at`: nothing, when nothing's checked.
     pub fn done_rows(&self, at: usize) -> Option<DoneRows> {
         let c = self.checklist(at)?;
+        // (Asked for on every keystroke in the list.)
+        if !c.lines.iter().any(is_checked) { return Some(DoneRows { note: Content::plain("").to_note(), lines: Vec::new() }); }
         let all = rows(&c);
         let done = done_in(&c, &all);
         let mut lines: Vec<(usize, bool)> = Vec::new();

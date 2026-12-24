@@ -112,19 +112,41 @@ extension NoteTextView {
     // MARK: Working out what widgets show
 
     /// Every widget in the note, with its location.
-    var widgetAttachments: [(location: Int, attachment: WidgetAttachment)] { ownedStorage.attachments(WidgetAttachment.self) }
+    var widgetAttachments: [(location: Int, attachment: WidgetAttachment)] { noteAttachments(WidgetAttachment.self) }
+
+    /// Every attachment of type `A` in the note, with its location, in order.
+    func noteAttachments<A: NSTextAttachment>(_: A.Type) -> [(location: Int, attachment: A)] {
+        var all = ownedStorage.editedMask.isEmpty ? noteAttachmentsCache : nil
+        if all == nil {
+            all = ownedStorage.attachments(NSTextAttachment.self)
+            noteAttachmentsCache = ownedStorage.editedMask.isEmpty ? all : nil
+        }
+        return all!.compactMap { location, attachment in (attachment as? A).map { (location, $0) } }
+    }
+
+    /// Whether the attachment at `index` is laid out at the size it has now.
+    func isLaidOutToSize(_ index: Int) -> Bool {
+        guard let container = textContainer, let attachment = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? NSTextAttachment,
+              let cell = attachment.attachmentCell else { return false }
+        let glyph = noteLayoutManager.glyphIndexForCharacter(at: index)
+        guard glyph < noteLayoutManager.numberOfGlyphs else { return false }
+        let line = noteLayoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        let size = cell.cellFrame(for: container, proposedLineFragment: line, glyphPosition: .zero, characterIndex: index).size
+        return size == noteLayoutManager.attachmentSize(forGlyphAt: glyph)
+    }
 
     /// Recomputes sums, word counts and answers, and the highlights on the numbers sums see.
-    /// Runs after every edit, since a widget can see the whole note.
-    func refreshWidgets() {
+    /// Runs after every edit, since a widget can see the whole note. `inLists`: only what's in checklist widgets
+    /// or tables has changed, which no table of contents looks at.
+    func refreshWidgets(inLists: Bool = false) {
         // (Looked for once: it goes over the whole note.)
-        let attachments = ownedStorage.attachments(NSTextAttachment.self)
+        let attachments = noteAttachments(NSTextAttachment.self)
         let found = attachments.compactMap { location, attachment in (attachment as? WidgetAttachment).map { (location: location, attachment: $0) } }
         let tables = attachments.compactMap { location, attachment in (attachment as? TableAttachment).map { (location, $0.block) } }
         guard !found.isEmpty || hasWidgetDecorations else { return }
         if selectedAnswer != nil { selectedAnswer = nil }
         syncCore()
-        let tocs = found.filter { $0.1.block.kind == .toc }
+        let tocs = inLists ? [] : found.filter { $0.1.block.kind == .toc }
         // Tables of contents read the objects in headings by their text, which only the editor knows.
         var objects: [Int: String] = [:]
         if !tocs.isEmpty {
@@ -132,7 +154,9 @@ extension NoteTextView {
         }
         // (Checklists are only there for sums and counts to look in.)
         let looksInside = found.contains { [.sum, .count].contains($0.1.block.kind) }
-        let results = WidgetEngine.evaluate(coreNote, widgets: found.filter { looksInside || $0.1.block.kind != .checklist }.map {
+        var results = WidgetEngine.evaluate(coreNote, widgets: found.filter {
+            $0.1.block.kind == .checklist ? looksInside : $0.1.block.kind == .toc ? !inLists : true
+        }.map {
             WidgetEngine.Widget(location: $0.0, kind: $0.1.block.kind, direction: $0.1.block.direction,
                                 count: $0.1.block.count, math: $0.1.block.math, sum: $0.1.block.sum, json: $0.1.block.json,
                                 doneFolded: $0.1.block.kind == .checklist && ownedStorage.attribute(.stCollapsed, at: $0.0, effectiveRange: nil) != nil)
@@ -140,6 +164,11 @@ extension NoteTextView {
                               uniquingKeysWith: { a, _ in a }),
            headingCells: Dictionary(tables.map { ($0.0, $0.1.content.headingCells) }, uniquingKeysWith: { a, _ in a }),
            folded: foldedRanges, objects: objects)
+        if inLists {
+            results.headings = widgetResults.headings
+            results.tocCurrent = widgetResults.tocCurrent
+            for (location, attachment) in found where attachment.block.kind == .toc { results.displays[location] = widgetResults.displays[location] }
+        }
 
         var changed: [Int] = []
         // (A checklist shows its own view, and sizes itself.)
@@ -163,11 +192,12 @@ extension NoteTextView {
                        "The core's headings differ from the editor's")
                 #endif
                 guard block.toc != entries || block.tocCurrent != current else { continue }
+                let looksSame = block.tocCurrent == current
                 let resized = block.toc.count != entries.count
                     || zip(block.toc, entries).contains { $0.level != $1.level || $0.text != $1.text }
                 block.toc = entries
                 block.tocCurrent = current
-                if resized { changed.append(location) } else { redrawn.append(location) }
+                if resized { changed.append(location) } else if !looksSame { redrawn.append(location) }
             }
         }
 
@@ -203,7 +233,10 @@ extension NoteTextView {
         noteLayoutManager.mathAnswers = Dictionary(results.answers.filter { $0.location >= 0 && $0.location < length }
             .map { ($0.location, $0.text) }, uniquingKeysWith: { a, _ in a })
         hasWidgetDecorations = !found.isEmpty
-        let unchanged = widgetResults == results
+        // (Chips are redrawn by themselves: the headings after an edit move, and a count may change, on every keystroke.)
+        var before = widgetResults
+        (before.headings, before.tocCurrent, before.displays, before.values) = (results.headings, results.tocCurrent, results.displays, results.values)
+        let unchanged = before == results
         widgetResults = results
         noteLayoutManager.answerSums = results.answerSums
         // The hovered sum may have moved.
@@ -214,14 +247,16 @@ extension NoteTextView {
         refreshChecklistHighlights()
 
         // A chip whose value changed may have changed width.
-        for location in changed {
+        let resized = changed.filter { !isLaidOutToSize($0) }
+        redrawn += changed.filter { !resized.contains($0) }
+        for location in resized {
             noteLayoutManager.invalidateLayout(forCharacterRange: NSRange(location: location, length: 1), actualCharacterRange: nil)
         }
         for location in redrawn {
             noteLayoutManager.invalidateDisplay(forCharacterRange: NSRange(location: location, length: 1))
         }
         // Redrawing the whole view lays out what's visible again, so only when something widgets show changed.
-        if !changed.isEmpty || !unchanged || oldHover != noteLayoutManager.hoveredSum { needsDisplay = true }
+        if !resized.isEmpty || !unchanged || oldHover != noteLayoutManager.hoveredSum { needsDisplay = true }
     }
 
     /// Where the room for `answer` goes (the line's last character that isn't a space, its

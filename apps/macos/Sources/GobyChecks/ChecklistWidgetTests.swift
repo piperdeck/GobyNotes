@@ -185,6 +185,51 @@ struct ChecklistWidgetTests {
         expect(shut.view.menuButton.isHidden)
     }
 
+    /// Typing keeps what hasn't changed (`isLaidOutToSize`, `refreshWidgets(inLists:)`, the lookups kept until the next
+    /// edit): what shows is still what working it all out again gives.
+    func shortcutsOnEachKeystroke() throws {
+        let c = ChecklistNote(["[ ] a"])
+        let s = NSMutableAttributedString(string: "# Top\n")
+        s.append(WidgetAttachment.string(for: WidgetBlock(kind: .toc)))
+        s.append(NSAttributedString(string: "\n"))
+        s.append(WidgetAttachment.string(for: WidgetBlock(kind: .count, direction: .both)))
+        s.append(NSAttributedString(string: "\n"))
+        s.append(TableAttachment.string(for: TableBlock(TableContent(cells: [["x", "y"]]))))
+        s.append(NSAttributedString(string: "\n"))
+        s.append(NSAttributedString(attributedString: c.note.ownedStorage))
+        s.append(NSAttributedString(string: "\n## Next\n\tunder it\nlast"))
+        c.note.setContent(s)
+        c.note.toggleFold(atParagraph: c.note.ns.range(of: "Next").location)
+        c.note.layoutManager!.ensureLayout(for: c.note.textContainer!)
+        c.note.positionTables()
+        let count = try require(c.note.widgetAttachments.first { $0.attachment.block.kind == .count })
+        let toc = try require(c.note.widgetAttachments.first { $0.attachment.block.kind == .toc }).attachment.block
+        func check(_ how: String) {
+            expect(c.note.isLaidOutToSize(count.location) && toc.toc.map(\.text) == ["Top", "Next"] && toc.tocCurrent == 0, how)
+            let kept = (c.note.foldedRanges, c.note.foldSections.map(\.hidden), c.note.noteAttachments(NSTextAttachment.self).map(\.location), c.note.widgetResults)
+            (c.note.foldedRangesCache, c.note.foldSectionsCache, c.note.noteAttachmentsCache) = (nil, nil, nil)
+            c.note.refreshWidgets()
+            expect(kept.0 == c.note.foldedRanges && kept.1 == c.note.foldSections.map(\.hidden)
+                && kept.2 == c.note.noteAttachments(NSTextAttachment.self).map(\.location) && kept.3 == c.note.widgetResults, "\(how) \(kept)")
+        }
+        expect(!c.note.foldedRanges.isEmpty)
+        let before = count.attachment.block.display?.value, width = c.note.noteLayoutManager.attachmentSize(forGlyphAt: count.location).width
+        c.focus()
+        for k in " one two three four five six" { try c.type(String(k)); check("in the list") }
+        expect(count.attachment.block.display?.value != before && c.note.noteLayoutManager.attachmentSize(forGlyphAt: count.location).width > width,
+               "\(String(describing: before)) \(String(describing: count.attachment.block.display?.value))")
+        let table = try require(c.note.tableViews.values.first)
+        table.activate(TableView.Cell(row: 0, column: 0), caret: .end)
+        let height = table.frame.height
+        for k in " a cell long enough to wrap onto a second line of its column, and a third" { try c.type(String(k)) }
+        check("in a cell")
+        expect(table.frame.height > height && c.note.isLaidOutToSize(try! require(c.note.tableAttachments.first).location), "\(height) \(table.frame)")
+        c.window.makeFirstResponder(c.note)
+        c.note.setSelectedRange(NSRange(location: 3, length: 0))
+        try c.type("s")
+        expect(toc.toc.map(\.text) == ["Tops", "Next"], "\(toc.toc)")
+    }
+
     func deletingTheLineBeside() throws {
         let c = ChecklistNote(["above", "", "[ ] a", "[ ] b", "after"])
         c.window.makeFirstResponder(c.note)
@@ -513,7 +558,7 @@ struct ChecklistWidgetTests {
 let checklistWidgetChecks: [(String, () throws -> Void)] = {
     let t = ChecklistWidgetTests()
     return [("typingInTheList", t.typingInTheList), ("theStyleMakesAWidget", t.theStyleMakesAWidget), ("byItsName", t.byItsName),
-            ("doneIsWorkedOut", t.doneIsWorkedOut), ("optionsInItsMenu", t.optionsInItsMenu), ("neighborsMerge", t.neighborsMerge), ("imagesAsItems", t.imagesAsItems), ("deletingTheLineBeside", t.deletingTheLineBeside), ("deletingDoneItems", t.deletingDoneItems), ("allDoneLeavesALineToTypeIn", t.allDoneLeavesALineToTypeIn),
+            ("doneIsWorkedOut", t.doneIsWorkedOut), ("optionsInItsMenu", t.optionsInItsMenu), ("neighborsMerge", t.neighborsMerge), ("imagesAsItems", t.imagesAsItems), ("shortcutsOnEachKeystroke", t.shortcutsOnEachKeystroke), ("deletingTheLineBeside", t.deletingTheLineBeside), ("deletingDoneItems", t.deletingDoneItems), ("allDoneLeavesALineToTypeIn", t.allDoneLeavesALineToTypeIn),
             ("arrowsGoInAndOut", t.arrowsGoInAndOut), ("leavingAndSplitting", t.leavingAndSplitting),
             ("selectionsAcrossItemsAreWhole", t.selectionsAcrossItemsAreWhole), ("formattingAndDissolving", t.formattingAndDissolving),
             ("inputMethods", t.inputMethods), ("foldsAndSaves", t.foldsAndSaves), ("twoWidgetsAndTypingAbove", t.twoWidgetsAndTypingAbove),

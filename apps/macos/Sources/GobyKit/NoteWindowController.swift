@@ -1650,8 +1650,20 @@ final class NoteTitleBar: NSView {
         collapseButton.setSymbol(collapsed ? "chevron.right" : "chevron.down")
         collapseButton.setAccessibilityLabel(collapsed ? "Expand Note" : "Collapse Note")
         button(.color).image = NotePalette.swatch(color, diameter: 13)
+        shownFormatting = nil
         refreshFormatting()
     }
+
+    /// What the buttons show about the text and the selection.
+    private struct Formatting: Equatable {
+        var undo: String?
+        var active: [Bool]
+        var highlight: HighlightColor?
+        var style: NoteTextView.TextStyle
+        var font: NoteFont
+        var canStyle: Bool
+    }
+    private var shownFormatting: Formatting?
 
     /// Bold, italic, code and highlight light up when they apply to the selection; undo is available
     /// when there's something to undo.
@@ -1659,26 +1671,27 @@ final class NoteTitleBar: NSView {
         // Kept up to date while the bar is hidden too, for the badges of what's on.
         guard let controller else { return }
         let textView = controller.textView.focused
+        let items: [Item] = [.bold, .italic, .strikethrough, .highlight, .code]
+        let now = Formatting(undo: controller.canUndo ? controller.undoTitle : nil,
+                             active: [.stBold, .stItalic, .stStrikethrough, .stHighlight].map(textView.isActive) + [textView.isSelectionCode],
+                             highlight: textView.activeHighlightColor, style: textView.currentTextStyle, font: textView.style.family,
+                             canStyle: textView.canStyleSelection)
+        // Several things ask for this on every keystroke, and laying the bar and its badges out again is slow.
+        guard now != shownFormatting else { return }
+        shownFormatting = now
         let undo = button(.undo)
-        undo.isEnabled = controller.canUndo
-        undo.toolTip = controller.canUndo ? controller.undoTitle : "Undo"
-        button(.bold).isActive = textView.isActive(.stBold)
-        button(.italic).isActive = textView.isActive(.stItalic)
-        button(.strikethrough).isActive = textView.isActive(.stStrikethrough)
-        button(.highlight).isActive = textView.isActive(.stHighlight)
+        undo.isEnabled = now.undo != nil
+        undo.toolTip = now.undo ?? "Undo"
+        for (item, active) in zip(items, now.active) {
+            button(item).isActive = active
+            button(item).isEnabled = now.canStyle
+        }
         // The highlighter, while on, sits on the color it's highlighting in.
-        button(.highlight).activeFill = textView.activeHighlightColor?.fill
-        button(.code).isActive = textView.isSelectionCode
+        button(.highlight).activeFill = now.highlight?.fill
         // The pickers show what's chosen; the text style's is on unless it's body text, the font's never is.
-        let style = textView.currentTextStyle
-        button(.textStyle).isActive = style != .body
-        button(.textStyle).setText(style.shortName)
-        button(.font).setText(textView.style.family.shortName)
-        button(.bold).isEnabled = textView.canStyleSelection
-        button(.italic).isEnabled = textView.canStyleSelection
-        button(.strikethrough).isEnabled = textView.canStyleSelection
-        button(.highlight).isEnabled = textView.canStyleSelection
-        button(.code).isEnabled = textView.canStyleSelection
+        button(.textStyle).isActive = now.style != .body
+        button(.textStyle).setText(now.style.shortName)
+        button(.font).setText(now.font.shortName)
         (superview as? NoteChromeView)?.refreshBadges()
     }
 

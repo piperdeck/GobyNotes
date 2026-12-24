@@ -473,8 +473,11 @@ final class WidgetCell: NSTextAttachmentCell {
             tocPlaceholder(font).draw(at: NSPoint(x: row.minX + pad, y: row.minY + (row.height - lineHeight) / 2))
             return
         }
+        // (Setting the text of rows out of sight is slow in a note with many headings.)
+        let clip = NSGraphicsContext.current?.cgContext.boundingBoxOfClipPath ?? rect
         for (i, entry) in block.toc.enumerated() {
             let row = tocRowRect(i, inCell: rect, font: font, flipped: flipped)
+            guard row.intersects(clip) else { continue }
             if i == block.tocCurrent {
                 // The heading this table of contents is under.
                 let radius = min(row.height / 2, font.pointSize * 0.35)

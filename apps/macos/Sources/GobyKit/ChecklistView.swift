@@ -508,7 +508,7 @@ extension NoteTextView {
         for (block, json) in checklists { block.take(checklist: json) }
         positionTables()
         NotificationCenter.default.post(name: NSText.didChangeNotification, object: self)
-        if widgetAttachments.contains(where: { [.sum, .count].contains($0.attachment.block.kind) }) { refreshWidgets() }
+        if widgetAttachments.contains(where: { [.sum, .count].contains($0.attachment.block.kind) }) { refreshWidgets(inLists: true) }
     }
 
     /// The numbers sums see in checklist widgets, for the lists' views to highlight.

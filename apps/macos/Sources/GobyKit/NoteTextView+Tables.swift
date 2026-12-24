@@ -6,7 +6,7 @@ extension NoteTextView {
     // MARK: Finding tables
 
     /// Every table in the note, with its location.
-    var tableAttachments: [(location: Int, attachment: TableAttachment)] { ownedStorage.attachments(TableAttachment.self) }
+    var tableAttachments: [(location: Int, attachment: TableAttachment)] { noteAttachments(TableAttachment.self) }
 
     func location(of block: TableBlock) -> Int? {
         tableAttachments.first { $0.1.block === block }?.0
@@ -94,9 +94,11 @@ extension NoteTextView {
     /// and (unless `notify` is false, mid-drag) tells the note it changed, so it's saved.
     func tableDidChange(_ block: TableBlock, notify: Bool = true) {
         if let index = location(of: block) {
-            noteLayoutManager.invalidateLayout(forCharacterRange: NSRange(location: index, length: 1), actualCharacterRange: nil)
+            // (Laying out its line again has TextKit lay out every line after it.)
+            let isResized = !isLaidOutToSize(index)
+            if isResized { noteLayoutManager.invalidateLayout(forCharacterRange: NSRange(location: index, length: 1), actualCharacterRange: nil) }
             positionTables()
-            needsDisplay = true
+            if isResized { needsDisplay = true }
         }
         tableView(for: block)?.contentDidChange()
         if notify { recordTable(block) }
@@ -105,9 +107,11 @@ extension NoteTextView {
         // So may a `:paste`.
         updateClipboardWatch()
         if notify { NotificationCenter.default.post(name: NSText.didChangeNotification, object: self) }
-        // A sum that adds up tables' numbers follows their cells.
-        if notify, widgetAttachments.contains(where: { $0.1.block.kind == .sum && !$0.1.block.sum.ignoreTables }) {
-            refreshWidgets()
+        // Sums and counts that look in tables follow their cells.
+        if notify, widgetAttachments.contains(where: {
+            $0.1.block.kind == .sum && !$0.1.block.sum.ignoreTables || $0.1.block.kind == .count && !$0.1.block.count.ignoreTables
+        }) {
+            refreshWidgets(inLists: true)
         }
     }
 

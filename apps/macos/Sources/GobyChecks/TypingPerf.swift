@@ -12,7 +12,8 @@ import AppKit
 /// lays out again everything an edit spans, so refreshes that rewrite attributes across the note
 /// (or batch scattered ones into one edit) make every keystroke slow.
 /// Timings only mean something in a release build. `TYPING_PERF_REPETITIONS` sets how many
-/// times the fixtures are repeated (60, about 44,000 characters, by default).
+/// times the fixtures are repeated (60, about 44,000 characters, by default). To profile one case,
+/// `TYPING_PERF_ONLY` is its place (2, 50 or 95, `table` or `list`) and `TYPING_PERF_KEYS` how many keys it types.
 @MainActor
 enum TypingPerf {
     /// Milliseconds a keystroke may take, on average, at each place. (About 5.5 on an M-series
@@ -21,7 +22,8 @@ enum TypingPerf {
     /// Characters a keystroke's widest edit may span.
     static let widestEdit = 2000
     static let repetitions = Int(ProcessInfo.processInfo.environment["TYPING_PERF_REPETITIONS"] ?? "") ?? 60
-    static let keystrokes = 150
+    static let keystrokes = Int(ProcessInfo.processInfo.environment["TYPING_PERF_KEYS"] ?? "") ?? 150
+    static let only = ProcessInfo.processInfo.environment["TYPING_PERF_ONLY"]
 
     static func run() -> Bool {
         #if DEBUG
@@ -45,7 +47,7 @@ enum TypingPerf {
         print("typing-perf: \(view.string.utf16.count) characters, \(view.string.components(separatedBy: "\n").count) lines")
 
         var ok = true
-        for fraction in [0.02, 0.5, 0.95] {
+        for fraction in [0.02, 0.5, 0.95] where only == nil || only == "\(Int(fraction * 100))" {
             // The prose line nearest that far into the note, typed into after its first word.
             let ns = view.string as NSString
             let from = Int(Double(ns.length) * fraction)
@@ -82,7 +84,7 @@ enum TypingPerf {
                          typed == keystrokes ? "" : ", but \(typed) of \(keystrokes) characters went in"))
         }
         // In a table's cell, whose every edit is one to the table as a whole.
-        if let table = view.tableViews.values.first {
+        if only == nil || only == "table", let table = view.tableViews.values.first {
             table.activate(TableView.Cell(row: 0, column: 0), caret: .end)
             settle(window)
             let start = table.editor.string.utf16.count
@@ -103,6 +105,7 @@ enum TypingPerf {
             print(String(format: "%@ in a table's cell: %.2f ms per keystroke (budget %.1f)", fine ? "✓" : "✗", ms, budget))
         }
         // In a checklist widget of 200 items, whose every edit is one to the widget as a whole.
+        guard only == nil || only == "list" else { controller.close(); return ok }
         view.setSelectedRange(NSRange(location: 0, length: 0))
         window.makeFirstResponder(view)
         view.perform(.type(text: "\n", kinds: []))

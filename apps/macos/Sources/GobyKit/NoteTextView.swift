@@ -110,6 +110,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     var tagCompletion: TagCompletion?
     /// The tags used in other notes, one list per note, offered while a tag is typed.
     public var otherNotesTags: () -> [[String]] = { [] }
+    /// `foldedRanges`, `foldSections` and `noteAttachments`, asked for many times on each keystroke, until the text
+    /// storage's next edit.
+    var foldedRangesCache: [NSRange]?
+    var foldSectionsCache: [(paragraph: NSRange, hidden: NSRange)]?
+    var noteAttachmentsCache: [(location: Int, attachment: NSTextAttachment)]?
     /// What the widgets worked out after the last edit.
     var widgetResults = WidgetEngine.Results()
     /// Every numbered list item's number and look, by its location, after the last edit.
@@ -417,6 +422,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     public func textStorage(_ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorageEditActions,
                             range editedRange: NSRange, changeInLength delta: Int) {
+        (foldedRangesCache, foldSectionsCache, noteAttachmentsCache) = (nil, nil, nil)
         mirrorEdit(editedMask, range: editedRange, delta: delta)
         if editedMask.contains(.editedCharacters) { textDidChangeUnderCursors(editedRange: editedRange, delta: delta) }
         guard !isRestyling else {

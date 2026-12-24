@@ -49,7 +49,13 @@ enum FoldParser {
 
 extension NoteTextView {
     /// The hidden ranges currently laid out as hidden.
-    var foldedRanges: [NSRange] { NoteDocument.spans(of: .stFolded, in: ownedStorage).map(\.range) }
+    var foldedRanges: [NSRange] {
+        // (In the middle of an edit, the storage hasn't said yet what's changed.)
+        if ownedStorage.editedMask.isEmpty, let folded = foldedRangesCache { return folded }
+        let folded = NoteDocument.spans(of: .stFolded, in: ownedStorage).map(\.range)
+        foldedRangesCache = ownedStorage.editedMask.isEmpty ? folded : nil
+        return folded
+    }
 
     /// The paragraphs that are collapsed and have something under them, by start offset.
     var collapsedParagraphs: [Int] {

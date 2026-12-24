@@ -170,10 +170,13 @@ extension NoteTextView {
 
     /// Every folded paragraph with something to hide, and what it hides.
     var foldSections: [(paragraph: NSRange, hidden: NSRange)] {
+        if ownedStorage.editedMask.isEmpty, let sections = foldSectionsCache { return sections }
         syncCore()
-        return coreNote.foldSections(of: ownedStorage.foldedParagraphs.filter {
+        let sections = coreNote.foldSections(of: ownedStorage.foldedParagraphs.filter {
             !isChecklistLine(ns.paragraphRange(for: NSRange(location: Int($0), length: 0)))
         })
+        foldSectionsCache = ownedStorage.editedMask.isEmpty ? sections : nil
+        return sections
     }
 
     /// Every run of consecutive quote lines that touches `range`, whole.
