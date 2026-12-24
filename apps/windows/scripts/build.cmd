@@ -1,5 +1,5 @@
 @echo off
-rem Builds the RichEdit trial (ARM64, release) and runs its checks, in the VM (specs/long/2026-12-23-richedit-trial.md).
+rem Builds Goby (ARM64, release) and runs its checks, in the VM (specs/apps/windows.md).
 rem   scripts\build.cmd [app]   "app" leaves out the checks.
 rem Needs only what apps\desktop\scripts\setup-windows.ps1 installs. Everything goes in build\.
 setlocal

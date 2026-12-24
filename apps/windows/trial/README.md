@@ -1,6 +1,6 @@
 # Trying out an editor for Windows
 
-What a Windows editor has to show before it's chosen. Put each candidate through the same list, on the same note (`note.json`), so they compare. Results: `specs/long/2026-12-23-wpf-trial.md` and `specs/long/2026-12-23-richedit-trial.md`, whose checks (`apps/windows-win32/src/bin/checks.rs`) have the same names, near enough.
+What a Windows editor has to show before it's chosen. Put each candidate through the same list, on the same note (`note.json`), so they compare. Results: `specs/long/2026-12-23-wpf-trial.md` and `specs/long/2026-12-23-richedit-trial.md`, whose checks (`apps/windows/src/bin/checks.rs`) have the same names, near enough.
 
 `note.json` has headings 1–6, formatting, highlights, wrapped lists three deep, a line broken with U+2028, a quote, a fold, a tag, a stamp, a link, a sum, a table, several scripts and emoji, and a key no app knows (`keptUnknown`).
 
@@ -24,7 +24,7 @@ What a Windows editor has to show before it's chosen. Put each candidate through
 
 ## All Notes, in Win32
 
-Written before the trial of it (`apps/windows-win32/src/home.rs`); results in `specs/long/2026-12-23-win32-all-notes-trial.md`. What's asked: how much of Windows 11's look and handling has to be made by hand, and is the result good enough?
+Written before the trial of it (`apps/windows/src/home.rs`); results in `specs/long/2026-12-23-win32-all-notes-trial.md`. What's asked: how much of Windows 11's look and handling has to be made by hand, and is the result good enough?
 
 It has the sidebar (Active Notes, Archive, Trash, tags), search, sorting, list and grid, choosing one note or several, a right-click menu, star, archive, trash, put back, delete, dragging onto the sidebar, and opening and making notes.
 

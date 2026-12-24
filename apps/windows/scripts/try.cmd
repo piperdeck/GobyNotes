@@ -4,7 +4,7 @@ rem   scripts\try.cmd [home | notes]   "home": All Notes, on some sample notes i
 rem                                   "notes": on the copy of the real notes in %LOCALAPPDATA%\Goby-test\Notes.
 setlocal
 set EXE=%~dp0..\build\release\Goby.exe
-set NOTE=%~dp0..\..\windows\trial\note.json
+set NOTE=%~dp0..\trial\note.json
 set WHAT=\"%NOTE%\"
 if "%1"=="home" set WHAT=samples
 if "%1"=="notes" set WHAT=light

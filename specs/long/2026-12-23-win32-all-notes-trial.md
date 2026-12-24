@@ -1,6 +1,6 @@
 # Trying All Notes in Win32 (2026-12-23)
 
-The question the [RichEdit trial](2026-12-23-richedit-trial.md) left open: Win32 has no modern controls, so can Goby draw the rest of the app itself, and is it good enough? The code is `apps/windows-win32/src/home.rs`, on `windows/various/changes-2`. What counted as a pass was written first (`apps/windows/trial/README.md`).
+The question the [RichEdit trial](2026-12-23-richedit-trial.md) left open: Win32 has no modern controls, so can Goby draw the rest of the app itself, and is it good enough? The code is `apps/windows/src/home.rs`, on `windows/various/changes-2`. What counted as a pass was written first (`apps/windows/trial/README.md`).
 
 **Result: yes, it can. It looks and handles like a Windows 11 app, and it's fast.** It took about 1,250 lines of Rust and no new dependency. It also turned up three faults in the RichEdit trial's editor, two of them fixed (below).
 
@@ -50,6 +50,8 @@ A check now photographs a real note window and looks for each line's text where 
 **Typing speed is less even than first reported.** Medians in a 44,000-character note were 2.3–5.8 ms in most runs, but 7–11 ms for a list-heavy note measured late in a run, over the 8 ms limit. After 22 s idle the same note stayed at 4–5.5 ms, so it doesn't build up with typing. The cause wasn't found, and the VM's own speed varies. To measure on a real PC.
 
 ## Recommended
+
+*Piper chose RichEdit and Win32 the same day; the two checks below are still to do.*
 
 **Still RichEdit and Win32**, with less of a lead than before. All Notes was the main doubt, and it went well. Against it, RichEdit has now surprised us eight times, and it will again.
 

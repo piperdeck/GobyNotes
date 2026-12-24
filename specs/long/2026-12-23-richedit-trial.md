@@ -1,6 +1,6 @@
 # Trying Win32 with RichEdit for Windows (2026-12-23)
 
-The second candidate to replace Qt, after [WPF](2026-12-23-wpf-trial.md): Windows' own text control, RichEdit, with its Text Object Model, and everything in Rust. Same note, same checks. The code is `apps/windows-win32/`, on `windows/various/changes-2`; the Qt app wasn't touched.
+The second candidate to replace Qt, after [WPF](2026-12-23-wpf-trial.md): Windows' own text control, RichEdit, with its Text Object Model, and everything in Rust. Same note, same checks. The code is `apps/windows/`, on `windows/various/changes-2`; the Qt app wasn't touched.
 
 > **Corrected the same day**, by the [All Notes trial](2026-12-23-win32-all-notes-trial.md): as first reported, the editor was broken on a scaled screen (now fixed), and only joined emoji had colours (now most do). The table is corrected; typing speed has a caveat there.
 
