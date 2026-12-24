@@ -40,11 +40,19 @@ fn paper(name: &str, dark: bool) -> Rgb {
     if dark { night } else { light }
 }
 
+/// The eleven papers, by the format's names.
+pub const COLORS: [&str; 11] = ["yellow", "coral", "peach", "mint", "sage", "fog", "storm", "dusk", "blossom", "clay", "chalk"];
+/// The sizes Bigger and Smaller go through, as on the Mac.
+pub const SIZES: [f32; 20] = [9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 18.0, 20.0, 22.0, 24.0, 28.0, 32.0, 36.0, 42.0, 48.0, 56.0, 64.0, 72.0];
+/// The note's font, by the format's name for it.
+/// shortcut: decision 14's fonts, until Settings can choose others (sans is Segoe UI, as RichEdit has no variable fonts).
+pub const FONTS: [(&str, &str, &str); 3] = [("sans", "Sans", "Segoe UI"), ("serif", "Serif", "Georgia"), ("mono", "Mono", "Cascadia Mono")];
+
 #[derive(Clone, Copy, PartialEq)]
-pub struct Look { pub size: f32, pub dark: bool, pub paper: Rgb }
+pub struct Look { pub size: f32, pub dark: bool, pub paper: Rgb, pub face: &'static str }
 
 impl Look {
-    pub fn new(name: &str, size: f32, dark: bool) -> Look { Look { size, dark, paper: paper(name, dark) } }
+    pub fn new(name: &str, size: f32, dark: bool) -> Look { Look { size, dark, paper: paper(name, dark), face: FONTS[0].2 } }
     fn against(&self) -> Rgb { if self.dark { 0xFFFFFF } else { 0 } }
     pub fn ink(&self) -> Rgb { mix(self.paper, self.against(), if self.dark { 235 } else { 225 }) }
     pub fn faint(&self) -> Rgb { mix(self.paper, self.against(), if self.dark { 120 } else { 115 }) }
@@ -92,10 +100,10 @@ impl Gfx {
         }
     }
 
-    pub fn text(&self, text: &[u16], size: f32, bold: bool, width: f32) -> Result<IDWriteTextLayout> {
+    pub fn text(&self, text: &[u16], face: &str, size: f32, bold: bool, width: f32) -> Result<IDWriteTextLayout> {
         unsafe {
             let weight = if bold { DWRITE_FONT_WEIGHT_BOLD } else { DWRITE_FONT_WEIGHT_NORMAL };
-            let format = self.write.CreateTextFormat(w!("Segoe UI"), None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!(""))?;
+            let format = self.write.CreateTextFormat(&HSTRING::from(face), None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!(""))?;
             self.write.CreateTextLayout(text, &format, width, 1e6)
         }
     }

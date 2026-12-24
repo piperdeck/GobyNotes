@@ -907,7 +907,7 @@ fn shot(gfx: &Rc<Gfx>, v: &mut View, width: i32, height: i32, scale: f32) -> Res
         let picture = gfx.wic.CreateBitmap(w, h, &GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad)?;
         let how = D2D1_RENDER_TARGET_PROPERTIES { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96.0, dpiY: 96.0, ..Default::default() };
         let to = gfx.d2d.CreateWicBitmapRenderTarget(&picture, &how)?;
-        window::draw(v, &to, scale, w as i32)?;
+        window::draw(v, &to)?;
         Ok(picture)
     }
 }
@@ -924,6 +924,13 @@ fn shots(gfx: &Rc<Gfx>, dir: &str) -> Done {
         let at = v.ed.tables()[0];
         v.edit_cell(at, 1, 1)?;
         save(gfx, &shot(gfx, v, 460, 790, 2.0)?, &format!(r"{dir}\{name}-end.png"))?;
+
+        // The bar, with some of it lit.
+        let w = window::NoteWindow::open(editor(&note("Shopping\\nsome **bold** text", r#","color":"mint","bold":[[14,4]]"#)), None, gfx.clone(), Some(dark), (460.0, 200.0))?;
+        w.borrow().view.select(16, 16)?;
+        w.borrow_mut().focus_bar(Some(goby_win32::bar::Button::Italic))?;
+        save(gfx, &w.borrow_mut().picture()?, &format!(r"{dir}\{name}-bar.png"))?;
+        unsafe { DestroyWindow(w.borrow().handle)?; }
 
         // Tables: one with everything a cell can hold and cells selected, and one that's scrolled under its frozen cells.
         let v = &mut view(gfx, &note("Costs\\n\u{FFFC}\\nand after", r#","styles":[{"line":0,"style":"heading","level":2}],"tables":[{"location":6,"cells":[["Item","Cost","Notes"],["tea \u2028(hot)","3","see"],["milk","12.50","a quote that's long enough to go over several lines of its cell"],["","",""]],"styles":[[{"style":"heading","level":2},{},{}],[{"style":"checklist","checked":true},{},{}],[{"style":"checklist","checked":false},{},{"style":"quote"}],[{},{},{}]],"frozenRows":1}]"#), 460, 400, 2.0, dark)?;

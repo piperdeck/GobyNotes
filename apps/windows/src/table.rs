@@ -98,7 +98,7 @@ impl Text {
         let width = (most - 2.0 * PAD.0 - indent).max(20.0);
         // shortcut: an image in a cell is its file's name until images are drawn.
         let text = image.as_ref().map_or(content.text.clone(), |t| t.encode_utf16().collect());
-        let layout = gfx.text(&text, size, line.heading() > 0, width)?;
+        let layout = gfx.text(&text, look.face, size, line.heading() > 0, width)?;
         let (mut inks, mut chips) = (vec![], vec![]);
         if image.is_none() {
             for (kind, spans) in &content.marks {
@@ -132,7 +132,7 @@ impl Drawn {
     pub fn new(gfx: &Gfx, look: Look, table: Table, was: Option<&Drawn>) -> Result<Drawn> {
         let was = was.filter(|w| w.look == look);
         let least = (look.size * 3.0).round();
-        let line = measure(&gfx.text(&[32], look.size, false, 1e4)?).1;
+        let line = measure(&gfx.text(&[32], look.face, look.size, false, 1e4)?).1;
         let limit = |sizes: &[Json], k: usize| sizes.get(k).and_then(Json::as_f64).map(|v| v as f32);
         let mut xs = vec![0.0f32];
         let mut cells: Vec<Vec<Text>> = vec![vec![]; table.rows()];

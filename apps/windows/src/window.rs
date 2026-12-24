@@ -1,4 +1,5 @@
-//! A note's window: no frame of Windows', but still its shadow, resizing and snapping.
+//! A note's window: no frame of Windows', but still its shadow, resizing and snapping; its bar and menus, and what they do.
+use crate::bar::{self, Button};
 use crate::draw::*;
 use crate::cells::TableAct;
 use crate::clip;
@@ -8,7 +9,9 @@ use crate::view::{MARGIN, Mods, View};
 use goby_core::editor::ffi::Bound;
 use goby_core::editor::{Editor, Input, Settings};
 use std::cell::RefCell;
+use goby_core::library::NoteLibrary;
 use std::rc::Rc;
+use std::sync::Arc;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
@@ -27,7 +30,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
-const BAR: f32 = 30.0;
+pub const BAR: f32 = 30.0;
+/// One of the bar's buttons, by its number, pressed by a screen reader.
+pub const PRESS: u32 = WM_APP + 3;
+const WM_MOUSELEAVE: u32 = 0x02A3;
+const WM_NCMOUSELEAVE: u32 = 0x02A2;
 const BLINK: usize = 0x60B1;
 
 /// shortcut: the defaults, until there are settings.
@@ -40,11 +47,12 @@ pub fn settings() -> Settings {
 
 /// What the box at the top of the note asks for.
 #[derive(Clone, Copy, PartialEq)]
-enum Question { Link, Size { columns: bool, first: usize, last: usize } }
+enum Question { Link, Title, Size { columns: bool, first: usize, last: usize } }
 impl Question {
     fn text(&self) -> &'static str {
         match self {
             Question::Link => "Link address (Enter to insert, Esc to cancel)",
+            Question::Title => "Title (Enter to set, Esc to cancel)",
             Question::Size { columns: true, .. } => "Maximum width (Enter to set, Esc to cancel)",
             Question::Size { .. } => "Maximum height (Enter to set, Esc to cancel)",
         }
@@ -58,10 +66,16 @@ pub enum Ask {
     Menu(i32, i32),
     /// The menu of the Done section whose header line starts there.
     Done(usize),
+    /// One of the bar's buttons'.
+    Bar(Button),
 }
 
 #[derive(Clone, PartialEq, Debug)]
-enum Command { Table(TableAct), None, Undo, Redo, Cut, Copy, Paste, SelectAll, Smart(Option<bool>), Uncheck(usize), Delete(usize) }
+enum Command { Table(TableAct), Act(Input), Link, Key(&'static str, String), Resize(i32), Title, New, AllNotes, Star, Archive, Trash, Close, Undo, Redo, Cut, Copy, Paste, SelectAll, Smart(Option<bool>), Uncheck(usize), Delete(usize) }
+
+enum Row { Line, Do(String, Command, bool, bool), More(&'static str, Vec<Row>) }
+/// `can` it be done, and is it `ticked`.
+fn row(name: &str, command: Command, can: bool, ticked: bool) -> Row { Row::Do(name.into(), command, can, ticked) }
 
 /// Before anything else on the thread.
 pub fn start() -> Result<Rc<Gfx>> {
@@ -85,10 +99,13 @@ pub fn is_dark() -> bool {
 }
 
 /// The note's own paper and size.
-pub fn look(ed: &Editor, dark: bool) -> Look {
-    let note = ed.content.to_note();
-    Look::new(note.get("color").and_then(|v| v.as_str()).unwrap_or(""), note.get("fontSize").and_then(|v| v.as_f64()).unwrap_or(14.0) as f32, dark)
+pub fn look(ed: &Editor, dark: bool) -> Look { look_of(&ed.content.to_note(), dark) }
+fn look_of(note: &Keys, dark: bool) -> Look {
+    let get = |key: &str| note.get(key).and_then(|v| v.as_str()).unwrap_or("");
+    let size = note.get("fontSize").and_then(|v| v.as_f64()).filter(|s| *s >= 1.0).unwrap_or(14.0) as f32;
+    Look { face: FONTS.iter().find(|f| f.0 == get("font")).unwrap_or(&FONTS[0]).2, ..Look::new(get("color"), size, dark) }
 }
+type Keys = serde_json::Map<String, serde_json::Value>;
 
 /// The text's place in a window this big.
 pub fn text_area(width: i32, height: i32, scale: f32) -> RECT {
@@ -96,18 +113,13 @@ pub fn text_area(width: i32, height: i32, scale: f32) -> RECT {
     RECT { left: p(MARGIN), top: p(BAR + 4.0), right: (width - p(14.0)).max(p(MARGIN) + 40), bottom: height.max(p(BAR + 4.0) + 20) }
 }
 
-/// The paper, the bar and the text.
-pub fn draw(view: &mut View, to: &ID2D1RenderTarget, scale: f32, width: i32) -> Result<()> {
+/// The paper and the text.
+pub fn draw(view: &mut View, to: &ID2D1RenderTarget) -> Result<()> {
     unsafe {
         to.BeginDraw();
         to.SetTransform(&windows_numerics::Matrix3x2::identity());
         to.Clear(Some(&color(view.look.paper, 1.0)));
         let done = view.draw(to);
-        let pen = Pen::new(to, scale)?;
-        pen.points(true);
-        let x = width as f32 / scale - 20.0;
-        for s in [1.0, -1.0] { pen.line(&[(x - 5.0, 15.0 - 5.0 * s), (x + 5.0, 15.0 + 5.0 * s)], view.look.ink(), 1.0); }
-        pen.points(false);
         to.EndDraw(None, None)?;
         done
     }
@@ -120,6 +132,11 @@ pub struct NoteWindow { pub view: View, pub handle: HWND, gfx: Rc<Gfx>, scale: f
     /// The last double-click, to tell a triple-click by: when and where.
     double: Option<(u32, i32, i32)>,
     fixed_theme: bool,
+    /// The note's library and ID (a check may have none), and what the note was when last read there, but for its text.
+    library: Option<(Arc<NoteLibrary>, String)>,
+    pub keys: Keys,
+    /// The pointer's in the bar; the button it's on, and the one pressed; and the one the keyboard's on.
+    over_bar: bool, hover: Option<Button>, pressed: Option<Button>, pub bar_focus: Option<Button>,
     /// Done as it closes.
     pub closing: Option<Box<dyn FnOnce()>> }
 
@@ -134,10 +151,11 @@ impl NoteWindow {
             RegisterClassW(&class);
             let handle = CreateWindowExW(WINDOW_EX_STYLE(0), w!("GobyNote"), w!("Goby"), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 460, 640, None, None, Some(module.into()), None)?;
             let scale = GetDpiForWindow(handle) as f32 / 96.0;
-            let look = look(&ed, dark.unwrap_or_else(is_dark));
+            let keys = ed.content.to_note();
+            let look = look_of(&keys, dark.unwrap_or_else(is_dark));
             let view = View::new(ed, bound, gfx.clone(), look, scale, handle, text_area(460, 640, scale))?;
             // shortcut: never freed; the window lives as long as the app, or a check.
-            let it: &'static RefCell<NoteWindow> = Box::leak(Box::new(RefCell::new(NoteWindow { view, handle, gfx, scale, target: None, high: None, access: None, link: None, question: Question::Link, double: None, fixed_theme: dark.is_some(), closing: None })));
+            let it: &'static RefCell<NoteWindow> = Box::leak(Box::new(RefCell::new(NoteWindow { view, handle, gfx, scale, target: None, high: None, access: None, link: None, question: Question::Link, double: None, fixed_theme: dark.is_some(), library: None, keys, over_bar: false, hover: None, pressed: None, bar_focus: None, closing: None })));
             SetWindowLongPtrW(handle, GWLP_USERDATA, it as *const _ as isize);
             it.borrow().frame();
             SetWindowPos(handle, None, 0, 0, (size.0 * scale) as i32, (size.1 * scale) as i32, SWP_NOMOVE | SWP_NOZORDER | SWP_FRAMECHANGED)?;
@@ -169,8 +187,140 @@ impl NoteWindow {
         done
     }
 
+    /// As it looks, for the checks.
+    pub fn picture(&mut self) -> Result<windows::Win32::Graphics::Imaging::IWICBitmap> {
+        use windows::Win32::Graphics::Imaging::*;
+        let (w, h) = self.size();
+        unsafe {
+            let picture = self.gfx.wic.CreateBitmap(w as u32, h as u32, &GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad)?;
+            let how = D2D1_RENDER_TARGET_PROPERTIES { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96.0, dpiY: 96.0, ..Default::default() };
+            let to = self.gfx.d2d.CreateWicBitmapRenderTarget(&picture, &how)?;
+            self.show(&to, w)?;
+            Ok(picture)
+        }
+    }
+
+    // MARK: The bar
+
+    fn show_bar(&self, to: &ID2D1RenderTarget, w: i32) -> Result<()> {
+        let (pen, l, width) = (Pen::new(to, self.scale)?, self.view.look, w as f32 / self.scale);
+        pen.points(true);
+        if self.over_bar || self.bar_focus.is_some() {
+            bar::draw(&pen, &self.gfx, l, width, &|b| self.lit(b), &self.style_name(), self.hover, self.bar_focus)?;
+        } else if let Some(title) = self.title() {
+            let t = self.gfx.line(title, w!("Segoe UI Variable Text"), 12.0, 600, width - 2.0 * MARGIN)?;
+            pen.text(&t, MARGIN, (BAR - measure(&t).1) / 2.0, l.faint());
+        }
+        pen.points(false);
+        Ok(())
+    }
+    fn title(&self) -> Option<&str> { self.keys.get("customTitle").and_then(|t| t.as_str()).filter(|t| !t.trim().is_empty()) }
+    fn has_key(&self, key: &str) -> bool { self.keys.get(key).is_some_and(|v| v != false) }
+    pub fn lit(&self, b: Button) -> bool {
+        match b {
+            Button::Bold => self.view.has("bold"), Button::Italic => self.view.has("italic"), Button::Strike => self.view.has("strikethrough"), Button::Code => self.view.has("code"),
+            Button::Highlight => self.view.has("highlight"), Button::Archive => self.has_key("archivedAt"), _ => false,
+        }
+    }
+    pub fn style_name(&self) -> String { let s = self.view.style(); bar::STYLES.iter().find(|x| x.0 == s).map_or("Body", |x| x.1).into() }
+    fn width(&self) -> f32 { self.size().0 as f32 / self.scale }
+    /// Where a button is on the screen, if there's room for it.
+    pub fn button_place(&self, b: Button) -> Option<RECT> {
+        let r = bar::places(self.width()).into_iter().find(|p| p.0 == b)?.1;
+        let mut at = POINT::default();
+        unsafe { let _ = ClientToScreen(self.handle, &mut at); }
+        let p = |v: f32| (v * self.scale).round() as i32;
+        Some(RECT { left: at.x + p(r.left), top: at.y + p(r.top), right: at.x + p(r.right), bottom: at.y + p(r.bottom) })
+    }
+    pub fn button_at_screen(&self, x: i32, y: i32) -> Option<Button> {
+        let mut p = POINT { x, y };
+        unsafe { let _ = ScreenToClient(self.handle, &mut p); }
+        bar::at(self.width(), p.x as f32 / self.scale, p.y as f32 / self.scale)
+    }
+    fn tell_when_gone(&self, how: TRACKMOUSEEVENT_FLAGS) { unsafe { let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: how, hwndTrack: self.handle, dwHoverTime: 0 }); } }
+    /// The pointer went somewhere: the bar shows while it's there.
+    fn look_for_pointer(&mut self) {
+        let mut p = POINT::default();
+        unsafe { let _ = GetCursorPos(&mut p); }
+        let inside = unsafe { WindowFromPoint(p) } == self.handle;
+        let hover = self.button_at_screen(p.x, p.y).filter(|_| inside);
+        unsafe { let _ = ScreenToClient(self.handle, &mut p); }
+        let over = inside && (p.y as f32) < BAR * self.scale;
+        if (over, hover) != (self.over_bar, self.hover) { (self.over_bar, self.hover) = (over, hover); self.redraw(); }
+    }
+    /// The keyboard goes to a button (none: back to the text).
+    pub fn focus_bar(&mut self, to: Option<Button>) -> Result<()> {
+        if self.bar_focus == to { return Ok(()); }
+        if self.link.is_some() { self.end_link(false)?; }
+        if self.bar_focus.is_some() != to.is_some() { self.view.close_list(); self.view.focus_all(to.is_none())?; }
+        self.bar_focus = to;
+        self.redraw();
+        if let Some(root) = &self.access && unsafe { UiaClientsAreListening() }.as_bool() { let _ = crate::access::tell(root, self.handle, to); }
+        Ok(())
+    }
+    /// A key while the keyboard's in the bar. False: it isn't the bar's.
+    fn bar_key(&mut self, key: VIRTUAL_KEY, m: &Mods) -> Result<bool> {
+        let Some(now) = self.bar_focus else { return Ok(false) };
+        if m.ctrl || m.alt { return Ok(false); }
+        let all: Vec<Button> = bar::places(self.width()).into_iter().map(|p| p.0).collect();
+        let (at, last) = (all.iter().position(|b| *b == now).unwrap_or(0), all.len() - 1);
+        let step = |on: bool| if on { (at + 1) % all.len() } else { (at + last) % all.len() };
+        match key {
+            VK_LEFT => self.focus_bar(Some(all[step(false)]))?,
+            VK_RIGHT => self.focus_bar(Some(all[step(true)]))?,
+            VK_TAB => self.focus_bar(Some(all[step(!m.shift)]))?,
+            VK_HOME => self.focus_bar(Some(all[0]))?,
+            VK_END => self.focus_bar(Some(all[last]))?,
+            VK_RETURN | VK_SPACE | VK_DOWN => self.press(now)?,
+            VK_ESCAPE | VK_F10 => self.focus_bar(None)?,
+            _ => {}
+        }
+        Ok(true)
+    }
+    fn press(&mut self, b: Button) -> Result<()> {
+        let command = match b {
+            Button::Bold => Command::Act(Input::ToggleFormat("bold".into())), Button::Italic => Command::Act(Input::ToggleFormat("italic".into())), Button::Strike => Command::Act(Input::ToggleFormat("strikethrough".into())),
+            Button::Code => Command::Act(Input::ToggleCode), Button::Highlight => Command::Act(Input::ToggleFormat("highlight-yellow".into())),
+            Button::Archive => Command::Archive, Button::Close => Command::Close,
+            Button::Style | Button::Font | Button::Color | Button::More => { self.view.ask = Some(Ask::Bar(b)); return Ok(()); }
+        };
+        self.command(command)
+    }
+
+    // MARK: The note's own keys
+
+    /// The note's in a library: what it is but for its text is kept there.
+    pub fn belongs_to(&mut self, library: Arc<NoteLibrary>, id: String) -> Result<()> { self.library = Some((library, id)); self.refresh() }
+    /// Shows the note's colour, font, size and title as they are now.
+    pub fn refresh(&mut self) -> Result<()> {
+        let mut name = self.title().map(String::from);
+        if let Some((library, id)) = &self.library {
+            if let Some(Ok(keys)) = library.note(id.clone()).map(|n| serde_json::from_str(&n)) { self.keys = keys; }
+            name = library.summary(id.clone()).and_then(|s| s.explicit_title.filter(|t| !t.is_empty()).or_else(|| s.preview_lines.into_iter().next()));
+        }
+        // (What the taskbar and Alt+Tab call it.)
+        let name: String = name.unwrap_or_else(|| "New Note".into()).chars().take(100).collect();
+        unsafe { SetWindowTextW(self.handle, &HSTRING::from(name))?; }
+        let now = look_of(&self.keys, if self.fixed_theme { self.view.look.dark } else { is_dark() });
+        if now != self.view.look { self.view.paint_with(now)?; self.view.show_caret(); self.frame(); }
+        self.redraw();
+        Ok(())
+    }
+    fn change(&mut self, how: impl Fn(&mut Keys)) -> Result<()> {
+        match &self.library {
+            Some((library, id)) => if !crate::home::change_note(library, id, how) { return Err(Error::new(E_FAIL, "the note wasn't saved")); },
+            None => how(&mut self.keys),
+        }
+        self.refresh()
+    }
+    fn close(&self) -> Result<()> { unsafe { PostMessageW(Some(self.handle), WM_CLOSE, WPARAM(0), LPARAM(0)) } }
+
     fn show(&mut self, to: &ID2D1RenderTarget, w: i32) -> Result<()> {
-        draw(&mut self.view, to, self.scale, w)?;
+        draw(&mut self.view, to)?;
+        unsafe { to.BeginDraw(); }
+        let done = self.show_bar(to, w);
+        unsafe { to.EndDraw(None, None)?; }
+        done?;
         let Some(link) = &self.link else { return Ok(()) };
         let (r, l) = (self.link_box(), self.view.look);
         unsafe { to.BeginDraw(); }
@@ -192,6 +342,7 @@ impl NoteWindow {
     }
     /// shortcut: an address only, its title the address, until links' titles and icons are fetched (decision 18).
     fn ask(&mut self, question: Question, now: &str) -> Result<()> {
+        self.focus_bar(None)?;
         self.view.close_list();
         let l = self.view.look;
         let mut field = Field::new(self.handle, self.link_area(), 14.0, l.ink(), l.selected(), self.scale)?;
@@ -208,6 +359,10 @@ impl NoteWindow {
         let url = field.text().trim().to_string();
         field.focus(false);
         self.view.focus_all(true)?;
+        if insert && self.question == Question::Title {
+            if url == self.title().unwrap_or("").trim() { return Ok(()); }
+            return self.change(|n| { if url.is_empty() { n.remove("customTitle"); } else { n.insert("customTitle".into(), url.as_str().into()); } n.insert("modifiedAt".into(), now().into()); });
+        }
         if !insert || url.is_empty() { return Ok(()); }
         if let Question::Size { columns, first, last } = self.question {
             return match url.parse::<u32>() { Ok(size) => self.view.set_most(columns, first, last, size as f64), Err(_) => { unsafe { let _ = MessageBeep(MB_OK); } Ok(()) } };
@@ -235,28 +390,75 @@ impl NoteWindow {
     }
     fn cut(&mut self) -> Result<()> { if self.view.answer_chosen.is_none() && self.copy(false)? { self.view.act(Input::DeleteSelection)?; } Ok(()) }
 
-    /// A menu's rows: what each says, what it does, whether it can and whether it's ticked. (`None` does nothing: a line,
-    /// or with a name, the menu the rows after it that are `Smart` go in.)
-    fn rows(&self, ask: Ask) -> Vec<(&'static str, Command, bool, bool)> {
+    fn rows(&self, ask: Ask) -> Vec<Row> {
         let v = &self.view;
-        let Ask::Menu(..) = ask else { let Ask::Done(at) = ask else { return vec![] }; return vec![("Uncheck All Items", Command::Uncheck(at), true, false), ("Delete Checked Items", Command::Delete(at), true, false)] };
-        let (table, only) = v.table_menu();
-        let table = table.into_iter().map(|row| match row { Some((name, act, can, ticked)) => (name, Command::Table(act), can, ticked), None => ("", Command::None, true, false) });
-        if only { return table.collect(); }
-        let selected = v.copied().is_some();
-        let choice = v.ed.content.smart_checklists();
-        let mut rows = vec![
-            ("Undo\tCtrl+Z", Command::Undo, v.ed.can_undo(), false), ("Redo\tCtrl+Y", Command::Redo, v.ed.can_redo(), false), ("", Command::None, true, false),
-            ("Cut\tCtrl+X", Command::Cut, selected && v.answer_chosen.is_none(), false), ("Copy\tCtrl+C", Command::Copy, selected, false), ("Paste\tCtrl+V", Command::Paste, clip::has(), false), ("", Command::None, true, false),
-            ("Smart Checklists", Command::None, true, false), ("Use Setting", Command::Smart(None), true, choice.is_none()), ("On", Command::Smart(Some(true)), true, choice == Some(true)), ("Off", Command::Smart(Some(false)), true, choice == Some(false)), ("", Command::None, true, false),
-            ("Select All\tCtrl+A", Command::SelectAll, true, false),
+        let format = |name: &str, kind: &str| row(name, Command::Act(Input::ToggleFormat(kind.into())), true, v.has(kind.split('-').next().unwrap()));
+        let styles = || { let now = v.style(); bar::STYLES.iter().map(|(s, name, key)| row(&format!("{name}{key}"), Command::Act(Input::SetTextStyle(s.to_string())), true, *s == now)).collect::<Vec<_>>() };
+        let formats = || vec![
+            format("Bold\tCtrl+B", "bold"), format("Italic\tCtrl+I", "italic"), format("Strikethrough\tCtrl+Shift+X", "strikethrough"), row("Code\tCtrl+Shift+E", Command::Act(Input::ToggleCode), true, v.has("code")),
+            Row::More("Highlight", [("Yellow\tCtrl+Shift+H", "yellow"), ("Green", "green"), ("Blue", "blue"), ("Pink", "pink"), ("Purple", "purple")].map(|(name, c)| row(name, Command::Act(Input::ToggleFormat(format!("highlight-{c}"))), true, false)).into()),
+            Row::Line, row("Clear Formatting\tCtrl+\\", Command::Act(Input::ClearFormatting), true, false),
         ];
-        if table.len() > 0 { rows.push(("", Command::None, true, false)); rows.extend(table); }
-        rows
+        let key = |k: &str, or: &'static str| self.keys.get(k).and_then(|v| v.as_str()).unwrap_or(or).to_string();
+        let fonts = || { let now = key("font", "sans"); FONTS.iter().map(|(f, name, _)| row(name, Command::Key("font", f.to_string()), true, *f == now)).collect::<Vec<_>>() };
+        let colors = || { let now = key("color", "yellow"); COLORS.iter().map(|c| row(&(c[..1].to_uppercase() + &c[1..]), Command::Key("color", c.to_string()), true, *c == now)).collect::<Vec<_>>() };
+        let choice = v.ed.content.smart_checklists();
+        let smart = || Row::More("Smart Checklists", vec![row("Use Setting", Command::Smart(None), true, choice.is_none()), row("On", Command::Smart(Some(true)), true, choice == Some(true)), row("Off", Command::Smart(Some(false)), true, choice == Some(false))]);
+        match ask {
+            Ask::Done(at) => vec![row("Uncheck All Items", Command::Uncheck(at), true, false), row("Delete Checked Items", Command::Delete(at), true, false)],
+            Ask::Bar(Button::Style) => styles(),
+            Ask::Bar(Button::Font) => fonts(),
+            Ask::Bar(Button::Color) => colors(),
+            Ask::Bar(_) => {
+                let archived = self.has_key("archivedAt");
+                vec![
+                    row("New Note\tCtrl+N", Command::New, true, false), row("All Notes", Command::AllNotes, true, false), Row::Line,
+                    row("Set Title…\tF2", Command::Title, true, false), Row::More("Text Style", styles()), Row::More("Format", formats()), Row::More("Font", fonts()),
+                    Row::More("Text Size", vec![row("Bigger\tCtrl+=", Command::Resize(1), true, false), row("Smaller\tCtrl+-", Command::Resize(-1), true, false), row("Reset\tCtrl+0", Command::Resize(0), true, false)]),
+                    Row::More("Color", colors()), smart(), Row::Line,
+                    row("Star\tCtrl+Shift+S", Command::Star, !archived, self.has_key("starred")), row("Archive\tCtrl+Shift+A", Command::Archive, true, archived), row("Move to Trash", Command::Trash, true, false), Row::Line,
+                    row("Close\tCtrl+W", Command::Close, true, false),
+                ]
+            }
+            Ask::Menu(..) => {
+                let (table, only) = v.table_menu();
+                let table = table.into_iter().map(|r| r.map_or(Row::Line, |(name, act, can, ticked)| row(name, Command::Table(act), can, ticked)));
+                if only { return table.collect(); }
+                let selected = v.copied().is_some();
+                let mut rows = vec![
+                    row("Undo\tCtrl+Z", Command::Undo, v.ed.can_undo(), false), row("Redo\tCtrl+Y", Command::Redo, v.ed.can_redo(), false), Row::Line,
+                    row("Cut\tCtrl+X", Command::Cut, selected && v.answer_chosen.is_none(), false), row("Copy\tCtrl+C", Command::Copy, selected, false), row("Paste\tCtrl+V", Command::Paste, clip::has(), false), Row::Line,
+                    Row::More("Text Style", styles()), Row::More("Format", formats()), row("Insert Link…\tCtrl+K", Command::Link, true, false), smart(), Row::Line,
+                    row("Select All\tCtrl+A", Command::SelectAll, true, false),
+                ];
+                if table.len() > 0 { rows.push(Row::Line); rows.extend(table); }
+                rows
+            }
+        }
     }
     fn command(&mut self, command: Command) -> Result<()> {
         match command {
-            Command::None => {}
+            Command::Act(input) => self.view.act(input)?,
+            Command::Link => self.ask(Question::Link, "")?,
+            Command::Title => { let now = self.title().unwrap_or("").to_string(); self.ask(Question::Title, &now)? }
+            Command::Key(key, value) => self.change(|n| { n.insert(key.into(), value.as_str().into()); })?,
+            Command::Resize(by) => {
+                let now = self.view.look.size;
+                let to = match by { 0 => 14.0, 1 => SIZES.into_iter().find(|s| *s > now + 0.01).unwrap_or(now), _ => SIZES.into_iter().rev().find(|s| *s < now - 0.01).unwrap_or(now) };
+                if to == now { unsafe { let _ = MessageBeep(MB_OK); } } else { self.change(|n| { n.insert("fontSize".into(), to.into()); })? }
+            }
+            Command::New => crate::app::please("new"),
+            Command::AllNotes => crate::app::please(""),
+            // (An archived note can't be starred.)
+            Command::Star => if !self.has_key("archivedAt") { let on = !self.has_key("starred"); self.change(|n| { if on { n.insert("starred".into(), true.into()); } else { n.remove("starred"); } })? },
+            // An archived note is only taken out of the archive; it stays open.
+            Command::Archive => {
+                let archived = self.has_key("archivedAt");
+                self.change(|n| { if archived { n.remove("archivedAt"); } else { n.insert("archivedAt".into(), now().into()); } })?;
+                if !archived { self.close()?; }
+            }
+            Command::Trash => { self.change(|n| { n.insert("trashedAt".into(), now().into()); })?; self.close()?; }
+            Command::Close => self.close()?,
             Command::Table(TableAct::Size { columns, first, last, now }) => self.ask(Question::Size { columns, first, last }, &now.to_string())?,
             Command::Table(act) => self.view.table_act(act)?,
             Command::Undo => self.view.undo()?,
@@ -278,6 +480,7 @@ impl NoteWindow {
             Ask::Menu(x, y) if (x, y) != (-1, -1) => return POINT { x, y },
             // From the keyboard: under the caret.
             Ask::Menu(..) => { let (x, y, h) = self.view.caret_place(); POINT { x, y: y + h } }
+            Ask::Bar(b) => return self.button_place(b).map_or(POINT::default(), |r| POINT { x: r.left, y: r.bottom + 2 }),
             Ask::Done(at) => self.view.dots(self.view.ed.content.line_of(at)).map_or(POINT::default(), |r| POINT { x: (r.left * self.scale) as i32, y: ((r.bottom + 2.0) * self.scale) as i32 }),
         };
         unsafe { let _ = ClientToScreen(self.handle, &mut at); }
@@ -299,6 +502,7 @@ impl NoteWindow {
             WM_KEYDOWN | WM_SYSKEYDOWN => {
                 let m = mods();
                 let key = VIRTUAL_KEY(w.0 as u16);
+                if self.bar_key(key, &m)? { return Ok(DONE); }
                 if let Some(accent) = waiting(self.handle, key, &m) {
                     match &self.link { Some(link) => { link.send(WM_CHAR, accent as usize, 0); } None => self.view.typed(&String::from_utf16_lossy(&[accent]))? }
                 }
@@ -308,7 +512,15 @@ impl NoteWindow {
                     return Ok(DONE);
                 }
                 match (key, m.ctrl, m.shift, m.alt) {
-                    (VK_W, true, false, false) => unsafe { PostMessageW(Some(self.handle), WM_CLOSE, WPARAM(0), LPARAM(0))?; }
+                    (VK_W, true, false, false) => self.close()?,
+                    (VK_N, true, false, false) => self.command(Command::New)?,
+                    (VK_A, true, true, false) => self.command(Command::Archive)?,
+                    (VK_S, true, true, false) => self.command(Command::Star)?,
+                    (VK_F2, false, false, false) => self.command(Command::Title)?,
+                    (VK_F10, false, false, false) => self.focus_bar(Some(bar::places(self.width())[0].0))?,
+                    (VK_OEM_PLUS | VK_ADD, true, _, false) => self.command(Command::Resize(1))?,
+                    (VK_OEM_MINUS | VK_SUBTRACT, true, false, false) => self.command(Command::Resize(-1))?,
+                    (VK_0 | VK_NUMPAD0, true, false, false) => self.command(Command::Resize(0))?,
                     (VK_C, true, plain, false) => if !self.copy(plain)? { unsafe { let _ = MessageBeep(MB_OK); } }
                     (VK_X, true, false, false) => self.cut()?,
                     (VK_V, true, plain, false) => self.paste(plain)?,
@@ -320,6 +532,7 @@ impl NoteWindow {
             }
             WM_CHAR => {
                 let c = w.0 as u16;
+                if self.bar_focus.is_some() { return Ok(DONE); }
                 if let Some(link) = &self.link { if !matches!(c, 13 | 27) { link.send(message, w.0, l.0); self.redraw(); } return Ok(DONE); }
                 let text = match (c, self.high.take()) {
                     (0xD800..=0xDBFF, _) => { self.high = Some(c); return Ok(DONE); }
@@ -339,7 +552,7 @@ impl NoteWindow {
             WM_IME_STARTCOMPOSITION..=WM_IME_KEYLAST | WM_IME_SETCONTEXT..=WM_IME_KEYUP => { let out = self.view.message(message, w, l)?; self.redraw(); out }
             WM_SETFOCUS | WM_KILLFOCUS => {
                 let on = message == WM_SETFOCUS;
-                match &mut self.link { Some(link) => link.focus(on), None => self.view.focus_all(on)? }
+                match &mut self.link { Some(link) => link.focus(on), None if self.bar_focus.is_some() => {} None => self.view.focus_all(on)? }
                 unsafe { if on { SetTimer(Some(self.handle), BLINK, GetCaretBlinkTime(), None); } else { let _ = KillTimer(Some(self.handle), BLINK); } }
                 self.redraw();
                 DONE
@@ -353,7 +566,8 @@ impl NoteWindow {
                     if x >= r.left && x < r.right && y >= r.top && y < r.bottom { self.link.as_ref().unwrap().send(message, w.0, l.0); self.redraw(); return Ok(DONE); }
                     self.end_link(false)?;
                 }
-                if y < BAR { if x > self.size().0 as f32 / self.scale - 40.0 { unsafe { PostMessageW(Some(self.handle), WM_CLOSE, WPARAM(0), LPARAM(0))?; } } return Ok(DONE); }
+                self.focus_bar(None)?;
+                if y < BAR { self.pressed = bar::at(self.width(), x, y); if self.pressed.is_some() { unsafe { SetCapture(self.handle); } } return Ok(DONE); }
                 let now = unsafe { GetMessageTime() } as u32;
                 let near = |(when, a, b): (u32, i32, i32)| unsafe { now.wrapping_sub(when) < GetDoubleClickTime() && (a - px).abs() <= GetSystemMetrics(SM_CXDOUBLECLK) && (b - py).abs() <= GetSystemMetrics(SM_CYDOUBLECLK) };
                 let was = self.double.take();
@@ -365,14 +579,30 @@ impl NoteWindow {
             }
             WM_LBUTTONUP => {
                 let (x, y) = at();
+                if let Some(b) = self.pressed.take() {
+                    unsafe { let _ = ReleaseCapture(); }
+                    if bar::at(self.width(), x as f32 / self.scale, y as f32 / self.scale) == Some(b) { self.press(b)?; }
+                    return Ok(DONE);
+                }
                 if let Some(link) = &self.link { link.send(message, w.0, l.0); self.redraw(); return Ok(DONE); }
                 self.view.up(x as f32 / self.scale, y as f32 / self.scale, &mods())?;
                 unsafe { let _ = ReleaseCapture(); }
                 self.redraw();
                 DONE
             }
+            WM_NCMOUSEMOVE | WM_NCMOUSELEAVE | WM_MOUSELEAVE => {
+                self.look_for_pointer();
+                if message == WM_NCMOUSEMOVE { self.tell_when_gone(TME_LEAVE | TME_NONCLIENT); }
+                None
+            }
+            WM_NCLBUTTONDBLCLK if w.0 == HTCAPTION as usize => { self.command(Command::Title)?; DONE }
+            PRESS => { if let Some(b) = Button::ALL.get(w.0) { self.press(*b)?; } DONE }
+            WM_ACTIVATE => { if w.0 & 0xFFFF != 0 && self.library.is_some() { self.refresh()?; } None }
             WM_MOUSEMOVE => {
                 let (x, y) = at();
+                self.look_for_pointer();
+                self.tell_when_gone(TME_LEAVE);
+                if self.pressed.is_some() { return Ok(DONE); }
                 match &self.link { Some(link) => { link.send(message, w.0, l.0); } None => self.view.moved(x as f32 / self.scale, y as f32 / self.scale, &mods())? }
                 self.redraw();
                 DONE
@@ -403,6 +633,7 @@ impl NoteWindow {
                 self.redraw();
                 DONE
             }
+            WM_MOUSEWHEEL if held(VK_CONTROL) => { self.command(Command::Resize(if (w.0 >> 16) as i16 > 0 { 1 } else { -1 }))?; DONE }
             WM_MOUSEWHEEL | WM_TIMER | WM_CAPTURECHANGED => { self.view.send(message, w.0, l.0); self.redraw(); DONE }
             WM_SETCURSOR if l.0 & 0xFFFF == HTCLIENT as isize => {
                 let mut p = POINT::default();
@@ -415,7 +646,7 @@ impl NoteWindow {
                 Some(LRESULT(1))
             }
             WM_SETTINGCHANGE if !self.fixed_theme => {
-                let now = Look::new(self.view.ed.content.to_note().get("color").and_then(|v| v.as_str()).unwrap_or(""), self.view.look.size, is_dark());
+                let now = look_of(&self.keys, is_dark());
                 if now != self.view.look { self.view.paint_with(now)?; self.frame(); self.redraw(); }
                 None
             }
@@ -434,14 +665,14 @@ impl NoteWindow {
                 let mut p = POINT { x, y };
                 let _ = ScreenToClient(self.handle, &mut p);
                 let (x, y) = (p.x as f32 / self.scale, p.y as f32 / self.scale);
-                Some(LRESULT(if y < 5.0 && !IsZoomed(self.handle).as_bool() { HTTOP } else if y < BAR && x < self.size().0 as f32 / self.scale - 40.0 { HTCAPTION } else { HTCLIENT } as isize))
+                Some(LRESULT(if y < 5.0 && !IsZoomed(self.handle).as_bool() { HTTOP } else if y < BAR && bar::at(self.width(), x, y).is_none() { HTCAPTION } else { HTCLIENT } as isize))
             },
             WM_GETOBJECT if l.0 as i32 == UiaRootObjectId => {
                 if let Some(link) = &self.link { return Ok(Some(unsafe { UiaReturnRawElementProvider(self.handle, w, l, &link.root(self.handle)?) })); }
                 if self.access.is_none() { self.access = Some(self.view.automation()?); }
                 Some(unsafe { UiaReturnRawElementProvider(self.handle, w, l, self.access.as_ref()) })
             }
-            WM_DESTROY => { if let Some(f) = self.closing.take() { f(); } DONE }
+            WM_DESTROY => { if let Some(f) = self.closing.take() { f(); } self.view.let_go(); DONE }
             _ => None,
         })
     }
@@ -475,27 +706,46 @@ pub(crate) fn waiting(handle: HWND, key: VIRTUAL_KEY, m: &Mods) -> Option<u16> {
 }
 pub(crate) fn mods() -> Mods { Mods { ctrl: held(VK_CONTROL), shift: held(VK_SHIFT), alt: held(VK_MENU) } }
 
-fn answer(it: &RefCell<NoteWindow>, ask: Ask) -> Result<()> {
-    let (rows, at, handle) = { let w = it.borrow(); (w.rows(ask), w.menu_place(ask), w.handle) };
-    let picked = unsafe {
-        let (menu, inner) = (CreatePopupMenu()?, CreatePopupMenu()?);
-        for (n, (name, command, can, ticked)) in rows.iter().enumerate() {
-            let how = if *can { MF_ENABLED } else { MF_GRAYED } | if *ticked { MF_CHECKED } else { MF_UNCHECKED };
-            match command {
-                Command::None if name.is_empty() => AppendMenuW(menu, MF_SEPARATOR, 0, None)?,
-                Command::None => AppendMenuW(menu, MF_POPUP, inner.0 as usize, &HSTRING::from(*name))?,
-                Command::Smart(_) => AppendMenuW(inner, how, n + 1, &HSTRING::from(*name))?,
-                _ => AppendMenuW(menu, how, n + 1, &HSTRING::from(*name))?,
+/// Puts rows in a menu, and what they do in `all`, by their numbers.
+fn fill(menu: HMENU, rows: Vec<Row>, all: &mut Vec<Command>) -> Result<()> {
+    for r in rows {
+        unsafe {
+            match r {
+                Row::Line => AppendMenuW(menu, MF_SEPARATOR, 0, None)?,
+                Row::More(name, rows) => { let inner = CreatePopupMenu()?; AppendMenuW(menu, MF_POPUP, inner.0 as usize, &HSTRING::from(name))?; fill(inner, rows, all)?; }
+                Row::Do(name, command, can, ticked) => {
+                    all.push(command);
+                    AppendMenuW(menu, if can { MF_ENABLED } else { MF_GRAYED } | if ticked { MF_CHECKED } else { MF_UNCHECKED }, all.len(), &HSTRING::from(name))?;
+                }
             }
         }
-        let picked = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, None, handle, None).0 as usize;
-        DestroyMenu(menu)?;
-        // (Its own menu goes with the one it's in.)
-        if !rows.iter().any(|r| matches!(r.1, Command::Smart(_))) { DestroyMenu(inner)?; }
-        picked
-    };
-    if picked > 0 { it.borrow_mut().command(rows[picked - 1].1.clone())?; }
+    }
     Ok(())
+}
+fn answer(it: &RefCell<NoteWindow>, ask: Ask) -> Result<()> {
+    let (rows, at, handle) = { let w = it.borrow(); (w.rows(ask), w.menu_place(ask), w.handle) };
+    let mut all = vec![];
+    let picked = unsafe {
+        let menu = CreatePopupMenu()?;
+        let picked = fill(menu, rows, &mut all).map(|_| TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, None, handle, None).0 as usize);
+        DestroyMenu(menu)?;
+        picked?
+    };
+    let mut w = it.borrow_mut();
+    if picked > 0 { w.command(all.swap_remove(picked - 1))?; }
+    // (The pointer may be somewhere else now.)
+    w.look_for_pointer();
+    Ok(())
+}
+
+/// The note's window a handle is of.
+pub fn of(handle: HWND) -> Option<&'static RefCell<NoteWindow>> {
+    let mut class = [0; 16];
+    unsafe {
+        let n = GetClassNameW(handle, &mut class) as usize;
+        if class[..n] != *w!("GobyNote").as_wide() { return None; }
+        (GetWindowLongPtrW(handle, GWLP_USERDATA) as *const RefCell<NoteWindow>).as_ref()
+    }
 }
 
 extern "system" fn procedure(handle: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {

@@ -73,6 +73,9 @@ pub fn first(name: &str, what: &str) -> Result<bool> {
     Err(Error::new(E_FAIL, "Goby is already running, but isn't answering."))
 }
 
+/// Asks the running app for something, as another copy would (`App::ask`).
+pub fn please(what: &str) { if let Some(app) = APP.get() { app.ask(what); } }
+
 thread_local! { static APP: Cell<Option<&'static App>> = const { Cell::new(None) }; }
 
 impl App {

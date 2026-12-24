@@ -67,6 +67,15 @@ pub enum Ask { Menu(i32, i32), SortMenu, Delete, Open(Vec<String>) }
 #[derive(Clone, PartialEq, Debug)]
 pub struct Item { pub id: String, pub title: Option<String>, pub tags: Vec<String>, pub preview: String, pub place: Place, pub starred: bool, color: String, changed: String, made: String, trashed: Option<String> }
 
+/// Changes what a note is besides its text, whether or not it's open: the library keeps an open note's text its editor's.
+pub fn change_note(library: &NoteLibrary, id: &str, how: impl Fn(&mut serde_json::Map<String, Json>)) -> bool {
+    let Some(Ok(Json::Object(mut n))) = library.note(id.into()).map(|n| serde_json::from_str(&n)) else { return false };
+    how(&mut n);
+    let saved = library.save(Json::Object(n).to_string());
+    if !saved { eprintln!("Goby: note {id} not saved"); }
+    saved
+}
+
 fn item(library: &NoteLibrary, id: &str) -> Option<Item> {
     let note: Json = serde_json::from_str(&library.note(id.into())?).ok()?;
     let s = library.summary(id.into())?;
@@ -389,9 +398,7 @@ impl Home {
     }
     fn change(&mut self, ids: &[String], how: impl Fn(&mut serde_json::Map<String, Json>)) {
         for id in ids {
-            let Some(Ok(Json::Object(mut n))) = self.library.note(id.clone()).map(|n| serde_json::from_str(&n)) else { continue };
-            how(&mut n);
-            if !self.library.save(Json::Object(n).to_string()) { eprintln!("Goby: note {id} not saved"); }
+            change_note(&self.library, id, &how);
         }
         self.reload(ids);
     }
@@ -984,8 +991,13 @@ fn answer(home: &'static RefCell<Home>, ask: Ask) {
             match made {
                 Ok(w) => {
                     let (note, id_too) = (w.borrow().handle, id.clone());
-                    // Its last words are saved, with when.
-                    w.borrow_mut().closing = Some(Box::new(move || { library.touch(id_too, now()); library.ids(); }));
+                    if let Err(e) = w.borrow_mut().belongs_to(library.clone(), id.clone()) { eprintln!("Goby: note {id}'s window: {e}"); }
+                    // Its last words are saved, with when; and a note left blank goes.
+                    w.borrow_mut().closing = Some(Box::new(move || {
+                        library.touch(id_too.clone(), now());
+                        library.ids();
+                        if library.summary(id_too.clone()).is_some_and(|s| s.is_blank) { library.delete(id_too); }
+                    }));
                     let mut h = home.borrow_mut();
                     h.opened.insert(id, note);
                     h.redraw();

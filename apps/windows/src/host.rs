@@ -40,21 +40,25 @@ pub struct Shared {
     pub selected: Cell<u32>,
     /// One line of plain text (`Field`), which RichEdit edits itself.
     pub plain: bool,
-    pub cf: CHARFORMATW,
+    pub cf: Cell<CHARFORMATW>,
     pub pf: PARAFORMAT,
 }
 
 impl Shared {
     /// `size` in points of 1/96 inch.
-    pub fn new(size: f32, ink: Rgb, plain: bool) -> Shared {
+    pub fn new(size: f32, ink: Rgb, face: &str, plain: bool) -> Shared {
+        let pf = PARAFORMAT { cbSize: size_of::<PARAFORMAT>() as u32, dwMask: PFM_ALL, wAlignment: PFA_LEFT, ..Default::default() };
+        Shared { cf: Cell::new(Shared::format(size, ink, face)), pf, plain, ..Default::default() }
+    }
+    /// What text has before anything's set on it.
+    pub fn format(size: f32, ink: Rgb, face: &str) -> CHARFORMATW {
         let mut cf = CHARFORMATW { cbSize: size_of::<CHARFORMATW>() as u32, ..Default::default() };
         cf.dwMask = CFM_MASK(CFM_FACE.0 | CFM_SIZE.0 | CFM_COLOR.0 | CFM_CHARSET.0);
         cf.yHeight = (size * 0.75 * 20.0) as i32;
         cf.bCharSet = DEFAULT_CHARSET;
         cf.crTextColor = COLORREF(bgr(ink));
-        for (to, c) in cf.szFaceName.iter_mut().zip("Segoe UI".encode_utf16()) { *to = c; }
-        let pf = PARAFORMAT { cbSize: size_of::<PARAFORMAT>() as u32, dwMask: PFM_ALL, wAlignment: PFA_LEFT, ..Default::default() };
-        Shared { cf, pf, plain, ..Default::default() }
+        for (to, c) in cf.szFaceName.iter_mut().zip(face.encode_utf16()) { *to = c; }
+        cf
     }
 }
 
@@ -135,7 +139,7 @@ impl ITextHost_Impl for Host_Impl {
     fn TxDeactivate(&self, _: i32) -> Result<()> { Ok(()) }
     fn TxGetClientRect(&self, r: *mut RECT) -> Result<()> { unsafe { *r = self.0.area.get() }; Ok(()) }
     fn TxGetViewInset(&self, r: *mut RECT) -> Result<()> { unsafe { *r = RECT::default() }; Ok(()) }
-    fn TxGetCharFormat(&self, p: *const *const CHARFORMATW) -> Result<()> { unsafe { *(p as *mut *const CHARFORMATW) = &self.0.cf }; Ok(()) }
+    fn TxGetCharFormat(&self, p: *const *const CHARFORMATW) -> Result<()> { unsafe { *(p as *mut *const CHARFORMATW) = self.0.cf.as_ptr() }; Ok(()) }
     fn TxGetParaFormat(&self, p: *const *const PARAFORMAT) -> Result<()> { unsafe { *(p as *mut *const PARAFORMAT) = &self.0.pf }; Ok(()) }
     fn TxGetSysColor(&self, n: SYS_COLOR_INDEX) -> COLORREF {
         COLORREF(match n { COLOR_WINDOWTEXT | COLOR_HIGHLIGHTTEXT => self.0.ink.get(), COLOR_HIGHLIGHT => self.0.selected.get(), _ => unsafe { GetSysColor(n) } })

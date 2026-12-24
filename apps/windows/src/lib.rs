@@ -4,6 +4,7 @@
 pub mod files;
 pub mod app;
 mod access;
+pub mod bar;
 pub mod cells;
 pub mod clip;
 pub mod draw;

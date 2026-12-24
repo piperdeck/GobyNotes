@@ -14,7 +14,7 @@ pub struct Field { services: ITextServices2, _host: ITextHost2, shared: Rc<Share
 impl Field {
     /// `area` in pixels.
     pub fn new(window: HWND, area: RECT, size: f32, ink: Rgb, selected: Rgb, scale: f32) -> Result<Field> {
-        let shared = Rc::new(Shared::new(size, ink, true));
+        let shared = Rc::new(Shared::new(size, ink, "Segoe UI", true));
         shared.window.set(window);
         shared.area.set(area);
         shared.ink.set(crate::draw::bgr(ink));
@@ -48,6 +48,6 @@ impl Field {
     pub fn caret(&self) -> Option<(i32, i32, i32)> { (self.focused && self.lit).then(|| self.shared.caret.get()) }
     pub fn draw(&self, to: &ID2D1RenderTarget) -> Result<()> { crate::host::draw(&self.services, to, self.shared.area.get()) }
     /// On its own in a window, for screen readers.
-    pub fn root(&self, window: HWND) -> Result<windows::Win32::UI::Accessibility::IRawElementProviderSimple> { crate::access::root(window, &self.services) }
+    pub fn root(&self, window: HWND) -> Result<windows::Win32::UI::Accessibility::IRawElementProviderSimple> { crate::access::root(window, &self.services, false) }
     pub fn element(&self, parent: IRawElementProviderFragment) -> Result<IRawElementProviderFragment> { crate::access::inside(parent, &self.services) }
 }

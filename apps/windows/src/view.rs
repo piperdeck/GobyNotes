@@ -114,7 +114,7 @@ impl View {
 
     #[allow(clippy::too_many_arguments)]
     fn make(ed: Editor, bound: Option<Bound>, gfx: Rc<Gfx>, look: Look, scale: f32, window: HWND, area: RECT, is_cell: bool) -> Result<View> {
-        let shared = Rc::new(Shared::new(look.size, look.ink(), false));
+        let shared = Rc::new(Shared::new(look.size, look.ink(), look.face, false));
         shared.window.set(window);
         shared.area.set(area);
         let (services, host) = services(shared.clone())?;
@@ -245,7 +245,7 @@ impl View {
         let most = (self.bounds().right - self.bounds().left) / 2.0;
         let mut answers = BTreeMap::new();
         for a in math.answers {
-            let t = self.gfx.text(&a.text.encode_utf16().collect::<Vec<_>>(), self.look.at(c.lines[c.line_of(a.location)].heading()), false, 1e6)?;
+            let t = self.gfx.text(&a.text.encode_utf16().collect::<Vec<_>>(), self.look.face, self.look.at(c.lines[c.line_of(a.location)].heading()), false, 1e6)?;
             answers.insert(a.location, Answer { text: a.text, room: (measure(&t).0 + 16.0).min(most).ceil() as i32 });
         }
         let room = |of: &BTreeMap<usize, Answer>, at: &usize| of.get(at).map(|a| a.room);
@@ -375,7 +375,7 @@ impl View {
                         r.MoveEnd(tomCharFormat.0, 1)?;
                         let b = (r.GetEnd()? as usize).clamp(a + 1, to);
                         let r = self.range(a, b)?;
-                        if r.GetFont()?.GetName()? == EMOJI { r.GetFont()?.SetName(&BSTR::from("Segoe UI"))?; }
+                        if r.GetFont()?.GetName()? == EMOJI { r.GetFont()?.SetName(&BSTR::from(self.look.face))?; }
                         a = b;
                     }
                 }
@@ -399,8 +399,16 @@ impl View {
         self.select(from, to)
     }
     pub fn paint_with(&mut self, look: Look) -> Result<()> {
-        self.look = look;
+        let was = std::mem::replace(&mut self.look, look);
+        self.shared.cf.set(Shared::format(look.size, look.ink(), look.face));
+        unsafe { self.services.OnTxPropertyBitsChange(TXTBIT_CHARFORMATCHANGE, TXTBIT_CHARFORMATCHANGE)?; }
         if let Some(c) = &mut self.cell { c.view.paint_with(look)?; }
+        // The text goes in again in the new font, so that RichEdit picks one itself for each script that font hasn't got.
+        if was.face != look.face {
+            self.shared.applying.set(true);
+            unsafe { self.range(0, self.text()?.len())?.SetText2(0, &BSTR::new())?; self.range(0, 0)?.GetFont()?.SetName(&BSTR::from(look.face))?; }
+            self.shared.applying.set(false);
+        }
         self.reload()
     }
 
@@ -612,7 +620,7 @@ impl View {
         Ok((how == S_OK).then_some(out))
     }
 
-    pub fn automation(&self) -> Result<IRawElementProviderSimple> { crate::access::root(self.shared.window.get(), &self.services) }
+    pub fn automation(&self) -> Result<IRawElementProviderSimple> { crate::access::root(self.shared.window.get(), &self.services, true) }
 
     /// Text RichEdit put in itself is the core's to put in: taken out, then typed.
     pub fn reconcile(&mut self) -> Result<()> { match self.stray()? { Some(input) => self.act(input), None => Ok(()) } }
@@ -656,6 +664,20 @@ impl View {
             _ => Ok(()),
         }
     }
+    /// Whether the selection (or what's typed next) is bold, say; and the style of the line the caret's in.
+    pub fn has(&self, kind: &str) -> bool {
+        if let Some(c) = &self.cell { return c.view.has(kind); }
+        let at = self.selected();
+        match kind {
+            "code" => self.ed.code_around(at).is_some() || self.ed.text_style(at.location) == "codeBlock",
+            _ if at.length == 0 => self.ed.typing_kinds(at.location).iter().any(|k| k.starts_with(kind)),
+            _ => self.ed.is_applied(if kind == "highlight" { "highlight-yellow" } else { kind }, &[at]),
+        }
+    }
+    pub fn style(&self) -> String { self.cell.as_ref().map_or_else(|| self.ed.text_style(self.selected().location), |c| c.view.style()) }
+    /// The note's closed: its library writes its cache.
+    pub fn let_go(&mut self) { self.bound = None; }
+
     pub fn set_smart_checklists(&mut self, choice: Option<bool>) -> Result<()> { let e = self.ed.set_smart_checklists(choice, &self.spans()); self.apply(e) }
 
     pub fn toggle_fold(&mut self, line: usize, recursive: bool) -> Result<()> {
@@ -754,7 +776,7 @@ impl View {
         let o = &self.ed.content.objects[&at];
         // shortcut: a copy's text is one line, cut short where it doesn't fit; wrap it when long items need it.
         let (room, pad) = if is_faded(o) { ((line - 40.0).max(40.0), 2.0) } else { (line, 14.0) };
-        let t = self.gfx.text(&self.label(at).encode_utf16().collect::<Vec<_>>(), self.look.size, false, 1e6)?;
+        let t = self.gfx.text(&self.label(at).encode_utf16().collect::<Vec<_>>(), self.look.face, self.look.size, false, 1e6)?;
         let (w, h, ascent) = measure(&t);
         if is_rule(o) { return Ok((t, line, h, ascent)); }
         if w > room { unsafe {
@@ -820,7 +842,7 @@ impl View {
                     circle(&pen, mid.0, mid.1, done, self.look);
                 }
                 "numbered" => {
-                    let t = self.gfx.text(&self.labels.get(&k).map(|l| l.encode_utf16().collect::<Vec<_>>()).unwrap_or_default(), size, false, 1e6)?;
+                    let t = self.gfx.text(&self.labels.get(&k).map(|l| l.encode_utf16().collect::<Vec<_>>()).unwrap_or_default(), self.look.face, size, false, 1e6)?;
                     let (w, _, ascent) = measure(&t);
                     pen.text(&t, x - 6.0 - w, y - ascent, ink);
                 }
