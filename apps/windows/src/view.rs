@@ -407,7 +407,8 @@ impl View {
         // The text goes in again in the new font, so that RichEdit picks one itself for each script that font hasn't got.
         if was.face != look.face {
             self.shared.applying.set(true);
-            unsafe { self.range(0, self.text()?.len())?.SetText2(0, &BSTR::new())?; self.range(0, 0)?.GetFont()?.SetName(&BSTR::from(look.face))?; }
+            unsafe { self.range(0, self.text()?.len())?.SetText2(0, &BSTR::new())?; }
+            for whose in [SCF_DEFAULT, SCF_ALL] { self.send(EM_SETCHARFORMAT, whose as usize, self.shared.cf.as_ptr() as isize); }
             self.shared.applying.set(false);
         }
         self.reload()?;
