@@ -1054,6 +1054,8 @@ fn wait(ms: u64) { let until = Instant::now() + Duration::from_millis(ms); while
 fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
     let w = window::NoteWindow::open(editor(&note("", "")), None, gfx.clone(), Some(false), (460.0, 640.0))?;
     let handle = w.borrow().handle;
+    // (Windows lets a program come to the front only once it's had input. A run that was stopped may have left the button down, too.)
+    unsafe { SendInput(&[INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: MOUSEEVENTF_LEFTUP, ..Default::default() } } }], size_of::<INPUT>() as i32); }
     unsafe { let _ = SetWindowPos(handle, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE); let _ = SetForegroundWindow(handle); }
     wait(400);
     let send = |all: &[INPUT]| -> Done {
@@ -1066,8 +1068,6 @@ fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
         wait(40);
         Ok(())
     };
-    // (A run that was stopped may have left it down.)
-    unsafe { SendInput(&[INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: MOUSEEVENTF_LEFTUP, ..Default::default() } } }], size_of::<INPUT>() as i32); }
     let one = |key: VIRTUAL_KEY, scan: u16, flags: u32| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: key, wScan: scan, dwFlags: KEYBD_EVENT_FLAGS(flags), ..Default::default() } } };
     let chord = |keys: &[VIRTUAL_KEY]| -> Done {
         let far = |k: &VIRTUAL_KEY| if matches!(k.0, 0x21..=0x2E | 0x5B) { 1 } else { 0 };

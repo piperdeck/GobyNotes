@@ -588,6 +588,8 @@ fn live(g: &Rc<Gfx>, log: &str, ime: bool, out: &mut Vec<String>) -> Done {
     let f = Folder::new("live", samples::notes(40));
     let it = Home::open(f.1.clone(), g.clone(), Some(false), (980.0, 640.0))?;
     let handle = it.borrow().handle;
+    // (Windows lets a program come to the front only once it's had input.)
+    unsafe { SendInput(&[INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: MOUSEEVENTF_LEFTUP, ..Default::default() } } }], size_of::<INPUT>() as i32); }
     unsafe { let _ = SetWindowPos(handle, Some(HWND_TOPMOST), 60, 40, 0, 0, SWP_NOSIZE); let _ = SetForegroundWindow(handle); }
     wait(600);
     let mine = || { let mut p = 0; unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut p)); } p == std::process::id() };
@@ -788,6 +790,9 @@ fn live(g: &Rc<Gfx>, log: &str, ime: bool, out: &mut Vec<String>) -> Done {
 fn main() -> Done {
     let g = window::start()?;
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // The checks' own windows' places, not the app's.
+    let tidy = || unsafe { let _ = windows::Win32::System::Registry::RegDeleteTreeW(windows::Win32::System::Registry::HKEY_CURRENT_USER, w!(r"Software\Goby-checks")); };
+    tidy();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["shots", dir] => return shots(&g, dir),
         [what @ ("live" | "ime" | "perf"), log] => {
@@ -795,6 +800,7 @@ fn main() -> Done {
             if let Err(e) = if what == "perf" { perf(&g, &mut out) } else { live(&g, log, what == "ime", &mut out) } { out.push(format!("FAIL  {e}")); }
             let failed = out.iter().filter(|l| l.starts_with("FAIL")).count();
             out.push(if failed == 0 { "All passed.".into() } else { format!("{failed} failed.") });
+            tidy();
             std::fs::write(format!("{log}.tmp"), out.join("\r\n"))?;
             std::fs::rename(format!("{log}.tmp"), log)?;
             return Ok(());
@@ -811,6 +817,7 @@ fn main() -> Done {
     for (name, check) in checks.iter().filter(|c| c.0.contains(only)) {
         match check(&g) { Ok(()) => println!("ok    {name}"), Err(e) => { failed += 1; println!("FAIL  {name}: {e}"); } }
     }
+    tidy();
     println!("{}", if failed == 0 { "All passed.".into() } else { format!("{failed} failed.") });
     if failed > 0 { std::process::exit(1); }
     Ok(())
