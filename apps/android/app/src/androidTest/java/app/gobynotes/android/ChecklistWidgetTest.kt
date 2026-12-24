@@ -289,6 +289,77 @@ class ChecklistWidgetTest {
         f.delete()
     }
 
+    /** A box takes a finger that's a little off it, or slow, and ticking leaves the caret and the focus alone. */
+    @Test fun tickingIsEasyAndKeepsTheCaret() = onMain {
+        val p = Page(items("milk", "a long item that wraps over more than the one line there is room for on a phone, twice over even", ">brown", "eggs", "x tea", before = "above\n"))
+        val dp = context.resources.displayMetrics.density
+        /** In the widget's own coordinates: `dx` and `dy` dp from the middle of the box on `line` of the list. */
+        fun touch(line: Int, dx: Int, dy: Int, indent: Int = 0, held: Long = 50) {
+            val y = p.list.top + p.list.totalPaddingTop + p.list.layout.getLineTop(line) + p.list.lineHeight / 2f + dy * dp
+            for ((action, time) in listOf(MotionEvent.ACTION_DOWN to 0L, MotionEvent.ACTION_UP to held))
+                MotionEvent.obtain(0, time, action, p.list.left + (11 + indent + dx) * dp, y, 0).also { p.view.dispatchTouchEvent(it); it.recycle() }
+            p.layOut()
+        }
+        val lines = p.list.layout.lineCount
+        assertTrue("$lines", lines >= 6)
+        p.focus()
+        p.list.setSelection(p.list.text.toString().indexOf("eggs") + 2)
+        fun check(what: String, vararg items: String) {
+            assertEquals(what, listOf("above", "{" + items.joinToString("|") + "}"), p.shown())
+            assertTrue(what, p.list.isFocused)
+            assertEquals(what, p.list.text.toString().indexOf("eggs") + 2, p.list.selectionStart)
+            assertEquals(what, p.list.selectionStart, p.list.selectionEnd)
+        }
+        val long = "a long item that wraps over more than the one line there is room for on a phone, twice over even"
+        touch(0, -25, -10) // beside the list, and above it
+        check("beside", "[x] milk", "[ ] $long", ">[ ] brown", "[ ] eggs", "[x] tea")
+        touch(0, 0, 18) // beside the item's second line
+        check("below", "[x] milk", "[x] $long", ">[x] brown", "[ ] eggs", "[x] tea")
+        p.view.toggleFold(); p.layOut()
+        // In Done.
+        tap(p.view.done, 11 * dp, lineY(p.view.done, 0))
+        p.layOut()
+        check("in Done", "[ ] milk", "[x] $long", ">[x] brown", "[ ] eggs", "[x] tea")
+        touch(0, 0, 0, held = 900)
+        check("held", "[x] milk", "[x] $long", ">[x] brown", "[ ] eggs", "[x] tea")
+        // On the item's text, it's a tap in the text.
+        assertEquals(null, p.list.boxAt(60 * dp, lineY(p.list, 0)))
+    }
+
+    /** In the note itself too, where the caret can be on another line, or in another line's words. */
+    @Test fun tickingInTheNoteKeepsTheCaret() = onMain {
+        fun style(line: Int, name: String) = JsonObject(mapOf("line" to JsonPrimitive(line), "style" to JsonPrimitive(name)))
+        val p = Page(Note.new().with("text" to JsonPrimitive("above\nmilk\n\tbread\nbelow\npoint"),
+            "styles" to JsonArray(listOf(style(1, "checklist"), style(2, "checklist"), style(4, "bullet")))))
+        val dp = context.resources.displayMetrics.density
+        p.e.requestFocus()
+        p.e.setSelection(1, 3)
+        val x = p.e.totalPaddingLeft.toFloat()
+        tap(p.e, x + 4 * dp, lineY(p.e, 1))
+        assertEquals(listOf("above", "[x] milk", ">[ ] bread", "below", "point").take(4), p.shown().take(4))
+        assertEquals(1 to 3, p.e.selectionStart to p.e.selectionEnd)
+        // Words, and other markers, aren't a box's.
+        assertEquals(null, p.e.boxAt(x + 8 * dp, lineY(p.e, 0)))
+        assertEquals(null, p.e.boxAt(x + 8 * dp, lineY(p.e, 3)))
+        assertEquals(null, p.e.boxAt(x + 9 * dp, lineY(p.e, 4)))
+        // The nearest of two boxes.
+        assertEquals(6, p.e.boxAt(x + 11 * dp, lineY(p.e, 1) + 8 * dp))
+        assertEquals(11, p.e.boxAt(x + 39 * dp, lineY(p.e, 2)))
+    }
+
+    /** Dragging a handle across items pulses once for each item it takes in, not for each character it passes. */
+    @Test fun handlesPulseOncePerItem() = onMain {
+        val p = Page(items("milk", "bread", "eggs"))
+        p.focus(0)
+        val pulses = (6..14).count { p.list.setSelection(1, it); p.list.handleMovedSelection() }
+        assertEquals(0 to 15, p.list.selectionStart to p.list.selectionEnd)
+        assertEquals(2, pulses)
+        // Android asks for the pulse this way.
+        p.list.setSelection(1, 3)
+        p.list.performHapticFeedback(android.view.HapticFeedbackConstants.TEXT_HANDLE_MOVE)
+        assertEquals(false, p.list.handleMovedSelection())
+    }
+
     /** A viewer sees the list and opens its Done, and changes nothing. */
     @Test fun readOnly() = onMain {
         val p = Page(items("milk", "x eggs"))
@@ -386,7 +457,8 @@ class ChecklistWidgetTest {
         instrumentation.sendStringSync(" 2")
         instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_ENTER)
         instrumentation.sendStringSync("oats")
-        instrumentation.waitForIdleSync()
+        // The keyboard hands keys on in its own time.
+        for (i in 1..40) if (!view.list.text.toString().startsWith("milk 2\noats")) Thread.sleep(50)
         instrumentation.runOnMainSync { assertEquals("milk 2\noats", view.list.text.toString().lines().take(2).joinToString("\n")) }
         shoot("list3.png")
         instrumentation.runOnMainSync { scroller.scrollTo(0, 500) }

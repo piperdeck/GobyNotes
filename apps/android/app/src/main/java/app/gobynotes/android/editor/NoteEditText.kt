@@ -965,6 +965,20 @@ class NoteEditText(context: Context) : EditText(context) {
 
     private var lastCaret = 0
 
+    private var lastPulse: Pair<Int, Int>? = null
+
+    /** Whether the selection isn't the one a dragged handle last pulsed for. */
+    internal fun handleMovedSelection(): Boolean {
+        val now = selectionStart to selectionEnd
+        return (now != lastPulse).also { lastPulse = now }
+    }
+
+    /** Android pulses for every character a dragged handle passes, though the selection only grows by whole items. */
+    override fun performHapticFeedback(feedbackConstant: Int, flags: Int): Boolean {
+        if (feedbackConstant == HapticFeedbackConstants.TEXT_HANDLE_MOVE && !handleMovedSelection()) return false
+        return super.performHapticFeedback(feedbackConstant, flags)
+    }
+
     // MARK: Formatting
 
     private val FORMATS = listOf(BoldMark::class.java, ItalicMark::class.java, StrikeMark::class.java, HighlightMark::class.java)
@@ -1533,9 +1547,13 @@ class NoteEditText(context: Context) : EditText(context) {
             if (event.action == MotionEvent.ACTION_UP && event.eventTime - downAt < 400) foldAt(event.x, event.y)?.let(::toggleFold)
             return true
         }
+        if (pressBox(event)) return true
+        // Nor does it see a tap on a done item's ✕.
+        doneItemAt(event.x, event.y)?.let {
+            if (event.action == MotionEvent.ACTION_UP && event.eventTime - downAt < 400) doneOf?.deleteDone(it)
+            return true
+        }
         if (event.action == MotionEvent.ACTION_UP && event.eventTime - downAt < 400) {
-            doneItemAt(event.x, event.y)?.let { doneOf?.deleteDone(it); cancelLongPress(); return true }
-            if (toggleCheckbox(event.x, event.y)) return true
             val span = objectAt(event.x, event.y)
             val obj = span?.obj
             if (obj is Obj.Link) { obj.json.str("url")?.let(onLinkTap); return true }
@@ -1820,22 +1838,53 @@ class NoteEditText(context: Context) : EditText(context) {
         val l = layout ?: return null
         val line = l.getLineForVertical((y - totalPaddingTop + scrollY).toInt())
         val start = paragraphRange(e, l.getLineStart(line)).location
+        // A checkbox starts where the margin ends, and is its own to tap.
+        if (x > totalPaddingLeft && LineParser.parse(e, paragraphRange(e, start)).marker?.isCheckbox == true) return null
         return start.takeIf { it in renderer.foldable && l.getLineForOffset(it) == line }
     }
 
-    /** A tap on a checklist box (anywhere in its 48dp target) checks or unchecks it. */
-    private fun toggleCheckbox(x: Float, y: Float): Boolean {
-        val e = text ?: return false
-        val l = layout ?: return false
-        val line = l.getLineForVertical((y - totalPaddingTop + scrollY).toInt())
-        val p = LineParser.parse(e, paragraphRange(e, l.getLineStart(line)))
-        if (p.marker?.isCheckbox != true || l.getLineForOffset(p.start) != line) return false
-        // The box is drawn in the line's leading room, after its indentation.
-        val marker = e.getSpans(p.start, p.start, LineMarker::class.java).firstOrNull() ?: return false
-        val left = totalPaddingLeft + marker.indent
-        if (x < left - density * 9 || x > left + density * 39) return false
-        doneOf?.let { if (!it.note.readOnly) it.toggleDone(p.start) } ?: toggleChecked(p.start)
-        cancelLongPress()
+    /** The checklist item whose box is nearest a point, by where its line starts, if it's near enough to be meant. A
+     * finger is bigger than a line, so the point can be on the line above or below, but not on that line's own text. */
+    internal fun boxAt(x: Float, y: Float): Int? {
+        val e = text ?: return null
+        val l = layout ?: return null
+        val at = y + scrollY
+        if ((doneOf?.note ?: this).readOnly || stuck.lastOrNull()?.let { at < it.top + it.height } == true) return null
+        val (tx, ty) = x - totalPaddingLeft to at - totalPaddingTop
+        fun marker(start: Int) = e.getSpans(start, start, LineMarker::class.java).firstOrNull { e.getSpanStart(it) == start }
+        val touched = l.getLineForVertical(ty.toInt())
+        val own = NoteContent.lineStart(e, l.getLineStart(touched))
+        val reach = density * 24
+        var best: Int? = null
+        var nearest = Float.MAX_VALUE
+        for (line in l.getLineForVertical((ty - reach).toInt())..l.getLineForVertical((ty + reach).toInt())) {
+            val start = l.getLineStart(line)
+            // (A line in a collapsed section has no height.)
+            if (NoteContent.lineStart(e, start) != start || l.getLineBottom(line) == l.getLineTop(line)) continue
+            if (LineParser.parse(e, paragraphRange(e, start)).marker?.isCheckbox != true) continue
+            val left = (marker(start) ?: continue).indent
+            // Level with the line's middle, or with an image's top.
+            val dy = ty - l.getLineTop(line) - minOf(l.getLineBottom(line) - l.getLineTop(line), lineHeight) / 2f
+            if (Math.abs(dy) > reach || tx < left - reach || tx > left + density * 39) continue
+            if (line != touched && tx >= (marker(own)?.indent?.takeIf { own != start }?.toFloat() ?: l.getPrimaryHorizontal(l.getLineStart(touched)))
+                && LineParser.parse(e, paragraphRange(e, own)).marker?.isCheckbox != true) continue
+            val far = Math.hypot((tx - left - density * 11).toDouble(), dy.toDouble()).toFloat()
+            if (far < nearest) { nearest = far; best = start }
+        }
+        return best
+    }
+
+    /** The box a finger went down on, and where. The text sees none of that touch, so the caret, the selection, the focus
+     * and the keyboard stay as they are. */
+    private var pressedBox: Int? = null
+    private var pressedAt = android.graphics.PointF()
+
+    private fun pressBox(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) { pressedBox = boxAt(event.x, event.y); pressedAt.set(event.x, event.y) }
+        val start = pressedBox ?: return false
+        if (event.actionMasked == MotionEvent.ACTION_UP && Math.hypot((event.x - pressedAt.x).toDouble(), (event.y - pressedAt.y).toDouble()) < density * 24)
+            doneOf?.toggleDone(start) ?: toggleChecked(start)
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) pressedBox = null
         return true
     }
 

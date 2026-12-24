@@ -299,9 +299,24 @@ class ChecklistView(val span: ObjectSpan, val note: NoteEditText, editor: NoteEd
         canvas.drawRoundRect(half, half + density * 2, width - half, height - half - density * 2, density * 12, density * 12, outline)
     }
 
+    /** The list, or its Done, with the box a finger is on. */
+    private var pressed: NoteEditText? = null
+
     /** Under a stuck heading, a touch is the heading's. */
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN && event.y + top < ((parent as? NotePage)?.stuckBottom ?: 0f)) return false
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            if (event.y + top < ((parent as? NotePage)?.stuckBottom ?: 0f)) return false
+            val onHeader = header.visibility != GONE && event.y >= header.top && event.y < header.bottom
+            pressed = listOf(list, done).firstOrNull { !onHeader && it.visibility == VISIBLE && it.boxAt(event.x - it.left, event.y - it.top) != null }
+        }
+        // A box can be tapped from just outside the list it's in.
+        pressed?.let { view ->
+            val moved = MotionEvent.obtain(event).apply { offsetLocation(-view.left.toFloat(), -view.top.toFloat()) }
+            view.onTouchEvent(moved)
+            moved.recycle()
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) pressed = null
+            return true
+        }
         return super.dispatchTouchEvent(event)
     }
 
