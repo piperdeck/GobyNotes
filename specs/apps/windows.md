@@ -11,13 +11,14 @@
 - **The note:** everything the Qt editor does: every text feature (lists, checklists, smart checklists, headings, folding, quotes, code, formatting, several cursors, copy and paste), tags, stamps, links (an address only), widgets with their values, math, and tables, with the Qt app's shortcuts (below); and input methods, screen readers, light and dark, in a frameless window that snaps. **Missing, as in Qt:** images, code colouring, clicking chips, find, HTML on the clipboard.
 - **All Notes:** the sidebar with tags, search, sorting, list and grid, choosing several, the right-click menu, dragging onto Archive and Trash, opening and making notes.
 - **The note window's bar and menus:** formatting, text style, font, color, text size, title, star, archive and trash: see [long/2026-12-24-win32-note-bar.md](../long/2026-12-24-win32-note-bar.md).
+- **Pinning, collapsing and window places**, kept on the device: see [long/2026-12-24-win32-pins-and-collapsing.md](../long/2026-12-24-win32-pins-and-collapsing.md).
 - **The program:** one running copy, the icon, and a tray icon that keeps it running: see [long/2026-12-23-win32-app-itself.md](../long/2026-12-23-win32-app-itself.md).
 
 **Next, in this order** (*Claude's suggestion*):
 
 1. ~~What the Qt editor does and this doesn't.~~ **Done 2026-12-23:** see [long/2026-12-23-win32-editor-matches-qt.md](../long/2026-12-23-win32-editor-matches-qt.md).
 2. **The app itself:** built and installed 2026-12-23, on a copy of the notes. Left: the switch to the real library in `%LOCALAPPDATA%\Goby\Notes`. Then the Qt app can go, once Piper agrees and `core/cxx/src/files.rs` (which this app includes) has moved.
-3. ~~The note window's bar and menus~~ (decisions 10–12), **done 2026-12-24.** Left here: pinning, collapsing, window places and reopening (decision 15), then the rest of All Notes.
+3. ~~The note window's bar and menus~~ (decisions 10–12), **done 2026-12-24.** Pinning, collapsing and window places (decision 15) too. Left here: notes that were open coming back at start, then the rest of All Notes.
 4. **Settings, sync**, and what's left of the first tester build (decision 22).
 
 **Still to check:** a real PC (typing speed, Mica, x64). **Known faults:** ⭐, ✅, ⚡ and other emoji below U+3000 are black; in a long note or a big table, some presses take over 8 ms (the median is 3–5); high contrast, Windows' text size and moving between screens of different scales aren't handled.
@@ -133,13 +134,15 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 
 ### Pinning ([features/pinning.md](../features/pinning.md))
 
-**Design.** The pin in the title bar, or Ctrl+Shift+P. A pinned note stays above other apps' windows and keeps a faint pin in its corner while the bar is hidden. While Goby is in use, the window being used comes in front of pinned notes, as the feature says: pinned notes drop below Goby's active window and go back on top when Goby loses focus.
+**Design.** The pin in the title bar, or Ctrl+Shift+P. A pinned note stays above other apps' windows and keeps a faint pin in its corner while the bar is hidden. While Goby is in use, the windows used stack with pinned notes, as the feature says.
 
-**Implementation.** `Qt::WindowStaysOnTopHint` (`HWND_TOPMOST`), kept per device (decision 15).
+**Implementation.** `stack.rs`: a pinned note is always `HWND_TOPMOST`. With any pinned, each other window of Goby's is too once it's used, until Goby is left; then those go behind the window that was gone to. Kept per device (decision 15; `places.rs`).
 
 ### Collapsed notes ([features/collapsed-notes.md](../features/collapsed-notes.md))
 
-**Design.** The chevron beside the pin, ⋯ ▸ Collapse, or Ctrl+Shift+M. The strip shows the title; clicking it opens the note again.
+**Design.** The chevron beside the pin, ⋯ ▸ Collapse, or Ctrl+Shift+M. The strip shows the title, or the first line; resting the pointer on it, clicking it or pressing a key opens the note for now (the key does nothing else, but a letter is typed).
+
+**Implementation.** `window.rs`, "Collapsing"; see [long/2026-12-24-win32-pins-and-collapsing.md](../long/2026-12-24-win32-pins-and-collapsing.md).
 
 ### Reader layout ([features/reader-layout.md](../features/reader-layout.md))
 
@@ -342,3 +345,4 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 - 2026-12-23 — Accents on their own, and typing in Japanese and Chinese, checked with real keys and Windows' input methods; two faults fixed (an accent followed by Return, Tab, Backspace or Escape, and a click halfway through a word). See [long/2026-12-23-win32-editor-matches-qt.md](../long/2026-12-23-win32-editor-matches-qt.md), "Accents, Japanese and Chinese".
 - 2026-12-23 — The Win32 app as a program: one running copy, icon, tray, install script (run in the VM, as "Goby-test"), on a copy of the notes; and a write that fails no longer loses anything, in the Qt app too once rebuilt. See [long/2026-12-23-win32-app-itself.md](../long/2026-12-23-win32-app-itself.md).
 - 2026-12-24 — The Win32 note window's bar and menus, with title, text size, font, color, star, archive and trash; blank notes are discarded. See [long/2026-12-24-win32-note-bar.md](../long/2026-12-24-win32-note-bar.md).
+- 2026-12-24 — Pinning, collapsing with peeking, and window places, kept in the registry by note ID. See [long/2026-12-24-win32-pins-and-collapsing.md](../long/2026-12-24-win32-pins-and-collapsing.md).
