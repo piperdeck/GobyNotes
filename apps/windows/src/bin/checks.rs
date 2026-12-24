@@ -1066,6 +1066,8 @@ fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
         wait(40);
         Ok(())
     };
+    // (A run that was stopped may have left it down.)
+    unsafe { SendInput(&[INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: MOUSEEVENTF_LEFTUP, ..Default::default() } } }], size_of::<INPUT>() as i32); }
     let one = |key: VIRTUAL_KEY, scan: u16, flags: u32| INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: key, wScan: scan, dwFlags: KEYBD_EVENT_FLAGS(flags), ..Default::default() } } };
     let chord = |keys: &[VIRTUAL_KEY]| -> Done {
         let far = |k: &VIRTUAL_KEY| if matches!(k.0, 0x21..=0x2E | 0x5B) { 1 } else { 0 };
@@ -1341,10 +1343,24 @@ fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
     check("clicked in, it stays", state(), "open high");
     let corner = || { let mut r = RECT::default(); unsafe { let _ = GetWindowRect(handle, &mut r); } (r.left, r.top) };
     let was = corner();
-    click(200.0, 15.0, &both[..1])?;
-    for n in 1..=6 { let mut p = POINT::default(); unsafe { GetCursorPos(&mut p)?; SetCursorPos(p.x + 5, p.y + 3 * (n % 2))?; } wait(50); }
-    check("dragged, it shuts", state(), "strip low");
-    send(&[mouse(MOUSEEVENTF_LEFTUP)])?; wait(600);
+    point(200.0, 15.0)?; wait(60);
+    yes!(unsafe { GetForegroundWindow() } == handle, "not in front to be dragged");
+    // (From another thread: Windows has this one until the window's let go.)
+    let its = handle.0 as isize;
+    let hand = std::thread::spawn(move || unsafe {
+        let press = |f| { SendInput(&[INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: f, ..Default::default() } } }], size_of::<INPUT>() as i32); };
+        press(MOUSEEVENTF_LEFTDOWN);
+        for _ in 0..8 { std::thread::sleep(Duration::from_millis(50)); let mut p = POINT::default(); let _ = GetCursorPos(&mut p); let _ = SetCursorPos(p.x + 6, p.y + 4); }
+        std::thread::sleep(Duration::from_millis(500));
+        let mut r = RECT::default();
+        let _ = GetWindowRect(HWND(its as _), &mut r);
+        press(MOUSEEVENTF_LEFTUP);
+        r.bottom - r.top
+    });
+    while !hand.is_finished() { wait(20); }
+    let during = hand.join().map_err(|_| "panicked")? as f32;
+    check("dragged, it shuts", format!("{}", during < 60.0 * unsafe { GetDpiForWindow(handle) } as f32 / 96.0), "true");
+    wait(600);
     check("and stays shut where it's put", format!("{} {}", state(), corner() != was), "strip low true");
     click(200.0, 15.0, &both)?; wait(500);
     check("a click opens it", state(), "open high");
