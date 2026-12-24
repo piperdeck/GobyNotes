@@ -937,8 +937,6 @@ fn shots(gfx: &Rc<Gfx>, dir: &str) -> Done {
             w.borrow_mut().refresh()?;
             w.borrow_mut().command(window::Command::Collapse)?;
             while w.borrow().gliding() { wait(10); }
-            let show = |t: &str| { let mut r = RECT::default(); unsafe { let _ = GetWindowRect(w.borrow().handle, &mut r); } let mut c = RECT::default(); unsafe { let _ = GetClientRect(w.borrow().handle, &mut c); } println!("DBG {t}: inside {c:?} {} strip {} kept {:?}", r.bottom - r.top, w.borrow().strip(), w.borrow().kept); };
-            show("after"); wait(300); show("later");
             if over { w.borrow_mut().focus_bar(Some(goby_win32::bar::Button::Collapse))?; }
             save(gfx, &w.borrow_mut().picture()?, &format!(r"{dir}\{name}-{file}.png"))?;
             unsafe { DestroyWindow(w.borrow().handle)?; }

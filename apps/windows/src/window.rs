@@ -810,8 +810,10 @@ impl NoteWindow {
             // The whole window is ours but for the borders that resize it, which Windows keeps outside what shows.
             WM_NCCALCSIZE if w.0 != 0 => unsafe {
                 let r = l.0 as *mut RECT;
-                let top = (*r).top;
+                let (top, bottom) = ((*r).top, (*r).bottom);
                 DefWindowProcW(self.handle, message, w, l);
+                // (A strip is lower than the title bar Windows leaves room for.)
+                if !IsZoomed(self.handle).as_bool() { (*r).bottom = bottom - edge(self.handle); }
                 (*r).top = top + if IsZoomed(self.handle).as_bool() { GetSystemMetricsForDpi(SM_CYSIZEFRAME, GetDpiForWindow(self.handle)) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, GetDpiForWindow(self.handle)) } else { 0 };
                 DONE
             },

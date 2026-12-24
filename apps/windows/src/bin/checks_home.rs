@@ -431,6 +431,9 @@ fn windows_are_kept(g: &Rc<Gfx>) -> Done {
     still(w);
     let r = rect(h);
     yes!(w.borrow().strip() && (r.left, r.top, r.right) == (120, 90, 620) && (r.bottom - r.top) as f32 / unsafe { GetDpiForWindow(h) } as f32 * 96.0 < 40.0, "a strip at {r:?}");
+    let mut inside = RECT::default();
+    unsafe { GetClientRect(h, &mut inside)?; }
+    same!(inside.bottom, (window::BAR * unsafe { GetDpiForWindow(h) } as f32 / 96.0).round() as i32, "only the bar shows");
     same!(f.1.note(id(1)), before, "the note isn't changed by either");
     // A key opens it, and isn't typed.
     unsafe { SendMessageW(h, WM_KEYDOWN, Some(WPARAM(VK_SPACE.0 as usize)), None); }
