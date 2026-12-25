@@ -16,7 +16,7 @@ Every key is optional: a missing key has its default.
 | `autoPairs` | bool | `true` | Typing an opening character types its closing one too | `autoPairs` |
 | `autoPairsOff` | array of strings | `[]` | Pairs that don't, when `autoPairs` is on: `doubleQuotes`, `singleQuotes`, `parentheses`, `brackets`, `braces`, `angleBrackets`, `backticks` | `autoPairsOff` |
 | `spellChecking` | bool | `true` | Check spelling while typing | `disableSpellcheck`, the opposite way round |
-| `smartChecklists` | bool | `false` | Smart checklists, for notes that don't say (a note's own `smartChecklists` wins) | `smartChecklists` |
+| `autoChecklistWidgets` | bool | `true` | Giving lines the checklist style, and pasting checklists, makes checklist widgets. (It replaces `smartChecklists`, which older apps still write and newer ones keep and ignore.) | `autoChecklistWidgets` |
 | `codeLineNumbers` | bool | `true` | Number the lines of code blocks | `codeLineNumbers` |
 | `stickyHeadings` | bool | `true` | Headings stick to the top of a note as it scrolls | `stickyHeadings` |
 | `widgetAliases` | object | `{}` | Other names for widgets, by the name they stand for, as typed (see below) | `widgetAliases` |

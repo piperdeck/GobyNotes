@@ -277,7 +277,7 @@ fn a_mapping_1_document_is_rewritten_at_migration() {
 
 fn settings() -> goby_core::editor::ffi::EditSettings {
     goby_core::editor::ffi::EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
-        widget_char: String::new(), widget_aliases: vec![], smart_checklists: false }
+        widget_char: String::new(), widget_aliases: vec![], smart_checklists: false, auto_checklist_widgets: false }
 }
 
 fn typed(ed: &goby_core::editor::ffi::NoteEditor, at: u32, text: &str) {
@@ -460,6 +460,8 @@ fn typing_between_saves_of_whole_notes_tells_the_app_nothing() {
         n.as_object_mut().unwrap().remove("archivedAt");
         let id = n["id"].as_str().unwrap().to_string();
         lib.save(n.to_string());
+        // (The old checklist becomes a widget as it's saved, which the app is told of.)
+        host.notices.lock().unwrap().clear();
         let ed = lib.clone().open(id.clone(), settings()).unwrap();
         for i in 0..4u32 {
             typed(&ed, i, "x");

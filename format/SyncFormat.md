@@ -81,6 +81,18 @@ Read back, each list is sorted by location (then by key).
 
 **Tables:** a table's `cells` is a list of rows, each a list of Automerge texts, so typing in different cells, or in the same cell, merges character by character. Adding or removing rows and columns changes the lists. Everything else in a table (`formatting`, `styles`, the objects in its cells, sizes) is plain values. So a cell's formatting and objects keep their offsets: when two people edit the same cell at once, they can end up slightly off. A later mapping version could make them marks too.
 
+**Checklist widgets:** a widget of kind `checklist` keeps its `content` (`NoteFormat.md`, "Checklist widgets") as a note's text is kept, so people typing in one checklist at once merge character by character, and checking an item changes one value in its line's block. In its entry, `content` is a map:
+
+```
+text      Text   the content's text, a block starting each line, with marks, as the note's own ("Lines", "Formatting")
+objects   Map    "<list>/<key>" → Map: its links, images, tags and stamps, placed by marks in this text ("Objects")
+props     Map    every other key of the content → its JSON value
+```
+
+**Converting Done sections:** every device makes a note's old Done sections checklist widgets by itself (`NoteFormat.md`, "Text", ChecklistMark), so the same change can be made more than once. The widget keeps the Done header's U+FFFC and its random key (`checklist/3f2a9c1b77d04e15` becomes `widgets/3f2a9c1b77d04e15`), and the lines around it are deleted, so two conversions merge into one widget. The change also has no message, the time of the latest change before it, counted keys (`0000000000000000`, …) for the objects in the list, and an actor taken from its own hash, so that devices whose documents are the same make the same change exactly. When their documents differ, one device's list stays, and what the other had that it didn't is lost: sync every device before updating.
+
+All three are made with the widget. A `content` that isn't such a map is read as a plain value, and written as one by the next save.
+
 **Tags** are always objects: a mapping 2 document is a note with `tags` (empty if it has none).
 
 ### Other keys
@@ -134,7 +146,7 @@ Reading the documents back gives a note in the format's canonical form, which is
 
 ## Protocol
 
-**Protocol version 3.** How a device talks to Goby Server. Version 3 is version 2 with Goby's own `/api/ws` in place of automerge-repo's (below); version 2 was version 1 with documents in mapping version 2. Servers speak only 3, so apps on protocol 2 stop syncing until they're updated. The protocol version is separate from the app and server versions: a server lists the versions it speaks in `GET /api/info`, a device sends the one it speaks when it signs in, and a device that speaks none of them can't sync until it's updated. There's no promise to keep speaking older versions while Goby is unreleased.
+**Protocol version 4.** How a device talks to Goby Server. Version 4 is version 3 with checklist widgets in the documents ("Objects"): an app without them would go on moving checked items into Done sections in shared notes, so it has to be updated to sync. Version 3 was version 2 with Goby's own `/api/ws` in place of automerge-repo's (below); version 2 was version 1 with documents in mapping version 2. Servers speak only 4, so apps on protocol 3 stop syncing until they're updated. The protocol version is separate from the app and server versions: a server lists the versions it speaks in `GET /api/info`, a device sends the one it speaks when it signs in, and a device that speaks none of them can't sync until it's updated. There's no promise to keep speaking older versions while Goby is unreleased.
 
 Every request but `GET /api/info`, signing in and accepting an invite carries the device's token as `Authorization: Bearer <token>`. WebSocket clients that can't set headers put it in the URL instead: `/api/ws?token=<token>`. Everything else is HTTPS only, unless the server sets `GOBY_ALLOW_HTTP`.
 
@@ -155,7 +167,7 @@ A **profile** is `{username, displayName, color, photo}`: `color` is `#RRGGBB`, 
 
 ### Finding a server and signing in
 
-- `GET /api/info` → `{name, version, protocols: [3], allowsHttp}`. Answers over plain HTTP too, so a device can tell "this server doesn't accept unencrypted connections" apart from "no server here".
+- `GET /api/info` → `{name, version, protocols: [4], allowsHttp}`. Answers over plain HTTP too, so a device can tell "this server doesn't accept unencrypted connections" apart from "no server here".
 - `POST /api/sessions` `{username, password, deviceName, platform, appVersion?, protocol?}` → 201 `{token, device, user}`. `device` is as in `GET /api/devices`, and `user` as in `GET /api/me`. Signing in is rate-limited per username and per address.
 - `POST /api/invites/<code>/accept` `{username, displayName, password, deviceName, platform, appVersion?, protocol?}` → 201, as signing in. A username is 1–40 letters, digits, `.`, `_` and `-`, unique ignoring case. A password is at least 10 characters.
 
@@ -198,7 +210,7 @@ The device starts: it sends a sync message for each document it wants, as `GET /
 
 Each connection starts fresh, both ways: neither side keeps a sync state from an earlier connection, whose messages may never have arrived, so a device starts every document again when it reconnects. When someone's permission for a note changes, the server starts that document again on their connections (or says it's unavailable).
 
-A message that isn't protocol 3 closes the connection with 4400. Signing a device out closes its sockets with 4001. Presence is on `/api/live`.
+A message that can't be read closes the connection with 4400. Signing a device out closes its sockets with 4001. Presence is on `/api/live`.
 
 ### `/api/live`: presence and notices
 

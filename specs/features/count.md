@@ -18,3 +18,4 @@ A `count` widget with a `count` options object (old files have `characters: true
 - 2026-11-19 — Options to count words or characters, with or without spaces and widgets.
 - 2026-12-03 — `:wc` became `:count`, with lines, sentences and regular expressions, ignore options, tables read, and widgets, images and links never counted.
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
+- 2026-12-25 — Ignore Checklist Widgets, off by default. It skips [checklist widgets](checklist-widget.md) only, not checklist lines.

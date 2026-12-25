@@ -5,14 +5,19 @@ import GobyCore
 /// formats that come from the app, so they live here rather than in GobyCore.
 extension Note {
     /// The text with each link chip replaced by its title, each date stamp by its date and each tag by `#name`,
-    /// and images, widgets and tables left out, for titles, previews and search.
-    public var displayText: String {
+    /// and images, widgets and tables left out, but for checklist widgets' items, each a line, for titles, previews and search.
+    public var displayText: String { textWithItems.replacingOccurrences(of: Self.itemBreak, with: "\n") }
+
+    /// Ends a checklist widget's items in `textWithItems`, where a line break ends a line of the note itself.
+    private static let itemBreak = "\u{2029}"
+
+    private var textWithItems: String {
         let checklistObjects = checklist.filter { $0.kind != .item }
         guard !links.isEmpty || !images.isEmpty || !widgets.isEmpty || !tables.isEmpty || !stamps.isEmpty
             || !checklistObjects.isEmpty || !tagObjects.isEmpty else { return text }
         let ns = text as NSString
         let replacements = (links.map { ($0.location, $0.displayTitle) } + images.map { ($0.location, "") }
-                            + widgets.map { ($0.location, "") } + tables.map { ($0.location, "") }
+                            + widgets.map { ($0.location, $0.items?.displayText.replacingOccurrences(of: "\n", with: Self.itemBreak) ?? "") } + tables.map { ($0.location, "") }
                             + stamps.map { ($0.location, $0.displayText) } + tagObjects.map { ($0.location, "#" + $0.name) }
                             + checklistObjects.map { ($0.location, $0.kind == .done ? "Done" : $0.text ?? "") })
             .sorted { $0.0 < $1.0 }
@@ -31,7 +36,8 @@ extension Note {
     /// A term like `#name` instead matches a note with a tag that starts with `name`.
     public func matches(_ terms: [String]) -> Bool {
         let cells = tables.flatMap(\.content.searchableCells)
-        let haystack = ([displayText] + links.map(\.url) + cells + stamps.map(\.text)).joined(separator: "\n")
+        let urls = links.map(\.url) + widgets.flatMap { $0.items?.links.map(\.url) ?? [] }
+        let haystack = ([displayText] + urls + cells + stamps.map(\.text)).joined(separator: "\n")
         return terms.allSatisfy { term in
             if term.count > 1, term.hasPrefix("#") { return hasTag(startingWith: String(term.dropFirst())) }
             return haystack.range(of: term, options: [.caseInsensitive, .diacriticInsensitive]) != nil
@@ -45,8 +51,8 @@ extension Note {
     /// The lines of `displayText`, trimmed, each with its heading level (0 for none).
     private var displayTextLines: [(text: String, heading: Int)] {
         let levels = Dictionary(styles.filter { $0.style == "heading" }.map { ($0.line, $0.level ?? 1) }, uniquingKeysWith: { a, _ in a })
-        return displayText.components(separatedBy: "\n").enumerated().map { k, line in
-            (line.trimmingCharacters(in: .whitespaces), levels[k] ?? 0)
+        return textWithItems.components(separatedBy: "\n").enumerated().flatMap { k, line in
+            line.components(separatedBy: Self.itemBreak).map { ($0.trimmingCharacters(in: .whitespaces), levels[k] ?? 0) }
         }
     }
 

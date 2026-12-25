@@ -49,11 +49,20 @@ enum FoldParser {
 
 extension NoteTextView {
     /// The hidden ranges currently laid out as hidden.
-    var foldedRanges: [NSRange] { NoteDocument.spans(of: .stFolded, in: ownedStorage).map(\.range) }
+    var foldedRanges: [NSRange] {
+        // (In the middle of an edit, the storage hasn't said yet what's changed.)
+        if ownedStorage.editedMask.isEmpty, let folded = foldedRangesCache { return folded }
+        let folded = NoteDocument.spans(of: .stFolded, in: ownedStorage).map(\.range)
+        foldedRangesCache = ownedStorage.editedMask.isEmpty ? folded : nil
+        return folded
+    }
 
     /// The paragraphs that are collapsed and have something under them, by start offset.
     var collapsedParagraphs: [Int] {
-        foldSections.map(\.paragraph.location)
+        (foldSections.map(\.paragraph.location) + checklistAttachments.compactMap { index, _ in
+            let para = ns.paragraphRange(for: NSRange(location: index, length: 0))
+            return isCollapsed(para) ? para.location : nil
+        }).sorted()
     }
 
     func isCollapsed(_ para: NSRange) -> Bool {
@@ -124,7 +133,7 @@ extension NoteTextView {
         ownedStorage.enumerateAttribute(.stCollapsed, in: all, options: []) { value, range, _ in
             guard value != nil else { return }
             for para in ns.paragraphs(in: range) {
-                if para.location != lastStart, hiddenRange(ofParagraph: para) == nil {
+                if para.location != lastStart, hiddenRange(ofParagraph: para) == nil, !isChecklistLine(para) {
                     stale.append(para)
                 }
                 lastStart = para.location
@@ -405,6 +414,11 @@ extension NoteTextView {
             let cell = lm.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
             centerY = DoneCell.labelCenterY(inCell: cell, font: WidgetCell.font(at: prefix.contentStart, in: lm))
         }
+        if ownedStorage.attribute(.attachment, at: min(prefix.contentStart, ownedStorage.length - 1), effectiveRange: nil) is ImageAttachment,
+           let box = lm.markerRect(for: prefix) {
+            // Beside an image, it's level with the marker, at the image's top.
+            centerY = box.midY
+        }
         // Left of the marker, which, kept beside the text, is drawn a marker's width before it.
         var x = line.minX + at.x - size - Self.chevronGap - (prefix.marker != nil && prefix.markerLength == 0 ? style.markerWidth : 0)
         let depth = lm.threadDepth(ofParagraph: para)
@@ -501,9 +515,10 @@ extension NoteTextView {
         return paragraphs
     }
 
-    func drawChevron(_ para: NSRange, in rect: NSRect) {
+    func drawChevron(_ para: NSRange, in rect: NSRect) { Self.drawChevron(collapsed: isCollapsed(para), in: rect) }
+
+    static func drawChevron(collapsed: Bool, in rect: NSRect) {
         do {
-            let collapsed = isCollapsed(para)
             let path = NSBezierPath()
             let r = rect.insetBy(dx: rect.width * 0.14, dy: rect.height * 0.14)
             if collapsed {

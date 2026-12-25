@@ -199,13 +199,13 @@ struct FormatTests {
         let format = try require(menu.item(withPlainTitle: "Format")?.submenu)
         let titles = format.items.filter { !$0.isSeparatorItem }.map(\.title)
         expect(titles == ["Bold", "Italic", "Strikethrough", "Code", "Highlight", "Highlight Color", "H1", "H2", "H3", "H4", "H5", "H6", "Body",
-                          "Bulleted List", "Numbered List", "Checklist", "Quote"])
+                          "Bulleted List", "Numbered List", "Checklist", "Make Checklist Widget", "Quote"])
         // Highlight's colors are in Highlight Color, under it, rather than in the menu itself.
         let colors = try require(format.item(withPlainTitle: "Highlight Color")?.submenu)
         expect(colors.items.map(\.plainTitle) == ["Yellow", "Green", "Blue", "Pink", "Purple", "", "Remove Highlight"])
         expect(menu.item(withPlainTitle: "Highlight") == nil && menu.item(withPlainTitle: "Highlight Color") == nil)
-        // Every item shows its shortcut.
-        expect(format.items.allSatisfy { $0.isSeparatorItem || $0.submenu != nil || !$0.keyEquivalent.isEmpty })
+        // Every item shows its shortcut, if it has one.
+        expect(format.items.allSatisfy { $0.isSeparatorItem || $0.submenu != nil || $0.title.hasSuffix("Checklist Widget") || !$0.keyEquivalent.isEmpty })
         // Validating an item sets its checkmark, as AppKit does when the menu opens.
         func state(_ title: String) -> NSControl.StateValue {
             guard let item = format.item(withPlainTitle: title) else { return .mixed }

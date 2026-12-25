@@ -22,6 +22,7 @@
       "count" : {
         "blankLines" : false,
         "ignoreCase" : false,
+        "ignoreChecklistWidgets" : false,
         "ignoreCode" : false,
         "ignoreCollapsed" : false,
         "ignoreHeadings" : false,

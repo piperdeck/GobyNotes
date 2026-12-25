@@ -658,7 +658,8 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
                                           forCharacterRange charRange: NSRange, color: NSColor) {
         if charRange.length == 1, let storage = textStorage, charRange.location < storage.length,
            storage.attribute(.attachment, at: charRange.location, effectiveRange: nil) is ImageAttachment
-            || storage.attribute(.attachment, at: charRange.location, effectiveRange: nil) is TableAttachment {
+            || storage.attribute(.attachment, at: charRange.location, effectiveRange: nil) is TableAttachment
+            || (storage.attribute(.attachment, at: charRange.location, effectiveRange: nil) as? WidgetAttachment)?.block.kind == .checklist {
             return
         }
         super.fillBackgroundRectArray(rectArray, count: rectCount, forCharacterRange: charRange, color: color)
@@ -672,6 +673,11 @@ final class NoteLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         guard !line.isEmpty else { return nil }
         let glyph = location(forGlyphAt: glyphIndex)
         let d = style.checkboxDiameter
+        if textStorage?.attribute(.attachment, at: charIndex, effectiveRange: nil) is ImageAttachment {
+            // Beside an image, it's level with the image's top. (An attachment's glyph is at its cell's bottom.)
+            let top = line.minY + glyph.y - attachmentSize(forGlyphAt: glyphIndex).height
+            return NSRect(x: line.minX + glyph.x, y: (top + ImageBlock.padTop).rounded(), width: d, height: d)
+        }
         // An empty line's newline isn't put on the baseline (it sits lower), so its baseline is where text would put it.
         let isEmptyLine = textStorage.map { LineParser.isNewline(($0.string as NSString).character(at: charIndex)) } ?? false
         let centerY = line.minY + (isEmptyLine ? style.textBaseline : glyph.y) - style.regular.capHeight / 2

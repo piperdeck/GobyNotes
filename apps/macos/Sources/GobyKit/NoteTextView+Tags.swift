@@ -96,8 +96,35 @@ extension NoteTextView {
         return found
     }
 
-    /// Whether the note has the tag `name` (ignoring case).
-    func hasTag(_ name: String) -> Bool { !tagLocations(TagParser.key(name)).isEmpty }
+    /// Whether the note has the tag `name` (ignoring case), in its text or on an item of a checklist widget.
+    func hasTag(_ name: String) -> Bool {
+        let key = TagParser.key(name)
+        return !tagLocations(key).isEmpty || !listLocations(key).isEmpty
+    }
+
+    /// Where the checklist widgets with the tag `key` on an item are, Done or not.
+    private func listLocations(_ key: String) -> [Int] {
+        checklistAttachments.filter { $0.attachment.block.noteWidget(at: 0).listTags.contains { TagParser.key($0) == key } }.map(\.location)
+    }
+
+    /// Edits the tags of the checklists with the tag `key`: each list's items, Done or not, in a text view of their own.
+    private func editLists(_ key: String, _ name: String, _ edit: (NoteTextView) -> Void) {
+        for location in listLocations(key) {
+            replaceWidget(at: location, actionName: name) { block in
+                guard var items = block.items, case .object(var content)? = block.extras.values["content"] else { return false }
+                let view = NoteTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 400), fontSize: style.fontSize)
+                view.setContent(NoteDocument.attributedString(items))
+                edit(view)
+                items.takeContent(from: view)
+                guard let data = try? JSONEncoder().encode(items), let now = try? JSONDecoder().decode([String: JSONValue].self, from: data) else { return false }
+                for list in ["text", "bold", "italic", "strikethrough", "highlights", "links", "images", "tags", "stamps", "styles"] {
+                    content[list] = now[list] == .array([]) ? nil : now[list]
+                }
+                block.extras.values["content"] = .object(content)
+                return true
+            }
+        }
+    }
 
     /// Replaces `range` with `replacement`, telling the note it changed, as part of the undo
     /// step being made.
@@ -154,9 +181,10 @@ extension NoteTextView {
     func renameTag(_ old: String, to new: String) -> Bool {
         let key = TagParser.key(old)
         let found = tagLocations(key)
-        guard !found.isEmpty else { return false }
+        guard hasTag(old) else { return false }
         if TagParser.key(new) != key, hasTag(new) { return removeTag(old) }
         asTagEdit("Rename Tag") {
+            editLists(key, "Rename Tag") { $0.renameTag(old, to: new) }
             for (location, tag) in found {
                 var attrs = ownedStorage.attributes(at: location, effectiveRange: nil)
                 attrs[.attachment] = nil
@@ -167,12 +195,14 @@ extension NoteTextView {
     }
 
     /// Takes every tag `name` out of the note, with a space beside it so no gap is left, and
-    /// the whole line if nothing else was on it.
+    /// the whole line if nothing else was on it (`keepingLines`: not then either, as in a checklist
+    /// widget, where other items may be nested under it).
     @discardableResult
-    func removeTag(_ name: String) -> Bool {
+    func removeTag(_ name: String, keepingLines: Bool = false) -> Bool {
         let found = tagLocations(TagParser.key(name))
-        guard !found.isEmpty else { return false }
+        guard hasTag(name) else { return false }
         asTagEdit("Delete Tag") {
+            editLists(TagParser.key(name), "Delete Tag") { $0.removeTag(name, keepingLines: true) }
             for (location, _) in found {
                 guard location < ownedStorage.length else { continue }
                 let prefix = LineParser.parse(ownedStorage, paragraphContaining: location)
@@ -186,6 +216,7 @@ extension NoteTextView {
                 }
                 let lineHadText = prefix.contentEnd > prefix.contentStart
                 replaceForTags(range, with: NSAttributedString(string: ""))
+                if keepingLines { continue }
                 // A line left empty goes too.
                 let para = ns.paragraphRange(for: NSRange(location: min(range.location, ns.length), length: 0))
                 let left = LineParser.parse(ownedStorage, paragraphContaining: min(range.location, max(0, ns.length - 1)))

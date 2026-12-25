@@ -49,7 +49,8 @@ impl Editor {
     fn hidden_with(&self, k: usize, code: &[bool]) -> Option<Span> {
         let c = &self.content;
         let count = c.line_count();
-        if k + 1 >= count || code[k] { return None; }
+        // (A checklist widget's line is folded while its Done is, and hides no lines.)
+        if k + 1 >= count || code[k] || self.is_checklist_line(k) { return None; }
         let from = c.start(k + 1);
         if from >= c.text.len() { return None; }
         let base = c.indent(k);
@@ -120,6 +121,7 @@ impl Editor {
     /// selection end that's hidden by it moves up to the folded line.
     pub(super) fn toggle_fold(&mut self, sel: Span, recursive: bool) -> Option<(Span, Run)> {
         let line = self.content.line_of(sel.location);
+        if self.is_checklist_line(line) { self.set_folded(line, !self.content.lines[line].folded); return Some((sel, Run::Alone)); }
         let Some(hidden) = self.hidden(line) else { self.beep(); return Some((sel, Run::Alone)); };
         let fold = !self.content.lines[line].folded;
         let mut lines = vec![line];
@@ -193,7 +195,7 @@ impl Editor {
         if !self.content.lines.iter().any(|l| l.folded) { return; }
         let code = self.code_lines();
         let stale: Vec<usize> = (0..self.content.line_count())
-            .filter(|&k| self.content.lines[k].folded && self.hidden_with(k, &code).is_none()).collect();
+            .filter(|&k| self.content.lines[k].folded && !self.is_checklist_line(k) && self.hidden_with(k, &code).is_none()).collect();
         for k in stale { self.set_folded(k, false); }
     }
 

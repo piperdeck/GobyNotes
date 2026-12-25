@@ -50,7 +50,7 @@ extension NoteTextView {
     /// line has scrolled up under the ones above it, while some of its open section still shows.
     /// A heading whose section is ending is pushed up out of the way, with the ones inside it.
     func stickyHeadings() -> [StickyHeading] {
-        guard stickyHeadingsEnabled, ownedStorage.length > 0, enclosingScrollView != nil,
+        guard stickyHeadingsEnabled, host == nil, ownedStorage.length > 0, enclosingScrollView != nil,
               let container = textContainer else { return [] }
         let lm = noteLayoutManager
         let top = visibleRect.minY + stickyInset

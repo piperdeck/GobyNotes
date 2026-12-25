@@ -7,6 +7,7 @@ extension NoteTextView {
     /// `receive`, for a note as `NoteDocument.attributedString` makes it.
     func applyChange(from content: NSAttributedString) {
         settleNativeEdits()
+        editingChecklist?.list.settleNativeEdits()
         guard let data = try? NoteStore.encoder.encode(NoteDocument.content(of: NoteDocument.styled(content))) else { return }
         receive(String(decoding: data, as: UTF8.self))
     }

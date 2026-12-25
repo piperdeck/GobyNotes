@@ -1,0 +1,1018 @@
+//! All Notes (specs/features/all-notes.md), a trial: an ordinary window, with everything inside its frame drawn here.
+//! What's in it is one list of parts, each with its place and name: what's drawn, pressed, focused and read out.
+use crate::draw::*;
+use crate::elements;
+use crate::field::Field;
+use crate::host::FOCUS_ME;
+use crate::view::{Mods, View};
+use crate::window::{self, NoteWindow, held};
+use goby_core::editor::ffi::Bound;
+use goby_core::editor::{Editor, content::Content};
+use goby_core::library::NoteLibrary;
+use serde_json::Value as Json;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Instant;
+use windows::UI::ViewManagement::{UIColorType, UISettings};
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::Dwm::*;
+use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::LibraryLoader::*;
+use windows::Win32::UI::Accessibility::{IRawElementProviderFragment, UiaReturnRawElementProvider, UiaRootObjectId};
+use windows::Win32::UI::Controls::MARGINS;
+use windows::Win32::UI::HiDpi::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::*;
+
+const SIDE: f32 = 208.0;
+const TOP: f32 = 56.0;
+const ROW: f32 = 68.0;
+const CARD: (f32, f32) = (190.0, 176.0);
+const GAP: f32 = 10.0;
+/// What sets starred notes apart.
+const APART: f32 = 16.0;
+const BLINK: usize = 0x60B1;
+const TICK: usize = 0x60B2;
+const NEW_NOTE_SIZE: (f32, f32) = (400.0, 440.0);
+const TEXT: PCWSTR = w!("Segoe UI Variable Text");
+const ICONS: PCWSTR = w!("Segoe Fluent Icons");
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum Place { Active, Archive, Trash }
+impl Place {
+    pub const ALL: [Place; 3] = [Place::Active, Place::Archive, Place::Trash];
+    pub fn name(self) -> &'static str { match self { Place::Active => "Active Notes", Place::Archive => "Archive", Place::Trash => "Trash" } }
+    fn icon(self) -> &'static str { match self { Place::Active => "\u{E70B}", Place::Archive => "\u{E7B8}", Place::Trash => "\u{E74D}" } }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Hash)]
+pub enum Part { Place(Place), Tag(String), Search, Sort, Layout, New, List, Note(String) }
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Command { Open, Star, Archive, Unarchive, Trash, PutBack, Delete }
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Sort { Changed, Made }
+
+/// What's done once the window isn't busy with a message, since each runs messages of its own.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Ask { Menu(i32, i32), SortMenu, Delete, Open(Vec<String>) }
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Item { pub id: String, pub title: Option<String>, pub tags: Vec<String>, pub preview: String, pub place: Place, pub starred: bool, color: String, changed: String, made: String, trashed: Option<String> }
+
+fn item(library: &NoteLibrary, id: &str) -> Option<Item> {
+    let note: Json = serde_json::from_str(&library.note(id.into())?).ok()?;
+    let s = library.summary(id.into())?;
+    let get = |key: &str| note.get(key).and_then(Json::as_str).map(String::from);
+    let place = if get("trashedAt").is_some() { Place::Trash } else if get("archivedAt").is_some() { Place::Archive } else { Place::Active };
+    let mut preview = String::new();
+    for l in &s.preview_lines { if preview.len() > 400 { break; } if !preview.is_empty() { preview.push_str("   "); } preview.push_str(l); }
+    Some(Item {
+        id: id.into(), title: s.explicit_title, tags: s.tags, preview, place, starred: note.get("starred") == Some(&Json::Bool(true)),
+        color: get("color").unwrap_or_default(), changed: get("modifiedAt").unwrap_or_default(), made: get("createdAt").unwrap_or_default(), trashed: get("trashedAt"),
+    })
+}
+
+/// The window's colours: Windows 11's own (WinUI's `Common_themeresources`), and the accent the person chose.
+#[derive(Clone, Copy)]
+struct Theme { dark: bool, ink: Rgb, faint: Rgb, accent: Rgb, over: Rgb }
+impl Theme {
+    fn new(dark: bool) -> Theme {
+        let accent = UISettings::new().and_then(|s| s.GetColorValue(if dark { UIColorType::AccentLight2 } else { UIColorType::AccentDark1 }))
+            .map_or(if dark { 0x60CDFF } else { 0x005FB8 }, |c| (c.R as u32) << 16 | (c.G as u32) << 8 | c.B as u32);
+        if dark { Theme { dark, ink: 0xFFFFFF, faint: 0xC5C5C5, accent, over: 0xFFFFFF } } else { Theme { dark, ink: 0x1B1B1B, faint: 0x5D5D5D, accent, over: 0 } }
+    }
+    fn hover(&self) -> (Rgb, f32) { (self.over, if self.dark { 0.06 } else { 0.04 }) }
+    fn chosen(&self) -> (Rgb, f32) { (self.over, if self.dark { 0.09 } else { 0.06 }) }
+    /// What the notes are on, over the window's Mica.
+    fn layer(&self) -> (Rgb, f32) { if self.dark { (0x3A3A3A, 0.3) } else { (0xFFFFFF, 0.5) } }
+    fn control(&self) -> (Rgb, f32) { (0xFFFFFF, if self.dark { 0.06 } else { 0.7 }) }
+    fn edge(&self) -> (Rgb, f32) { (self.over, if self.dark { 0.1 } else { 0.08 }) }
+    /// In place of Mica, where there's none (a picture).
+    fn solid(&self) -> Rgb { if self.dark { 0x202020 } else { 0xF3F3F3 } }
+}
+
+enum Press { Note { at: (f32, f32), id: String, was_chosen: bool, dragging: bool }, Thumb { from: f32 }, Field }
+
+pub struct Home {
+    pub library: Arc<NoteLibrary>,
+    gfx: Rc<Gfx>,
+    pub handle: HWND,
+    pub scale: f32,
+    /// In points.
+    size: (f32, f32),
+    theme: Theme,
+    fixed_theme: bool,
+    target: Option<ID2D1HwndRenderTarget>,
+    pub field: Field,
+    field_element: Option<IRawElementProviderFragment>,
+    items: BTreeMap<String, Item>,
+    /// The notes showing, in order, and how many of the first are starred.
+    pub shown: Vec<String>,
+    stars: usize,
+    /// The tags of the notes in this place that search finds, with how many have each.
+    pub tags: Vec<(String, usize)>,
+    pub place: Place,
+    pub tag: Option<String>,
+    pub query: String,
+    pub grid: bool,
+    pub sort: Sort,
+    pub scroll: f32,
+    pub chosen: BTreeSet<String>,
+    /// The note with the focus, and the one Shift chooses from.
+    pub lead: Option<String>,
+    anchor: Option<String>,
+    pub focus: Part,
+    /// The focus shows once the keyboard's been used, as in Windows' own.
+    pub by_keyboard: bool,
+    active: bool,
+    pub hover: Option<Part>,
+    pointer: (f32, f32),
+    press: Option<Press>,
+    /// The tops of notes, as they look, for the grid; they go with the target.
+    cards: HashMap<String, (String, ID2D1Bitmap)>,
+    opened: HashMap<String, HWND>,
+    pub ask: Option<Ask>,
+    /// Closing it only hides it, as the app goes on.
+    pub stays: bool,
+}
+
+fn inside(r: &D2D_RECT_F, (x, y): (f32, f32)) -> bool { x >= r.left && x < r.right && y >= r.top && y < r.bottom }
+fn shrink(r: D2D_RECT_F, by: f32) -> D2D_RECT_F { rect(r.left + by, r.top + by, r.right - by, r.bottom - by) }
+
+impl Home {
+    /// `size` in points; `handle`: none draws into pictures (the checks).
+    pub fn new(library: Arc<NoteLibrary>, gfx: Rc<Gfx>, handle: HWND, size: (f32, f32), scale: f32, dark: Option<bool>) -> Result<Home> {
+        let theme = Theme::new(dark.unwrap_or_else(window::is_dark));
+        let items = library.ids().into_iter().filter_map(|id| Some((id.clone(), item(&library, &id)?))).collect();
+        let field = Field::new(handle, RECT::default(), 14.0, theme.ink, mix(theme.solid(), theme.accent, 110), scale)?;
+        let mut h = Home {
+            library, gfx, handle, scale, size, theme, fixed_theme: dark.is_some(), target: None, field, field_element: None, items, shown: vec![], stars: 0, tags: vec![], place: Place::Active, tag: None,
+            query: String::new(), grid: false, sort: Sort::Changed, scroll: 0.0, chosen: BTreeSet::new(), lead: None, anchor: None, focus: Part::List, by_keyboard: false, active: false,
+            hover: None, pointer: (-1.0, -1.0), press: None, cards: HashMap::new(), opened: HashMap::new(), ask: None, stays: false,
+        };
+        h.resize(size)?;
+        h.show();
+        Ok(h)
+    }
+
+    pub fn item(&self, id: &str) -> Option<&Item> { self.items.get(id) }
+    pub fn count(&self, place: Place) -> usize { self.items.values().filter(|i| i.place == place).count() }
+
+    /// Reads these notes again.
+    pub fn reload(&mut self, ids: &[String]) {
+        for id in ids { match item(&self.library, id) { Some(i) => { self.items.insert(id.clone(), i); } None => { self.items.remove(id); } } }
+        self.show();
+    }
+
+    /// Which notes show, in what order, and what's still chosen.
+    pub fn show(&mut self) {
+        let terms: Vec<String> = self.query.split_whitespace().map(String::from).collect();
+        let here: Vec<String> = self.items.values().filter(|i| i.place == self.place).map(|i| i.id.clone()).collect();
+        let found = if terms.is_empty() { here } else { self.library.search(terms, Some(here)) };
+        // (Tags ignore case.)
+        let mut tags: BTreeMap<String, (String, usize)> = BTreeMap::new();
+        for id in &found {
+            let mut once = HashSet::new();
+            for t in &self.items[id].tags { if once.insert(t.to_lowercase()) { tags.entry(t.to_lowercase()).or_insert((t.clone(), 0)).1 += 1; } }
+        }
+        self.tags = tags.into_values().collect();
+        let tag = self.tag.as_ref().map(|t| t.to_lowercase());
+        // The chosen tag stays in the list with no notes, so it can be let go of.
+        if let Some(t) = &self.tag && !self.tags.iter().any(|(n, _)| n.to_lowercase() == t.to_lowercase()) {
+            let at = self.tags.partition_point(|(n, _)| n.to_lowercase() < t.to_lowercase());
+            self.tags.insert(at, (t.clone(), 0));
+        }
+        let mut shown: Vec<&Item> = found.iter().map(|id| &self.items[id]).filter(|i| tag.as_ref().is_none_or(|t| i.tags.iter().any(|n| n.to_lowercase() == *t))).collect();
+        let key = |i: &Item| if self.sort == Sort::Changed { i.changed.clone() } else { i.made.clone() };
+        shown.sort_by(|a, b| b.starred.cmp(&a.starred).then_with(|| key(b).cmp(&key(a))).then_with(|| a.id.cmp(&b.id)));
+        let stars = shown.iter().filter(|i| i.starred).count();
+        let shown: Vec<String> = shown.into_iter().map(|i| i.id.clone()).collect();
+        let was = self.lead.as_ref().and_then(|l| self.shown.iter().position(|id| id == l));
+        (self.shown, self.stars) = (shown, stars);
+        let on: HashSet<&String> = self.shown.iter().collect();
+        self.chosen.retain(|id| on.contains(id));
+        // The focused note went: the one that took its place has the focus, and is chosen if nothing is.
+        if let Some(was) = was && !self.lead.as_ref().is_some_and(|l| on.contains(l)) {
+            self.lead = self.shown.get(was.min(self.shown.len().saturating_sub(1))).cloned();
+            self.anchor = self.lead.clone();
+            if self.chosen.is_empty() { self.chosen.extend(self.lead.clone()); }
+        }
+        if !self.anchor.as_ref().is_some_and(|a| on.contains(a)) { self.anchor = self.lead.clone(); }
+        if let Part::Tag(t) = &self.focus && !self.tags.iter().any(|(n, _)| n == t) { self.focus = Part::Place(self.place); }
+        self.scroll_to(self.scroll);
+        self.redraw();
+    }
+
+    // MARK: Places
+
+    fn list(&self) -> D2D_RECT_F { rect(SIDE, TOP, self.size.0.max(SIDE + 240.0), self.size.1) }
+    fn columns(&self) -> usize { if self.grid { (((self.list().right - SIDE - 24.0 + GAP) / (CARD.0 + GAP)) as usize).max(1) } else { 1 } }
+    /// A note's place, before scrolling, from the top of the list.
+    fn slot(&self, n: usize) -> D2D_RECT_F {
+        let l = self.list();
+        let after = self.stars > 0 && n >= self.stars;
+        let apart = if after { APART } else { 0.0 };
+        if !self.grid { let y = 6.0 + n as f32 * ROW + apart; return rect(l.left + 12.0, y, l.right - 14.0, y + ROW - 4.0); }
+        let c = self.columns();
+        let (row, column) = if after { (self.stars.div_ceil(c) + (n - self.stars) / c, (n - self.stars) % c) } else { (n / c, n % c) };
+        let (x, y) = (l.left + 14.0 + column as f32 * (CARD.0 + GAP), 8.0 + row as f32 * (CARD.1 + GAP) + apart);
+        rect(x, y, x + CARD.0, y + CARD.1)
+    }
+    pub fn rect_of(&self, n: usize) -> D2D_RECT_F { let (r, by) = (self.slot(n), TOP - self.scroll); rect(r.left, r.top + by, r.right, r.bottom + by) }
+    fn whole(&self) -> f32 { if self.shown.is_empty() { 0.0 } else { self.slot(self.shown.len() - 1).bottom + 12.0 } }
+    pub fn scroll_to(&mut self, y: f32) {
+        let l = self.list();
+        let y = y.clamp(0.0, (self.whole() - (l.bottom - l.top)).max(0.0));
+        if y != self.scroll { self.scroll = y; self.redraw(); }
+    }
+    pub fn reveal(&mut self, id: &str) {
+        let Some(n) = self.shown.iter().position(|s| s == id) else { return };
+        let (r, page) = (self.slot(n), self.size.1 - TOP);
+        if r.top - 8.0 < self.scroll { self.scroll_to(r.top - 8.0); } else if r.bottom + 8.0 > self.scroll + page { self.scroll_to(r.bottom + 8.0 - page); }
+    }
+    /// The notes on screen.
+    pub fn visible(&self) -> std::ops::Range<usize> {
+        let n = self.shown.len();
+        let find = |past: &dyn Fn(D2D_RECT_F) -> bool| { let (mut a, mut b) = (0, n); while a < b { let m = (a + b) / 2; if past(self.rect_of(m)) { b = m; } else { a = m + 1; } } a };
+        find(&|r| r.bottom > TOP)..find(&|r| r.top >= self.size.1)
+    }
+
+    /// Everything but the notes, in the order Tab and screen readers go: its place and its name.
+    /// shortcut: more tags than fit aren't reached with the mouse; scroll the sidebar with the real one.
+    pub fn parts(&self) -> Vec<(Part, D2D_RECT_F, String)> {
+        let row = |y: f32| rect(6.0, y, SIDE - 8.0, y + 34.0);
+        let mut out: Vec<_> = Place::ALL.iter().enumerate().map(|(n, p)| (Part::Place(*p), row(10.0 + 37.0 * n as f32), p.name().to_string())).collect();
+        out.extend(self.tags.iter().enumerate().map(|(n, (t, _))| (Part::Tag(t.clone()), row(160.0 + 37.0 * n as f32), format!("#{t}"))));
+        let l = self.list();
+        let (new, layout) = (l.right - 14.0 - 104.0, l.right - 14.0 - 104.0 - 80.0);
+        out.push((Part::Search, rect(l.left + 14.0, 12.0, (layout - 100.0 - 8.0).max(l.left + 60.0), 44.0), "Search".into()));
+        out.push((Part::Sort, rect(layout - 100.0, 12.0, layout - 4.0, 44.0), if self.sort == Sort::Changed { "Changed" } else { "Created" }.into()));
+        out.push((Part::Layout, rect(layout, 12.0, new - 4.0, 44.0), if self.grid { "List" } else { "Grid" }.into()));
+        out.push((Part::New, rect(new, 12.0, new + 104.0, 44.0), "New Note".into()));
+        out.push((Part::List, l, self.place.name().into()));
+        out
+    }
+    pub fn place_of(&self, part: &Part) -> Option<D2D_RECT_F> {
+        if let Part::Note(id) = part { return Some(self.rect_of(self.shown.iter().position(|s| s == id)?)); }
+        self.parts().into_iter().find(|p| p.0 == *part).map(|p| p.1)
+    }
+    pub fn hit(&self, x: f32, y: f32) -> Option<Part> {
+        if inside(&self.list(), (x, y)) {
+            return Some(self.visible().find(|n| inside(&self.rect_of(*n), (x, y))).map_or(Part::List, |n| Part::Note(self.shown[n].clone())));
+        }
+        self.parts().into_iter().find(|p| inside(&p.1, (x, y))).map(|p| p.0)
+    }
+    /// The scrollbar's thumb.
+    fn thumb(&self) -> Option<D2D_RECT_F> {
+        let (l, whole) = (self.list(), self.whole());
+        let page = l.bottom - l.top;
+        if whole <= page { return None; }
+        let (track, high) = (page - 8.0, ((page - 8.0) * page / whole).max(28.0));
+        let y = l.top + 4.0 + (track - high) * self.scroll / (whole - page);
+        Some(rect(l.right - 9.0, y, l.right - 3.0, y + high))
+    }
+
+    pub fn resize(&mut self, size: (f32, f32)) -> Result<()> {
+        self.size = size;
+        let r = self.place_of(&Part::Search).unwrap();
+        let p = |v: f32| (v * self.scale).round() as i32;
+        self.field.place(RECT { left: p(r.left + 34.0), top: p(r.top + 6.0), right: p(r.right - 8.0), bottom: p(r.bottom - 4.0) })?;
+        self.scroll_to(self.scroll);
+        self.redraw();
+        Ok(())
+    }
+    fn redraw(&self) { if !self.handle.is_invalid() { unsafe { let _ = InvalidateRect(Some(self.handle), None, false); } } }
+
+    // MARK: Doing things
+
+    pub fn go(&mut self, place: Place) { if self.place != place { self.place = place; self.tag = None; self.chosen.clear(); self.lead = None; self.scroll = 0.0; self.show(); } }
+    pub fn pick(&mut self, tag: &str) { self.tag = if self.tag.as_deref() == Some(tag) { None } else { Some(tag.into()) }; self.scroll = 0.0; self.show(); }
+    pub fn search(&mut self, query: &str) { if self.query != query { self.query = query.into(); self.scroll = 0.0; self.show(); } }
+
+    /// A part of the window pressed: with the mouse, Space, or by a screen reader.
+    pub fn invoke(&mut self, part: &Part) {
+        match part {
+            Part::Place(p) => self.go(*p),
+            Part::Tag(t) => self.pick(&t.clone()),
+            Part::Sort => self.ask = Some(Ask::SortMenu),
+            Part::Layout => {
+                self.grid = !self.grid;
+                self.scroll = 0.0;
+                self.redraw();
+                if let Some(l) = self.lead.clone() { self.reveal(&l); }
+            }
+            Part::New => self.make(),
+            Part::Note(id) => self.ask = Some(Ask::Open(vec![id.clone()])),
+            Part::Search | Part::List => self.focus_on(part.clone()),
+        }
+    }
+    pub fn focus_on(&mut self, part: Part) {
+        self.field.focus(part == Part::Search && (self.active || self.handle.is_invalid()));
+        if part == Part::List && self.lead.is_none() { self.lead = self.shown.first().cloned(); }
+        self.focus = part;
+        self.redraw();
+    }
+    /// What has the focus, down to the note.
+    pub fn focused(&self) -> Part { match (&self.focus, &self.lead) { (Part::List, Some(l)) => Part::Note(l.clone()), (p, _) => p.clone() } }
+
+    fn make(&mut self) {
+        let now = now();
+        let Ok(id) = GUID::new().map(|g| format!("{g:?}")) else { return };
+        if !self.library.save(serde_json::json!({ "id": id, "formatVersion": 2, "text": "", "color": "yellow", "createdAt": now, "modifiedAt": now }).to_string()) { return; }
+        (self.place, self.tag, self.chosen) = (Place::Active, None, BTreeSet::from([id.clone()]));
+        (self.lead, self.anchor) = (Some(id.clone()), Some(id.clone()));
+        self.field.set("");
+        self.query.clear();
+        self.reload(&[id.clone()]);
+        self.reveal(&id);
+        self.ask = Some(Ask::Open(vec![id]));
+    }
+
+    /// Chooses a note, as clicking it does.
+    pub fn choose(&mut self, id: &str, ctrl: bool, shift: bool) {
+        let at = |id: &str| self.shown.iter().position(|s| s == id);
+        let Some(to) = at(id) else { return };
+        if shift {
+            let from = self.anchor.as_deref().and_then(at).unwrap_or(to);
+            if !ctrl { self.chosen.clear(); }
+            self.chosen.extend(self.shown[from.min(to)..=from.max(to)].iter().cloned());
+        } else {
+            if !ctrl { self.chosen = BTreeSet::from([id.to_string()]); } else if !self.chosen.remove(id) { self.chosen.insert(id.into()); }
+            self.anchor = Some(id.into());
+        }
+        self.lead = Some(id.into());
+        self.redraw();
+    }
+
+    /// What can be done with the notes chosen.
+    pub fn commands(&self) -> Vec<(Command, &'static str)> {
+        let starred = self.chosen.iter().all(|id| self.items.get(id).is_some_and(|i| i.starred));
+        match self.place {
+            _ if self.chosen.is_empty() => vec![],
+            Place::Active => vec![(Command::Open, "Open\tEnter"), (Command::Star, if starred { "Unstar\tCtrl+Shift+S" } else { "Star\tCtrl+Shift+S" }), (Command::Archive, "Archive\tCtrl+Shift+A"), (Command::Trash, "Move to Trash\tDelete")],
+            Place::Archive => vec![(Command::Open, "Open\tEnter"), (Command::Unarchive, "Unarchive\tCtrl+Shift+A"), (Command::Trash, "Move to Trash\tDelete")],
+            Place::Trash => vec![(Command::Open, "Put Back and Open\tEnter"), (Command::PutBack, "Put Back"), (Command::Delete, "Delete Forever…\tDelete")],
+        }
+    }
+    pub fn command(&mut self, what: Command) {
+        if !self.commands().iter().any(|c| c.0 == what) { return; }
+        let ids: Vec<String> = self.chosen.iter().cloned().collect();
+        match what {
+            Command::Open => {
+                if self.place == Place::Trash { self.change(&ids, |n| { n.remove("trashedAt"); }); }
+                self.ask = Some(Ask::Open(ids));
+            }
+            Command::Star => { let on = !ids.iter().all(|id| self.items[id].starred); self.change(&ids, |n| { if on { n.insert("starred".into(), true.into()); } else { n.remove("starred"); } }) }
+            Command::Archive => self.move_to(&ids, Place::Archive),
+            Command::Unarchive => self.move_to(&ids, Place::Active),
+            Command::Trash => self.move_to(&ids, Place::Trash),
+            Command::PutBack => self.change(&ids, |n| { n.remove("trashedAt"); }),
+            Command::Delete => self.ask = Some(Ask::Delete),
+        }
+    }
+    pub fn move_to(&mut self, ids: &[String], place: Place) {
+        let now = now();
+        self.change(ids, |n| match place {
+            Place::Active => { n.remove("trashedAt"); n.remove("archivedAt"); }
+            Place::Archive => { n.remove("trashedAt"); n.entry("archivedAt").or_insert(now.clone().into()); }
+            Place::Trash => { n.entry("trashedAt").or_insert(now.clone().into()); }
+        });
+        if place != Place::Active { for id in ids { if let Some(h) = self.opened.get(id) { unsafe { let _ = PostMessageW(Some(*h), WM_CLOSE, WPARAM(0), LPARAM(0)); } } } }
+    }
+    fn change(&mut self, ids: &[String], how: impl Fn(&mut serde_json::Map<String, Json>)) {
+        for id in ids {
+            let Some(Ok(Json::Object(mut n))) = self.library.note(id.clone()).map(|n| serde_json::from_str(&n)) else { continue };
+            how(&mut n);
+            if !self.library.save(Json::Object(n).to_string()) { eprintln!("Goby: note {id} not saved"); }
+        }
+        self.reload(ids);
+    }
+    /// For good: only after asking.
+    pub fn delete(&mut self) {
+        let ids: Vec<String> = self.chosen.iter().filter(|id| self.items[*id].place == Place::Trash).cloned().collect();
+        for id in &ids { self.library.delete(id.clone()); }
+        self.reload(&ids);
+    }
+
+    // MARK: Keyboard and mouse
+
+    pub fn key(&mut self, key: VIRTUAL_KEY, m: &Mods) -> bool {
+        let stops: Vec<Part> = [match &self.focus { p @ (Part::Place(_) | Part::Tag(_)) => p.clone(), _ => Part::Place(self.place) }, Part::Search, Part::Sort, Part::Layout, Part::New, Part::List].into();
+        let was_by_keyboard = std::mem::replace(&mut self.by_keyboard, true);
+        match (key, m.ctrl, m.shift, m.alt) {
+            (VK_TAB, false, back, false) => {
+                let at = stops.iter().position(|p| *p == self.focus).unwrap_or(0);
+                self.focus_on(stops[(at + if back { stops.len() - 1 } else { 1 }) % stops.len()].clone());
+            }
+            (VK_F, true, false, false) => { self.focus_on(Part::Search); self.field.send(windows::Win32::UI::Controls::EM_SETSEL, 0, -1); }
+            (VK_N, true, false, false) => self.make(),
+            (VK_S, true, true, false) => self.command(Command::Star),
+            (VK_A, true, true, false) => self.command(if self.place == Place::Archive { Command::Unarchive } else { Command::Archive }),
+            _ => {
+                let done = match self.focus.clone() {
+                    Part::Search => match key {
+                        VK_ESCAPE => { self.field.set(""); self.search(""); self.focus_on(Part::List); true }
+                        VK_DOWN | VK_RETURN => { self.lead = self.shown.first().cloned(); self.chosen = self.lead.iter().cloned().collect(); self.anchor = self.lead.clone(); self.focus_on(Part::List); true }
+                        _ => false,
+                    },
+                    Part::List => self.list_key(key, m),
+                    part => match key {
+                        VK_SPACE | VK_RETURN => { self.invoke(&part); true }
+                        VK_UP | VK_DOWN if matches!(part, Part::Place(_) | Part::Tag(_)) => {
+                            let side: Vec<Part> = self.parts().into_iter().map(|p| p.0).filter(|p| matches!(p, Part::Place(_) | Part::Tag(_))).collect();
+                            let at = side.iter().position(|p| *p == part).unwrap_or(0);
+                            self.focus_on(side[if key == VK_UP { at.saturating_sub(1) } else { (at + 1).min(side.len() - 1) }].clone());
+                            true
+                        }
+                        _ => false,
+                    },
+                };
+                if !done { self.by_keyboard = was_by_keyboard; return false; }
+            }
+        }
+        self.redraw();
+        true
+    }
+    fn list_key(&mut self, key: VIRTUAL_KEY, m: &Mods) -> bool {
+        match key {
+            VK_RETURN => { self.command(Command::Open); return true; }
+            VK_DELETE => { self.command(if self.place == Place::Trash { Command::Delete } else { Command::Trash }); return true; }
+            VK_A if m.ctrl => { self.chosen = self.shown.iter().cloned().collect(); return true; }
+            VK_SPACE => { if let Some(l) = self.lead.clone() { self.choose(&l, m.ctrl, false); } return true; }
+            VK_ESCAPE => { self.press = None; self.chosen.clear(); return true; }
+            _ => {}
+        }
+        if self.shown.is_empty() { return false; }
+        let last = self.shown.len() - 1;
+        let at = self.lead.as_ref().and_then(|l| self.shown.iter().position(|s| s == l));
+        let from = self.slot(at.unwrap_or(0));
+        let page = (self.size.1 - TOP - 40.0).max(40.0);
+        // The nearest note in the row found, so up and down go straight in a grid.
+        let row = |top: Option<f32>| top.and_then(|t| (0..=last).filter(|n| self.slot(*n).top == t).min_by(|a, b| (self.slot(*a).left - from.left).abs().total_cmp(&(self.slot(*b).left - from.left).abs())));
+        let tops = || (0..=last).map(|n| self.slot(n).top);
+        let to = match key {
+            _ if at.is_none() && matches!(key, VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT | VK_HOME) => Some(0),
+            VK_HOME => Some(0),
+            VK_END => Some(last),
+            VK_LEFT if self.grid => at.map(|n| n.saturating_sub(1)),
+            VK_RIGHT if self.grid => at.map(|n| (n + 1).min(last)),
+            VK_UP => row(tops().filter(|t| *t < from.top).max_by(f32::total_cmp)).or(at),
+            VK_DOWN => row(tops().filter(|t| *t > from.top).min_by(f32::total_cmp)).or(at),
+            VK_PRIOR => row(tops().filter(|t| *t >= from.top - page).min_by(f32::total_cmp)),
+            VK_NEXT => row(tops().filter(|t| *t <= from.top + page).max_by(f32::total_cmp)),
+            _ => return false,
+        };
+        if let Some(id) = to.map(|n| self.shown[n].clone()) {
+            // Ctrl moves only the focus, as in File Explorer.
+            if m.ctrl && !m.shift { self.lead = Some(id.clone()); } else { self.choose(&id, m.ctrl, m.shift); }
+            self.reveal(&id);
+        }
+        true
+    }
+
+    pub fn press(&mut self, x: f32, y: f32, m: &Mods) {
+        self.by_keyboard = false;
+        if let Some(t) = self.thumb() && x >= t.left - 5.0 {
+            if y < t.top || y > t.bottom { self.scroll_by_thumb(y - (t.bottom - t.top) / 2.0); }
+            self.press = self.thumb().map(|t| Press::Thumb { from: y - t.top });
+            return;
+        }
+        match self.hit(x, y) {
+            Some(Part::Note(id)) => {
+                let was_chosen = self.chosen.contains(&id) && !m.ctrl && !m.shift;
+                if !was_chosen { self.choose(&id, m.ctrl, m.shift); }
+                self.focus_on(Part::List);
+                self.press = Some(Press::Note { at: (x, y), id, was_chosen, dragging: false });
+            }
+            Some(Part::List) => { if !m.ctrl { self.chosen.clear(); } self.focus_on(Part::List); }
+            Some(Part::Search) => { self.focus_on(Part::Search); self.press = Some(Press::Field); }
+            Some(part) => { self.focus_on(part.clone()); self.invoke(&part); }
+            None => {}
+        }
+        self.redraw();
+    }
+    pub fn moved(&mut self, x: f32, y: f32) {
+        self.pointer = (x, y);
+        let hover = self.hit(x, y).filter(|p| *p != Part::List);
+        if hover != self.hover { self.hover = hover; self.redraw(); }
+        match &mut self.press {
+            Some(Press::Note { at, dragging, .. }) => {
+                if (x - at.0).abs().max((y - at.1).abs()) > 5.0 { *dragging = true; }
+                if *dragging { self.redraw(); }
+            }
+            Some(Press::Thumb { from }) => { let to = y - *from; self.scroll_by_thumb(to); }
+            _ => {}
+        }
+    }
+    fn scroll_by_thumb(&mut self, top: f32) {
+        let (Some(t), l) = (self.thumb(), self.list()) else { return };
+        let room = l.bottom - l.top - 8.0 - (t.bottom - t.top);
+        self.scroll_to((top - l.top - 4.0) / room.max(1.0) * (self.whole() - (l.bottom - l.top)));
+    }
+    pub fn released(&mut self, x: f32, y: f32) {
+        if let Some(Press::Note { id, was_chosen, dragging, .. }) = self.press.take() {
+            if !dragging { if was_chosen { self.choose(&id, false, false); } }
+            else if let Some(Part::Place(p)) = self.hit(x, y) { let ids: Vec<String> = self.chosen.iter().cloned().collect(); if p != self.place { self.move_to(&ids, p); } }
+        }
+        self.redraw();
+    }
+    fn dragging(&self) -> bool { matches!(self.press, Some(Press::Note { dragging: true, .. })) }
+
+    // MARK: Drawing
+
+    pub fn paint(&mut self) -> Result<()> {
+        let mut r = RECT::default();
+        unsafe { GetClientRect(self.handle, &mut r)?; }
+        if r.right == 0 || r.bottom == 0 { return Ok(()); }
+        if self.target.is_none() {
+            let how = D2D1_RENDER_TARGET_PROPERTIES { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96.0, dpiY: 96.0, ..Default::default() };
+            let on = D2D1_HWND_RENDER_TARGET_PROPERTIES { hwnd: self.handle, pixelSize: D2D_SIZE_U { width: r.right as u32, height: r.bottom as u32 }, presentOptions: D2D1_PRESENT_OPTIONS_IMMEDIATELY };
+            self.target = Some(unsafe { self.gfx.d2d.CreateHwndRenderTarget(&how, &on)? });
+            self.cards.clear();
+        }
+        let to = self.target.clone().unwrap();
+        let done = self.draw(&to, false);
+        if done.is_err() { self.target = None; }
+        if !done? { self.redraw(); }
+        Ok(())
+    }
+
+    /// False: some cards are still to be made. `solid`: on a plain colour, where there's no Mica behind.
+    pub fn draw(&mut self, to: &ID2D1RenderTarget, solid: bool) -> Result<bool> {
+        let whole = if self.grid { self.make_cards(to)? } else { true };
+        unsafe {
+            to.BeginDraw();
+            to.SetTransform(&windows_numerics::Matrix3x2::identity());
+            to.Clear(Some(&color(self.theme.solid(), if solid { 1.0 } else { 0.0 })));
+            // (ClearType needs to know what's behind it.)
+            to.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            let done = self.draw_all(to);
+            to.EndDraw(None, None)?;
+            done.map(|_| whole)
+        }
+    }
+
+    fn draw_all(&self, to: &ID2D1RenderTarget) -> Result<()> {
+        let (t, l) = (&self.theme, self.list());
+        let pen = Pen::new(to, self.scale)?;
+        pen.points(true);
+        let say = |text: &str, font: PCWSTR, size: f32, weight: i32, x: f32, mid: f32, width: f32, c: Rgb| -> Result<f32> {
+            let text = self.gfx.line(text, font, size, weight, width)?;
+            let (w, h, _) = measure(&text);
+            pen.text(&text, x, mid - h / 2.0, c);
+            Ok(w.min(width))
+        };
+        let ring = |r: D2D_RECT_F, radius: f32| if self.by_keyboard && self.active { pen.ring(shrink(r, 1.0), radius, (t.ink, 1.0), 2.0); };
+        // (Its right and bottom are past the window's edge.)
+        pen.round(rect(l.left, l.top, l.right + 20.0, l.bottom + 20.0), 8.0, t.layer());
+
+        if !self.tags.is_empty() { say("Tags", TEXT, 12.0, 600, 18.0, 142.0, 100.0, t.faint)?; }
+        for (part, r, name) in self.parts() {
+            let mid = (r.top + r.bottom) / 2.0;
+            let hovered = self.hover.as_ref() == Some(&part);
+            match &part {
+                Part::Place(_) | Part::Tag(_) => {
+                    let (on, icon, count) = match &part {
+                        Part::Place(p) => (self.place == *p, p.icon(), self.count(*p)),
+                        Part::Tag(n) => (self.tag.as_ref() == Some(n), "\u{E8EC}", self.tags.iter().find(|x| x.0 == *n).map_or(0, |x| x.1)),
+                        _ => unreachable!(),
+                    };
+                    let dropping = self.dragging() && hovered && matches!(part, Part::Place(p) if p != self.place);
+                    if dropping { pen.round(r, 4.0, (t.accent, 0.35)); } else if on { pen.round(r, 4.0, t.chosen()); } else if hovered { pen.round(r, 4.0, t.hover()); }
+                    if on { pen.round(rect(r.left, mid - 8.0, r.left + 3.0, mid + 8.0), 1.5, (t.accent, 1.0)); }
+                    say(icon, ICONS, 16.0, 400, r.left + 12.0, mid, 30.0, t.ink)?;
+                    let n = count.to_string();
+                    let w = measure(&self.gfx.line(&n, TEXT, 12.0, 400, 80.0)?).0;
+                    say(&n, TEXT, 12.0, 400, r.right - 10.0 - w, mid, 80.0, t.faint)?;
+                    say(name.trim_start_matches('#'), TEXT, 14.0, 400, r.left + 40.0, mid, r.right - r.left - 60.0 - w, t.ink)?;
+                }
+                Part::Search => {
+                    pen.round(r, 4.0, t.control());
+                    pen.ring(r, 4.0, t.edge(), 1.0);
+                    let on = self.focus == Part::Search && self.active;
+                    if on { pen.fill(rect(r.left + 2.0, r.bottom - 2.0, r.right - 2.0, r.bottom), t.accent); }
+                    say("\u{E721}", ICONS, 14.0, 400, r.left + 11.0, mid, 20.0, t.faint)?;
+                    if self.query.is_empty() { say("Search", TEXT, 14.0, 400, r.left + 36.0, mid, r.right - r.left - 40.0, t.faint)?; }
+                }
+                Part::List => {}
+                _ => {
+                    let accent = part == Part::New;
+                    if accent { pen.round(r, 4.0, (t.accent, if hovered { 0.9 } else { 1.0 })); } else { pen.round(r, 4.0, if hovered { t.chosen() } else { t.control() }); pen.ring(r, 4.0, t.edge(), 1.0); }
+                    let c = if !accent { t.ink } else if t.dark { 0 } else { 0xFFFFFF };
+                    let icon = match part { Part::Sort => "\u{E8CB}", Part::New => "\u{E710}", _ if self.grid => "\u{EA37}", _ => "\u{F0E2}" };
+                    say(icon, ICONS, 14.0, 400, r.left + 10.0, mid, 20.0, c)?;
+                    say(&name, TEXT, 14.0, 400, r.left + 31.0, mid, r.right - r.left - 34.0, c)?;
+                }
+            }
+            if self.focus == part && !matches!(part, Part::Search | Part::List) { ring(r, 5.0); }
+        }
+
+        unsafe { to.PushAxisAlignedClip(&l, D2D1_ANTIALIAS_MODE_ALIASED); }
+        for n in self.visible() {
+            let (i, r) = (&self.items[&self.shown[n]], self.rect_of(n));
+            let (on, hovered) = (self.chosen.contains(&i.id), self.hover == Some(Part::Note(i.id.clone())));
+            if self.grid { self.draw_card(&pen, i, r, on, hovered)?; } else { self.draw_row(&pen, i, r, on, hovered)?; }
+            if self.focus == Part::List && self.lead.as_ref() == Some(&i.id) { ring(r, 6.0); }
+        }
+        if self.shown.is_empty() {
+            let text = if !self.query.is_empty() || self.tag.is_some() { "No notes found" } else { match self.place { Place::Active => "No notes yet", Place::Archive => "Nothing in the archive", Place::Trash => "The trash is empty" } };
+            let w = measure(&self.gfx.line(text, TEXT, 14.0, 400, 300.0)?).0;
+            say(text, TEXT, 14.0, 400, (l.left + l.right - w) / 2.0, l.top + 80.0, 300.0, t.faint)?;
+        }
+        if let Some(b) = self.thumb() { pen.round(if self.pointer.0 > l.right - 16.0 || matches!(self.press, Some(Press::Thumb { .. })) { b } else { rect(b.left + 3.0, b.top, b.right, b.bottom) }, 3.0, (t.faint, 0.7)); }
+        unsafe { to.PopAxisAlignedClip(); }
+
+        if self.dragging() {
+            let (x, y) = (self.pointer.0 + 12.0, self.pointer.1 + 10.0);
+            let text = match self.chosen.len() { 1 => "1 note".into(), n => format!("{n} notes") };
+            let w = measure(&self.gfx.line(&text, TEXT, 12.0, 600, 200.0)?).0;
+            pen.round(rect(x, y, x + w + 20.0, y + 26.0), 5.0, (t.accent, 1.0));
+            say(&text, TEXT, 12.0, 600, x + 10.0, y + 13.0, 200.0, if t.dark { 0 } else { 0xFFFFFF })?;
+        }
+        pen.points(false);
+        self.field.draw(to)?;
+        if let Some((x, y, h)) = self.field.caret() { pen.fill(rect(x as f32, y as f32, x as f32 + self.scale.round(), (y + h) as f32), t.ink); }
+        Ok(())
+    }
+
+    /// When it was last changed (or made), or how long the trash keeps it.
+    fn when(&self, i: &Item) -> String {
+        if let Some(t) = &i.trashed { let left = 30.0 - days(t, &now()).unwrap_or(0.0); return match left.ceil().max(0.0) as i64 { 1 => "1 day left".into(), n => format!("{n} days left") }; }
+        stamp(if self.sort == Sort::Changed { &i.changed } else { &i.made }, true).unwrap_or_default()
+    }
+
+    fn draw_row(&self, pen: &Pen, i: &Item, r: D2D_RECT_F, on: bool, hovered: bool) -> Result<()> {
+        let t = &self.theme;
+        if on { pen.round(r, 5.0, (t.accent, if t.dark { 0.25 } else { 0.16 })); } else if hovered { pen.round(r, 5.0, t.hover()); }
+        let look = Look::new(&i.color, 14.0, t.dark);
+        pen.round(rect(r.left + 10.0, r.top + 12.0, r.left + 16.0, r.bottom - 12.0), 3.0, (look.paper, 1.0));
+        pen.ring(rect(r.left + 10.0, r.top + 12.0, r.left + 16.0, r.bottom - 12.0), 3.0, (t.over, 0.18), 0.8);
+        let (left, right) = (r.left + 28.0, r.right - 12.0);
+        let when = self.gfx.line(&self.when(i), TEXT, 12.0, 400, 120.0)?;
+        let mut edge = right - measure(&when).0;
+        pen.text(&when, edge, r.top + 11.0, t.faint);
+        for (yes, icon, c) in [(i.starred, "\u{E735}", t.accent), (self.opened.contains_key(&i.id), "\u{E8A7}", t.faint)] {
+            if yes { edge -= 20.0; pen.text(&self.gfx.line(icon, ICONS, 12.0, 400, 20.0)?, edge, r.top + 13.0, c); }
+        }
+        let mut x = left;
+        if let Some(title) = &i.title {
+            let line = self.gfx.line(title, TEXT, 14.0, 600, (edge - 12.0 - left).max(20.0))?;
+            pen.text(&line, x, r.top + 9.0, t.ink);
+            x += measure(&line).0 + 10.0;
+        }
+        for tag in &i.tags {
+            let line = self.gfx.line(tag, TEXT, 12.0, 400, 120.0)?;
+            let w = measure(&line).0.min(120.0);
+            if x + w + 14.0 > edge - 8.0 { break; }
+            pen.round(rect(x, r.top + 10.0, x + w + 14.0, r.top + 28.0), 9.0, look.chip("tags"));
+            pen.text(&line, x + 7.0, r.top + 10.5, t.ink);
+            x += w + 20.0;
+        }
+        // Without a title or tags, its text starts on the first line.
+        let y = if x == left { r.top + 9.0 } else { r.top + 34.0 };
+        let preview = if i.preview.is_empty() && i.title.is_none() { "Empty note" } else { &i.preview };
+        pen.text(&self.gfx.line(preview, TEXT, if x == left { 14.0 } else { 13.0 }, 400, if x == left { edge - 12.0 - left } else { right - left })?, left, y, if x == left && !i.preview.is_empty() { t.ink } else { t.faint });
+        Ok(())
+    }
+
+    fn draw_card(&self, pen: &Pen, i: &Item, r: D2D_RECT_F, on: bool, hovered: bool) -> Result<()> {
+        let t = &self.theme;
+        let look = Look::new(&i.color, 14.0, t.dark);
+        pen.round(r, 7.0, (look.paper, 1.0));
+        if let Some((_, picture)) = self.cards.get(&i.id) {
+            let s = 1.0 / self.scale;
+            let how = D2D1_BITMAP_BRUSH_PROPERTIES { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR };
+            let place = D2D1_BRUSH_PROPERTIES { opacity: 1.0, transform: windows_numerics::Matrix3x2 { M11: s, M12: 0.0, M21: 0.0, M22: s, M31: r.left, M32: r.top } };
+            unsafe {
+                let brush = pen.to.CreateBitmapBrush(picture, Some(&how), Some(&place))?;
+                pen.to.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: 7.0, radiusY: 7.0 }, &brush);
+            }
+        }
+        pen.text(&self.gfx.line(&self.when(i), TEXT, 11.0, 400, CARD.0 - 40.0)?, r.left + 12.0, r.bottom - 21.0, look.faint());
+        if i.starred { pen.text(&self.gfx.line("\u{E735}", ICONS, 12.0, 400, 20.0)?, r.right - 24.0, r.bottom - 21.0, look.ink()); }
+        if self.opened.contains_key(&i.id) { pen.text(&self.gfx.line("\u{E8A7}", ICONS, 12.0, 400, 20.0)?, r.right - 42.0, r.bottom - 21.0, look.faint()); }
+        if on { pen.ring(shrink(r, 1.0), 6.0, (t.accent, 1.0), 2.5); } else { pen.ring(shrink(r, 0.5), 7.0, (t.over, if hovered { 0.35 } else { 0.1 }), 1.0); }
+        Ok(())
+    }
+
+    /// The tops of the notes on screen, as the editor draws them, a few milliseconds' worth at a time. True once they're all there.
+    fn make_cards(&mut self, to: &ID2D1RenderTarget) -> Result<bool> {
+        let clock = Instant::now();
+        // shortcut: kept for the 300 last made, then all let go of.
+        if self.cards.len() > 300 { self.cards.clear(); }
+        for n in self.visible() {
+            let id = self.shown[n].clone();
+            let i = &self.items[&id];
+            let key = format!("{} {} {}", i.changed, i.color, i.preview);
+            if self.cards.get(&id).is_some_and(|c| c.0 == key) { continue; }
+            // (The checks draw into pictures, and want them whole.)
+            if !self.handle.is_invalid() && clock.elapsed().as_millis() >= 6 { return Ok(false); }
+            let picture = self.card(to, &id)?;
+            self.cards.insert(id, (key, picture));
+        }
+        Ok(true)
+    }
+    fn card(&self, to: &ID2D1RenderTarget, id: &str) -> Result<ID2D1Bitmap> {
+        let missing = || Error::from(E_FAIL);
+        let mut note = goby_core::note::load(&self.library.note(id.into()).ok_or_else(missing)?).map_err(|_| missing())?;
+        // Only its start: a long note would take as long to lay out as to open. (What's past the end is left out on loading.)
+        if let Some(text) = note.get("text").and_then(Json::as_str) && text.len() > 600 { let start: String = text.chars().take(400).collect(); note.insert("text".into(), start.into()); }
+        let ed = Editor::new(Content::from_note(note), window::settings());
+        let scale = self.scale * 0.72;
+        let p = |v: f32| (v * self.scale).round();
+        let (w, h) = (p(CARD.0), p(CARD.1));
+        let look = window::look(&ed, self.theme.dark);
+        let mut view = View::new(ed, None, self.gfx.clone(), look, scale, HWND::default(), RECT { left: p(12.0) as i32, top: p(8.0) as i32, right: (w - p(8.0)) as i32, bottom: (h - p(24.0)) as i32 })?;
+        view.for_show();
+        unsafe {
+            // (Not `CreateCompatibleRenderTarget`, on which RichEdit draws emoji in black and white.)
+            let picture = self.gfx.wic.CreateBitmap(w as u32, h as u32, &windows::Win32::Graphics::Imaging::GUID_WICPixelFormat32bppPBGRA, windows::Win32::Graphics::Imaging::WICBitmapCacheOnLoad)?;
+            let how = D2D1_RENDER_TARGET_PROPERTIES { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96.0, dpiY: 96.0, ..Default::default() };
+            let room = self.gfx.d2d.CreateWicBitmapRenderTarget(&picture, &how)?;
+            room.BeginDraw();
+            room.Clear(Some(&color(look.paper, 1.0)));
+            let done = view.draw(&room);
+            room.EndDraw(None, None)?;
+            done?;
+            to.CreateBitmapFromWicBitmap(&picture, None)
+        }
+    }
+
+    // MARK: The window
+
+    pub fn field_element(&mut self, parent: IRawElementProviderFragment) -> Result<IRawElementProviderFragment> {
+        if self.field_element.is_none() { self.field_element = Some(self.field.element(parent)?); }
+        Ok(self.field_element.clone().unwrap())
+    }
+
+    /// Open notes as they are now: what's typed in them shows here too.
+    fn tick(&mut self) {
+        let ids: Vec<String> = self.opened.keys().cloned().collect();
+        if ids.is_empty() { return; }
+        self.opened.retain(|_, h| unsafe { IsWindow(Some(*h)).as_bool() });
+        for id in self.opened.keys() { self.library.touch(id.clone(), now()); }
+        let before = (self.items.clone(), self.opened.len());
+        for id in &ids { match item(&self.library, id) { Some(i) => { self.items.insert(id.clone(), i); } None => { self.items.remove(id); } } }
+        if before != (self.items.clone(), ids.len()) { self.show(); }
+    }
+
+    fn message(&mut self, message: u32, w: WPARAM, l: LPARAM) -> Result<Option<LRESULT>> {
+        const DONE: Option<LRESULT> = Some(LRESULT(0));
+        let point = || (((l.0 & 0xFFFF) as i16) as f32 / self.scale, ((l.0 >> 16 & 0xFFFF) as i16) as f32 / self.scale);
+        let mods = || Mods { ctrl: held(VK_CONTROL), shift: held(VK_SHIFT), alt: held(VK_MENU) };
+        Ok(match message {
+            WM_PAINT => {
+                // First, as painting asks for another while there are cards to make.
+                unsafe { let _ = ValidateRect(Some(self.handle), None); }
+                self.paint()?;
+                DONE
+            }
+            WM_ERASEBKGND => Some(LRESULT(1)),
+            WM_SIZE => {
+                let size = ((l.0 & 0xFFFF) as u32, (l.0 >> 16 & 0xFFFF) as u32);
+                if size.0 == 0 || size.1 == 0 { return Ok(DONE); }
+                if let Some(t) = &self.target { unsafe { if t.Resize(&D2D_SIZE_U { width: size.0, height: size.1 }).is_err() { self.target = None; } } }
+                self.resize((size.0 as f32 / self.scale, size.1 as f32 / self.scale))?;
+                DONE
+            }
+            WM_GETMINMAXINFO => { unsafe { (*(l.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: (640.0 * self.scale) as i32, y: (360.0 * self.scale) as i32 }; } DONE }
+            WM_KEYDOWN | WM_SYSKEYDOWN => {
+                if self.focus == Part::Search && let Some(accent) = crate::window::waiting(self.handle, VIRTUAL_KEY(w.0 as u16), &mods()) { self.edit(WM_CHAR, WPARAM(accent as usize), LPARAM(0)); }
+                if self.key(VIRTUAL_KEY(w.0 as u16), &mods()) { return Ok(DONE); }
+                if message == WM_SYSKEYDOWN || self.focus != Part::Search { return Ok(None); }
+                self.edit(message, w, l)
+            }
+            // (Return, Tab and Esc were done with as keys.)
+            WM_CHAR if self.focus == Part::Search && !matches!(w.0, 9 | 13 | 27) => self.edit(message, w, l),
+            WM_CHAR => DONE,
+            WM_KEYUP | WM_IME_STARTCOMPOSITION..=WM_IME_KEYLAST | WM_IME_SETCONTEXT..=WM_IME_KEYUP if self.focus == Part::Search => self.edit(message, w, l),
+            WM_SETFOCUS | WM_KILLFOCUS => {
+                self.active = message == WM_SETFOCUS;
+                self.field.focus(self.active && self.focus == Part::Search);
+                unsafe { if self.active { SetTimer(Some(self.handle), BLINK, GetCaretBlinkTime(), None); } else { let _ = KillTimer(Some(self.handle), BLINK); } }
+                self.tick();
+                self.redraw();
+                DONE
+            }
+            WM_TIMER if w.0 == BLINK => { if self.field.focused { self.field.lit = !self.field.lit; self.redraw(); } DONE }
+            WM_TIMER if w.0 == TICK => { self.tick(); DONE }
+            WM_LBUTTONDOWN => {
+                let (x, y) = point();
+                unsafe { SetCapture(self.handle); }
+                self.press(x, y, &mods());
+                if matches!(self.press, Some(Press::Field)) { self.edit(message, w, l); }
+                DONE
+            }
+            WM_MOUSEMOVE => {
+                let (x, y) = point();
+                self.moved(x, y);
+                unsafe { let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: self.handle, dwHoverTime: 0 }); }
+                if matches!(self.press, Some(Press::Field)) { self.edit(message, w, l); }
+                DONE
+            }
+            windows::Win32::UI::Controls::WM_MOUSELEAVE => { self.moved(-1.0, -1.0); DONE }
+            WM_LBUTTONUP => {
+                let (x, y) = point();
+                if matches!(self.press, Some(Press::Field)) { self.press = None; self.edit(message, w, l); }
+                self.released(x, y);
+                unsafe { let _ = ReleaseCapture(); }
+                DONE
+            }
+            WM_CAPTURECHANGED => { if self.dragging() { self.press = None; self.redraw(); } DONE }
+            WM_LBUTTONDBLCLK => {
+                let (x, y) = point();
+                match self.hit(x, y) { Some(Part::Note(_)) => self.command(Command::Open), Some(Part::Search) => { self.edit(message, w, l); } Some(p) if p != Part::List => self.invoke(&p), _ => {} }
+                DONE
+            }
+            WM_RBUTTONDOWN => {
+                let (x, y) = point();
+                if let Some(Part::Note(id)) = self.hit(x, y) { if !self.chosen.contains(&id) { self.choose(&id, false, false); } self.focus_on(Part::List); }
+                DONE
+            }
+            WM_CONTEXTMENU => {
+                let mut at = POINT { x: (l.0 & 0xFFFF) as i16 as i32, y: (l.0 >> 16 & 0xFFFF) as i16 as i32 };
+                if l.0 == -1 {
+                    let Some(r) = self.lead.as_ref().filter(|_| self.focus == Part::List).and_then(|l| self.place_of(&Part::Note(l.clone()))) else { return Ok(DONE) };
+                    at = POINT { x: ((r.left + 30.0) * self.scale) as i32, y: ((r.top + 30.0) * self.scale) as i32 };
+                    unsafe { let _ = ClientToScreen(self.handle, &mut at); }
+                } else {
+                    let mut p = at;
+                    unsafe { let _ = ScreenToClient(self.handle, &mut p); }
+                    if !matches!(self.hit(p.x as f32 / self.scale, p.y as f32 / self.scale), Some(Part::Note(_))) { return Ok(DONE); }
+                }
+                self.ask = Some(Ask::Menu(at.x, at.y));
+                DONE
+            }
+            WM_MOUSEWHEEL => { self.scroll_to(self.scroll - ((w.0 >> 16) as i16) as f32 / 120.0 * 96.0); let (x, y) = self.pointer; self.moved(x, y); DONE }
+            WM_SETCURSOR if l.0 & 0xFFFF == HTCLIENT as isize => { unsafe { SetCursor(LoadCursorW(None, if self.hover == Some(Part::Search) { IDC_IBEAM } else { IDC_ARROW }).ok()); } Some(LRESULT(1)) }
+            WM_SETTINGCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED => { self.dress(if self.fixed_theme { self.theme.dark } else { window::is_dark() })?; None }
+            // shortcut: moved to a screen with another scale, it keeps its own until it's opened again; so do notes.
+            WM_CLOSE if self.stays => { unsafe { let _ = ShowWindow(self.handle, SW_HIDE); } DONE }
+            WM_DESTROY => { unsafe { PostQuitMessage(0); } DONE }
+            _ => None,
+        })
+    }
+
+    /// The search box's to do.
+    fn edit(&mut self, message: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
+        self.field.lit = true;
+        let (how, out) = self.field.send(message, w.0, l.0);
+        let text = self.field.text();
+        self.search(&text);
+        self.redraw();
+        (how == S_OK).then_some(out)
+    }
+
+    /// Light or dark: the frame, its Mica, the menus and everything drawn.
+    fn dress(&mut self, dark: bool) -> Result<()> {
+        let theme = Theme::new(dark);
+        if theme.dark != self.theme.dark {
+            let (text, focused) = (self.field.text(), self.field.focused);
+            self.field = Field::new(self.handle, RECT::default(), 14.0, theme.ink, mix(theme.solid(), theme.accent, 110), self.scale)?;
+            self.field.set(&text);
+            self.field.focus(focused);
+            self.field_element = None;
+            self.cards.clear();
+        }
+        self.theme = theme;
+        self.resize(self.size)?;
+        unsafe {
+            let on = BOOL::from(dark);
+            let _ = DwmSetWindowAttribute(self.handle, DWMWA_USE_IMMERSIVE_DARK_MODE, &on as *const _ as _, 4);
+            let _ = DwmSetWindowAttribute(self.handle, DWMWA_SYSTEMBACKDROP_TYPE, &DWMSBT_MAINWINDOW as *const _ as _, 4);
+            let _ = DwmExtendFrameIntoClientArea(self.handle, &MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 });
+            // Windows has no documented way to ask for dark menus: these are `SetPreferredAppMode` and `FlushMenuThemes`,
+            // which many apps use. Without them the menus are light.
+            if let Ok(dll) = LoadLibraryW(w!("uxtheme.dll")) && let (Some(mode), Some(flush)) = (GetProcAddress(dll, PCSTR(135 as _)), GetProcAddress(dll, PCSTR(136 as _))) {
+                let mode: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(mode);
+                mode(if dark { 2 } else { 3 });
+                flush();
+            }
+        }
+        Ok(())
+    }
+
+    pub fn open(library: Arc<NoteLibrary>, gfx: Rc<Gfx>, dark: Option<bool>, size: (f32, f32)) -> Result<&'static RefCell<Home>> {
+        let it = Home::hidden(library, gfx, dark, size)?;
+        bring(it);
+        Ok(it)
+    }
+    /// The windows of the notes that are open.
+    pub fn open_notes(&self) -> Vec<HWND> { self.opened.values().copied().filter(|h| unsafe { IsWindow(Some(*h)).as_bool() }).collect() }
+    pub fn hidden(library: Arc<NoteLibrary>, gfx: Rc<Gfx>, dark: Option<bool>, size: (f32, f32)) -> Result<&'static RefCell<Home>> {
+        unsafe {
+            let module = GetModuleHandleW(None)?;
+            let class = WNDCLASSW { lpfnWndProc: Some(procedure), hInstance: module.into(), lpszClassName: w!("GobyHome"), style: CS_DBLCLKS, hIcon: window::icon(false), ..Default::default() };
+            RegisterClassW(&class);
+            let handle = CreateWindowExW(WINDOW_EX_STYLE(0), w!("GobyHome"), w!("Goby"), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 400, 300, None, None, Some(module.into()), None)?;
+            let scale = GetDpiForWindow(handle) as f32 / 96.0;
+            let home = Home::new(library, gfx, handle, size, scale, dark)?;
+            // shortcut: never freed; it lives as long as the app, or a check.
+            let it: &'static RefCell<Home> = Box::leak(Box::new(RefCell::new(home)));
+            { let mut h = it.borrow_mut(); let dark = h.theme.dark; h.dress(dark)?; }
+            SetWindowLongPtrW(handle, GWLP_USERDATA, it as *const _ as isize);
+            SetWindowPos(handle, None, 0, 0, (size.0 * scale) as i32, (size.1 * scale) as i32, SWP_NOMOVE | SWP_NOZORDER | SWP_FRAMECHANGED)?;
+            SetTimer(Some(handle), TICK, 1000, None);
+            Ok(it)
+        }
+    }
+}
+
+/// In front, whether it was hidden, minimised or behind.
+pub fn bring(home: &RefCell<Home>) {
+    let handle = home.borrow().handle;
+    unsafe { let _ = ShowWindow(handle, if IsIconic(handle).as_bool() { SW_RESTORE } else { SW_SHOW }); let _ = SetForegroundWindow(handle); }
+}
+pub fn open_note(home: &'static RefCell<Home>, id: String) {
+    // (It may have come from a file.)
+    home.borrow_mut().reload(&[id.clone()]);
+    answer(home, Ask::Open(vec![id]));
+}
+pub fn new_note(home: &'static RefCell<Home>) {
+    let ask = { let mut h = home.borrow_mut(); h.make(); h.ask.take() };
+    if let Some(ask) = ask { answer(home, ask); }
+}
+
+/// What was asked for, with the window free to take messages.
+fn answer(home: &'static RefCell<Home>, ask: Ask) {
+    let handle = home.borrow().handle;
+    let menu = |rows: &[(String, bool)], at: POINT| -> usize {
+        unsafe {
+            let Ok(menu) = CreatePopupMenu() else { return 0 };
+            for (n, (name, on)) in rows.iter().enumerate() { let _ = AppendMenuW(menu, MF_STRING | if *on { MF_CHECKED } else { MF_ENABLED }, n + 1, &HSTRING::from(name)); }
+            let picked = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, None, handle, None).0;
+            let _ = DestroyMenu(menu);
+            picked as usize
+        }
+    };
+    match ask {
+        Ask::Menu(x, y) => {
+            let commands = home.borrow().commands();
+            let picked = menu(&commands.iter().map(|c| (c.1.to_string(), false)).collect::<Vec<_>>(), POINT { x, y });
+            if picked > 0 { home.borrow_mut().command(commands[picked - 1].0); }
+        }
+        Ask::SortMenu => {
+            let (sort, at) = {
+                let h = home.borrow();
+                let r = h.place_of(&Part::Sort).unwrap();
+                let mut at = POINT { x: (r.left * h.scale) as i32, y: ((r.bottom + 2.0) * h.scale) as i32 };
+                unsafe { let _ = ClientToScreen(handle, &mut at); }
+                (h.sort, at)
+            };
+            let picked = menu(&[("Last Changed".into(), sort == Sort::Changed), ("Date Created".into(), sort == Sort::Made)], at);
+            if picked > 0 { let mut h = home.borrow_mut(); h.sort = if picked == 1 { Sort::Changed } else { Sort::Made }; h.show(); }
+        }
+        Ask::Delete => {
+            let n = home.borrow().chosen.len();
+            let text = if n == 1 { "Delete this note forever?".into() } else { format!("Delete these {n} notes forever?") };
+            let yes = unsafe { MessageBoxW(Some(handle), &HSTRING::from(format!("{text} This can't be undone.")), w!("Goby"), MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) } == IDOK;
+            if yes { home.borrow_mut().delete(); }
+        }
+        Ask::Open(ids) => for id in ids {
+            let (library, gfx, dark, already) = { let h = home.borrow(); (h.library.clone(), h.gfx.clone(), h.fixed_theme.then_some(h.theme.dark), h.opened.get(&id).copied()) };
+            if let Some(w) = already && unsafe { IsWindow(Some(w)).as_bool() } { unsafe { if IsIconic(w).as_bool() { let _ = ShowWindow(w, SW_RESTORE); } let _ = SetForegroundWindow(w); } continue; }
+            let made = Bound::open(&library, id.clone(), window::settings()).map_err(|e| e.to_string())
+                .and_then(|(ed, bound)| NoteWindow::open(ed, Some(bound), gfx, dark, NEW_NOTE_SIZE).map_err(|e| e.to_string()));
+            match made {
+                Ok(w) => {
+                    let (note, id_too) = (w.borrow().handle, id.clone());
+                    // Its last words are saved, with when.
+                    w.borrow_mut().closing = Some(Box::new(move || { library.touch(id_too, now()); library.ids(); }));
+                    let mut h = home.borrow_mut();
+                    h.opened.insert(id, note);
+                    h.redraw();
+                }
+                Err(e) => crate::app::tell(&format!("This note didn't open.\n\n{e}")),
+            }
+        }
+    }
+}
+
+thread_local! { static TOLD: Cell<u64> = const { Cell::new(0) }; }
+
+extern "system" fn procedure(handle: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        if message == FOCUS_ME { let _ = SetFocus(Some(handle)); return LRESULT(0); }
+        window::finish_word(handle, message);
+        let it = GetWindowLongPtrW(handle, GWLP_USERDATA) as *const RefCell<Home>;
+        if it.is_null() { return DefWindowProcW(handle, message, w, l); }
+        let it: &'static RefCell<Home> = &*it;
+        if message == WM_GETOBJECT && l.0 as i32 == UiaRootObjectId { return UiaReturnRawElementProvider(handle, w, l, elements::root(it, handle).as_ref()); }
+        let (mut out, mut ask) = (None, None);
+        if let Ok(mut h) = it.try_borrow_mut() {
+            match h.message(message, w, l) { Ok(o) => out = o, Err(e) => eprintln!("Goby: message {message:#x}: {e}") }
+            ask = h.ask.take();
+        }
+        if let Some(ask) = ask { answer(it, ask); }
+        if message != WM_PAINT { TOLD.with(|told| elements::tell(it, told)); }
+        out.unwrap_or_else(|| DefWindowProcW(handle, message, w, l))
+    }
+}

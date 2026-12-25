@@ -56,7 +56,7 @@ export async function user(t: T, username: string, extra: { admin?: boolean } = 
 }
 
 export async function signIn(t: T, username: string, password = `${username}-password`, deviceName = `${username}'s Mac`) {
-  const r = await call(t, "POST", "/api/sessions", null, { username, password, deviceName, platform: "macOS", appVersion: "0.6", protocol: 3 })
+  const r = await call(t, "POST", "/api/sessions", null, { username, password, deviceName, platform: "macOS", appVersion: "0.6", protocol: 4 })
   if (r.status !== 201) throw new Error(`sign-in ${r.status} ${r.text}`)
   return { username, password, token: r.json.token as string, device: r.json.device }
 }

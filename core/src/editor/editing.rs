@@ -26,14 +26,22 @@ impl Editor {
         Some((Span::new(caret, 0), run))
     }
 
-    /// Backspace: an empty automatic pair goes whole; at the start of a line's text it takes off a heading, then a
-    /// marker, then an indent; otherwise it deletes the character before (joining the line to the one above, which
-    /// keeps its own style, even when it was empty).
+    /// Whether Backspace with these cursors outdents, as Shift+Tab does: each is at the start of an indented line's text.
+    pub(super) fn outdents(&self, sels: &[Span]) -> bool {
+        let c = &self.content;
+        !self.is_cell && sels.iter().all(|s| {
+            let k = c.line_of(s.location);
+            s.length == 0 && c.indent(k) > 0 && s.location == c.content_start(k) && !c.is_in_code(k)
+        })
+    }
+
+    /// Backspace: an empty automatic pair goes whole; at the start of a line's text it takes off a level of its indent,
+    /// then a heading or marker; otherwise it deletes the character before (joining the line to the one above, which
+    /// keeps its own style, even when it was empty). In a checklist an item goes straight on to the line above.
     pub(super) fn delete_backward(&mut self, sel: Span) -> Option<(Span, Run)> {
         if let Some(done) = self.delete_in_math(sel, false) { return Some(done); }
         if sel.length > 0 { return Some(self.delete_selection(sel)); }
         if let Some(done) = self.backspace_at_done(sel) { return Some(done); }
-        if let Some(object) = self.select_object_before(sel) { return Some((object, Run::Alone)); }
         let at = sel.location;
         let text = &self.content.text;
         if at > 0 && at < text.len() && self.closers.contains(&at) && self.is_empty_pair(text[at - 1], text[at]) {
@@ -43,19 +51,22 @@ impl Editor {
         let line = self.content.line_of(at);
         let data = &self.content.lines[line];
         if at == self.content.content_start(line) {
-            if data.heading() > 0 && !self.content.is_in_code(line) {
-                self.set_style(line, None);
-                return Some((sel, Run::Alone));
-            }
-            if data.has_marker() {
-                self.set_style(line, None);
-                return Some((sel, Run::Alone));
-            }
+            // (Here in code, a cell, or with other cursors elsewhere: see `outdents`.)
             if self.content.indent(line) > 0 {
                 self.delete(Span::new(self.content.start(line), 1));
+                // At the top of a checklist, there are only items.
+                if self.is_checklist && self.content.indent(line) == 0 && !self.content.lines[line].is_checkbox() {
+                    self.set_style(line, Some(serde_json::json!({"style": "checklist", "checked": false})));
+                }
                 return Some((Span::new(at - 1, 0), Run::Alone));
             }
+            // (In a checklist, only its first item leaves it.)
+            if ((data.heading() > 0 && !self.content.is_in_code(line)) || data.has_marker()) && !(self.is_checklist && line > 0) {
+                self.set_style(line, None);
+                return Some((sel, Run::Alone));
+            }
         }
+        if let Some(object) = self.select_object_before(sel) { return Some((object, Run::Alone)); }
         // (A cell's text ends where it starts.)
         if at == 0 || (self.is_cell && self.content.text[at - 1] == NEWLINE) { return None; }
         let from = self.previous_character(at);
@@ -65,6 +76,7 @@ impl Editor {
 
     /// Deletes a selection. One of whole lines leaves the line after them its own style.
     fn delete_selection(&mut self, sel: Span) -> (Span, Run) {
+        if self.is_checklist && let Some(done) = self.delete_items(sel) { return done; }
         let c = &self.content;
         let (first, last) = (c.line_of(sel.location), c.line_of(sel.end()));
         if last > first && c.start(first) == sel.location && c.start(last) == sel.end() {

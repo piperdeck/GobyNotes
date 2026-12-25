@@ -1,8 +1,27 @@
 # Goby for Windows
 
-**Started 2026-12-16**, merged into `main` on 2026-12-20 (not released): one note's editor window on the core's edit API ([old/edit-api.md](../old/edit-api.md), its design and history). What's built is below; what's next is what's around the note: All Notes, settings, sync and the note window's own bar. Otherwise this spec is the design to build from: what's decided, what Piper still has to decide ("Decisions"), and a section per feature. It was [rust-core](../old/rust-core.md)'s step 7 (the initiative finished on 2026-12-23 with this still under way), and is the roadmap's step 3 (`specs/project.md`). What this spec proposes, the shortcuts included, is Claude's suggestion until Piper confirms it.
+**Started 2026-12-16**, merged into `main` on 2026-12-20 (not released): one note's editor window on the core's edit API ([old/edit-api.md](../old/edit-api.md), its design and history). It was built in Qt, and is being built again in Win32 ("The app", below). Otherwise this spec is the design to build from: what's decided, what Piper still has to decide ("Decisions"), and a section per feature. It was [rust-core](../old/rust-core.md)'s step 7 (the initiative finished on 2026-12-23 with this still under way), and is the roadmap's step 3 (`specs/project.md`). What this spec proposes, the shortcuts included, is Claude's suggestion until Piper confirms it.
 
-## What's built (2026-12-16)
+**The front end is Win32 with RichEdit, in Rust, on the core directly** (Piper, 2026-12-23), in place of Qt, over Qt's licence and upkeep. It was chosen after trials of it and of WPF: [WPF](../long/2026-12-23-wpf-trial.md), [RichEdit](../long/2026-12-23-richedit-trial.md), [All Notes in Win32](../long/2026-12-23-win32-all-notes-trial.md). Linux gets GTK, not this front end. **The Qt app (`apps/desktop/`, `core/cxx/`) stays, unchanged and still the installed one, until the new app does all it does; then both folders are deleted.** The feature sections below were written for Qt: their designs stand, and where one names a Qt class, only what it's for does.
+
+## The app (`apps/windows/`)
+
+`CLAUDE.md` there says how to build it. It opens a copy of the notes, `%LOCALAPPDATA%\Goby-test\Notes`, and is installed in the VM as "Goby-test", beside the Qt app. What it has:
+
+- **The note:** everything the Qt editor does: every text feature (lists, checklists, smart checklists, headings, folding, quotes, code, formatting, several cursors, copy and paste), tags, stamps, links (an address only), widgets with their values, math, and tables, with the Qt app's shortcuts (below); and input methods, screen readers, light and dark, in a frameless window that snaps. **Missing, as in Qt:** images, code colouring, clicking chips, find, HTML on the clipboard.
+- **All Notes:** the sidebar with tags, search, sorting, list and grid, choosing several, the right-click menu, dragging onto Archive and Trash, opening and making notes.
+- **The program:** one running copy, the icon, and a tray icon that keeps it running: see [long/2026-12-23-win32-app-itself.md](../long/2026-12-23-win32-app-itself.md).
+
+**Next, in this order** (*Claude's suggestion*):
+
+1. ~~What the Qt editor does and this doesn't.~~ **Done 2026-12-23:** see [long/2026-12-23-win32-editor-matches-qt.md](../long/2026-12-23-win32-editor-matches-qt.md).
+2. **The app itself:** built and installed 2026-12-23, on a copy of the notes. Left: the switch to the real library in `%LOCALAPPDATA%\Goby\Notes`. Then the Qt app can go, once Piper agrees and `core/cxx/src/files.rs` (which this app includes) has moved.
+3. **The note window's bar and menus** (decisions 10–13), then the rest of All Notes.
+4. **Settings, sync**, and what's left of the first tester build (decision 22).
+
+**Still to check:** a real PC (typing speed, Mica, x64). **Known faults:** ⭐, ✅, ⚡ and other emoji below U+3000 are black; in a long note or a big table, some presses take over 8 ms (the median is 3–5); high contrast, Windows' text size and moving between screens of different scales aren't handled.
+
+## The Qt app (2026-12-16, being replaced)
 
 `apps/desktop/` (`CLAUDE.md` there says how to build): `goby.exe [note id]`, one window on a note of the core's library (the one given, else the last open, else a new one), each edit written into it as it's made; no All Notes, settings, sync or note window chrome yet.
 
@@ -13,13 +32,11 @@
 
 Notes are windows, as on the Mac, with All Notes as the home window. Notes **behave** exactly as the features describe (they hold the same things, compute the same answers, and round-trip byte for byte), and **look and handle** like a Windows 11 app. Wherever the Mac follows a macOS convention, Windows follows Windows'.
 
-The front end is Qt, on the Rust core, and is shared with [Linux](linux.md): this spec covers both until Linux has work of its own, and `linux.md` keeps only what differs.
-
 ## Ground rules
 
 1. **Never lose data.** Anything in a note the app doesn't understand or can't show (unknown keys, unknown widget kinds, image formats it can't decode, the Mac's `frame`) is kept exactly and written back unchanged. This outranks everything else.
 2. **Meaning comes from the specs and the core, look from Windows.** What a note means and computes is the core's (`core/`): the model, parsers, widgets, sync. The front end draws and reports what the person did; it never changes a note's data except through the core ([core/README.md](../../core/README.md), "Where the engine ends and the front end begins"). Never copy a Mac look just because the Mac has it.
-3. **Ask the core, don't port.** C++ calls into Rust at almost no cost, unlike Swift and Kotlin, so the Windows app uses the core even for the one-line answers the Mac and Android keep native (a line's prefix, inline code and tag spans). The core exports them as functions of a text and its styles.
+3. **Ask the core, don't port.** The app is in Rust and calls the core directly, so it uses the core even for the one-line answers the Mac and Android keep native (a line's prefix, inline code and tag spans).
 
 ## Decisions
 
@@ -28,31 +45,31 @@ Grouped by when they're needed, and numbered so the sections below can refer to 
 ### Before any code
 
 1. **The editing rules and undo move into the core as part of the Windows work. Decided 2026-12-14.** The plan had them move at step 8, with iOS. Built in that order, the Windows editor would have ported Enter in lists, Tab, auto-pairing, break-out, the smart checklists' tidy, paste and undo to C++, only for the port to be thrown away a step later. Instead the core's edit API is built at the start of step 7, so Windows is its first user and iOS its second ([rust-core.md](../old/rust-core.md)).
-2. **Qt Widgets. Decided 2026-12-14.** Widgets' `QTextDocument` takes inline objects on U+FFFC (`QTextObjectInterface`), can hide whole paragraphs (for folding), and has mature text editing and input-method support; QML's `TextEdit` is weaker at all three. Note windows are custom-drawn.
-3. **The core is called from C++ through `cxx`. Decided 2026-12-14.** UniFFI doesn't generate C++, so a `cxx` bridge in the core declares what the Windows app uses, with a small hand-written C++ facade: async calls hand their results back to Qt's event loop through callbacks, and `SyncHost` and `NoteFiles` are C++ classes the core calls into. Calls cost next to nothing, which ground rule 3 relies on. The bridge is kept in step with the core by hand, as functions are added. Not `uniffi-bindgen-cpp`, which would have generated C++ from the UniFFI definitions Swift and Kotlin use: NordSecurity's supports UniFFI only up to 0.32 (the core is on 0.33) and no async functions (the core exports 30), and the one fork with async is a one-person project, also on 0.32. Not `cxx-qt` (Qt objects defined in Rust, more than is needed) or a plain C interface (the most glue by hand).
-4. **The LGPL, with Qt linked dynamically, on the current Qt 6 LTS. Decided 2026-12-14.** Qt's DLLs ship beside the app, which the LGPL allows. A commercial licence would only be needed for static linking or Qt's commercial-only modules, and Goby needs neither. The LTS is **Qt 6.12** (September 2026; 6.12.1 installed). Qt's long-term patches are for commercial licences only: under the LGPL a release gets open-source fixes for about six months, so Goby moves to each new Qt minor release about twice a year (6.13 next).
-5. **The app's folder is `apps/desktop/`, shared with Linux. Decided 2026-12-14.** `windows.md` and `linux.md` are its specs, and it has its own `CLAUDE.md` for building. Branches stay `windows/…`.
+2. **Win32 with RichEdit, in Rust. Decided 2026-12-23**, replacing Qt Widgets (2026-12-14). RichEdit is used windowless (`ITextServices2`, with Goby's own host), driven through its Text Object Model, and drawn with Direct2D. Goby draws the rest of the interface itself, since Win32 has no modern controls. WPF was the other candidate: it has the controls, but draws emoji in black and white and needs .NET and an older UniFFI.
+3. **The core is called directly, as a Rust crate. Decided 2026-12-23**, replacing the `cxx` bridge (2026-12-14), which goes with the Qt app.
+4. **No Qt, so no LGPL. Decided 2026-12-23**, replacing Qt linked dynamically (2026-12-14). RichEdit, Direct2D and the rest come with Windows; Microsoft's `windows` crate (MIT or Apache 2.0) is the only dependency besides the core's.
+5. **The app's folder is `apps/windows/`. Decided 2026-12-23**, replacing `apps/desktop/`, which was shared with Linux.
 6. **The name: Goby.** Renamed from Stickler on 2026-12-21 ([old/rename-to-goby.md](../old/rename-to-goby.md)), before any tester installed the Windows app, so testers' PCs only ever get the final values: the app ID, the install and data folders (`%LOCALAPPDATA%\Programs\Goby`, `%LOCALAPPDATA%\Goby`), the Velopack package ID and the Credential Manager entry use Goby (`app.gobynotes.*` where an ID is reverse-DNS). The installer registers both `goby://` and `stickler://`, since notes from before the rename hold `stickler://` links.
 7. **Both ARM64 and x64. Decided 2026-12-14.** The VM runs Windows on ARM64; most testers' PCs are x64. x64 is cross-compiled in the VM and smoke-tested there under emulation, and tried once on a real x64 PC before the first tester gets it.
 8. **Windows 11 only. Decided 2026-12-14.** Windows 10 left Microsoft's support in October 2025, and Windows 11's look (rounded corners, Mica, Snap Layouts) needs no workarounds there.
 
 ### How it sits in Windows
 
-9. **Taskbar, Alt+Tab and the tray.** Either every note is a window of its own on the taskbar, grouped under one Goby icon (as Windows groups any app's windows); or only All Notes is on the taskbar, with notes as tool windows that Alt+Tab skips (bad for the keyboard); or there's only a tray icon. And separately: does Goby keep running once every window is closed, as on the Mac? *Recommended: grouped taskbar buttons, plus a tray icon* that keeps Goby running (for sync and `:paste`), opens All Notes, and has New Note and Quit in its menu; with a setting to start Goby at sign-in.
-10. **Note windows' frame.** Frameless windows with Goby's own self-hiding title bar (as on the Mac), or Windows' standard title bar. *Recommended: frameless with Goby's bar*, keeping what Windows gives every window: resize borders, the shadow, rounded corners, Aero Snap, and Snap Layouts when hovering the maximise area. That takes some native code (`WM_NCHITTEST`, DWM attributes), which Qt doesn't do for frameless windows by itself.
+9. **Taskbar, Alt+Tab and the tray.** Either every note is a window of its own on the taskbar, grouped under one Goby icon (as Windows groups any app's windows); or only All Notes is on the taskbar, with notes as tool windows that Alt+Tab skips (bad for the keyboard); or there's only a tray icon. And separately: does Goby keep running once every window is closed, as on the Mac? *Recommended: grouped taskbar buttons, plus a tray icon* that keeps Goby running (for sync and `:paste`), opens All Notes, and has New Note and Quit in its menu; with a setting to start Goby at sign-in. (Built that way in the new app, but for the setting; still to be confirmed.)
+10. **Note windows' frame.** Frameless windows with Goby's own self-hiding title bar (as on the Mac), or Windows' standard title bar. *Recommended: frameless with Goby's bar*, keeping what Windows gives every window: resize borders, the shadow, rounded corners, Aero Snap, and Snap Layouts when hovering the maximise area. That takes some native code (`WM_NCHITTEST`, DWM attributes), which the app has already (`window.rs`).
 11. **Menus.** The Mac's menu bar holds every command; small note windows have no room for one. *Recommended: no menu bars.* Each note's ⋯ menu and right-click menu hold its commands, with their shortcuts shown, and All Notes has a ⋯ menu with New Note, Settings and Quit.
 12. **Shortcuts.** Ctrl takes ⌘'s place. Ctrl+Alt is never used, since Windows reads Ctrl+Alt as AltGr, which European keyboards type @, € and { with; and shortcuts on shifted punctuation are avoided, since they differ between keyboard layouts. So the Mac's ⌥⌘ and ⌃⌘ shortcuts need new keys. *Proposed in each feature's section below; confirm them as a whole.*
 13. **Modifier clicks.** On the Mac ⌘-click adds a cursor and ⌥-click acts on everything nested (checklists, folds). *Recommended: Alt+click adds a cursor (as in VS Code and Visual Studio), and Shift+click acts on everything nested.*
-14. **The look.** *Recommended:* Qt's `windows11` style for controls, Mica behind All Notes and Settings, Segoe UI Variable for the interface, and note colours from the Mac's values (both are desktop sticky notes; Android needed a Material palette of its own). Default fonts: Segoe UI Variable (sans), Georgia (serif), Cascadia Mono (mono and code).
+14. **The look.** *Recommended:* controls drawn by Goby to match Windows 11's, Mica behind All Notes and Settings, Segoe UI Variable for the interface, and note colours from the Mac's values (both are desktop sticky notes; Android needed a Material palette of its own). Default fonts: Segoe UI Variable (sans), Georgia (serif), Cascadia Mono (mono and code).
 15. **`frame` and `pinned` across platforms**, left open on the Mac. A screen position means nothing on another computer, and the Mac's `frame` is in the Mac's coordinates. *Recommended: per device.* Windows keeps its windows' places and its pins in its own settings, by note ID, and leaves the file's `frame` and `pinned` as they are. Whether a pin should follow you to other computers is then a question for [features/pinning.md](../features/pinning.md); today it doesn't on the Mac either.
 
 ### Pieces the Mac gets from macOS
 
-16. **PDF and HTML export.** The Mac prints HTML with its stylesheet through WebKit. The options: Qt WebEngine (Chromium; about 150 MB more, but the same on Linux), WebView2 (Windows' own Edge engine; next to nothing to ship, but Windows only), or Qt's `QPdfWriter` (small, but it ignores most CSS, so export stylesheets wouldn't work). *Recommended: WebView2*, with Linux choosing its own later.
-17. **Code colouring.** The Mac runs highlight.js in JavaScriptCore. *Recommended: highlight.js in Qt's `QJSEngine`*, so the colours match the Mac's. A Rust highlighter in the core would only pay off if the Mac moved to it too.
+16. **PDF and HTML export.** The Mac prints HTML with its stylesheet through WebKit. The options: WebView2 (Windows' own Edge engine, next to nothing to ship), or drawing the PDF ourselves (export stylesheets wouldn't work). *Recommended: WebView2*.
+17. **Code colouring.** The Mac runs highlight.js in JavaScriptCore. *Open again without Qt's `QJSEngine`:* highlight.js in a small JavaScript engine (its colours would match the Mac's), or a Rust highlighter (which wouldn't, unless the Mac moved to it too).
 18. **Link chips' titles and icons.** The Mac uses LinkPresentation, Android its own `LinkFetcher`. *Recommended: fetch them in the core*, so Windows, Linux and iOS share it and Android can move to it.
-19. **Spelling and smart quotes.** Qt has no spell checker. *Recommended: Windows' own (`ISpellChecker`)*, underlining as Windows' apps do, with suggestions at the top of the right-click menu. Windows has no system-wide smart quotes, so *recommended:* a Goby setting under Settings ▸ General, off to start with; auto-pairing pairs curly quotes when it's on, as on the Mac.
-20. **Image formats.** Qt reads PNG, JPEG, GIF, WebP and SVG (with `qtimageformats` and `qtsvg`), but not HEIC (photos from iPhones and Macs) or PDF images. *Recommended:* fall back to Windows' own decoders (WIC) for what Qt can't read, which covers HEIC where Windows' HEIF extension is installed. An image that still can't be read shows a placeholder with its file name and is kept unchanged (ground rule 1). PDF images through QtPdf can wait.
+19. **Spelling and smart quotes.** *Recommended: Windows' own spell checker (`ISpellChecker`)*, underlining as Windows' apps do, with suggestions at the top of the right-click menu. Windows has no system-wide smart quotes, so *recommended:* a Goby setting under Settings ▸ General, off to start with; auto-pairing pairs curly quotes when it's on, as on the Mac.
+20. **Image formats.** *Recommended:* Windows' own decoders (WIC), which read PNG, JPEG, GIF and WebP, and HEIC (photos from iPhones and Macs) where Windows' HEIF extension is installed; and Direct2D for SVG, which draws most of it. An image that still can't be read shows a placeholder with its file name and is kept unchanged (ground rule 1). PDF images can wait.
 21. **Distribution.** Velopack is decided ([initiatives/ota-updates.md](../initiatives/ota-updates.md)): a per-user install in `%LOCALAPPDATA%`, updated in the background. The Microsoft Store is an alternative that signs the app for free, which would also keep SmartScreen quiet. *Recommended: Velopack now; look at the Store again when code signing comes due* (`project.md`, "Getting it to testers").
 
 ### What the first tester build includes
@@ -67,20 +84,21 @@ Grouped by when they're needed, and numbered so the sections below can refer to 
 
 *Decided.*
 
-- **C++20 and Qt 6.12 Widgets** (linked dynamically under the LGPL), built with CMake and Ninja and the MSVC toolchain (Visual Studio Build Tools 2022, the compiler Qt's Windows packages are built with), for `aarch64-pc-windows-msvc` and `x86_64-pc-windows-msvc`, on Windows 11 only. Code in `apps/desktop/`.
-- **The editor is a `QTextEdit` subclass** over a `QTextDocument`, its objects (tags, links, stamps, images, widgets, tables) drawn by `QTextObjectInterface` handlers on U+FFFC. Folded text is hidden paragraphs (`QTextBlock::setVisible`). Tables are drawn as objects and edited through a cell editor laid over them, as the Mac's `TableView` sits in its text view. `QTextEdit` has one cursor, so several cursors are the editor's own, as on the Mac.
-- **The Rust core** as a static library, built by Cargo from CMake (`corrosion`), through a `cxx` bridge (decision 3). The core owns the library (`NoteLibrary`, through the app's `NoteFiles`), the open note (`OpenNote`), widgets with their display model and actions, sync (`SyncHost`, `SyncClient`), and certificate checks (`rustls-platform-verifier`, which on Windows trusts Windows' certificate store, so a self-hosted server's certificate works once Windows trusts it).
+- **Rust**, with Microsoft's `windows` crate for Win32, on `goby-core` as a crate, for `aarch64-pc-windows-msvc` and `x86_64-pc-windows-msvc`, on Windows 11 only. Code in `apps/windows/`.
+- **The editor** (`view.rs`) is a windowless RichEdit. Keys and text go to the core's editor, and its changes are put into RichEdit through the Text Object Model; nothing else changes the text, and RichEdit's own undo is off. Markers, chips, chevrons and tables are drawn over it with Direct2D. Folded text is hidden text. RichEdit has one selection, so several cursors are the editor's own to draw.
+- **Everything else** (`home.rs`) is one list of parts, each with a place and a name, used for drawing, pressing, the keyboard and screen readers.
+- **RichEdit lays out in the screen's pixels but draws in the target's units**, so always draw it through `host::draw`. The other surprises are in the trials' write-ups.
 - **The sync token** in Windows Credential Manager (`CredWrite`, `CredRead`), per user.
-- **Settings** in `QSettings` (the registry, `HKCU\Software\Goby`), with the synced ones mapped to `format/Settings.md`'s keys as the Mac's `SyncedSettings` does.
+- **Settings** in the registry (`HKCU\Software\Goby`), with the synced ones mapped to `format/Settings.md`'s keys as the Mac's `SyncedSettings` does.
 - **The clipboard** for `:paste` is watched by event (`AddClipboardFormatListener`), not polled.
-- **Accessibility** through Qt's UI Automation bridge, with an accessible name for every object: a chip's display text, an image's file name, a checkbox's state.
+- **Accessibility** through UI Automation providers of the app's own (`elements.rs`, `access.rs`; RichEdit gives the text's), with an accessible name for every object: a chip's display text, an image's file name, a checkbox's state.
 
 ## Storage
 
 - The library in `%LOCALAPPDATA%\Goby\Notes\`, laid out as on the Mac (`format/NoteFormat.md`, "Files"): each note's Automerge documents in `docs\`, images in `Images\`, sync's state in `sync\`. Local rather than Roaming: a roaming profile would copy the documents between PCs behind the core's back.
-- The core keeps it, through `core/cxx`'s `Library` (`open_library`), whose `LibraryHost` is written in Rust (`core/cxx/src/files.rs`: each key a file, written beside and moved over it). The `scratch.json` from before the library is moved in as a note file at first launch, which the core migrates and backs up in `json-backup\`. *Shortcuts: its `changed` and `links_changed` do nothing until Windows syncs and has note chips, and stamps are searched as ISO dates.*
+- *(The Qt app; the new one calls the core's `NoteLibrary` directly, with the same `files.rs`, on a copy in `%LOCALAPPDATA%\Goby-test\Notes`.)* The core keeps it, through `core/cxx`'s `Library` (`open_library`), whose `LibraryHost` is written in Rust (`core/cxx/src/files.rs`: each key a file, written beside and moved over it). The `scratch.json` from before the library is moved in as a note file at first launch, which the core migrates and backs up in `json-backup\`. *Shortcuts: its `changed` and `links_changed` do nothing until Windows syncs and has note chips, and stamps are searched as ISO dates.*
 - `GOBY_NOTES_DIR` points the app elsewhere, for tests, as on the Mac.
-- Window places and pins are kept per device in `QSettings`, by note ID (decision 15).
+- Window places and pins are kept per device in the app's settings, by note ID (decision 15).
 
 ## Building and testing
 
@@ -91,7 +109,8 @@ Code is written on the Mac; Windows only pulls and builds. Never commit or push 
 - **Parallels pauses the VM** when no Windows app is active ("Pause idle"), and SSH sessions don't count, so a long install or build over SSH stops halfway. Turn it off in the VM's Configure ▸ Options ▸ Optimization. `prlctl resume` needs Parallels' Pro edition, so a paused VM is resumed from its window.
 - **Tools:** `apps/desktop/scripts/setup-windows.ps1` installs everything and clones the Mac's checkout into `C:\src\stickler` (run it as an administrator; safe to run again, skipping what's installed): Python 3.13, Git for Windows, CMake, Ninja, LLVM (clang, which `ring` needs for ARM64), Rust (`rustup`, with the `aarch64-pc-windows-msvc` and `x86_64-pc-windows-msvc` targets), Visual Studio Build Tools 2022 (C++ for ARM64 and x64, and the Windows SDK), and Qt 6.12.1 for both processor types in `C:\Qt\6.12.1\msvc2022_arm64` and `msvc2022_64`, with `qtimageformats` (SVG is in the base). Qt comes from `download.qt.io` through `apps/desktop/scripts/get-qt.py`, which checks each archive's SHA-1: `aqtinstall` 3.3.0 can't find x64 packages since Qt moved them into per-compiler folders, and Qt's own installer needs an account. On a fresh VM, copy the two scripts across with `scp` first, since there's no Git to clone with.
 - **The app on the desktop:** a program started over SSH runs in a session with no desktop, so builds and tests run over SSH (`QT_QPA_PLATFORM=offscreen` for tests and snapshots) but nothing shows on screen. To install and relaunch the app where Piper sees it, `apps\desktop\scripts\install.cmd` builds it, quits it cleanly, installs it in `%LOCALAPPDATA%\Programs\Goby` with Qt's DLLs, and starts it, quitting and starting through scheduled tasks that run in Piper's signed-in session (`schtasks /create /it`, then `schtasks /run`), set to start on battery too. Quitting closes only the copy it installed (`quit.ps1`, copied beside it), so another program called `goby.exe` is left alone.
-- **Checks:** the core's own tests (`cargo test`); the format fixtures loaded and saved byte for byte; Qt Test checks of the editor through real windows, offscreen. Typing speed measured as on the Mac (a 44,000-character note, 8 ms a keystroke).
+- **The new app** needs only what `setup-windows.ps1` installs, and none of Qt: `apps\windows\scripts\build.cmd` builds and checks it over SSH, `live.cmd` runs the checks that need the desktop (real keys, the mouse, screen readers, pictures of the screen, speed), and `try.cmd` opens it there on sample notes (`try.cmd notes`: on the copy of the real ones). `install.cmd` installs it beside the Qt app. **Pictures made over SSH are always at 100% scale**, so how it looks is judged from `live.cmd`'s.
+- **Checks (the Qt app):** the core's own tests (`cargo test`); the format fixtures loaded and saved byte for byte; Qt Test checks of the editor through real windows, offscreen. Typing speed measured as on the Mac (a 44,000-character note, 8 ms a keystroke).
 
 ## Features
 
@@ -155,11 +174,11 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 
 **Design.** Circles for boxes, as on the Mac (Windows has no convention of its own). Click a circle or press Ctrl+Enter; Shift+click or Ctrl+Shift+Enter sets nested items the same way (decision 13).
 
-### Smart checklists ([features/smart-checklists.md](../features/smart-checklists.md))
+### Checklist widgets ([features/checklist-widget.md](../features/checklist-widget.md))
 
-**Design.** As on the Mac: "Done (n)" with its chevron and ⋯, a ✕ beside each checked item, and ⋯ ▸ Smart Checklists (Use Setting, On, Off).
+**Design.** As on the Mac, with menus for the widget's ⋯ and Done's. The right-click menu, which the keyboard can open, has the same choices.
 
-**Implementation.** Built 2026-12-16, except the setting. The core does the work (`core/src/editor/smart_checklists.rs`); `NoteEdit` draws the header, its ⋯ menu and the ✕ (under the pointer), and keeps the caret off checked items (`keepOffDone`). The note's own choice is in the right-click menu until the note window has a ⋯ menu. Until there's a setting it's off, so a note that doesn't choose for itself has its Done sections taken apart when it's opened.
+**Implementation.** In the Win32 app only (`checklist.rs`): the Qt app shows the widget as one it doesn't know. The list has a `View` of its own on the core's list editor, laid over the room RichEdit keeps, and what it's asked waits in `View::wanted` for the note's to do, so undo is the note's. Creating them automatically is always on, until there are settings. *Not there: selecting Done's text; images as items show as chips. Not run: the live checks' checklist part, input methods, a screen reader.*
 
 ### Numbered lists ([features/numbered-lists.md](../features/numbered-lists.md))
 
@@ -191,7 +210,7 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 
 **Design.** Alt+click adds a cursor, Alt+drag a selection (decision 13); Alt+double-click a word and Alt+triple-click a paragraph; Alt+click on a caret takes it away. Escape or a plain click goes back to one. Built 2026-12-16, ahead of the first build (decision 22), in tables too.
 
-**Implementation.** The core acts at every cursor (`core/src/editor/cursors.rs`). `NoteEdit`'s own cursor is the main one, and `m_extra` holds the others; the caret's keys run Qt's own handling at each in turn (`moveCursors`).
+**Implementation.** The core acts at every cursor (`core/src/editor/cursors.rs`). RichEdit's own selection is the main one, and `View::extra` holds the others, which the editor draws; the caret's keys run RichEdit's own handling at each in turn (`pointer.rs`).
 
 ### Copy and paste ([features/copy-and-paste.md](../features/copy-and-paste.md))
 
@@ -233,13 +252,13 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 
 **Design.** Tab, Shift+Tab and Enter move between cells; Ctrl and an arrow go to the next cell. Alt+Enter adds a row and Alt+Shift+Enter a column. Ctrl+Shift+Enter leaves the table below it, and Ctrl+↑ in the top row leaves above. Escape selects the table. Alt+Shift and an arrow move rows and columns (as Alt+↑ and Alt+↓ move lines); sizes are dragged. Delete empties cells; Ctrl+Shift+Delete deletes rows, columns or the table. Handles: click to select (Shift for several), drag to move, drag an edge to size (double-click for the automatic size), right-click for the rest.
 
-**Implementation.** Built 2026-12-16. The core changes tables (`core/src/editor/tables.rs`). `TableView` is a widget over the room the text keeps for a table (`ObjectRenderer::tableSize`), placed again whenever the note scrolls or is laid out; it draws the cells from a `QTextDocument` each, and the frozen ones last, over what scrolls under them. The note's own cursor waits at the table while a cell is edited, where undo finds it. Of several cursors, the cell editor's is the main one, and `m_more` holds the rest, in any cell; every key goes to them all (`keyAtAll`).
+**Implementation.** Built 2026-12-16. The core changes tables (`core/src/editor/tables.rs`). In the Win32 app, `table.rs` lays a table out and draws it over the room the text keeps for it, the frozen cells last, over what scrolls under them, and `cells.rs` holds what's done to it. The note's own selection waits at the table while a cell is edited, where undo finds it. Of several cursors, the cell editor's is the main one, and `Cell::more` holds the rest, in any cell; every key goes to them all.
 
 ### Table cells ([features/table-cells.md](../features/table-cells.md))
 
 **Design.** Formatting shortcuts as in the note; Shift+Enter breaks a line.
 
-**Implementation.** The cell being edited has a `NoteEdit` of its own (its second constructor) on the core's editor for the cell, put back into the table after each edit; `onKey`, `onPaste` and `onMenu` give the table the first say. Images are their file's name until images are drawn.
+**Implementation.** The cell being edited has a `View` of its own on the core's editor for the cell, put back into the table after each edit; the table has the first say in keys, pastes and menus (`cell_key`). Images are their file's name until images are drawn.
 
 ### Widgets ([features/widgets.md](../features/widgets.md))
 
@@ -314,3 +333,11 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 - 2026-12-22 — The note is the core's library's (Automerge documents in `%LOCALAPPDATA%\Goby\Notes`), through `core/cxx`'s `Library`, each edit written as it's made; the scratch note is migrated at first launch. See [long/2026-12-22-automerge-library.md](../long/2026-12-22-automerge-library.md).
 - 2026-12-23 — `install.cmd`'s scheduled tasks start on battery too, and quitting closes only the installed copy (`quit.ps1`), not any other `goby.exe` (`windows/various/tweaks-2`).
 - 2026-12-23 — The rust-core initiative finished and moved to `old/`; Windows' remaining work is tracked here.
+- 2026-12-23 — A trial of WPF in Qt's place, waiting for Piper's decision; Linux no longer shares the front end (it will be GTK). See [long/2026-12-23-wpf-trial.md](../long/2026-12-23-wpf-trial.md).
+- 2026-12-23 — A second trial, Win32 with RichEdit in Rust (now `apps/windows/`), against the same checks; the decision is still open. See [long/2026-12-23-richedit-trial.md](../long/2026-12-23-richedit-trial.md).
+- 2026-12-23 — All Notes tried in Win32 too (`Goby samples` opens it), which also found and fixed faults in the RichEdit trial's editor; still open. See [long/2026-12-23-win32-all-notes-trial.md](../long/2026-12-23-win32-all-notes-trial.md).
+- 2026-12-23 — **Decided: Win32 with RichEdit, in Rust, replaces Qt** (Piper). The trial's app is now `apps/windows/`; the WPF code is deleted. Decisions 2–5 and "Technology" changed, and code colouring (17) is open again. The Qt app stays until the new one does what it does.
+- 2026-12-23 — The Win32 editor does what the Qt editor does; next is the real library and installing it. Also put right: decisions 2–4 had been written over steps 2–4 of "Next", and still said Qt in their own place. See [long/2026-12-23-win32-editor-matches-qt.md](../long/2026-12-23-win32-editor-matches-qt.md).
+- 2026-12-23 — Accents on their own, and typing in Japanese and Chinese, checked with real keys and Windows' input methods; two faults fixed (an accent followed by Return, Tab, Backspace or Escape, and a click halfway through a word). See [long/2026-12-23-win32-editor-matches-qt.md](../long/2026-12-23-win32-editor-matches-qt.md), "Accents, Japanese and Chinese".
+- 2026-12-23 — The Win32 app as a program: one running copy, icon, tray, install script (run in the VM, as "Goby-test"), on a copy of the notes; and a write that fails no longer loses anything, in the Qt app too once rebuilt. See [long/2026-12-23-win32-app-itself.md](../long/2026-12-23-win32-app-itself.md).
+- 2026-12-25 — Checklist widgets in the Win32 app, in place of smart checklists. See [features/checklist-widget.md](../features/checklist-widget.md).

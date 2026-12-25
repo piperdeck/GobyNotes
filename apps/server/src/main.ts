@@ -61,7 +61,8 @@ switch (command ?? "serve") {
       const n = note(shared, loadDocument(store.db, m.personal_doc_id))
       writeFileSync(join(notesDir, `${m.note_id.toUpperCase()}.json`), noteFile(n))
       count++
-      const files = [...((n.images as any[]) ?? []), ...((n.tables as any[]) ?? []).flatMap((t) => t.images ?? [])].map((i) => i?.file)
+      const files = [...((n.images as any[]) ?? []), ...((n.tables as any[]) ?? []).flatMap((t) => t.images ?? []),
+        ...((n.widgets as any[]) ?? []).flatMap((w) => w.content?.images ?? [])].map((i) => i?.file)
       for (const f of files) {
         const from = join(config.dataDir, "images", String(f))
         if (typeof f === "string" && /^[0-9a-f]{32}\.\w+$/.test(f) && existsSync(from) && !existsSync(join(notesDir, "Images", f))) {

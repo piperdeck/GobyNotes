@@ -94,6 +94,7 @@
       "location" : 83,
       "sum" : {
         "endOfLine" : true,
+        "ignoreChecklistWidgets" : false,
         "ignoreCode" : true,
         "ignoreCollapsed" : true,
         "ignoreHeadings" : false,
@@ -105,6 +106,7 @@
       "count" : {
         "blankLines" : false,
         "ignoreCase" : true,
+        "ignoreChecklistWidgets" : false,
         "ignoreCode" : false,
         "ignoreCollapsed" : false,
         "ignoreHeadings" : true,

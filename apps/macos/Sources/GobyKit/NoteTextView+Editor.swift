@@ -131,7 +131,7 @@ extension NoteTextView {
                             tabTypesTab: Settings.shared.tabKey == .typesTab, numberedFormats: formats, widgetChar: NoteWidget.character,
                             widgetAliases: Settings.shared.widgetAliases.flatMap { name, aliases in aliases.map { WidgetAlias(alias: $0, name: name) } }
                                 .sorted { ($0.name, $0.alias) < ($1.name, $1.alias) },
-                            smartChecklists: smartChecklistsEnabled)
+                            smartChecklists: hasOldDoneSections, autoChecklistWidgets: autoChecklistWidgets)
     }
 
     /// Gives the core the settings, if any has changed, making whatever the note needs for them (smart checklists).
@@ -158,6 +158,7 @@ extension NoteTextView {
     @discardableResult
     func perform(_ input: EditInput, at ranges: [NSRange]? = nil, name: String = "Typing") -> Bool {
         guard isEditable else { return false }
+        if let checklist { return checklist.perform(input, at: ranges, name: name) }
         settleNativeEdits()
         updateCoreSettings()
         noteUndo.part()
@@ -166,7 +167,16 @@ extension NoteTextView {
         let result = core.input(input: input, selection: sent)
         apply(result, sent: ranges == nil ? sent : nil)
         noteUndo.edited(from: before, name: name)
+        enterChecklist(result)
         return !result.changes.isEmpty || result.selection != sent
+    }
+
+    /// Goes into the checklist widget an edit put the caret in (one just made, or one an undo was in). False when it's in none.
+    @discardableResult
+    func enterChecklist(_ result: EditResult) -> Bool {
+        guard !result.cells.isEmpty, let view = result.selection.first.flatMap({ checklistView(at: Int($0.location)) }) else { return false }
+        view.focus(result.cells.map { NSRange($0.span) })
+        return true
     }
 
     /// The formatting typed next, as the core names it.
@@ -198,8 +208,11 @@ extension NoteTextView {
     /// Makes the changes an edit gave, and puts the cursors where it says. `sent`: the cursors as they were, if they
     /// were what the edit was made at.
     func apply(_ result: EditResult, sent: [TextSpan]? = nil) {
-        let tables = result.changes.compactMap(tableChange)
-        if !tables.isEmpty, tables.count == result.changes.count {
+        let lists = result.changes.compactMap(checklistChange), tables = lists.isEmpty ? result.changes.compactMap(tableChange) : []
+        if !lists.isEmpty, lists.count == result.changes.count {
+            take(checklists: lists)
+            verifyCore()
+        } else if !tables.isEmpty, tables.count == result.changes.count {
             // Only what's in tables has changed: the text stays as it is, which saves laying the note out again.
             take(tables)
             verifyCore()
@@ -211,12 +224,9 @@ extension NoteTextView {
             isApplyingCore = false
             let lastStart = ownedStorage.lastParagraphStart
             lastLine = NSTextStorage.LastLine(style: ownedStorage.lineStyle(atParagraph: lastStart), isEmpty: lastStart == ns.length, start: lastStart)
-            let tidying = isTidyingChecklists
-            isTidyingChecklists = true
             isFromCore = true
             didChangeText()
             isFromCore = false
-            isTidyingChecklists = tidying
             // A style given to an empty last line changes no text, so nothing after an edit numbered it.
             if ownedStorage.trailingLineStyle != trailingBefore { refreshNumlists() }
             pendingFoldReveal = false
@@ -227,6 +237,20 @@ extension NoteTextView {
         // An empty last line's look comes from the typing attributes, so they follow its style.
         if !result.changes.isEmpty, ownedStorage.lastParagraphStart == ns.length { typingAttributes = typingAttributes }
         if result.effects.contains(.beep) { NSSound.beep() }
+    }
+
+    /// The checklist widget a change leaves where it is, and its new JSON, when that's all the change does.
+    private func checklistChange(_ c: TextChange) -> (WidgetBlock, String)? {
+        let at = Int(c.location)
+        guard c.length == 1, c.text == "\u{FFFC}", c.marks.isEmpty, c.objects.count == 1, c.lines.count == 1, c.objects[0].list == "widgets", at < ns.length,
+              let old = ownedStorage.attribute(.attachment, at: at, effectiveRange: nil) as? WidgetAttachment, old.block.kind == .checklist,
+              // (A quote in the list's own text is escaped.)
+              c.objects[0].json.utf8.withContiguousStorageIfAvailable({ json in
+                  "\"kind\":\"checklist\"".utf8CString.withUnsafeBytes { memmem(json.baseAddress, json.count, $0.baseAddress, $0.count - 1) != nil }
+              }) ?? c.objects[0].json.contains("\"kind\":\"checklist\""),
+              case let para = ns.paragraphRange(for: NSRange(location: at, length: 0)), isCollapsed(para) == c.lines[0].folded,
+              Self.lineStyle(c.lines[0]) == ownedStorage.lineStyle(atParagraph: para.location) ?? .body else { return nil }
+        return (old.block, c.objects[0].json)
     }
 
     /// The table a change leaves where it is, and what it makes of it, when that's all the change does.
@@ -412,14 +436,15 @@ extension NoteTextView {
     func loadCore() {
         nativeEdit = nil
         let all = NSRange(location: 0, length: ownedStorage.length)
-        // Its checklists are put in order once the note's own choice about them is known (`conformChecklists`). (Not
-        // a library's note's editor: emptying it would empty the note's documents too.)
+        // (Not a library's note's editor: emptying it would empty the note's documents too.)
         if !isBound { core.load(with: "{}", lines: []) }
         sentSettings = coreSettings
         _ = core.setSettings(settings: sentSettings!, selection: [])
         core.load(with: Self.noteJSON(ownedStorage), lines: lineInfos(touching: all))
         noteUndo.removeAllActions()
         verifyCore()
+        // (Checklist widgets' views are over the core's own lists.)
+        if hasChecklists { positionTables() }
     }
 
     /// Notes an edit to the text storage that isn't the core's.
@@ -436,6 +461,10 @@ extension NoteTextView {
         selectionBeforeEdit = nil
         guard let edit = nativeEdit, composing == nil else { return }
         nativeEdit = nil
+        if let checklist {
+            return checklist.record(location: edit.range.location, length: max(0, edit.oldLength), with: Self.noteJSON(ownedStorage.attributedSubstring(from: edit.range)),
+                                    lines: lineInfos(touching: edit.range), before: edit.before, how: noteUndo.next(), name: "Typing")
+        }
         let before = Int(core.undoCount())
         core.record(location: UInt32(edit.range.location), length: UInt32(max(0, edit.oldLength)),
                     with: Self.noteJSON(ownedStorage.attributedSubstring(from: edit.range)), lines: lineInfos(touching: edit.range),
@@ -446,11 +475,13 @@ extension NoteTextView {
         linesToRecord = []
         lines.forEach(recordLine)
         verifyCore()
+        if hasChecklists || !checklistViews.isEmpty || !checklistAttachments.isEmpty { positionTables() }
     }
 
     /// A line's own data was changed outside the text's edits (folded, given an anchor): it's no undo step.
     func recordLine(at start: Int) {
-        guard !isApplyingCore, !isLoadingCore, start <= ns.length else { return }
+        // (A list's lines have nothing of their own to fold or to link to.)
+        guard host == nil, !isApplyingCore, !isLoadingCore, start <= ns.length else { return }
         // An edit on its way goes first.
         guard nativeEdit == nil else { return linesToRecord.append(start) }
         core.record(location: UInt32(start), length: 0, with: "{}", lines: [lineInfo(at: start)], before: [], after: [],
@@ -460,8 +491,12 @@ extension NoteTextView {
     /// An object was changed where it is (a table's cells, a link's title).
     func recordObject(at index: Int, how: RecordedEdit, name: String = "", cellsBefore: [CellCaret] = [], cellsAfter: [CellCaret] = []) {
         guard !isApplyingCore, !isLoadingCore, nativeEdit == nil, index < ns.length else { return }
-        let before = Int(core.undoCount())
         let range = NSRange(location: index, length: 1)
+        if let checklist {
+            return checklist.record(location: index, length: 1, with: Self.noteJSON(ownedStorage.attributedSubstring(from: range)),
+                                    lines: lineInfos(touching: range), before: coreSelection, how: how, name: name)
+        }
+        let before = Int(core.undoCount())
         core.record(location: UInt32(index), length: 1, with: Self.noteJSON(ownedStorage.attributedSubstring(from: range)),
                     lines: lineInfos(touching: range), before: [NSRange(location: index, length: 0).span], after: [NSRange(location: index, length: 0).span],
                     how: how, cellsBefore: cellsBefore, cellsAfter: cellsAfter)
@@ -486,10 +521,13 @@ extension NoteTextView {
         _ = endComposing()
         let result = redo ? core.redo() : core.undo()
         let table = result.cells.isEmpty ? nil : result.selection.first.flatMap { tableView(at: Int($0.location)) }
+        let wasInList = editingChecklist != nil
         apply(result)
         table?.placeCursors(result.cells)
-        scrollRangeToVisible(selectedRange())
         refreshFolds()
+        if table == nil, enterChecklist(result) { return }
+        if wasInList { window?.makeFirstResponder(self) }
+        scrollRangeToVisible(selectedRange())
     }
 
     // MARK: Composing
@@ -521,7 +559,7 @@ extension NoteTextView {
     /// In a debug build, whether the text is exactly what the core holds (the checks fail when it isn't).
     func verifyCore() {
         #if DEBUG
-        guard composing == nil, nativeEdit == nil else { return }
+        guard composing == nil, nativeEdit == nil, doneOf == nil else { return }
         let whole = core.whole()
         func mismatch(_ what: String) { Self.coreMismatches.append("the core's \(what) differ from the editor's: \(whole.text.debugDescription)") }
         guard whole.text == ownedStorage.string else { return Self.coreMismatches.append("the core's text \(whole.text.debugDescription) isn't the editor's \(ownedStorage.string.debugDescription)") }
@@ -571,6 +609,13 @@ struct AttachmentPool {
            let old = out[k].attachment as? TableAttachment {
             out.remove(at: k)
             changedTables.append((old.block, new.block))
+            return old
+        }
+        // So does a checklist widget.
+        if let new = made as? WidgetAttachment, new.block.kind == .checklist,
+           let k = out.firstIndex(where: { ($0.attachment as? WidgetAttachment)?.block.kind == .checklist }) {
+            let old = out.remove(at: k).attachment as! WidgetAttachment
+            old.block.take(checklist: object.json)
             return old
         }
         return made

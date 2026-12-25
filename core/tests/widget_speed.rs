@@ -9,9 +9,9 @@ fn widgets_in_a_long_note() {
     let text = format!("\u{FFFC}\n\u{FFFC}\n\u{FFFC}\n{}", block.repeat(440));
     let n = OpenNote::new(text.clone(), vec![]);
     let widgets = || vec![
-        WidgetInput { location: 0, json: r#"{"kind":"sum","direction":"down"}"#.into() },
-        WidgetInput { location: 2, json: r#"{"kind":"count","direction":"down"}"#.into() },
-        WidgetInput { location: 4, json: r#"{"kind":"math","direction":"down"}"#.into() },
+        WidgetInput { location: 0, json: r#"{"kind":"sum","direction":"down"}"#.into(), done_folded: false },
+        WidgetInput { location: 2, json: r#"{"kind":"count","direction":"down"}"#.into(), done_folded: false },
+        WidgetInput { location: 4, json: r#"{"kind":"math","direction":"down"}"#.into(), done_folded: false },
     ];
     for (k, w) in widgets().into_iter().enumerate() {
         let start = Instant::now();
@@ -35,9 +35,9 @@ fn widgets_in_a_long_note_of_prose() {
     let text = format!("\u{FFFC}\n\u{FFFC}\n\u{FFFC}\n{}rent 1,200\nfood 300\n", prose.repeat(420));
     let n = OpenNote::new(text.clone(), vec![]);
     let widgets = || vec![
-        WidgetInput { location: 0, json: r#"{"kind":"sum","direction":"down"}"#.into() },
-        WidgetInput { location: 2, json: r#"{"kind":"count","direction":"down"}"#.into() },
-        WidgetInput { location: 4, json: r#"{"kind":"math","direction":"down"}"#.into() },
+        WidgetInput { location: 0, json: r#"{"kind":"sum","direction":"down"}"#.into(), done_folded: false },
+        WidgetInput { location: 2, json: r#"{"kind":"count","direction":"down"}"#.into(), done_folded: false },
+        WidgetInput { location: 4, json: r#"{"kind":"math","direction":"down"}"#.into(), done_folded: false },
     ];
     let rounds = 50;
     let start = Instant::now();
@@ -65,7 +65,7 @@ fn a_table_of_contents_in_a_long_note() {
         at += line.encode_utf16().count() as u32 + 1;
     }
     let n = OpenNote::new(text.clone(), styles);
-    let toc = || vec![WidgetInput { location: 0, json: r#"{"kind":"toc"}"#.into() }];
+    let toc = || vec![WidgetInput { location: 0, json: r#"{"kind":"toc"}"#.into(), done_folded: false }];
     let rounds = 50;
     let start = Instant::now();
     for _ in 0..rounds {

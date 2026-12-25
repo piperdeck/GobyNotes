@@ -9,6 +9,17 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 ## Unreleased
 
+### Tweaks
+
+- Backspace at the start of a line takes off its indentation first, then its style, then joins the line above.
+
+### Features
+
+- Checklist widgets replace smart checklists: a checklist is one box in the note, with its checked items in a Done section you can fold away or turn off. Old Done sections become widgets by themselves. **Sync every device before you update, and update them all, and the server, together.**
+- Checklists you make or paste become widgets by themselves. A setting turns that off.
+- Images can be checklist items, with the box level with the image's top.
+- Sums and counts can ignore checklist widgets.
+
 ## 0.9 - 2026-12-23
 
 ### Bugs

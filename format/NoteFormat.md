@@ -58,7 +58,7 @@ A note file is UTF-8 JSON in exactly the form Apple's `JSONEncoder` writes with 
 | `styles` | `[LineStyle]` | when not empty | Each styled line's text style (see "Lines") |
 | `collapsed` | `[line, …]` | when not empty | Folded lines |
 | `anchors` | `[{line, id}]` | when not empty | Lines (headings) that links point to: `id` is used in `goby://note/<UUID>#<id>` |
-| `checklist` | `[ChecklistMark]` | when not empty | Smart checklists (see below) |
+| `checklist` | `[ChecklistMark]` | when not empty | Old: smart checklists' Done sections, from before checklist widgets (see below) |
 | `fontSize` | number | always | Points. The default is 14 |
 | `frame` | `[[x, y], [width, height]]` | when set | The Mac's window frame, in screen coordinates. Apps without windows keep it as it is |
 | `pinned` | bool | always | Floats above other apps' windows |
@@ -71,7 +71,7 @@ A note file is UTF-8 JSON in exactly the form Apple's `JSONEncoder` writes with 
 | `trashedAt` | date | when in the trash | Deleted for good 30 days later |
 | `closed` | `true` | when active with no window | An active note listed in All Notes but not on screen |
 | `starred` | `true` | when starred | Only active notes are starred; the flag is dropped on loading an archived or trashed note |
-| `smartChecklists` | bool | when set | Smart checklists on or off for this note; missing: the app's setting |
+| `smartChecklists` | bool | when set | Old: smart checklists on or off for this note. Read by nothing; dropped when a note's Done sections are converted |
 
 Old keys, read but never written: `floating` is the old name for `pinned`, read when `pinned` is missing.
 
@@ -91,13 +91,21 @@ Links, images, widgets, tables, stamps and tags, and smart checklists' Done head
 
 **Widget**: `{location, kind, direction, count?, sum?, math?, paste?, numlist?}`.
 
-- `kind`: `sum count math end hr paste toc`. `wc` is read as `count`. (`numlist` was a numbered item in formatVersion 1; in 2 it's a line style.) Any other kind is kept as it is (see "Unknown data").
+- `kind`: `sum count math end hr paste toc checklist`. `wc` is read as `count`. (`numlist` was a numbered item in formatVersion 1; in 2 it's a line style.) Any other kind is kept as it is (see "Unknown data").
 - `direction`: `down up both left right`. Every widget has one; it only means something for `sum`, `count`, `math` and `paste` (default `both`, except `paste`: `down`). `left` and `right` are only for a `paste` in a table cell.
-- `count`: `{mode, whitespace, punctuation, blankLines, pattern, ignoreCase, ignoreHeadings, ignoreCode, ignoreCollapsed, ignoreTables}`, all written. `mode` is `words characters lines sentences regex`. Defaults: `words`, `true`, `true`, `false`, `""`, `false`, and the four `ignore…` keys `false`. Old files have `characters: true` instead of `mode`.
-- `sum`: `{endOfLine, ignoreTables, ignoreCode, ignoreQuotes, ignoreHeadings, ignoreCollapsed}`. Defaults: `false true true true false false`. Missing keys take their defaults.
+- `count`: `{mode, whitespace, punctuation, blankLines, pattern, ignoreCase, ignoreHeadings, ignoreCode, ignoreCollapsed, ignoreTables, ignoreChecklistWidgets}`, all written. `mode` is `words characters lines sentences regex`. Defaults: `words`, `true`, `true`, `false`, `""`, `false`, and the five `ignore…` keys `false`. Old files have `characters: true` instead of `mode`.
+- `sum`: `{endOfLine, ignoreTables, ignoreCode, ignoreQuotes, ignoreHeadings, ignoreCollapsed, ignoreChecklistWidgets}`. Defaults: `false true true true false false false`. (`ignoreChecklistWidgets` leaves out checklist widgets, never lines of the note styled as checklist items.) Missing keys take their defaults.
 - `math`: `{fractions, improper, ignoreHeadings}`. Defaults: `false false true`.
 - `paste`: `{overwrite, backAndForth?, crossed?}`. `backAndForth` (1–99) is the cells to write across a row before going back to the starting column a row down (only in a table cell; implies `overwrite`). `crossed` is how many cells it has written in this row so far.
 - `numlist` (formatVersion 1; in 2, a `numbered` line style's keys): `{start, format?}`. `start` is `auto resume restart`. `format` is `{style, punctuation, background, backgroundColor?}`: `style` is `numbers upperRoman lowerRoman upperLetters lowerLetters`, `punctuation` is `period parenthesis parentheses dash none circle square`, `background` a bool, `backgroundColor` an index into the app's widget colors (missing: grey). Missing `format`: the app's setting for the item's indentation.
+
+**Checklist widgets**: a widget of kind `checklist` has `content`, the checklist's text in the form a note's is: `{text, styles, bold?, italic?, strikethrough?, highlights?, links?, images?, tags?, stamps?}`, each as in a note and counted in the content's own `text`, and each list but `text` written only when it holds something.
+
+- Every line with no indentation is a `checklist` line. Lines nested under one are `checklist`, `bullet` or body text. An image is on a line of its own, as in a note. There are no headings, quotes, code blocks, tables or widgets. A reader shows whatever it finds, since two people editing at once can leave a line otherwise.
+- **Done isn't stored.** A line is in Done when it, or a line it's nested under, is a checklist item, and every checklist item in that one's subtree is checked. The rest are in the list. The order is the text's.
+- The widget's own line is in the note's `collapsed` while its Done is folded.
+- `doneSection` (beside `content`; missing: `true`) is `false` for a widget with no Done section: nothing is in Done, and checked items stay in the list.
+- Keys an app doesn't know in `content` are kept.
 
 **Table**: `{location, cells, formatting?, styles?, images?, links?, widgets?, stamps?, columnWidths?, rowHeights?, frozenRows?, frozenColumns?}`.
 
@@ -109,6 +117,8 @@ Links, images, widgets, tables, stamps and tags, and smart checklists' Done head
 - `frozenRows` and `frozenColumns` (0–3) are written only when above 0.
 
 **ChecklistMark**: `{location, kind, id?, text?}`. `kind` is `done` (a Done section's header: a U+FFFC on a line of its own) or `copy` (a U+FFFC standing in for an item's text, with that item's `id` and its `text` as last seen). An item with a copy is its line's `styles` entry with that `id`.
+
+ChecklistMarks are from before checklist widgets, and are only read, to convert them: a library makes each checklist with a Done section a checklist widget, once, when it loads the note or the note arrives (never for someone who can only view it). The widget takes the Done header's place, every item goes in its list with its check (one from Done after those that weren't, or back under the item its copy stood for), and the copies and `id`s go. A checklist holding something a widget can't becomes ordinary lines. A checklist with no Done section stays as it is.
 
 ## Text
 
@@ -131,7 +141,7 @@ A **line** is a paragraph of `text`: what's between two `\n`s, counted from 0. A
 | --- | --- | --- |
 | `heading` | `level`: 1–6 | A heading |
 | `bullet` | | A bullet item |
-| `checklist` | `checked`: bool; `id`: a smart checklist item's id, when it has a copy in a Done section | A checklist item |
+| `checklist` | `checked`: bool; `id` (old): a smart checklist item's id, when it has a copy in a Done section | A checklist item |
 | `quote` | | A quote line |
 | `numbered` | `start` and `format`, as a `numlist` widget's options (below), both optional | A numbered item |
 

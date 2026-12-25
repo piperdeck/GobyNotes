@@ -19,7 +19,7 @@ pub const DEFAULT_FONT_SIZE: f64 = 14.0;
 pub const NOTE_COLORS: [&str; 11] = ["yellow", "coral", "peach", "mint", "sage", "fog", "storm", "dusk", "blossom", "clay", "chalk"];
 pub const FONTS: [&str; 3] = ["sans", "serif", "mono"];
 pub const HIGHLIGHT_COLORS: [&str; 5] = ["yellow", "green", "blue", "pink", "purple"];
-const WIDGET_KINDS: [&str; 8] = ["sum", "count", "math", "end", "hr", "paste", "numlist", "toc"];
+const WIDGET_KINDS: [&str; 9] = ["sum", "count", "math", "end", "hr", "paste", "numlist", "toc", "checklist"];
 const NUMLIST_STARTS: [&str; 3] = ["auto", "resume", "restart"];
 const NUMLIST_STYLES: [&str; 5] = ["numbers", "upperRoman", "lowerRoman", "upperLetters", "lowerLetters"];
 const NUMLIST_PUNCTUATION: [&str; 7] = ["period", "parenthesis", "parentheses", "dash", "none", "circle", "square"];
@@ -75,29 +75,7 @@ pub fn normalize(mut o: Note) -> Note {
         let spans = spans(o.get(key)).unwrap_or_default();
         o.insert(key.into(), Json::Array(spans));
     }
-    let strikethrough = spans(o.get("strikethrough"));
-    set_non_empty(&mut o, "strikethrough", strikethrough);
-    let highlights = o.get("highlights").and_then(Json::as_array).map(|list| list.iter().map(|h| match h.as_array() {
-        Some(a) if a.len() >= 2 => {
-            // A color this version doesn't know is shown, and saved, as yellow.
-            let color = a.get(2).and_then(Json::as_str).filter(|c| HIGHLIGHT_COLORS.contains(c)).unwrap_or("yellow");
-            json!([a[0], a[1], color])
-        }
-        _ => h.clone(),
-    }).collect());
-    set_non_empty(&mut o, "highlights", highlights);
-    let images = o.get("images").and_then(Json::as_array).map(|l| l.iter().map(|i| map_object(i, normalize_image)).collect());
-    set_non_empty(&mut o, "images", images);
-    let widgets = o.get("widgets").and_then(Json::as_array).map(|l| l.iter().map(|w| map_object(w, normalize_widget)).collect());
-    set_non_empty(&mut o, "widgets", widgets);
-    let links = readable(o.get("links"), normalize_link);
-    set_non_empty(&mut o, "links", links);
-    let tables = readable(o.get("tables"), normalize_table);
-    set_non_empty(&mut o, "tables", tables);
-    let stamps = readable(o.get("stamps"), normalize_stamp);
-    set_non_empty(&mut o, "stamps", stamps);
-    let checklist = readable(o.get("checklist"), normalize_checklist_mark);
-    set_non_empty(&mut o, "checklist", checklist);
+    normalize_lists(&mut o);
     // Written even when empty (a note without it was saved when tags were text), so only tidied when it's there.
     if o.contains_key("tags") { let tags = readable(o.get("tags"), normalize_tag).unwrap_or_default(); o.insert("tags".into(), Json::Array(tags)); }
     for key in ["collapsed", "anchors"] {
@@ -124,6 +102,34 @@ pub fn normalize(mut o: Note) -> Note {
     }
     if o.get("smartChecklists").is_some_and(|v| !v.is_boolean()) { o.remove("smartChecklists"); }
     o
+}
+
+/// What's on a text, in a note or a checklist widget: its formatting and objects, but `bold`, `italic` and `tags`, which
+/// a note always has.
+fn normalize_lists(o: &mut Note) {
+    let strikethrough = spans(o.get("strikethrough"));
+    set_non_empty(o, "strikethrough", strikethrough);
+    let highlights = o.get("highlights").and_then(Json::as_array).map(|list| list.iter().map(|h| match h.as_array() {
+        Some(a) if a.len() >= 2 => {
+            // A color this version doesn't know is shown, and saved, as yellow.
+            let color = a.get(2).and_then(Json::as_str).filter(|c| HIGHLIGHT_COLORS.contains(c)).unwrap_or("yellow");
+            json!([a[0], a[1], color])
+        }
+        _ => h.clone(),
+    }).collect());
+    set_non_empty(o, "highlights", highlights);
+    let images = o.get("images").and_then(Json::as_array).map(|l| l.iter().map(|i| map_object(i, normalize_image)).collect());
+    set_non_empty(o, "images", images);
+    let widgets = o.get("widgets").and_then(Json::as_array).map(|l| l.iter().map(|w| map_object(w, normalize_widget)).collect());
+    set_non_empty(o, "widgets", widgets);
+    let links = readable(o.get("links"), normalize_link);
+    set_non_empty(o, "links", links);
+    let tables = readable(o.get("tables"), normalize_table);
+    set_non_empty(o, "tables", tables);
+    let stamps = readable(o.get("stamps"), normalize_stamp);
+    set_non_empty(o, "stamps", stamps);
+    let checklist = readable(o.get("checklist"), normalize_checklist_mark);
+    set_non_empty(o, "checklist", checklist);
 }
 
 /// formatVersion 2's keys as a file has them: its version, `tags` always, and lists only when they hold something.
@@ -242,7 +248,7 @@ fn normalize_widget(widget: &Note) -> Note {
             .unwrap_or(if c.get("characters").and_then(Json::as_bool) == Some(true) { "characters".into() } else { "words".into() });
         let mut c = with(c, &[("whitespace", json!(true)), ("punctuation", json!(true)), ("blankLines", json!(false)),
             ("pattern", json!("")), ("ignoreCase", json!(false)), ("ignoreHeadings", json!(false)), ("ignoreCode", json!(false)),
-            ("ignoreCollapsed", json!(false)), ("ignoreTables", json!(false))]);
+            ("ignoreCollapsed", json!(false)), ("ignoreTables", json!(false)), ("ignoreChecklistWidgets", json!(false))]);
         c.insert("mode".into(), mode.into());
         c.remove("characters");
         c.remove("widgets");
@@ -250,10 +256,15 @@ fn normalize_widget(widget: &Note) -> Note {
     }
     if let Some(s) = widget.get("sum").and_then(Json::as_object) {
         out.insert("sum".into(), Json::Object(with(s, &[("endOfLine", json!(false)), ("ignoreTables", json!(true)),
-            ("ignoreCode", json!(true)), ("ignoreQuotes", json!(true)), ("ignoreHeadings", json!(false)), ("ignoreCollapsed", json!(false))])));
+            ("ignoreCode", json!(true)), ("ignoreQuotes", json!(true)), ("ignoreHeadings", json!(false)), ("ignoreCollapsed", json!(false)),
+            ("ignoreChecklistWidgets", json!(false))])));
     }
     if let Some(m) = widget.get("math").and_then(Json::as_object) {
         out.insert("math".into(), Json::Object(with(m, &[("fractions", json!(false)), ("improper", json!(false)), ("ignoreHeadings", json!(true))])));
+    }
+    if kind == "checklist" {
+        let content = widget.get("content").and_then(Json::as_object).cloned().unwrap_or_default();
+        out.insert("content".into(), Json::Object(normalize_content(content)));
     }
     if let Some(n) = widget.get("numlist").and_then(Json::as_object) {
         let mut n = n.clone();
@@ -268,6 +279,18 @@ fn normalize_widget(widget: &Note) -> Note {
         out.insert("numlist".into(), Json::Object(n));
     }
     out
+}
+
+/// A checklist widget's content: a note's `text`, with the lists that are on it only when they hold something.
+pub(crate) fn normalize_content(mut o: Note) -> Note {
+    if !o.get("text").is_some_and(Json::is_string) { o.insert("text".into(), "".into()); }
+    normalize_lists(&mut o);
+    for key in ["bold", "italic"] { let list = spans(o.get(key)); set_non_empty(&mut o, key, list); }
+    let tags = readable(o.get("tags"), normalize_tag);
+    set_non_empty(&mut o, "tags", tags);
+    tidy_lines(&mut o);
+    for key in ["styles", "anchors", "collapsed"] { let list = o.get(key).and_then(Json::as_array).cloned(); set_non_empty(&mut o, key, list); }
+    o
 }
 
 /// Each object in `list` as the Mac reads it, leaving out any it can't read. None when `list` isn't a list.

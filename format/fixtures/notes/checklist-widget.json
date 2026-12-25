@@ -1,0 +1,167 @@
+{
+  "bold" : [
+
+  ],
+  "collapsed" : [
+    1
+  ],
+  "color" : "yellow",
+  "createdAt" : "2026-11-22T16:49:16Z",
+  "font" : "sans",
+  "fontSize" : 14,
+  "formatVersion" : 2,
+  "id" : "00000000-0000-4000-8000-000000000012",
+  "italic" : [
+
+  ],
+  "modifiedAt" : "2026-11-23T09:05:00Z",
+  "pinned" : false,
+  "styles" : [
+    {
+      "level" : 1,
+      "line" : 0,
+      "style" : "heading"
+    }
+  ],
+  "tags" : [
+
+  ],
+  "text" : "Trip\n\t￼\n￼\n￼\n3 bags\n￼",
+  "widgets" : [
+    {
+      "content" : {
+        "bold" : [
+          [
+            4,
+            4
+          ]
+        ],
+        "highlights" : [
+          [
+            30,
+            8,
+            "green"
+          ]
+        ],
+        "images" : [
+          {
+            "alignment" : "left",
+            "file" : "0123456789abcdef0123456789abcdef.png",
+            "location" : 62,
+            "maxWidth" : 240
+          }
+        ],
+        "links" : [
+          {
+            "location" : 40,
+            "title" : "Book",
+            "url" : "https:\/\/example.com\/tickets"
+          }
+        ],
+        "stamps" : [
+          {
+            "date" : "2026-11-22T00:00:00Z",
+            "kind" : "today",
+            "location" : 55
+          },
+          {
+            "date" : "2026-11-23T09:05:00Z",
+            "kind" : "now",
+            "location" : 60
+          }
+        ],
+        "styles" : [
+          {
+            "checked" : false,
+            "line" : 0,
+            "style" : "checklist"
+          },
+          {
+            "checked" : false,
+            "line" : 2,
+            "style" : "checklist"
+          },
+          {
+            "checked" : true,
+            "line" : 3,
+            "style" : "checklist"
+          },
+          {
+            "checked" : false,
+            "line" : 4,
+            "style" : "checklist"
+          },
+          {
+            "checked" : true,
+            "line" : 5,
+            "style" : "checklist"
+          },
+          {
+            "checked" : false,
+            "line" : 6,
+            "style" : "checklist"
+          }
+        ],
+        "tags" : [
+          {
+            "location" : 9,
+            "name" : "shop"
+          }
+        ],
+        "text" : "Buy milk ￼\n\tthe oat one\nPack\n\tpassport\n\t￼ tickets\nCall ￼ by ￼\n￼"
+      },
+      "direction" : "down",
+      "kind" : "checklist",
+      "location" : 6
+    },
+    {
+      "content" : {
+        "styles" : [
+          {
+            "checked" : false,
+            "line" : 0,
+            "style" : "checklist"
+          }
+        ],
+        "text" : ""
+      },
+      "direction" : "down",
+      "kind" : "checklist",
+      "location" : 8
+    },
+    {
+      "content" : {
+        "sorted" : {
+          "by" : "due"
+        },
+        "styles" : [
+          {
+            "checked" : false,
+            "due" : "2027-01-01",
+            "line" : 0,
+            "style" : "checklist"
+          }
+        ],
+        "text" : "from a newer Goby"
+      },
+      "direction" : "down",
+      "doneSection" : false,
+      "kind" : "checklist",
+      "location" : 10
+    },
+    {
+      "direction" : "up",
+      "kind" : "sum",
+      "location" : 19,
+      "sum" : {
+        "endOfLine" : false,
+        "ignoreChecklistWidgets" : true,
+        "ignoreCode" : true,
+        "ignoreCollapsed" : false,
+        "ignoreHeadings" : false,
+        "ignoreQuotes" : true,
+        "ignoreTables" : true
+      }
+    }
+  ]
+}

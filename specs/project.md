@@ -31,7 +31,7 @@ Feature files are atomic: one feature each, with links to the features they touc
 The feature files, grouped:
 
 - **Notes and where they live:** [notes](features/notes.md), [note-states](features/note-states.md), [all-notes](features/all-notes.md), [pinning](features/pinning.md), [collapsed-notes](features/collapsed-notes.md), [reader-layout](features/reader-layout.md) (desktop), [settings](features/settings.md)
-- **Text:** [editing](features/editing.md), [formatting](features/formatting.md), [highlights](features/highlights.md), [headings](features/headings.md), [lists](features/lists.md), [checklists](features/checklists.md), [smart-checklists](features/smart-checklists.md), [numbered-lists](features/numbered-lists.md), [quotes](features/quotes.md), [code](features/code.md), [indentation](features/indentation.md), [folding](features/folding.md), [auto-pairing](features/auto-pairing.md), [multi-cursor](features/multi-cursor.md), [copy-and-paste](features/copy-and-paste.md), [break-out](features/break-out.md)
+- **Text:** [editing](features/editing.md), [formatting](features/formatting.md), [highlights](features/highlights.md), [headings](features/headings.md), [lists](features/lists.md), [checklists](features/checklists.md), [checklist-widget](features/checklist-widget.md), [numbered-lists](features/numbered-lists.md), [quotes](features/quotes.md), [code](features/code.md), [indentation](features/indentation.md), [folding](features/folding.md), [auto-pairing](features/auto-pairing.md), [multi-cursor](features/multi-cursor.md), [copy-and-paste](features/copy-and-paste.md), [break-out](features/break-out.md)
 - **Objects in the text:** [tags](features/tags.md), [links](features/links.md), [heading-links](features/heading-links.md), [linked-from](features/linked-from.md) (planned), [images](features/images.md), [image-cropping](features/image-cropping.md), [date-stamps](features/date-stamps.md), [tables](features/tables.md), [table-cells](features/table-cells.md)
 - **Widgets:** [widgets](features/widgets.md), [sum](features/sum.md), [count](features/count.md), [math](features/math.md), [paste-widget](features/paste-widget.md), [table-of-contents](features/table-of-contents.md), [graph](features/graph.md) (planned)
 - **Out of a note:** [export](features/export.md)
@@ -138,7 +138,7 @@ Changing the note format, the sync mapping, the protocol or the synced settings 
 
 ### Shared code
 
-One Rust core in `core/` for every app, holding a note's logic: loading and writing notes, the parsers, widgets, the editing rules and undo, the library of Automerge documents, the sync mapping and sync itself (protocol 3, on both ends: the server runs it through WebAssembly). Front ends are native on the Mac, iOS and Android, Qt on Windows and Linux, and the browser on the web; they draw and report what the person did, and never change a note except through the core. Its design rules and how to build it are in `core/README.md`; how it came about in [old/rust-core.md](old/rust-core.md) (finished 2026-12-23, released in 0.9). Building any app needs the Rust toolchain.
+One Rust core in `core/` for every app, holding a note's logic: loading and writing notes, the parsers, widgets, the editing rules and undo, the library of Automerge documents, the sync mapping and sync itself (protocol 3, on both ends: the server runs it through WebAssembly). Front ends are native on the Mac, iOS and Android, Win32 with RichEdit in Rust on Windows ([apps/windows.md](apps/windows.md)), GTK on Linux, and the browser on the web; they draw and report what the person did, and never change a note except through the core. Its design rules and how to build it are in `core/README.md`; how it came about in [old/rust-core.md](old/rust-core.md) (finished 2026-12-23, released in 0.9). Building any app needs the Rust toolchain.
 
 ## Versions
 
@@ -180,4 +180,5 @@ Merge only when Piper asks. Always `git merge --no-ff` (even when asked to fast-
 - 2026-12-21 — The host of the server's deployment is no longer named in the specs.
 - 2026-12-21 — The rename to Goby finished; its initiative moved to `old/`, with the name check that's left in "Getting it to testers".
 - 2026-12-21 — Testers get releases, not `main`: the Mac testers' script that built `main` is gone, and pushing ships nothing.
+- 2026-12-23 — Qt is dropped: Windows is built in Rust on Win32 and RichEdit (chosen after trials of it and WPF), and Linux with GTK.
 - 2026-12-23 — The Rust core initiative finished and moved to `old/` (every app and the server on the core, released in 0.9), with Windows still under way and iOS not started; the core's design rules moved to `core/README.md`.

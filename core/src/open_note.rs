@@ -142,6 +142,9 @@ impl Mirror {
 pub struct WidgetInput {
     pub location: u32,
     pub json: String,
+    /// For a checklist widget, whether its Done is folded (its line is), which Ignore Folded leaves out.
+    #[uniffi(default = false)]
+    pub done_folded: bool,
 }
 
 /// An object's text, where the U+FFFC standing for it is: a tag's, a date stamp's or a link chip's, as a heading
@@ -185,7 +188,8 @@ pub struct WidgetHighlight {
     pub sums: Vec<u32>,
 }
 
-/// A number in a table's cell that sums saw: the table's location, the cell, where in its text, and the sums.
+/// A number in a table's cell that sums saw: the table's location, the cell, where in its text, and the sums. In a
+/// checklist widget, the row is the line of its list, Done or not.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct WidgetTableHighlight {
     pub table: u32,
@@ -227,7 +231,7 @@ pub struct WidgetTerm {
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct WidgetDisplay {
     pub location: u32,
-    /// Its kind as its file has it (`sum`, `count`, `math`, `end`, `hr`, `paste`, `numlist`, `toc`; `wc` reads as
+    /// Its kind as its file has it (`sum`, `count`, `math`, `end`, `hr`, `paste`, `numlist`, `toc`, `checklist`; `wc` reads as
     /// `count`), or for a kind this version doesn't know, the kind it was written with.
     pub kind: String,
     /// Whether this version knows its kind. One it doesn't is shown as "Unknown Widget: <kind>".
@@ -293,18 +297,36 @@ pub struct WidgetResults {
 }
 
 /// What every widget shows in text read by `lines`: the core's records for `widgets::evaluate`'s results.
+/// A widget read from its JSON, and that JSON without a checklist's list.
+type ReadWidget = std::rc::Rc<(widgets::Widget, serde_json::Value)>;
+
+thread_local! {
+    /// The widgets `widget_results` was last given, by their JSON.
+    static READ: std::cell::RefCell<std::collections::HashMap<String, ReadWidget>> = Default::default();
+}
+
 fn widget_results(lines: &dyn widgets::Lines, widgets: Vec<WidgetInput>, tables: Vec<TableCells>, folded: Vec<TextSpan>, objects: Vec<ObjectText>) -> WidgetResults {
-    let jsons: Vec<serde_json::Value> = widgets.iter().map(|w| serde_json::from_str(&w.json).unwrap_or(serde_json::Value::Null)).collect();
-    let found: Vec<widgets::Widget> = widgets.iter().map(|w| {
-        widgets::Widget::from_json(w.location as usize, &serde_json::from_str(&w.json).unwrap_or(serde_json::Value::Null))
-    }).collect();
+    // Read again only when its JSON has changed: checklist widgets hold whole lists, and a keystroke changes one at most.
+    let read: Vec<ReadWidget> = READ.with(|last| {
+        let mut last = last.borrow_mut();
+        let read: Vec<ReadWidget> = widgets.iter().map(|w| last.get(&w.json).cloned().unwrap_or_else(|| {
+            let mut json = serde_json::from_str(&w.json).unwrap_or(serde_json::Value::Null);
+            let widget = widgets::Widget::from_json(0, &json);
+            if let Some(json) = json.as_object_mut() { json.remove("content"); }
+            std::rc::Rc::new((widget, json))
+        })).collect();
+        *last = widgets.iter().zip(&read).map(|(w, read)| (w.json.clone(), read.clone())).collect();
+        read
+    });
+    let found: Vec<widgets::Widget> = widgets.iter().zip(&read)
+        .map(|(w, read)| widgets::Widget { location: w.location as usize, done_folded: w.done_folded, ..read.0.clone() }).collect();
     let tables: std::collections::BTreeMap<usize, Vec<Vec<String>>> = tables.into_iter().map(|t| (t.location as usize, t.cells)).collect();
     let folded: Vec<Span> = folded.iter().map(|f| Span::new(f.location as usize, f.length as usize)).collect();
     let r = widgets::evaluate(lines, &found, &tables, &folded);
     let sums = |v: &[usize]| v.iter().map(|x| *x as u32).collect::<Vec<u32>>();
     let headings = if found.iter().any(|w| w.kind == widgets::Kind::Toc) { headings(lines, &objects) } else { Vec::new() };
     WidgetResults {
-        displays: found.iter().zip(&jsons).map(|(w, json)| display(w, json, &r, &headings)).collect(),
+        displays: found.iter().zip(&read).map(|(w, read)| display(w, &read.1, &r, &headings)).collect(),
         values: r.values.iter().map(|(location, text)| WidgetValue { location: *location as u32, text: text.clone() }).collect(),
         highlights: r.highlights.iter().map(|h| WidgetHighlight { range: h.range.into(), sums: sums(&h.sums) }).collect(),
         table_highlights: r.table_highlights.iter().map(|(spot, s)| WidgetTableHighlight {
@@ -360,7 +382,7 @@ fn display(w: &widgets::Widget, json: &serde_json::Value, r: &widgets::Results, 
     let named = json.get("kind").and_then(serde_json::Value::as_str).unwrap_or("");
     let kind = match w.kind {
         Kind::Sum => "sum", Kind::Count => "count", Kind::Math => "math", Kind::End => "end", Kind::Hr => "hr",
-        Kind::Paste => "paste", Kind::Numlist => "numlist", Kind::Toc => "toc", Kind::Unknown => named,
+        Kind::Paste => "paste", Kind::Numlist => "numlist", Kind::Toc => "toc", Kind::Checklist => "checklist", Kind::Unknown => named,
     };
     let paste = json.get("paste");
     let detail = match w.kind {
@@ -859,7 +881,7 @@ mod tests {
     #[test]
     fn paste_widgets_insert_or_overwrite() {
         use PastePiece::*;
-        let paste = |location, json: &str| WidgetInput { location, json: json.into() };
+        let paste = |location, json: &str| WidgetInput { location, json: json.into(), done_folded: false };
         let existing = |location, length| Existing { span: TextSpan { location, length } };
         let copied = |first_line, style_of| Copied { first_line, style_of };
         // Inserting going up: a line below the widget, at its indentation.
@@ -897,7 +919,7 @@ mod tests {
         let text = "\u{1F600} Plan \u{FFFC} \n\u{FFFC}\n```\nCode\n```\n\u{FFFC}\nLater";
         let h = |location, level| ParagraphStyle { location, style: "heading".into(), level, done: false, numbering: None, ends_lists: false };
         let n = OpenNote::new(text.into(), vec![h(0, 1), h(17, 2), h(26, 2), h(28, 3)]);
-        let toc = vec![WidgetInput { location: 11, json: r#"{"kind": "toc"}"#.into() }];
+        let toc = vec![WidgetInput { location: 11, json: r#"{"kind": "toc"}"#.into(), done_folded: false }];
         let r = n.widgets(toc, vec![], vec![], vec![ObjectText { location: 8, text: "#work".into() }]);
         assert_eq!(r.headings, vec![
             TocEntry { level: 1, text: "\u{1F600} Plan #work".into(), location: 0 },
@@ -916,8 +938,8 @@ mod tests {
         heading.level = 1;
         let n = OpenNote::new(text.into(), vec![heading, style(10, "bullet")]);
         let widgets = vec![
-            WidgetInput { location: 0, json: r#"{"kind": "math", "direction": "down"}"#.into() },
-            WidgetInput { location: 19, json: r#"{"kind": "sum", "direction": "up", "sum": {"endOfLine": true}}"#.into() },
+            WidgetInput { location: 0, json: r#"{"kind": "math", "direction": "down"}"#.into(), done_folded: false },
+            WidgetInput { location: 19, json: r#"{"kind": "sum", "direction": "up", "sum": {"endOfLine": true}}"#.into(), done_folded: false },
         ];
         let r = n.widgets(widgets, vec![], vec![], vec![]);
         // Math leaves headings out; the item's answer is drawn after its `=`, and the sum adds it up.
@@ -933,10 +955,10 @@ mod tests {
     fn widgets_are_displayed_without_pixels() {
         let n = OpenNote::new("\u{FFFC}\n\u{FFFC}\n\u{FFFC}\n\u{FFFC}\nsome words".into(), vec![]);
         let widgets = vec![
-            WidgetInput { location: 0, json: r#"{"kind": "wc", "direction": "down", "count": {"mode": "regex", "pattern": "("}}"#.into() },
-            WidgetInput { location: 2, json: r#"{"kind": "paste", "direction": "down", "paste": {"overwrite": true}}"#.into() },
-            WidgetInput { location: 4, json: r#"{"kind": "graph", "series": [1, 2]}"#.into() },
-            WidgetInput { location: 6, json: r#"{"kind": "end", "direction": "down"}"#.into() },
+            WidgetInput { location: 0, json: r#"{"kind": "wc", "direction": "down", "count": {"mode": "regex", "pattern": "("}}"#.into(), done_folded: false },
+            WidgetInput { location: 2, json: r#"{"kind": "paste", "direction": "down", "paste": {"overwrite": true}}"#.into(), done_folded: false },
+            WidgetInput { location: 4, json: r#"{"kind": "graph", "series": [1, 2]}"#.into(), done_folded: false },
+            WidgetInput { location: 6, json: r#"{"kind": "end", "direction": "down"}"#.into(), done_folded: false },
         ];
         let d = n.widgets(widgets, vec![], vec![], vec![]).displays;
         assert_eq!((d[0].kind.as_str(), d[0].detail.as_str(), d[0].value.as_str(), d[0].error), ("count", "(", "?", true));

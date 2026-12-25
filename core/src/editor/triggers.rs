@@ -18,7 +18,7 @@ impl Editor {
         let data = c.lines[line].clone();
         let rest_empty = caret == c.end(line);
 
-        if typed == " " && !data.has_marker() {
+        if typed == " " && !data.has_marker() && !self.is_checklist {
             if !self.is_cell && let Some(numbered) = self.typed_numbered(&lead[..lead.len() - 1], line) {
                 return Some(self.convert(line, start, caret, Some(numbered), run));
             }
@@ -33,7 +33,7 @@ impl Editor {
             _ if data.name() == "quote" => None,
             "* " | "- " if !self.is_cell => Some(style("bullet")),
             "-[" | "- [" => Some(json!({"style": "checklist", "checked": false})),
-            "> " => Some(style("quote")),
+            "> " if !self.is_checklist => Some(style("quote")),
             "[" if data.name() == "bullet" && dash_bullet == Some(start) => Some(json!({"style": "checklist", "checked": false})),
             _ => None,
         };

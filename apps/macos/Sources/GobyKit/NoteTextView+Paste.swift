@@ -57,8 +57,9 @@ extension NoteTextView {
 
     /// Starts watching the clipboard while the note is open on screen and holds a `:paste`,
     /// and stops otherwise. What's on the clipboard already when watching starts is never pasted.
-    func updateClipboardWatch() {
-        let count = pasteWidgetCount
+    /// (`known`: how many there are, when they've just been counted.)
+    func updateClipboardWatch(known: Int? = nil) {
+        let count = known ?? pasteWidgetCount
         let wanted = isEditable && window != nil && count > 0
         PasteMenuBar.shared.report(self, count: wanted ? count : 0)
         guard wanted != clipboardWatch.isRunning else { return }

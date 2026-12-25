@@ -41,6 +41,10 @@ import kotlin.math.roundToInt
 /** An object on a U+FFFC: its saved JSON (so unknown keys survive), drawn by the editor's renderer. */
 class ObjectSpan(var obj: Obj) : ReplacementSpan() {
     var renderer: ObjectRenderer? = null
+    /** How tall a checklist widget's view is, which its line makes room for. */
+    var height = 0
+    /** The width its line's margin takes from an image (its indentation, and its marker's room). */
+    var inset = 0
 
     override fun getSize(paint: Paint, text: CharSequence?, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int =
         renderer?.size(this, paint, start, fm) ?: paint.measureText("\uFFFC").toInt()
@@ -57,7 +61,7 @@ data class EditorColors(
 )
 
 /** Draws the objects in one editor. Sizes are Material's, in dp; a point is a dp. */
-class ObjectRenderer(private val density: Float, private val availableWidth: () -> Int) {
+class ObjectRenderer(private val density: Float, private val viewWidth: () -> Int) {
     companion object {
         /** Image formats Android doesn't show: kept as they are, and shown as their type. */
         private val UNSHOWN = setOf("tiff", "tif", "pdf", "svg")
@@ -68,6 +72,12 @@ class ObjectRenderer(private val density: Float, private val availableWidth: () 
     var colors = EditorColors(0xFF000000.toInt(), 0xFF555555.toInt(), 0xFF888888.toInt(), 0x22000000, 0xFF6750A4.toInt(), 0x14000000, 0x61000000, 0x1F000000)
     /** Numbered items' labels, by where their line's text starts (drawn by the Styler's `LineMarker`). */
     var numberLabels: Map<Int, String> = emptyMap()
+    /** False in a checklist widget, where nothing folds. */
+    var folds = true
+    /** How wide the text is, when it's known before the view is laid out. */
+    var fixedWidth: Int? = null
+    /** Lines drawn faded, by where they start: a Done's that aren't done themselves. */
+    var faded: Set<Int> = emptySet()
     var noteTitle: (String) -> String? = { null }
     /** What the widgets show and math's answers, worked out by the Styler after every change. */
     var results = WidgetEngine.Results()
@@ -81,6 +91,7 @@ class ObjectRenderer(private val density: Float, private val availableWidth: () 
     /** The display spans the Styler set for the whole note last time ([Display.whole]). */
     var wholeSpans: List<Display> = emptyList()
 
+    private fun availableWidth() = fixedWidth ?: viewWidth()
     private fun dp(v: Float) = v * density
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val label = TextPaint(Paint.ANTI_ALIAS_FLAG)
@@ -138,8 +149,8 @@ class ObjectRenderer(private val density: Float, private val availableWidth: () 
 
     fun size(span: ObjectSpan, paint: Paint, start: Int, fm: Paint.FontMetricsInt?): Int {
         val o = span.obj
-        if (isBlock(o)) {
-            val box = blockSize(o, paint)
+        if (isBlock(o) || o.isChecklist) {
+            val box = if (o.isChecklist) blockWidth() to span.height else blockSize(o, paint, span.inset)
             if (fm != null) {
                 fm.ascent = -box.second; fm.top = fm.ascent
                 fm.descent = (paint.descent() + dp(4f)).toInt(); fm.bottom = fm.descent
@@ -157,11 +168,11 @@ class ObjectRenderer(private val density: Float, private val availableWidth: () 
     }
 
     /** The width a block (an image, say) has to fit in. */
-    fun blockWidth() = max(availableWidth() - dp(2f).toInt(), dp(48f).toInt())
+    fun blockWidth(inset: Int = 0) = max(availableWidth() - inset - dp(2f).toInt(), dp(48f).toInt())
 
     /** The width and height of a block (an image, table or rule): always the whole line, so it can be aligned. */
-    private fun blockSize(o: Obj, paint: Paint): Pair<Int, Int> {
-        val width = max(availableWidth() - dp(2f).toInt(), dp(48f).toInt())
+    private fun blockSize(o: Obj, paint: Paint, inset: Int): Pair<Int, Int> {
+        val width = blockWidth(inset)
         return when (o) {
             is Obj.Image -> width to imageRect(o.json, width).height().toInt()
             is Obj.Table -> width to table(o.json, paint).height
@@ -172,12 +183,14 @@ class ObjectRenderer(private val density: Float, private val availableWidth: () 
     fun draw(span: ObjectSpan, c: Canvas, start: Int, x: Float, top: Int, y: Int, bottom: Int, paint: Paint) {
         val o = span.obj
         when {
+            // Its view draws it.
+            o.isChecklist -> {}
             o is Obj.Widget && o.json.str("kind") == "hr" -> {
                 fill.color = colors.divider
                 val mid = (top + y) / 2f
                 c.drawRect(x, mid - density / 2, x + availableWidth() - dp(2f), mid + density / 2, fill)
             }
-            o is Obj.Image -> drawImage(o.json, c, x, y - blockSize(o, paint).second.toFloat())
+            o is Obj.Image -> drawImage(o.json, c, x, y - blockSize(o, paint, span.inset).second.toFloat(), blockWidth(span.inset))
             o is Obj.Table -> drawTable(o.json, c, x, (y - table(o.json, paint).height).toFloat(), paint)
             else -> drawChip(o, c, x, y, paint, start)
         }
@@ -311,8 +324,7 @@ class ObjectRenderer(private val density: Float, private val availableWidth: () 
         return RectF(left, 0f, left + w, h)
     }
 
-    private fun drawImage(image: JsonObject, c: Canvas, x: Float, top: Float) {
-        val width = max(availableWidth() - dp(2f).toInt(), dp(48f).toInt())
+    private fun drawImage(image: JsonObject, c: Canvas, x: Float, top: Float, width: Int) {
         val r = imageRect(image, width).apply { offset(x, top) }
         val bg = when (image.str("background")) {
             "white" -> 0xFFFFFFFF; "light" -> 0xFFD9D9D9; "gray" -> 0xFF8C8C8C; "dark" -> 0xFF404040; "black" -> 0xFF000000; else -> null

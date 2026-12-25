@@ -28,7 +28,7 @@ enum SyncedSettings {
             read: { ($0 as? [String]).map { $0.filter { Settings.AutoPair(rawValue: $0) != nil } } }),
         Key(name: "spellChecking", defaultsKey: "disableSpellcheck", read: bool,
             toDefaults: { !($0 as! Bool) }, fromDefaults: { ($0 as? Bool).map(!) }),
-        Key(name: "smartChecklists", defaultsKey: "smartChecklists", read: bool),
+        Key(name: "autoChecklistWidgets", defaultsKey: "autoChecklistWidgets", read: bool),
         Key(name: "codeLineNumbers", defaultsKey: "codeLineNumbers", read: bool),
         Key(name: "stickyHeadings", defaultsKey: "stickyHeadings", read: bool),
         Key(name: "widgetAliases", defaultsKey: "widgetAliases", read: strings),

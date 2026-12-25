@@ -10,7 +10,7 @@ The basics of typing in a note, shared by every other text feature.
 - **Find** within a note, with the platform's find.
 - **Room past the end.** A note can always be scrolled a little past its last line, and typing near the bottom scrolls the caret into comfortable view, the same way moving the caret does.
 - **Delete a line and everything nested under it** in one step.
-- **Joining lines:** Backspace at the start of a line (once it has no style or indent of its own left to take off) joins it to the line above, which keeps its own style, even when it was empty.
+- **Joining lines:** Backspace at the start of a line (once it has no indentation or style of its own left to take off, in that order) joins it to the line above, which keeps its own style, even when it was empty.
 - **Moving text and images by dragging,** where the platform drags: within a note or into another, moving or (with a modifier) copying, keeping formatting, links and image settings. Images land between paragraphs; text lands where the caret shows. Dragged into another app it's always a copy.
 - Typing stays quick in long notes: a keystroke's work mustn't grow with the length of the note.
 
@@ -22,3 +22,4 @@ The basics of typing in a note, shared by every other text feature.
 - 2026-12-05 — The text style list names all six heading levels, and a new style replaces a line's old one ([formatting](formatting.md), "Formatting and text styles").
 - 2026-12-05 — Typing triggers throw their characters away, except code fences.
 - 2026-12-06 — Joining a line to the one above with Backspace keeps the above line's style, even when it was empty.
+- 2026-12-24 — Backspace at the start of a line takes off its indentation before its style, with what's nested under it (it was the style first).

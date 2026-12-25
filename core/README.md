@@ -11,10 +11,10 @@ A note's logic, written once in Rust, for every app, on which every app's front 
 
 - **`core/`**, one Rust crate (or a few), with bindings:
   - **UniFFI** for Swift (Mac, iOS) and Kotlin (Android).
-  - **`cxx`** for Qt (Windows, Linux), since UniFFI doesn't generate C++ (decided 2026-12-14, [windows.md](../specs/apps/windows.md), decision 3).
+  - **None** for Windows, whose front end is in Rust and calls the core directly (decided 2026-12-23, [windows.md](../specs/apps/windows.md), decision 3). `cxx` (`core/cxx`) serves the Qt app until that's deleted.
   - **wasm-bindgen** for the browser ([web](../specs/apps/web.md)) and for the server, which runs on Node.
 - **Native front ends** on the Mac (AppKit), iOS (UIKit) and Android (the custom `EditText`), because the editor is the product. Text input, keyboards, accessibility and the platform's look are where cross-platform toolkits fall short, and worst on phones.
-- **Windows and Linux** share one Qt front end ([Windows](../specs/apps/windows.md), [Linux](../specs/apps/linux.md)). Qt isn't used on the Mac, phones or the web.
+- **Windows** has a Win32 front end in Rust, with RichEdit for text ([Windows](../specs/apps/windows.md)); **Linux** will have a GTK one of its own ([Linux](../specs/apps/linux.md)). Qt isn't used on the Mac, phones or the web.
 - **The web** is the core built to WebAssembly, with a browser editor ([web.md](../specs/apps/web.md)).
 - **The format's fixtures** (`format/fixtures`) are the core's conformance tests. The format's rules don't change: unknown data is kept and written back unchanged.
 
@@ -54,7 +54,7 @@ Android also needs an NDK (Android Studio ▸ SDK Manager ▸ SDK Tools ▸ NDK)
 - **mac:** `build/apple/GobyCoreFFI.xcframework` (a static library) and the Swift bindings in `apps/macos/Sources/GobyRust/`. The Mac's `scripts/build.sh` and `scripts/check-all.sh` run it first, since SwiftPM won't load the package without the XCFramework.
 - **android:** `.so` files and Kotlin bindings in `apps/android/app/build/rust/`, plus this computer's library for the JVM unit tests. Gradle runs it before every build (`buildRustCore`).
 - **wasm:** `build/wasm/`, for Node (the server).
-- **Windows and Linux** build `cxx/` (the `goby-core-cxx` crate, the `cxx` bridge for Qt) from `apps/desktop/`'s CMake, through corrosion; it isn't built by the commands above.
+- **Windows** builds the core as a crate of the app's (`apps/windows/`). The Qt app builds `cxx/` (the `goby-core-cxx` crate, the `cxx` bridge for Qt) from `apps/desktop/`'s CMake, through corrosion; it isn't built by the commands above.
 
 ## Tests
 

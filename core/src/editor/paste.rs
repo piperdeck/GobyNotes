@@ -141,7 +141,8 @@ impl Editor {
         self.importing(|o| markdown::import_content(Content::from_note(note), &ImportOptions { first_line, widget_chars: o.widget_chars.clone(), kinds: Vec::new(), ..*o }))
     }
 
-    fn paste_content(&mut self, mut p: Content, sel: Span, mode: FirstLine) -> Option<(Span, Run)> {
+    fn paste_content(&mut self, mut p: Content, mut sel: Span, mut mode: FirstLine) -> Option<(Span, Run)> {
+        if self.is_checklist { (p, sel, mode) = self.as_items(p, sel, mode); }
         if p.text.is_empty() { return if sel.length > 0 { self.delete_backward(sel) } else { None }; }
         let ends_line = p.text.last() == Some(&NEWLINE);
         let (range, _) = self.paste_place(sel, ends_line);

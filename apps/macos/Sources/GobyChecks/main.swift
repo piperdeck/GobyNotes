@@ -79,13 +79,15 @@ MainActor.assumeIsolated {
     var ran = 0
     // Most checks were written when widgets started with a colon, which the setting can still choose.
     NoteWidget.character = ":"
+    // And for checklists that are ordinary lines (`ChecklistWidgetTests` turns widgets on).
+    Settings.shared.autoChecklistWidgets = false
     LinkChipTests.stubLookups()  // Checks never look pages up on the network.
     // For finding every failure while some checks crash: names to skip, one per line, and each name to stderr first.
     let skip = Set((ProcessInfo.processInfo.environment["GOBY_SKIP"] ?? "").split(separator: "\n").map(String.init))
     let trace = ProcessInfo.processInfo.environment["GOBY_TRACE"] != nil
     // And where to carry on from after one crashed: the check after the one named.
     var waiting = ProcessInfo.processInfo.environment["GOBY_AFTER"]
-    for (name, body) in allChecks + syncedSettingsChecks + coreHostChecks + appChecks + featureChecks + linkChecks + imageChecks + cropChecks + dragChecks + widgetChecks + pasteChecks + foldChecks + tableChecks + tableFormattingChecks + tableImageChecks + tableLinkChecks + exportChecks + collapseChecks + hrChecks + quoteChecks + tagChecks + mathHelperChecks + highlightChecks + stampChecks + multiCursorChecks + tableMultiCursorChecks + headingLinkChecks + numlistChecks + smartChecklistChecks + formatChecks + tocChecks + bugs7Checks + auditChecks + tableWidgetChecks + backAndForthChecks + bugs8Checks + bugs9Checks + conformanceChecks + liveEditChecks + textEditChecks + indentationChecks + stickyHeadingChecks + readerLayoutChecks + legacyMigrationChecks + coreChecks where filter.map({ name.contains($0) }) ?? true {
+    for (name, body) in allChecks + syncedSettingsChecks + coreHostChecks + appChecks + featureChecks + linkChecks + imageChecks + cropChecks + dragChecks + widgetChecks + pasteChecks + foldChecks + tableChecks + tableFormattingChecks + tableImageChecks + tableLinkChecks + exportChecks + collapseChecks + hrChecks + quoteChecks + tagChecks + mathHelperChecks + highlightChecks + stampChecks + multiCursorChecks + tableMultiCursorChecks + headingLinkChecks + numlistChecks + checklistWidgetChecks + formatChecks + tocChecks + bugs7Checks + auditChecks + tableWidgetChecks + backAndForthChecks + bugs8Checks + bugs9Checks + conformanceChecks + liveEditChecks + textEditChecks + indentationChecks + stickyHeadingChecks + readerLayoutChecks + legacyMigrationChecks + coreChecks where filter.map({ name.contains($0) }) ?? true {
         if let after = waiting { if name == after { waiting = nil }; continue }
         if skip.contains(name) { continue }
         if trace { FileHandle.standardError.write(Data("▶ \(name)\n".utf8)) }

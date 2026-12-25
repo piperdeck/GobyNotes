@@ -6,7 +6,7 @@ Pictures in a note, kept exactly as they were added.
 
 - Paste an image (a screenshot, an image copied from a browser, image files), drag one in, or pick one with the platform's picker or camera.
 - PNG, JPEG, GIF, HEIC, WebP, TIFF, PDF and SVG. Animated GIFs, PNGs and WebPs play. A format a platform can't show is kept, with its settings, and shown as a placeholder.
-- Images sit on lines of their own, never beside text.
+- Images sit on lines of their own, never beside text. A line's marker (a checkbox, say) is level with the top of its image.
 
 ## Size and look
 
@@ -33,3 +33,4 @@ Pictures in a note, kept exactly as they were added.
 - 2026-11-28 — Cropping. Images stop piling up in memory.
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
 - 2026-12-04 — With reader layout, images can be wider than the column, and filling the width fills the column (Mac).
+- 2026-12-24 — A checkbox or other marker is level with the top of its image, not the bottom (Mac first). Images can be in checklist widgets.
