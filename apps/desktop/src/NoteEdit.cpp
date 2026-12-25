@@ -29,7 +29,7 @@ namespace {
 goby::EditSettings settings() {
     // shortcut: the defaults until Settings exists (decision 19's smart quotes, the pairs turned off one by one).
     return goby::EditSettings{rust::String("([{<\"'`"), rust::String(), false, rust::String(),
-                                  QDateTime::currentDateTime().offsetFromUtc() / 60, false};
+                                  QDateTime::currentDateTime().offsetFromUtc() / 60};
 }
 
 // What the list was put away for: the word for math's lists, which stay away while it's typed on, and for the rest
