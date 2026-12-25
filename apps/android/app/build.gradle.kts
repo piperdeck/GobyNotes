@@ -11,9 +11,13 @@ val gobyVersion: String = runCatching {
         .maxByOrNull(::versionNumber)
 }.getOrNull() ?: "0.0"
 
-// 0.8.1 → 8001: Play needs each upload's versionCode higher than the last, and at least 1.
-fun versionNumber(version: String): Int =
-    version.split(".").map(String::toInt).let { v -> v.getOrElse(0) { 0 } * 1_000_000 + v.getOrElse(1) { 0 } * 1_000 + v.getOrElse(2) { 0 } }
+// Each part as two digits, joined: 0.9.1 → 00 09 01 → 901. Play needs each upload's versionCode higher than the last.
+fun versionNumber(version: String): Int {
+    val parts = version.split(".").map(String::toInt)
+    require(parts.size <= 3 && parts.all { it in 0..99 }) { "Version $version: up to 3 parts, each 0–99, for versionCode" }
+    return parts.plus(listOf(0, 0, 0)).take(3).fold(0) { code, part -> code * 100 + part }
+}
+check(versionNumber("0.9") == 900 && versionNumber("0.9.1") == 901 && versionNumber("1.0") == 10000 && versionNumber("99.99.99") == 999999)
 
 android {
     namespace = "app.gobynotes.android"
