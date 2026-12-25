@@ -12,6 +12,7 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 ### Bugs
 
 - An edit made the moment a note first arrived from another device could wait to reach the others until the note changed again.
+- Someone who'd just closed a note, or paused syncing it, could still be shown as being in it.
 
 ### Tweaks
 

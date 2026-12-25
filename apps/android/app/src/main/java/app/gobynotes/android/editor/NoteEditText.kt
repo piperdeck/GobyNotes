@@ -1422,6 +1422,15 @@ class NoteEditText(context: Context) : EditText(context) {
         return true
     }
 
+    /** Return, Backspace and other keys a keyboard app sends are done at once, as the text it commits is: Android queues
+     * them, so a letter typed right after a Return went in before it. One the note doesn't take goes Android's way. */
+    override fun onCreateInputConnection(outAttrs: android.view.inputmethod.EditorInfo): android.view.inputmethod.InputConnection? {
+        val connection = super.onCreateInputConnection(outAttrs) ?: return null
+        return object : android.view.inputmethod.InputConnectionWrapper(connection, false) {
+            override fun sendKeyEvent(event: android.view.KeyEvent) = dispatchKeyEvent(event) || super.sendKeyEvent(event)
+        }
+    }
+
     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
         if (!readOnly && !event.isCtrlPressed) {
             when {

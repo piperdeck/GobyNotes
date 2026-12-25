@@ -7,6 +7,8 @@ Goby for Android (called Stickler until 2026-12-21) shares its version line with
 ### Bugs
 
 - An edit made the moment a note first arrived from another device could wait to reach the others until the note changed again.
+- Someone who'd just closed a note, or paused syncing it, could still be shown as being in it.
+- A letter typed right after Return could end up before the new line.
 - Opening a note with a Done section no longer rewrites its checklists, which could double their lines when two devices opened the note at about the same time.
 
 ### Tweaks
