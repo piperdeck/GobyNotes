@@ -191,7 +191,8 @@ pub fn label(o: &Placed, widget: Option<&WidgetDisplay>) -> String {
         "tags" => format!("#{}", get("name")),
         "stamps" => stamp(get("date"), get("kind") == "today").unwrap_or_else(|| get("date").into()),
         "links" => (if get("title").is_empty() { get("url") } else { get("title") }).into(),
-        "checklist" => get("text").into(),
+        // (An old Done section's marks, in a note that can only be read.)
+        "checklist" => (if get("kind") == "done" { "Done" } else { get("text") }).into(),
         "images" => format!("Image: {}", get("file")),
         "widgets" => match widget {
             None => get("kind").into(),

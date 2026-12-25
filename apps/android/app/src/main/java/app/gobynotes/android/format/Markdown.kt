@@ -41,7 +41,7 @@ sealed class Obj {
     data class Widget(override val json: JsonObject) : Obj()
     data class Table(override val json: JsonObject) : Obj()
     data class Stamp(override val json: JsonObject) : Obj()
-    /** Smart checklists: a Done section's header, or a copy of an item. */
+    /** A Done section's header, or a copy of an item in one, from before checklist widgets, in a note that can only be read here. */
     data class Check(override val json: JsonObject) : Obj()
     /** A tag: `{name}` (specs/features/tags.md). */
     data class Tag(override val json: JsonObject) : Obj()

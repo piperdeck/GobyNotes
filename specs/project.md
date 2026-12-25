@@ -182,3 +182,4 @@ Merge only when Piper asks. Always `git merge --no-ff` (even when asked to fast-
 - 2026-12-21 — Testers get releases, not `main`: the Mac testers' script that built `main` is gone, and pushing ships nothing.
 - 2026-12-23 — Qt is dropped: Windows is built in Rust on Win32 and RichEdit (chosen after trials of it and WPF), and Linux with GTK.
 - 2026-12-23 — The Rust core initiative finished and moved to `old/` (every app and the server on the core, released in 0.9), with Windows still under way and iOS not started; the core's design rules moved to `core/README.md`.
+- 2026-12-25 — The checklist widgets initiative finished and moved to `old/` ([old/checklist-widgets.md](old/checklist-widgets.md)).

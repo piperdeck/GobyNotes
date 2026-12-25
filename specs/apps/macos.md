@@ -28,7 +28,7 @@ Public access in `GobyCore` was added by a compiler-error-driven script, so some
 - **`GobyApp`**: the app delegate and main menu.
 - **`NotesController`**: owns every note and its window controller; opening, closing, archiving, trashing, the hourly trash purge, editing closed notes (an offscreen `NoteTextView`, for renaming tags across notes).
 - **`NoteWindowController`**: one note's window: the auto-hiding title bar and its buttons, collapse to a strip, pinning, sizing, the ⋯ menu, export, title. `NoteWindowController+Sync` adds the sync indicator and presence.
-- **`NoteTextView`**: the editor, an `NSTextView` subclass, split across `NoteTextView+*.swift` files by feature (Paste, Images, Tables, Widgets, Tags, Stamps, Numlists, SmartChecklists, MultiCursor, Highlights, TextEdits, Changes, Animation), with `NoteTextView+Editor.swift` its link to the core's editor and `NoteTextView+Core.swift` its mirror for structure.
+- **`NoteTextView`**: the editor, an `NSTextView` subclass, split across `NoteTextView+*.swift` files by feature (Paste, Images, Tables, Widgets, Tags, Stamps, Numlists, DoneItems, MultiCursor, Highlights, TextEdits, Changes, Animation), with `NoteTextView+Editor.swift` its link to the core's editor and `NoteTextView+Core.swift` its mirror for structure.
 - **`NoteLayoutManager`**: custom drawing: hidden heading marks and folded text (null or zero-advance glyphs), quote bars, thread lines, chevrons, the ⋯ of folded lines, code backgrounds and line numbers, number highlights, math answers and terms.
 - **`NoteStyler`** (in `NoteStyle.swift`): derives every display attribute from the text after each edit.
 - **`NoteDocument`**: converts between a `Note` and the text storage (attachments, ranges), and to and from the clipboard.
@@ -39,8 +39,8 @@ Public access in `GobyCore` was added by a compiler-error-driven script, so some
 
 - **What's shown is derived.** A note's content is the core's editor's (next point), and the text storage is its copy on screen. Structure is the plain text (`format/NoteFormat.md`, "Text"); every display attribute (fonts, indents, quote bars, code, tags, heading marks hidden) is derived from it by `NoteStyler` after each edit. Objects are `NSTextAttachment`s on U+FFFC; `BlockAttachment` is the protocol for line objects (images, widgets, tables).
 - **The core's editor decides what an edit does** (`NoteTextView+Editor.swift`; [edit-api.md](../old/edit-api.md), "Phase 5"). The view sends what the person did (`perform`) and makes the changes it gives back (`apply`). What AppKit or the app's own code changes in the text storage (inside `shouldChangeText` … `didChangeText`) is recorded in the core as it is. The core keeps undo; `NoteUndoManager` is the window's undo manager, and `beginUndoGrouping`, `asSeparateUndoStep` and the end of the event part the steps of edits the view made. Changes to a line's data or an object that aren't text edits call `recordLine` or `recordObject`. In a debug build `verifyCore` compares the two after every edit, and the checks fail on a mismatch.
-- **After an edit** (`flushRestyle`): restyle, then folds, numbered lists, anchors, widgets, tables and checklist display. Putting smart checklists in order is the core's, in the edit's own undo step.
-- **Text edits** (`NoteTextView+TextEdits.swift`): an edit inside one line's text that leaves the line's shape alone (indent, marker, heading marks, fence, empty or not) restyles only that line and skips the whole-note passes. Anything else is structural and recomputes everything. Done sections and headings are cached between edits.
+- **After an edit** (`flushRestyle`): restyle, then folds, numbered lists, anchors, widgets and tables.
+- **Text edits** (`NoteTextView+TextEdits.swift`): an edit inside one line's text that leaves the line's shape alone (indent, marker, heading marks, fence, empty or not) restyles only that line and skips the whole-note passes. Anything else is structural and recomputes everything. Headings are cached between edits.
 - **Derived values outside the text storage:** number highlights, math answers and terms live in `NoteLayoutManager`, drawn from the widget engine's results, so they don't edit the text and throw away layout. Room for an answer or a ⋯ is kerning, changed only where it changes.
 - **Each edit goes into the library as it's made:** a window's core editor is the library's (`NoteStore.library.open`), which writes each input into the note's documents on its writer thread. Changes from elsewhere come in through `catchUp` (`NoteTextView+Changes`). The window's own save, debounced, still writes the rest (its frame, color, pinning…); `savedContent` reads the note once per save.
 
@@ -103,7 +103,7 @@ Choices made without asking: the line length is in points, not characters; a sma
 
 ### Settings ([features/settings.md](../features/settings.md))
 
-**Design.** Goby ▸ Settings… (⌘,), a resizable window with sections that scroll when taller than it: **General** (auto-hide title bars, auto-pairing per pair, spell checking, smart checklists, code line numbers, sticky headings), all under Behavior, **Indenting** (Tab indents, or Tab types a tab with ⌥⌘→/⌥⌘← to indent), **Appearance** (Theme: light/dark/system, font families for sans, serif, mono and code, new notes' font, text size, color and size, with Size by Dragging…, and Reader Layout), **Widgets** (aliases, numbered list looks, date stamp formats), **Export** (the stylesheet path, Choose…, Show in Finder), **Sync**.
+**Design.** Goby ▸ Settings… (⌘,), a resizable window with sections that scroll when taller than it: **General** (auto-hide title bars, auto-pairing per pair, spell checking, automatically create checklist widgets, code line numbers, sticky headings), all under Behavior, **Indenting** (Tab indents, or Tab types a tab with ⌥⌘→/⌥⌘← to indent), **Appearance** (Theme: light/dark/system, font families for sans, serif, mono and code, new notes' font, text size, color and size, with Size by Dragging…, and Reader Layout), **Widgets** (aliases, numbered list looks, date stamp formats), **Export** (the stylesheet path, Choose…, Show in Finder), **Sync**.
 
 **Implementation.** `Settings` (user defaults; keys in `Settings.Keys`, and `format/Settings.md` names the synced ones), `SettingsWindow`, `NoteSizeWindow`, `SyncSettingsView`. `SyncedSettings` maps `format/Settings.md`'s keys to and from user defaults (`disableSpellcheck` the opposite way round, `numlistLevels` as JSON data, tag colors under `TagColors`); a change here sends only the keys that changed, and taking the account's re-reads `Settings` and tag colors.
 
@@ -149,7 +149,7 @@ Choices made without asking: the line length is in points, not characters; a sma
 
 **Design.** A bordered box in the text, with a ⋯ at its top right. Done has a chevron, its count and a ⋯, shown on hover; ✕ beside each done item. Escape in a list selects the whole widget.
 
-**Implementation.** `ChecklistView`, laid over the widget's character: its list is a `NoteTextView` on the core's list editor, and Done another that can't be edited. What's done in the list goes through the note's core (`inputAtChecklist`), so undo is the note's. `SmartChecklists.swift` and `ChecklistMark.swift` are only for showing old Done sections nobody has converted, and are to go. Checks: `ChecklistWidgetTests`.
+**Implementation.** `ChecklistView`, laid over the widget's character: its list is a `NoteTextView` on the core's list editor, and Done another that can't be edited. What's done in the list goes through the note's core (`inputAtChecklist`), so undo is the note's. `ChecklistMarks.swift` shows an old Done section's marks in a note that can only be read, as their text. Checks: `ChecklistWidgetTests`.
 
 ### Numbered lists ([features/numbered-lists.md](../features/numbered-lists.md))
 
@@ -367,3 +367,4 @@ Hovering a chip shows its address as a tooltip, in tables' cells too.
 - 2026-12-23 — Syncs over protocol 3 (rust-core step 7.6); an edit the text view makes itself (dictation, corrections) goes into the note as only what changed. See [long/2026-12-23-protocol-3.md](../long/2026-12-23-protocol-3.md).
 - 2026-12-23 — A gap noted: Settings ▸ Sync stuck on "Connecting…" once, after the server was replaced by 0.9, while syncs went through.
 - 2026-12-25 — Checklist widgets, in place of smart checklists. See [features/checklist-widget.md](../features/checklist-widget.md).
+- 2026-12-25 — The smart checklists code is gone. See [features/checklist-widget.md](../features/checklist-widget.md).

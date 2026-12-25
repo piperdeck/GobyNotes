@@ -447,7 +447,7 @@ public final class NoteStyle {
 enum NoteStyler {
     /// Attributes that survive a restyle. Underline is kept only so input-method marked text renders.
     static let preservedKeys: [NSAttributedString.Key] = [
-        .stBold, .stItalic, .stHighlight, .stStrikethrough, .stAutoCloser, .stCollapsed, .stFolded, .stAnchor, .stChecklistID, .stContextRow, .stLineStyle, .attachment, .underlineStyle, .underlineColor, .markedClauseSegment, .textAlternatives,
+        .stBold, .stItalic, .stHighlight, .stStrikethrough, .stAutoCloser, .stCollapsed, .stFolded, .stAnchor, .stContextRow, .stLineStyle, .attachment, .underlineStyle, .underlineColor, .markedClauseSegment, .textAlternatives,
     ]
 
     static func restyleAll(_ storage: NSTextStorage, style: NoteStyle) {
@@ -536,12 +536,10 @@ enum NoteStyler {
                                                   endsCodeBlock: endsCodeBlock, shift: inCodeBlock ? 0 : shift.offset,
                                                   markerRoom: prefix.marker != nil && prefix.markerLength == 0)
         let isFence = inCodeBlock && CodeParser.isFence(ns, prefix)
-        // A copy of an unchecked item in a Done section is as faded as the checked items there.
-        let isCopy = para.length > 0 && storage.attribute(.stContextRow, at: para.location, effectiveRange: nil) != nil
-            || !inCodeBlock && prefix.marker?.isCheckbox == true && prefix.contentRange.length > 0
-            && storage.attribute(.attachment, at: prefix.contentStart, effectiveRange: nil) is CopyAttachment
+        // An unchecked item shown in Done for what's under it is as faded as the checked items there.
+        let isContext = para.length > 0 && storage.attribute(.stContextRow, at: para.location, effectiveRange: nil) != nil
         let color = isFence ? Theme.codeDelimiter
-            : prefix.marker == .checked || isCopy ? Theme.checkedText : prefix.isQuote ? Theme.quoteText : Theme.text
+            : prefix.marker == .checked || isContext ? Theme.checkedText : prefix.isQuote ? Theme.quoteText : Theme.text
 
         var runs: [(NSRange, [NSAttributedString.Key: Any])] = []
         storage.enumerateAttributes(in: para, options: []) { attrs, run, _ in
@@ -597,7 +595,7 @@ enum NoteStyler {
             let after = prefix.contentStart >= NSMaxRange(para)
             let at = after ? prefix.contentStart - 1 : prefix.contentStart
             if at >= para.location {
-                storage.addAttribute(.stLineMarker, value: marker.rawValue | (prefix.indent << 4) | (isCopy ? NoteLayoutManager.fadedMarker : 0)
+                storage.addAttribute(.stLineMarker, value: marker.rawValue | (prefix.indent << 4) | (isContext ? NoteLayoutManager.fadedMarker : 0)
                                      | (after ? NoteLayoutManager.markerAfter : 0), range: NSRange(location: at, length: 1))
             }
         }

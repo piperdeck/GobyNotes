@@ -84,37 +84,28 @@ impl View {
         Ok(())
     }
 
-    fn on_done_item(&self, at: usize) -> bool {
-        let c = &self.ed.content;
-        self.done.iter().any(|s| at >= s.range.location && at < s.range.location + s.range.length && c.line_of(at) != s.header)
-    }
     /// Whether a caret there is drawn.
-    pub(crate) fn has_caret(&self, at: usize) -> bool { self.answer_chosen.is_none() && !self.on_done_item(at) }
+    pub(crate) fn has_caret(&self) -> bool { self.answer_chosen.is_none() }
 
-    /// The ⋯ after a line, folded or a Done header's.
+    /// The ⋯ after a folded line.
     pub fn dots(&self, line: usize) -> Option<D2D_RECT_F> {
         let c = &self.ed.content;
         let (x, y) = self.point(c.end(line))?;
         let m = y - self.look.at(c.lines[line].heading()) * 0.27;
         Some(rect(x + 5.0, m - 6.0, x + 27.0, m + 6.0))
     }
-    pub(crate) fn is_done_header(&self, line: usize) -> bool { self.done.iter().any(|s| s.header == line) }
-    /// Where a checked item's ✕ is, in a Done section.
+    /// Where a checked item's ✕ is, in a checklist widget's Done.
     pub fn cross(&self, line: usize) -> Option<D2D_RECT_F> {
         let c = &self.ed.content;
-        if let Some((_, context)) = self.rows.get(line) {
-            if *context || !c.lines[line].is_checkbox() { return None; }
-        }
-        // (A copy of an item above it isn't checked, so it has none.)
-        let checked = c.lines[line].style.as_ref().and_then(|s| s.get("checked")).and_then(|v| v.as_bool()) == Some(true);
-        if self.rows.is_empty() && (!checked || self.is_hidden(line) || !self.on_done_item(c.start(line))) { return None; }
+        let (_, context) = self.rows.get(line)?;
+        if *context || !c.lines[line].is_checkbox() { return None; }
         let y = self.point(c.content_start(line))?.1 - self.look.size * 0.27;
         let x = self.bounds().right;
         Some(rect(x - 8.0, y - 8.0, x + 8.0, y + 8.0))
     }
     pub(crate) fn circle(&self, line: usize) -> Option<D2D_RECT_F> {
         let c = &self.ed.content;
-        if !c.lines[line].is_checkbox() || self.is_done_header(line) { return None; }
+        if !c.lines[line].is_checkbox() { return None; }
         let (x, y) = self.point(c.content_start(line))?;
         let (x, y) = (x - MARKER / 2.0 - 1.0, y - self.look.size * 0.27);
         Some(rect(x - 11.0, y - 10.0, x + 11.0, y + 10.0))
@@ -141,8 +132,6 @@ impl View {
         let start = self.ed.content.start(k);
         let on = |r: Option<D2D_RECT_F>, much: f32| r.is_some_and(|r| x >= r.left - much && x < r.right + much && y >= r.top - much && y < r.bottom + much);
         let folded = self.folds.iter().any(|f| self.ed.content.line_of(f.0) == k);
-        if self.is_done_header(k) && on(self.dots(k), 3.0) { self.ask = Some(crate::window::Ask::Done(start)); return Ok(()); }
-        if on(self.cross(k), 0.0) { return self.act(Input::DeleteDoneItem { at: start }); }
         let beside = x < self.bounds().left && self.dots(k).is_some_and(|r| y >= r.top - 6.0 && y < r.bottom + 6.0);
         if self.foldable.contains(&k) && (beside || (folded && on(self.dots(k), 3.0))) { return self.toggle_fold(k, m.shift); }
         if on(self.circle(k), 0.0) { return self.act(Input::ToggleChecked { nested: m.shift, at: Some(start) }); }
@@ -170,8 +159,7 @@ impl View {
         let at = self.character(x, y);
         if self.spans().iter().any(|s| at >= s.location && at <= s.location + s.length) || self.answer_chosen.is_some() { return Ok(()); }
         let at = self.settled(at, at, false);
-        if !self.on_done_item(at) { self.set_cursors(&[(at, at)])?; }
-        Ok(())
+        self.set_cursors(&[(at, at)])
     }
     pub fn moved(&mut self, x: f32, y: f32, m: &Mods) -> Result<()> {
         match self.press { Press::Table { .. } => return self.table_moved(x, y), Press::Spots { .. } => return self.spots_moved(x, y), _ => {} }
@@ -216,10 +204,6 @@ impl View {
                     // A variable's name selected where it's set: a cursor everywhere it is, to rename it.
                     let uses: Vec<Ends> = self.ed.variable_uses(now).into_iter().map(|s| (s.location, s.location + s.length)).collect();
                     if !uses.is_empty() { self.set_cursors(&uses)?; }
-                } else if self.on_done_item(now.location) {
-                    // A click on a Done section's item leaves the caret where it was; its text can still be selected.
-                    let end = self.ed.content.text.len();
-                    self.select(before.1.min(end), before.1.min(end))?;
                 }
                 self.settle_beside()
             }
@@ -243,7 +227,7 @@ impl View {
     fn add_cursor(&mut self, at: usize, clicks: u32) -> Result<()> {
         self.ed.break_run();
         self.press = Press::Adding { from: None, before: vec![], dragged: false };
-        if self.on_done_item(at) || self.folds.iter().any(|f| at > f.0 && at < f.1) { return Ok(()); }
+        if self.folds.iter().any(|f| at > f.0 && at < f.1) { return Ok(()); }
         let was = self.cursors();
         if clicks > 1 {
             // The word, or for a triple-click the paragraph, in place of the caret the first click added.
@@ -265,6 +249,6 @@ impl View {
         let k = self.line_at(x, y);
         let on = |r: Option<D2D_RECT_F>| r.is_some_and(|r| x >= r.left && x < r.right && y >= r.top && y < r.bottom);
         x >= self.bounds().left && self.list_hit(self.bounds(), x, y).is_none() && !on(self.circle(k)) && !on(self.cross(k))
-            && !((self.is_done_header(k) || self.folds.iter().any(|f| self.ed.content.line_of(f.0) == k)) && on(self.dots(k)))
+            && !(self.folds.iter().any(|f| self.ed.content.line_of(f.0) == k) && on(self.dots(k)))
     }
 }

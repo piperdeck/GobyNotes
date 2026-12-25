@@ -91,7 +91,7 @@ public func coreNote(lines source: LineSource) -> OpenNote {
         case .numbered: name = "numbered"
         case nil: if prefix.heading > 0 { name = "heading" }
         }
-        styles.append(ParagraphStyle(location: UInt32(para.location), style: name, level: UInt32(prefix.heading), done: false, numbering: nil, endsLists: false))
+        styles.append(ParagraphStyle(location: UInt32(para.location), style: name, level: UInt32(prefix.heading), numbering: nil, endsLists: false))
     }
     return OpenNote(text: ns as String, styles: styles)
 }

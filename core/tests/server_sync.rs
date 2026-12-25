@@ -432,7 +432,7 @@ async fn typing_goes_up_as_it_happens() {
     until("the note on the phone", async || { phone_session.sync_now().await; phone.note(id.clone()).is_some() }).await;
 
     let settings = EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
-        widget_char: String::new(), widget_aliases: vec![], smart_checklists: false, auto_checklist_widgets: false };
+        widget_char: String::new(), widget_aliases: vec![], auto_checklist_widgets: false };
     let editor = mac.library.clone().open(id.clone(), settings).unwrap();
     for (i, c) in "Typed".chars().enumerate() {
         editor.input(EditInput::Type { text: c.to_string(), kinds: None }, vec![TextSpan { location: i as u32, length: 0 }]);
@@ -466,7 +466,7 @@ async fn typing_after_a_first_sync_is_kept() {
     *mac.settings.lock().unwrap() = "{}".into();
     mac.save_note(fixture);
     let settings = EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
-        widget_char: String::new(), widget_aliases: vec![], smart_checklists: false, auto_checklist_widgets: false };
+        widget_char: String::new(), widget_aliases: vec![], auto_checklist_widgets: false };
     let editor = mac.library.clone().open(id.clone(), settings).unwrap();
     editor.input(EditInput::Type { text: "A".into(), kinds: None }, vec![TextSpan { location: 0, length: 0 }]);
 
@@ -523,7 +523,7 @@ async fn edits_reach_a_device_signed_in_again() {
     mac2.library.load();
     *mac2.settings.lock().unwrap() = "{}".into();
     let settings = EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
-        widget_char: String::new(), widget_aliases: vec![], smart_checklists: false, auto_checklist_widgets: false };
+        widget_char: String::new(), widget_aliases: vec![], auto_checklist_widgets: false };
     let editor = mac2.library.clone().open(id.clone(), settings).unwrap();
     let second = start(&mac2).await;
     editor.input(EditInput::Type { text: "M".into(), kinds: None }, vec![TextSpan { location: 0, length: 0 }]);
@@ -560,7 +560,7 @@ async fn typing_on_two_devices_at_once_reaches_both_libraries() {
     until("the note on the other Mac", async || { other_session.sync_now().await; other.note(id.clone()).is_some() }).await;
 
     let settings = || EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
-        widget_char: String::new(), widget_aliases: vec![], smart_checklists: false, auto_checklist_widgets: false };
+        widget_char: String::new(), widget_aliases: vec![], auto_checklist_widgets: false };
     let editors = [mac.library.clone().open(id.clone(), settings()).unwrap(), other.library.clone().open(id.clone(), settings()).unwrap()];
     // Each types at the start of the note, a key every 8 ms, at the same time as the other.
     for i in 0..150u32 {
@@ -607,7 +607,7 @@ async fn typing_and_saving_tells_the_typing_device_nothing() {
     mac.disk.notices.lock().unwrap().clear();
 
     let settings = EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
-        widget_char: String::new(), widget_aliases: vec![], smart_checklists: false, auto_checklist_widgets: false };
+        widget_char: String::new(), widget_aliases: vec![], auto_checklist_widgets: false };
     let editor = mac.library.clone().open(id.clone(), settings).unwrap();
     for i in 0..60u32 {
         editor.input(EditInput::Type { text: "k".into(), kinds: None }, vec![TextSpan { location: i, length: 0 }]);

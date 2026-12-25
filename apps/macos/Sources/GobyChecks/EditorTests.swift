@@ -18,7 +18,6 @@ extension NoteTextView {
     var tables: [NoteTable] { v1Content.tables }
     var stamps: [NoteStamp] { v1Content.stamps }
     var anchors: [NoteAnchor] { v1Content.anchors }
-    var checklistMarks: [ChecklistMark] { v1Content.checklist }
 }
 
 extension Note {
@@ -152,8 +151,8 @@ final class Editor: NSObject, NSTextViewDelegate {
     func event(_ body: () -> Void) {
         undo.beginUndoGrouping()
         body()
-        // Checklists are put in order once an edit settles (in the app, just after it).
-        if view.checklistTidyScheduled { view.settleNativeEdits() }
+        // An edit of the view's own settles just after it in the app.
+        if view.settlingScheduled { view.settleNativeEdits() }
         undo.endUndoGrouping()
     }
 

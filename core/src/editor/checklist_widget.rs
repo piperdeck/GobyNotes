@@ -391,8 +391,7 @@ fn checklist_input(input: Input) -> Option<Input> {
             json.insert("location".into(), 0.into());
             Input::PasteNote { note: json!({"text": "\u{FFFC}", "images": [json]}).as_object().cloned().unwrap() }
         }
-        Input::SetHeading(_) | Input::ToggleCodeBlock | Input::DeleteDoneItem { .. } | Input::UncheckDone { .. } | Input::DeleteDone { .. }
-            | Input::ToggleFold { .. } | Input::Reveal | Input::InsertOperation { .. } | Input::InsertObject { .. } | Input::Table { .. }
+        Input::SetHeading(_) | Input::ToggleCodeBlock | Input::ToggleFold { .. } | Input::Reveal | Input::InsertOperation { .. } | Input::InsertObject { .. } | Input::Table { .. }
             | Input::MakeChecklist | Input::DissolveChecklist { .. } | Input::Checklist { .. } => return None,
         input => input,
     })

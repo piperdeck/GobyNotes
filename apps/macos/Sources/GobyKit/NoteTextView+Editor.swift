@@ -131,15 +131,15 @@ extension NoteTextView {
                             tabTypesTab: Settings.shared.tabKey == .typesTab, numberedFormats: formats, widgetChar: NoteWidget.character,
                             widgetAliases: Settings.shared.widgetAliases.flatMap { name, aliases in aliases.map { WidgetAlias(alias: $0, name: name) } }
                                 .sorted { ($0.name, $0.alias) < ($1.name, $1.alias) },
-                            smartChecklists: hasOldDoneSections, autoChecklistWidgets: autoChecklistWidgets)
+                            autoChecklistWidgets: autoChecklistWidgets)
     }
 
-    /// Gives the core the settings, if any has changed, making whatever the note needs for them (smart checklists).
+    /// Gives the core the settings, if any has changed.
     func updateCoreSettings() {
         let settings = coreSettings
         guard settings != sentSettings else { return }
         sentSettings = settings
-        apply(core.setSettings(settings: settings, selection: coreSelection))
+        core.setSettings(settings: settings)
     }
 
     /// Every cursor, the primary one first. One just past a collapsed line's ellipsis is at the end of what's hidden.
@@ -291,7 +291,7 @@ extension NoteTextView {
     /// Makes one of the core's changes to the text.
     private func make(_ c: TextChange, _ pool: inout AttachmentPool) {
         let range = NSRange(location: Int(c.location), length: Int(c.length))
-        let styles = c.lines.map { (style: Self.lineStyle($0), id: Self.checklistID($0), anchor: Self.anchor($0), folded: $0.folded) }
+        let styles = c.lines.map { (style: Self.lineStyle($0), anchor: Self.anchor($0), folded: $0.folded) }
         ownedStorage.enumerateAttribute(.attachment, in: range, options: []) { value, _, _ in
             if let attachment = value as? NSTextAttachment { pool.add(attachment) }
         }
@@ -325,7 +325,6 @@ extension NoteTextView {
             if whole.length > 0 {
                 text.addAttribute(.stLineStyle, value: line.style, range: whole)
                 if line.folded { text.addAttribute(.stCollapsed, value: true, range: whole) }
-                if let id = line.id { text.addAttribute(.stChecklistID, value: id, range: whole) }
                 if let anchor = line.anchor, end > from { text.addAttribute(.stAnchor, value: anchor, range: NSRange(location: from, length: end - from)) }
             }
             from = next
@@ -347,7 +346,6 @@ extension NoteTextView {
             let newline = LineParser.isNewline(ns.character(at: NSMaxRange(para) - 1)) ? 1 : 0
             give(para, .stLineStyle, line.style)
             give(para, .stCollapsed, line.folded ? true as NSNumber : nil)
-            give(para, .stChecklistID, line.id as NSString?)
             give(NSRange(location: para.location, length: para.length - newline), .stAnchor, line.anchor as NSString?)
             at = NSMaxRange(para)
         }
@@ -379,13 +377,10 @@ extension NoteTextView {
 
     private static func lineStyle(_ line: LineInfo) -> LineStyleValue {
         guard var style = parsedStyle(line) else { return .body }
-        style.id = nil
         // Keys the Mac doesn't know are the core's to keep (it holds the library's note), whatever the view has.
         style.extras = UnknownKeys()
         return LineStyleValue(style)
     }
-
-    private static func checklistID(_ line: LineInfo) -> String? { parsedStyle(line)?.id }
 
     private static func anchor(_ line: LineInfo) -> String? {
         line.anchor.flatMap { (try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])?["id"] as? String }
@@ -396,11 +391,7 @@ extension NoteTextView {
         var info = LineInfo(style: nil, anchor: nil, folded: false)
         let para = start < ns.length ? ns.paragraphRange(for: NSRange(location: start, length: 0)) : NSRange(location: start, length: 0)
         if let value = ownedStorage.lineStyle(atParagraph: start), !value.isBody {
-            var style = value.style
-            if para.length > 0, style.style == "checklist" {
-                style.id = SmartChecklists.itemID(in: ownedStorage, LineParser.parse(ownedStorage, paragraphRange: para))
-            }
-            info.style = (try? JSONEncoder().encode(style)).map { String(decoding: $0, as: UTF8.self) }
+            info.style = (try? JSONEncoder().encode(value.style)).map { String(decoding: $0, as: UTF8.self) }
         }
         guard para.length > 0 else { return info }
         info.folded = isCollapsed(para)
@@ -439,7 +430,7 @@ extension NoteTextView {
         // (Not a library's note's editor: emptying it would empty the note's documents too.)
         if !isBound { core.load(with: "{}", lines: []) }
         sentSettings = coreSettings
-        _ = core.setSettings(settings: sentSettings!, selection: [])
+        core.setSettings(settings: sentSettings!)
         core.load(with: Self.noteJSON(ownedStorage), lines: lineInfos(touching: all))
         noteUndo.removeAllActions()
         verifyCore()
@@ -470,7 +461,7 @@ extension NoteTextView {
                     with: Self.noteJSON(ownedStorage.attributedSubstring(from: edit.range)), lines: lineInfos(touching: edit.range),
                     before: edit.before, after: coreSelection, how: noteUndo.next(), cellsBefore: [], cellsAfter: [])
         noteUndo.recorded(from: before, name: "Typing")
-        scheduleChecklistTidy()
+        scheduleSettling()
         let lines = linesToRecord
         linesToRecord = []
         lines.forEach(recordLine)
@@ -504,18 +495,37 @@ extension NoteTextView {
         verifyCore()
     }
 
-    /// Finishes what the view's own edits leave to do, with the cursors where they ended up: checklists put in order and
-    /// folds opened, as part of their undo step.
+    /// After an edit the view has made, what it leaves to do is done once it's settled, in the same undo step.
+    func scheduleSettling() {
+        guard !settlingScheduled else { return }
+        settlingScheduled = true
+        // At the end of this pass of the run loop, just before the undo manager closes the
+        // event's undo group.
+        RunLoop.main.perform(#selector(runScheduledSettling), target: self, argument: nil,
+                             order: Self.settlingOrdering, modes: [.default, .eventTracking, .modalPanel])
+    }
+
+    /// Before `NSUndoCloseGroupingRunLoopOrdering` (350000), which ends the event's undo group.
+    static let settlingOrdering = 340_000
+
+    @objc func runScheduledSettling() {
+        if settlingScheduled, composing == nil { settleNativeEdits() }
+    }
+
+    /// Finishes what the view's own edits leave to do, with the cursors where they ended up: folds opened, as part of
+    /// their undo step.
     func settleNativeEdits() {
         flushRestyle()
-        guard checklistTidyScheduled else { return }
-        checklistTidyScheduled = false
+        guard settlingScheduled else { return }
+        settlingScheduled = false
         let selection = coreSelection
         let result = core.settle(after: selection)
         apply(result, sent: selection)
     }
 
     // MARK: Undo
+
+    var isChangingHistory: Bool { undoManager.map { $0.isUndoing || $0.isRedoing } ?? false }
 
     func changeHistory(redo: Bool) {
         _ = endComposing()
@@ -564,7 +574,7 @@ extension NoteTextView {
         func mismatch(_ what: String) { Self.coreMismatches.append("the core's \(what) differ from the editor's: \(whole.text.debugDescription)") }
         guard whole.text == ownedStorage.string else { return Self.coreMismatches.append("the core's text \(whole.text.debugDescription) isn't the editor's \(ownedStorage.string.debugDescription)") }
         let lines = lineInfos(touching: NSRange(location: 0, length: ns.length))
-        for (k, (a, b)) in zip(whole.lines, lines).enumerated() where Self.lineStyle(a) != Self.lineStyle(b) || Self.checklistID(a) != Self.checklistID(b) || Self.anchor(a) != Self.anchor(b) || a.folded != b.folded {
+        for (k, (a, b)) in zip(whole.lines, lines).enumerated() where Self.lineStyle(a) != Self.lineStyle(b) || Self.anchor(a) != Self.anchor(b) || a.folded != b.folded {
             return Self.coreMismatches.append("line \(k) is \(a) in the core and \(b) in the editor: \(whole.text.debugDescription)")
         }
         if whole.lines.count != lines.count { mismatch("lines") }

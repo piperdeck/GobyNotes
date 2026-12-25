@@ -55,7 +55,6 @@ extension NSAttributedString {
             case nil: if prefix.heading > 0 { name = "heading"; level = prefix.heading }
             }
         }
-        let done = para.length > 0 && FoldParser.isDoneHeader(LineParser.parse(self, paragraphRange: para), in: self)
         var ends = false
         if para.length > 0 {
             enumerateAttribute(.attachment, in: para, options: []) { value, _, stop in
@@ -65,7 +64,7 @@ extension NSAttributedString {
         let numbering = name == "numbered"
             ? NumberingOptions(start: (numlist ?? NumlistOptions()).start.rawValue, format: numlist?.format.map(OpenNote.format))
             : nil
-        return ParagraphStyle(location: UInt32(location), style: name, level: UInt32(level), done: done, numbering: numbering, endsLists: ends)
+        return ParagraphStyle(location: UInt32(location), style: name, level: UInt32(level), numbering: numbering, endsLists: ends)
     }
 
     /// The folded paragraphs, where they start: any of whose characters says so.

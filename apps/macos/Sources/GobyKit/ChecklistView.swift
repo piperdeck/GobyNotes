@@ -365,23 +365,50 @@ final class ChecklistView: NSView {
 /// over it, a chevron and a ⋯ menu.
 final class DoneHeaderView: NSView {
     weak var checklist: ChecklistView?
-    private let cell = DoneCell(block: DoneBlock())
     var font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
-    var count: Int { get { cell.block.count } set { cell.block.count = newValue; needsDisplay = true } }
-    var isHovered: Bool { get { cell.block.isHovered } set { cell.block.isHovered = newValue; needsDisplay = true } }
+    var count = 0 { didSet { needsDisplay = true } }
+    var isHovered = false { didSet { needsDisplay = true } }
     var isFolded = true { didSet { needsDisplay = true } }
 
     override var isFlipped: Bool { true }
 
     var preferredHeight: CGFloat { (ceil(font.ascender - font.descender) * 1.3).rounded() }
-    private var label: NSRect { NSRect(x: ChecklistView.margin, y: 0, width: max(0, bounds.width - ChecklistView.margin), height: bounds.height) }
-    var menuRect: NSRect { cell.menuRect(inCell: label, font: font).insetBy(dx: -3, dy: -3) }
+    private var labelSize: CGFloat { (font.pointSize * 0.86).rounded() }
+    private var labelFont: NSFont {
+        NSFontManager.shared.convert(NSFont(descriptor: font.fontDescriptor, size: labelSize) ?? font, toHaveTrait: .boldFontMask)
+    }
+    private var label: NSAttributedString {
+        let s = NSMutableAttributedString(string: "Done", attributes: [.font: labelFont, .foregroundColor: NSColor.secondaryLabelColor])
+        if count > 0 {
+            s.append(NSAttributedString(string: "  \(count)", attributes: [
+                .font: NSFont(descriptor: font.fontDescriptor, size: labelSize) ?? font, .foregroundColor: NSColor.tertiaryLabelColor,
+            ]))
+        }
+        return s
+    }
+    private var baseline: CGFloat { (bounds.height - ceil(font.ascender - font.descender)) / 2 + font.ascender }
+    /// Halfway up the label's capitals, for lining things up with it.
+    private var labelCenterY: CGFloat { baseline - labelFont.capHeight / 2 }
+
+    /// The ⋯ button, just after the label.
+    private var dotsRect: NSRect {
+        let side = (font.pointSize * 1.3).rounded()
+        let x = ChecklistView.margin + ceil(label.size().width) + (font.pointSize * 0.35).rounded()
+        return NSRect(x: x, y: (labelCenterY - side / 2).rounded(), width: side, height: side)
+    }
+    var menuRect: NSRect { dotsRect.insetBy(dx: -3, dy: -3) }
 
     override func draw(_ dirtyRect: NSRect) {
-        cell.draw(label, font: font)
+        label.draw(at: NSPoint(x: ChecklistView.margin, y: baseline - labelFont.ascender))
         guard isHovered else { return }
+        let menu = dotsRect
+        let dot = max(2, (font.pointSize * 0.16).rounded())
+        NSColor.secondaryLabelColor.setFill()
+        for i in -1...1 {
+            NSBezierPath(ovalIn: NSRect(x: menu.midX + CGFloat(i) * dot * 2.6 - dot / 2, y: menu.midY - dot / 2, width: dot, height: dot)).fill()
+        }
         let size = NoteTextView.chevronSize
-        NoteTextView.drawChevron(collapsed: isFolded, in: NSRect(x: 0, y: (DoneCell.labelCenterY(inCell: label, font: font) - size / 2).rounded(),
+        NoteTextView.drawChevron(collapsed: isFolded, in: NSRect(x: 0, y: (labelCenterY - size / 2).rounded(),
                                                                  width: size, height: size))
     }
 

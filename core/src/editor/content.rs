@@ -254,11 +254,8 @@ impl Content {
     /// Takes everything in `from` that isn't its text, formatting, objects on characters or lines.
     pub(super) fn take_rest(&mut self, from: Content) { self.strays = from.strays; self.rest = from.rest; }
 
-    /// The note's own choice about smart checklists (none: the setting decides).
-    pub fn smart_checklists(&self) -> Option<bool> { self.rest.get("smartChecklists").and_then(Json::as_bool) }
-    pub fn set_smart_checklists(&mut self, choice: Option<bool>) {
-        match choice { Some(on) => { self.rest.insert("smartChecklists".into(), on.into()); } None => { self.rest.remove("smartChecklists"); } }
-    }
+    /// The note's own choice about smart checklists, from before checklist widgets, goes.
+    pub(super) fn forget_smart_checklists(&mut self) { self.rest.remove("smartChecklists"); }
 
     // MARK: Lines
 

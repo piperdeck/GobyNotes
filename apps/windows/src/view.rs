@@ -14,7 +14,7 @@ use crate::table::{Drawn, Hit};
 use goby_core::editor::content::{Change, LINE_BREAK, NEWLINE, Placed};
 use goby_core::editor::ffi::{Bound, structure};
 use goby_core::open_note::WidgetDisplay;
-use goby_core::editor::{CellCursor, Copied, DoneSection, Edit, Editor, Input, markdown};
+use goby_core::editor::{CellCursor, Copied, Edit, Editor, Input, markdown};
 use goby_core::parse::Span;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
@@ -105,8 +105,7 @@ pub struct View {
     pub(crate) extra: Vec<Ends>,
     pub(crate) goals: Vec<f32>,
     pub(crate) press: Press,
-    /// Smart checklists' Done sections, and the line under the pointer whose ✕ shows.
-    pub done: Vec<DoneSection>,
+    /// The line under the pointer whose ✕ shows (in a checklist widget's Done).
     pub(crate) hovered: Option<usize>,
     /// Math's answers, by the character each is drawn after, its numbers and names, and the answer that's selected.
     pub answers: BTreeMap<usize, Answer>,
@@ -140,7 +139,7 @@ impl View {
             services, _host: host, shared, doc, selection, ed, bound, gfx, look, scale, zoom: 1.0, is_cell, is_list: false, wanted: vec![], rows: vec![], within: None, focused: false, lit: true, composing: false, by_emoji: false,
             faces: HashMap::new(), places: HashMap::new(), sizes: BTreeMap::new(), folds: vec![], foldable: BTreeSet::new(),
             labels: HashMap::new(), widgets: HashMap::new(), tables: BTreeMap::new(), chosen: None, menu_for: None, cell: None, checklists: BTreeMap::new(), inside: None, held: None,
-            extra: vec![], goals: vec![], press: Press::None, done: vec![], hovered: None, answers: BTreeMap::new(), terms: vec![], answer_chosen: None, list: List::default(), ask: None, say: None,
+            extra: vec![], goals: vec![], press: Press::None, hovered: None, answers: BTreeMap::new(), terms: vec![], answer_chosen: None, list: List::default(), ask: None, say: None,
         };
         v.send(EM_SETUNDOLIMIT, 0, 0);
         v.send(EM_SETTYPOGRAPHYOPTIONS, TO_DISPLAYFONTCOLOR, TO_DISPLAYFONTCOLOR as isize);
@@ -275,7 +274,6 @@ impl View {
         dirty.extend(self.answers.keys().chain(answers.keys()).filter(|at| room(&self.answers, at) != room(&answers, at)).map(|at| c.line_of(*at)));
         self.answers = answers;
         self.answer_chosen = None;
-        self.done = self.ed.done_sections();
         self.hovered = None;
 
         // The room for each object that's new or another size.
@@ -617,8 +615,7 @@ impl View {
             (VK_LEFT, false) => if let Some(f) = self.folds.iter().find(|f| f.1 == was) { now = f.0; }
             _ => {}
         }
-        let mut to = self.settled(now, was, key == VK_LEFT);
-        if !m.shift { to = self.ed.off_done_items(to, was); }
+        let to = self.settled(now, was, key == VK_LEFT);
         self.ed.break_run();
         self.lit = true;
         let next = if key == VK_A { (0, self.ed.content.text.len()) } else { (if m.shift { from } else { to }, to) };
@@ -835,8 +832,6 @@ impl View {
     pub fn label(&self, at: usize) -> String {
         let c = &self.ed.content;
         let Some(o) = c.objects.get(&at) else { return String::new() };
-        let k = c.line_of(at);
-        if let Some(s) = self.done.iter().find(|s| s.header == k && c.content_start(k) == at) { return format!("Done  {}", s.count); }
         if o.list == "tables" { String::new() } else { label(o, self.widgets.get(&at)) }
     }
     /// An object's text, and its width, height and baseline.
@@ -931,7 +926,7 @@ impl View {
             let mid = (x - MARKER / 2.0 - 1.0, y - size * 0.27);
             match c.lines[k].name() {
                 "bullet" => pen.dot(mid.0, mid.1, 2.6, ink, true),
-                "checklist" if !self.is_done_header(k) => {
+                "checklist" => {
                     let done = self.is_checked(k);
                     circle(&pen, mid.0, mid.1, done, self.look);
                 }
@@ -948,8 +943,7 @@ impl View {
                 let shape = if folded.is_some() { [(l - 2.0, m - 4.0), (l + 2.0, m), (l - 2.0, m + 4.0)] } else { [(l - 4.0, m - 2.0), (l, m + 2.0), (l + 4.0, m - 2.0)] };
                 pen.line(&shape, faint, 1.2);
             }
-            // A Done header's ⋯ is its menu, folded or not.
-            if (folded.is_some() || self.is_done_header(k)) && let Some(r) = self.dots(k) {
+            if folded.is_some() && let Some(r) = self.dots(k) {
                 pen.pill(r, self.look.chip(""));
                 for n in 0..3 { pen.dot(r.left + 6.0 + 5.0 * n as f32, (r.top + r.bottom) / 2.0, 1.4, faint, true); }
             }
@@ -984,7 +978,7 @@ impl View {
         }
         if self.focused && self.lit && self.cell.is_none() && self.chosen.is_none() && self.inside.is_none() {
             for (n, (from, at)) in self.cursors().into_iter().enumerate() {
-                if from != at || !self.has_caret(at) { continue; }
+                if from != at || !self.has_caret() { continue; }
                 let place = if n == 0 { let (x, y, h) = self.caret(); Some((x as f32 / self.scale, y as f32 / self.scale, (y + h) as f32 / self.scale)) }
                     else { (|| Some((self.point(at)?.0, self.top(at)?, self.bottom(at)?)))() };
                 let Some((x, top, bottom)) = place else { continue };

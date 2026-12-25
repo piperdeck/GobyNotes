@@ -2,8 +2,7 @@
 //! someone else, put into the open editor as the changes it makes. They're no undo step: every step on the undo and
 //! redo stacks is moved through them instead, so undoing still takes back only the person's own edits.
 //!
-//! The changes are found by comparing the two notes. Checklists aren't tidied here: the device that made the change did
-//! that, and two devices tidying the same groups would both move the same items.
+//! The changes are found by comparing the two notes.
 
 use super::content::{Change, Content, LineData, NEWLINE, OBJECT};
 use super::cursors::carried;

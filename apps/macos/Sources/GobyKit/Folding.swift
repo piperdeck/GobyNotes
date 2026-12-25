@@ -15,11 +15,6 @@ extension NSAttributedString.Key {
 
 /// About folded paragraphs. What a fold hides is the Rust core's (`NoteTextView.hiddenRange`, `OpenNote.foldSections`).
 enum FoldParser {
-    static func isDoneHeader(_ prefix: LinePrefix, in storage: NSAttributedString) -> Bool {
-        prefix.marker == nil && prefix.contentRange.length == 1
-            && storage.attribute(.attachment, at: prefix.contentStart, effectiveRange: nil) is DoneAttachment
-    }
-
     static func isBlank(_ ns: NSString, _ line: LinePrefix) -> Bool {
         line.marker == nil && ns.substring(with: line.contentRange).trimmingCharacters(in: .whitespaces).isEmpty
     }
@@ -140,10 +135,10 @@ extension NoteTextView {
             }
         }
         // A collapsed line can have nothing under it for a moment: halfway through an undo,
-        // which puts an edit back a piece at a time, or after an edit that leaves checklists
-        // out of order, until they're put in order. It keeps its flag till then, so undoing
+        // which puts an edit back a piece at a time, or after an edit of the view's own,
+        // until it's settled. It keeps its flag till then, so undoing
         // finds it as it was.
-        if isChangingHistory || checklistTidyScheduled { stale.removeAll() }
+        if isChangingHistory || settlingScheduled { stale.removeAll() }
         let desired = FoldParser.merged(foldSections.map(\.hidden))
         let current = foldedRanges
         guard !stale.isEmpty || desired != current else { return }
@@ -217,13 +212,12 @@ extension NoteTextView {
     }
 
     /// The collapsed section whose line ends at `location` (its last character, before the line
-    /// break), with what it hides. A Done section has its own header, with no ellipsis.
+    /// break), with what it hides.
     func collapsedSection(endingAt location: Int) -> (paragraph: NSRange, hidden: NSRange)? {
         guard foldedRanges.count > 0 else { return nil }
         return foldSections.first { section in
             let prefix = LineParser.parse(ownedStorage, paragraphRange: section.paragraph)
-            return prefix.contentEnd == location && !FoldParser.isDoneHeader(prefix, in: ownedStorage)
-                && !noteLayoutManager.isFolded(section.paragraph.location)
+            return prefix.contentEnd == location && !noteLayoutManager.isFolded(section.paragraph.location)
         }
     }
 
@@ -232,8 +226,6 @@ extension NoteTextView {
         foldedRanges.compactMap { folded -> (NSRange, NSRange)? in
             guard folded.location > 0 else { return nil }
             let para = ns.paragraphRange(for: NSRange(location: folded.location - 1, length: 0))
-            let prefix = LineParser.parse(ownedStorage, paragraphRange: para)
-            guard !FoldParser.isDoneHeader(prefix, in: ownedStorage) else { return nil }
             return (para, folded)
         }
     }
@@ -409,11 +401,6 @@ extension NoteTextView {
         // The chevron is the same size at every text size, so it always fits in the margin.
         let size = Self.chevronSize
         var centerY = line.minY + at.y - font.capHeight / 2
-        if doneBlock(at: para.location) != nil, let container = textContainer {
-            // A Done header's label is smaller than the text: the chevron lines up with it.
-            let cell = lm.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container)
-            centerY = DoneCell.labelCenterY(inCell: cell, font: WidgetCell.font(at: prefix.contentStart, in: lm))
-        }
         if ownedStorage.attribute(.attachment, at: min(prefix.contentStart, ownedStorage.length - 1), effectiveRange: nil) is ImageAttachment,
            let box = lm.markerRect(for: prefix) {
             // Beside an image, it's level with the marker, at the image's top.
@@ -494,8 +481,7 @@ extension NoteTextView {
         }
     }
 
-    /// The paragraphs whose chevrons show: collapsed ones, the one under the pointer, and the
-    /// header of the Done section under the pointer.
+    /// The paragraphs whose chevrons show: collapsed ones, and the one under the pointer.
     func shownChevronParagraphs() -> [NSRange] {
         guard ownedStorage.length > 0 else { return [] }
         let folded = foldedRanges
@@ -505,12 +491,6 @@ extension NoteTextView {
            hiddenRange(ofParagraph: hovered) != nil,
            !paragraphs.contains(where: { $0.location == hovered.location }) {
             paragraphs.append(hovered)
-        }
-        // A Done section's chevron shows only while the pointer is over the section.
-        paragraphs.removeAll { doneBlock(at: $0.location) != nil }
-        if let hovered = hoveredDone,
-           let header = doneSections.first(where: { doneBlock(at: $0.header) === hovered }) {
-            paragraphs.append(ns.paragraphRange(for: NSRange(location: header.header, length: 0)))
         }
         return paragraphs
     }

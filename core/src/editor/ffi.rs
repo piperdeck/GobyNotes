@@ -38,12 +38,6 @@ pub enum EditInput {
     SetTextStyle { style: String },
     /// `at`: the item on the line holding it, clicked; the selection stays where it is (none: the selected items).
     ToggleChecked { nested: bool, at: Option<u32> },
-    /// Deletes the checked item on the line holding `at`, in a Done section, with what's under it.
-    DeleteDoneItem { at: u32 },
-    /// Unchecks everything in the Done section holding `at`.
-    UncheckDone { at: u32 },
-    /// Deletes the Done section holding `at`.
-    DeleteDone { at: u32 },
     ToggleFold { recursive: bool },
     Reveal,
     Complete { name: String },
@@ -155,20 +149,9 @@ pub struct EditSettings {
     /// What starts the list of widgets (one character; empty: `;`).
     pub widget_char: String,
     pub widget_aliases: Vec<WidgetAlias>,
-    /// Smart checklists, for notes that don't choose themselves.
-    pub smart_checklists: bool,
     /// Giving lines the checklist style, or pasting them, makes a checklist widget of them.
     #[uniffi(default = false)]
     pub auto_checklist_widgets: bool,
-}
-
-/// A smart checklist's Done section: where its header's line starts, everything it takes up, and how many checked
-/// items it holds.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct DoneSectionInfo {
-    pub header: u32,
-    pub range: TextSpan,
-    pub count: u32,
 }
 
 /// What a list could complete at the caret.
@@ -369,14 +352,11 @@ impl Bound {
     pub fn open(library: &Arc<crate::library::NoteLibrary>, id: String, settings: Settings) -> Result<(Editor, Bound), CoreError> {
         let note = library.note(id.clone()).ok_or_else(|| CoreError::NotANote(format!("no note {id}")))?;
         let note = crate::note::load(&note).map_err(|e| CoreError::NotANote(e.0))?;
-        let mut editor = Editor::new(Content::from_note(note), settings);
+        let editor = Editor::new(Content::from_note(note), settings);
         library.opened(&id);
         let heads = library.heads(&id).unwrap_or_default();
         let text = Arc::new(Mutex::new(Written { text: editor.content.text.clone(), heads, mirror: editor.content.clone() }));
         let bound = Bound { library: Arc::downgrade(library), id, text };
-        // What conforming the note changes goes into its documents too.
-        editor.conform(&[]);
-        bound.write(&mut editor);
         Ok((editor, bound))
     }
 
@@ -463,8 +443,7 @@ impl NoteEditor {
     #[uniffi::constructor]
     pub fn new(file: String, settings: EditSettings) -> Result<Arc<Self>, CoreError> {
         let note = crate::note::load(&file).map_err(|e| CoreError::NotANote(e.0))?;
-        let mut editor = Editor::new(Content::from_note(note), settings.into());
-        editor.conform(&[]);
+        let editor = Editor::new(Content::from_note(note), settings.into());
         Ok(Arc::new(NoteEditor { editor: Mutex::new(editor), bound: None, list: None }))
     }
 
@@ -569,24 +548,7 @@ impl NoteEditor {
         }
     }
     pub fn tag_names(&self) -> Vec<String> { self.ed().tag_names() }
-    /// Gives what changes in the note for the new settings (smart checklists turned on or off).
-    pub fn set_settings(&self, settings: EditSettings, selection: Vec<TextSpan>) -> EditResult {
-        let mut ed = self.ed();
-        ed.settings = settings.into();
-        ed.conform(&spans(&selection)).into()
-    }
-    /// Whether this note uses smart checklists, by its own choice or the setting.
-    pub fn smart_checklists(&self) -> bool { self.ed().smart_checklists() }
-    /// Turns them on or off for this note (none: the setting decides).
-    pub fn set_smart_checklists(&self, choice: Option<bool>, selection: Vec<TextSpan>) -> EditResult {
-        self.ed().set_smart_checklists(choice, &spans(&selection)).into()
-    }
-    pub fn done_sections(&self) -> Vec<DoneSectionInfo> {
-        let ed = self.ed();
-        ed.done_sections().into_iter().map(|s| DoneSectionInfo { header: s.range.location as u32, range: s.range.into(), count: s.count as u32 }).collect()
-    }
-    /// Where a caret moved from `from` to `at` goes: one can't sit on a Done section's items.
-    pub fn off_done_items(&self, at: u32, from: u32) -> u32 { self.ed().off_done_items(at as usize, from as usize) as u32 }
+    pub fn set_settings(&self, settings: EditSettings) { self.ed().settings = settings.into(); }
 
     /// The note as its file, to save.
     pub fn file(&self) -> String { crate::note::save(&self.ed().content.to_note()) }
@@ -775,7 +737,7 @@ pub fn structure(ed: &Editor) -> NoteStructure {
             start: start.into(), format: style.get("format").and_then(Json::as_object).map(format),
         });
         let ends_lists = c.objects.get(&c.content_start(k)).is_some_and(|o| o.list == "widgets" && o.json.get("kind").and_then(Json::as_str) == Some("end"));
-        Some(ParagraphStyle { location: c.start(k) as u32, style: c.lines[k].name().into(), level: c.lines[k].heading() as u32, done: false, numbering, ends_lists })
+        Some(ParagraphStyle { location: c.start(k) as u32, style: c.lines[k].name().into(), level: c.lines[k].heading() as u32, numbering, ends_lists })
     }).collect();
     let text: Vec<u16> = c.text.iter().map(|ch| if *ch == 0x2028 { 0x20 } else { *ch }).collect();
     let note = OpenNote::new(String::from_utf16_lossy(&text), styles);
@@ -853,7 +815,6 @@ impl From<EditSettings> for Settings {
             widget_char: utf16_char(&s.widget_char).unwrap_or(defaults.widget_char),
             widget_aliases: s.widget_aliases.into_iter().map(|a| (a.alias.to_lowercase(), a.name)).collect(),
             utc_offset_minutes: 0,
-            smart_checklists: s.smart_checklists,
             auto_checklist_widgets: s.auto_checklist_widgets,
         }
     }
@@ -885,9 +846,6 @@ impl From<EditInput> for Input {
             EditInput::ToggleList { kind } => Input::ToggleList(kind),
             EditInput::SetTextStyle { style } => Input::SetTextStyle(style),
             EditInput::ToggleChecked { nested, at } => Input::ToggleChecked { nested, at: at.map(|a| a as usize) },
-            EditInput::DeleteDoneItem { at } => Input::DeleteDoneItem { at: at as usize },
-            EditInput::UncheckDone { at } => Input::UncheckDone { at: at as usize },
-            EditInput::DeleteDone { at } => Input::DeleteDone { at: at as usize },
             EditInput::ToggleFold { recursive } => Input::ToggleFold { recursive },
             EditInput::Reveal => Input::Reveal,
             EditInput::Complete { name } => Input::Complete { name },
@@ -950,7 +908,7 @@ mod tests {
     #[test]
     fn a_checklist_widget_is_edited_through_the_ffi() {
         let settings = EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
-            widget_char: String::new(), widget_aliases: vec![], smart_checklists: false, auto_checklist_widgets: true };
+            widget_char: String::new(), widget_aliases: vec![], auto_checklist_widgets: true };
         let ed = NoteEditor::new(r#"{"id": "00000000-0000-4000-8000-000000000001", "formatVersion": 2, "text": ""}"#.into(), settings).unwrap();
         let caret = |at| vec![TextSpan { location: at, length: 0 }];
         let made = ed.input(EditInput::ToggleList { kind: "checklist".into() }, caret(0));
@@ -972,7 +930,7 @@ mod tests {
     fn a_note_is_edited_through_the_ffi() {
         let file = r#"{"id": "6F9619FF-8B86-D011-B42D-00C04FC964FF", "formatVersion": 2, "text": "one", "styles": [{"line": 0, "style": "bullet"}]}"#;
         let settings = EditSettings { auto_pairs: vec!["(".into()], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
-            widget_char: String::new(), widget_aliases: vec![], smart_checklists: false, auto_checklist_widgets: false };
+            widget_char: String::new(), widget_aliases: vec![], auto_checklist_widgets: false };
         let ed = NoteEditor::new(file.into(), settings).unwrap();
         let e = ed.input(EditInput::Return, vec![TextSpan { location: 3, length: 0 }]);
         assert_eq!(e.selection, vec![TextSpan { location: 4, length: 0 }]);
@@ -996,7 +954,7 @@ mod tests {
             "styles": [{"line": 0, "style": "numbered"}, {"line": 1, "style": "bullet"}, {"line": 2, "style": "numbered"}],
             "widgets": [{"location": 9, "kind": "sum", "direction": "up"}]}"#;
         let settings = EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
-            widget_char: String::new(), widget_aliases: vec![], smart_checklists: false, auto_checklist_widgets: false };
+            widget_char: String::new(), widget_aliases: vec![], auto_checklist_widgets: false };
         let s = structure(&NoteEditor::new(file.into(), settings).unwrap().ed());
         assert_eq!(s.foldable, [0]);
         assert_eq!(s.folded, [FoldedLine { location: 0, hidden: TextSpan { location: 2, length: 3 } }]);
@@ -1008,7 +966,7 @@ mod tests {
     fn a_cell_is_edited_through_the_ffi() {
         let file = r#"{"id": "6F9619FF-8B86-D011-B42D-00C04FC964FF", "formatVersion": 2, "text": "\uFFFC", "tables": [{"location": 0, "cells": [["1", "2"]]}]}"#;
         let settings = EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
-            widget_char: String::new(), widget_aliases: vec![], smart_checklists: false, auto_checklist_widgets: false };
+            widget_char: String::new(), widget_aliases: vec![], auto_checklist_widgets: false };
         let ed = NoteEditor::new(file.into(), settings).unwrap();
         let cell = ed.cell_editor(0, 0, 1).unwrap();
         cell.input(EditInput::Type { text: "0".into(), kinds: None }, vec![TextSpan { location: 1, length: 0 }]);
