@@ -4,6 +4,10 @@ Goby for Android (called Stickler until 2026-12-21) shares its version line with
 
 ## Unreleased
 
+### Changes
+
+- Goby can be released through Google Play. Builds installed from a computer are now a separate app, Goby Testing, with a blue icon, so they sit next to the Play copy and share its notes through sync.
+
 ### Bugs
 
 - An edit made the moment a note first arrived from another device could wait to reach the others until the note changed again.
