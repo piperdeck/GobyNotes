@@ -11,7 +11,7 @@ The Mac app had every feature, so it had been the reference: "read the Mac sourc
 | Old spec | Now |
 | --- | --- |
 | `All Notes Window.md` | [features/all-notes.md](../features/all-notes.md), [features/note-states.md](../features/note-states.md); original in [old/all-notes-window.md](../old/all-notes-window.md) |
-| `Smart Checklists Spec.md` | [features/smart-checklists.md](../features/smart-checklists.md); original in [old/smart-checklists.md](../old/smart-checklists.md) |
+| `Smart Checklists Spec.md` | [old/smart-checklists-done-sections.md](../old/smart-checklists-done-sections.md); original in [old/smart-checklists.md](../old/smart-checklists.md) |
 | `Monorepo.md` | [project.md](../project.md) (layout, versions, format rules, shared code), [apps/ios.md](../apps/ios.md) and [apps/windows.md](../apps/windows.md) (future apps); original in [old/monorepo.md](../old/monorepo.md) |
 | `Stickler Sync.md` (folder sync, on pause) | [old/folder-sync.md](../old/folder-sync.md). Its answers that carried over are in [features/sync.md](../features/sync.md) |
 | `Stickler Server.md` | [features/sync.md](../features/sync.md), [features/sharing.md](../features/sharing.md), [features/live-editing.md](../features/live-editing.md), [apps/server.md](../apps/server.md), the Mac's sync sections in [apps/macos.md](../apps/macos.md), and the remaining steps in initiatives/server-sync.md (now [old/server-sync.md](../old/server-sync.md)); original in [old/stickler-server.md](../old/stickler-server.md) |

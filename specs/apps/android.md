@@ -123,11 +123,11 @@ Bold, Italic and Highlight are disabled in a code block.
 
 **Design.** Toolbar Checklist; tap the Material checkbox.
 
-### Smart checklists ([features/smart-checklists.md](../features/smart-checklists.md))
+### Checklist widgets ([features/checklist-widget.md](../features/checklist-widget.md))
 
-**Design.** A switch under Settings ▸ Editing (synced, `smartChecklists`), and per note in ⋮ (Use setting / On / Off, the note's `smartChecklists`). The Done header is a chip; tapping it or its chevron opens or closes the section. *Not built: the Done header's count, and its delete and menu controls.*
+**Design.** Edited in the note, not on a screen of its own. Each done item's ✕ and both ⋮ buttons always show, and open sheets. Make and Dissolve Checklist Widget are in the note's ⋮. The nearest box within 24 dp of a finger takes the touch.
 
-**Implementation.** The core's: tapping a box is `ToggleChecked`, and the core puts the groups in order as part of each edit's undo step. A Done section starts collapsed. `smartChecklists` tells the core the note's choice (`setSmartChecklists`). Device check: `EditorTest.smartChecklists`.
+**Implementation.** `NotePage` holds the note's `NoteEditText` and a `ChecklistView` for each widget, laid over its character (`ObjectSpan.height`). The list is a nested `NoteEditText` on the core's list editor, and Done another that can't be typed in. Device checks: `ChecklistWidgetTest`. *Not tried by hand: swiping words, holding Backspace, dictation, TalkBack.*
 
 ### Numbered lists ([features/numbered-lists.md](../features/numbered-lists.md))
 
@@ -294,3 +294,4 @@ A home screen widget (Glance) showing one chosen note, read-only, tapping to ope
 - 2026-12-22 — Performance and an audit (`android/various/improvements`): typing in long notes ~16× quicker, a typing pause's save ~10× (the core's save of keys beside the content), opening quicker, All Notes' cards cached, and dead code out. See [long/2026-12-22-android-performance.md](../long/2026-12-22-android-performance.md).
 - 2026-12-23 — Settings ▸ Sync remembers the last sign-in's address, username and password, the password encrypted with the Keystore key (`android/sync/changes`).
 - 2026-12-23 — The note screen gives its editor the note's smart checklists setting before opening it (as the Mac does since `cross-platform/rust-core/bugs-2`): opened with them off and then turned on, it took the Done sections apart and put them back, writing both (`android/smart-checklists/bugs`).
+- 2026-12-25 — Checklist widgets, in place of smart checklists. See [features/checklist-widget.md](../features/checklist-widget.md).

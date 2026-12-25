@@ -449,7 +449,7 @@ extension NoteWidget {
     }
 
     /// The names of the tags on a checklist's items, in order. (Read without its items: every note's are asked for at once.)
-    var listTags: [String] {
+    public var listTags: [String] {
         guard case .array(let tags)? = content?["tags"] else { return [] }
         return tags.compactMap { tag -> (Int, String)? in
             guard case .object(let tag) = tag, case .int(let location)? = tag["location"], case .string(let name)? = tag["name"] else { return nil }

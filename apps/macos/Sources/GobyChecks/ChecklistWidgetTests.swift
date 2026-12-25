@@ -501,6 +501,39 @@ struct ChecklistWidgetTests {
         expect(controller.liveTitle == "green tea" && controller.window?.title == "green tea", "\(controller.liveTitle) \(controller.window?.title ?? "")")
     }
 
+    /// Renaming or deleting a tag reaches items in lists, Done or not, and undo brings it back.
+    func renamingAndDeletingTags() throws {
+        let c = ChecklistNote([""], widgets: false)
+        c.note.setContent(NoteDocument.attributedString(try note(["milk \u{FFFC} oat", "tea \u{FFFC}", "\u{FFFC}", "\tnested \u{FFFC}"], done: 1, tag: "old")))
+        let before = c.items(), tags = { c.view.block.noteWidget(at: 0).listTags }
+        expect(c.note.hasTag("OLD") && !c.note.hasTag("new"))
+        expect(c.note.renameTag("old", to: "new"))
+        c.check()
+        expect(NoteDocument.content(of: c.note.ownedStorage).tags == ["new"] && c.items() == before && tags() == ["new", "new", "new", "new"], "\(c.items()) \(tags())")
+        expect(c.view.block.json.contains("\"later\""), "keys it doesn't know are kept: \(c.view.block.json)")
+        c.undo.undo()
+        expect(c.items() == before && tags() == ["old", "old", "old", "old"], c.view.block.json)
+        c.check()
+        expect(c.note.removeTag("old") && !c.note.hasTag("old"))
+        // An item that was only the tag stays, as what's nested under it does.
+        expect(c.items() == ["[ ] milk oat", "[x] tea", "[ ] ", "\t[ ] nested"], "\(c.items())")
+        c.check()
+        c.focus()
+        try c.type("!")
+        expect(c.items().last == "\t[ ] nested!", "\(c.items())")
+    }
+
+    /// A note that's one checklist widget with `lines`, a `tag` at each U+FFFC, and a key from a newer Goby.
+    private func note(_ lines: [String], done: Int, tag: String) throws -> Note {
+        let text = lines.joined(separator: "\n")
+        let tags = text.utf16.enumerated().filter { $0.element == 0xFFFC }.map { ["location": $0.offset, "name": tag] as [String: Any] }
+        let styles = lines.indices.map { ["line": $0, "style": "checklist", "checked": $0 == done] as [String: Any] }
+        let content: [String: Any] = ["text": text, "tags": tags, "styles": styles, "later": 1]
+        let json: [String: Any] = ["id": UUID().uuidString, "formatVersion": 2, "text": "\u{FFFC}", "tags": [Any](),
+                                   "widgets": [["location": 0, "kind": "checklist", "direction": "down", "content": content]]]
+        return try NoteStore.decoder.decode(Note.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+
     /// In a note's window, with its library: the setting makes one, the title bar styles its text, and it's saved.
     func inANotesWindow() throws {
         let app = AppTests()
@@ -562,5 +595,5 @@ let checklistWidgetChecks: [(String, () throws -> Void)] = {
             ("arrowsGoInAndOut", t.arrowsGoInAndOut), ("leavingAndSplitting", t.leavingAndSplitting),
             ("selectionsAcrossItemsAreWhole", t.selectionsAcrossItemsAreWhole), ("formattingAndDissolving", t.formattingAndDissolving),
             ("inputMethods", t.inputMethods), ("foldsAndSaves", t.foldsAndSaves), ("twoWidgetsAndTypingAbove", t.twoWidgetsAndTypingAbove),
-            ("sumsAndExport", t.sumsAndExport), ("titlesSearchAndTags", t.titlesSearchAndTags), ("inANotesWindow", t.inANotesWindow), ("picture", t.picture)].map { ("ChecklistWidgetTests.\($0.0)", $0.1) }
+            ("sumsAndExport", t.sumsAndExport), ("titlesSearchAndTags", t.titlesSearchAndTags), ("renamingAndDeletingTags", t.renamingAndDeletingTags), ("inANotesWindow", t.inANotesWindow), ("picture", t.picture)].map { ("ChecklistWidgetTests.\($0.0)", $0.1) }
 }()

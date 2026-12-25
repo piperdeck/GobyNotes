@@ -174,11 +174,11 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 
 **Design.** Circles for boxes, as on the Mac (Windows has no convention of its own). Click a circle or press Ctrl+Enter; Shift+click or Ctrl+Shift+Enter sets nested items the same way (decision 13).
 
-### Smart checklists ([features/smart-checklists.md](../features/smart-checklists.md))
+### Checklist widgets ([features/checklist-widget.md](../features/checklist-widget.md))
 
-**Design.** As on the Mac: "Done (n)" with its chevron and ⋯, a ✕ beside each checked item, and ⋯ ▸ Smart Checklists (Use Setting, On, Off).
+**Design.** As on the Mac, with menus for the widget's ⋯ and Done's. The right-click menu, which the keyboard can open, has the same choices.
 
-**Implementation.** Built 2026-12-16, except the setting. The core does the work (`core/src/editor/smart_checklists.rs`); `NoteEdit` draws the header, its ⋯ menu and the ✕ (under the pointer), and keeps the caret off checked items (`keepOffDone`). The note's own choice is in the right-click menu until the note window has a ⋯ menu. Until there's a setting it's off, so a note that doesn't choose for itself has its Done sections taken apart when it's opened.
+**Implementation.** In the Win32 app only (`checklist.rs`): the Qt app shows the widget as one it doesn't know. The list has a `View` of its own on the core's list editor, laid over the room RichEdit keeps, and what it's asked waits in `View::wanted` for the note's to do, so undo is the note's. Creating them automatically is always on, until there are settings. *Not there: selecting Done's text; images as items show as chips. Not run: the live checks' checklist part, input methods, a screen reader.*
 
 ### Numbered lists ([features/numbered-lists.md](../features/numbered-lists.md))
 
@@ -340,3 +340,4 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 - 2026-12-23 — The Win32 editor does what the Qt editor does; next is the real library and installing it. Also put right: decisions 2–4 had been written over steps 2–4 of "Next", and still said Qt in their own place. See [long/2026-12-23-win32-editor-matches-qt.md](../long/2026-12-23-win32-editor-matches-qt.md).
 - 2026-12-23 — Accents on their own, and typing in Japanese and Chinese, checked with real keys and Windows' input methods; two faults fixed (an accent followed by Return, Tab, Backspace or Escape, and a click halfway through a word). See [long/2026-12-23-win32-editor-matches-qt.md](../long/2026-12-23-win32-editor-matches-qt.md), "Accents, Japanese and Chinese".
 - 2026-12-23 — The Win32 app as a program: one running copy, icon, tray, install script (run in the VM, as "Goby-test"), on a copy of the notes; and a write that fails no longer loses anything, in the Qt app too once rebuilt. See [long/2026-12-23-win32-app-itself.md](../long/2026-12-23-win32-app-itself.md).
+- 2026-12-25 — Checklist widgets in the Win32 app, in place of smart checklists. See [features/checklist-widget.md](../features/checklist-widget.md).

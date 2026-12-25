@@ -1,4 +1,4 @@
-//! Smart checklists (specs/features/smart-checklists.md): checked items move to a Done section at the end of their
+//! Smart checklists (specs/old/smart-checklists-done-sections.md): checked items move to a Done section at the end of their
 //! group, with copies of the unchecked items they were nested in. The Mac's `SmartChecklists.swift` and
 //! `NoteTextView+SmartChecklists.swift`.
 //!

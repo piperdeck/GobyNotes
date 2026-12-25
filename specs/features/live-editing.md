@@ -7,7 +7,7 @@ Several people (or one person on several devices) editing the same note at once,
 - Changes go up as you type, about every 100 ms, while anyone else is in the note.
 - **Undo** undoes only your own changes.
 - Nothing else about a note changes because it's being edited together: no per-paragraph authorship.
-- Widgets, numbered lists and tables of contents are worked out on each device from the shared text, so everyone sees the same answers. [Smart checklists](smart-checklists.md)' moves are ordinary edits and merge like any other.
+- Widgets, numbered lists and tables of contents are worked out on each device from the shared text, so everyone sees the same answers. People typing in one [checklist widget](checklist-widget.md) merge as they do in the note, and its Done section is worked out on each device too.
 - Two people typing at the same spot don't interleave letter by letter: each keeps their caret after their own text.
 
 ## Changes
@@ -16,3 +16,4 @@ Several people (or one person on several devices) editing the same note at once,
 - 2026-12-04 — Spec written in the specs reorganisation.
 - 2026-12-15 — Typing from another device is no longer written back doubled by a device watching it, and others' cursors stay with the text while they type: presence says which version of the note it's measured in, and each device places it in the note as it has it ([long/2026-12-15-live-editing-typing-and-cursors.md](../long/2026-12-15-live-editing-typing-and-cursors.md)).
 - 2026-12-23 — Others' carets sit on their character on indented lines (the Mac); a device taking in someone's change no longer saves it again as its own edit, so nothing is sent back for each change.
+- 2026-12-25 — Checklist widgets, whose lists merge as the note's text does.

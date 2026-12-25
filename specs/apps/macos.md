@@ -145,11 +145,11 @@ Choices made without asking: the line length is in points, not characters; a sma
 
 **Implementation.** `NoteTextView`, `NoteStyler`.
 
-### Smart checklists ([features/smart-checklists.md](../features/smart-checklists.md))
+### Checklist widgets ([features/checklist-widget.md](../features/checklist-widget.md))
 
-**Design.** The Done header shows "Done (n)" with a chevron on the left and a ⋯ on the right, shown on hover. ✕ beside each checked item. ⋯ ▸ Smart Checklists: Use Global Setting, On or Off.
+**Design.** A bordered box in the text, with a ⋯ at its top right. Done has a chevron, its count and a ⋯, shown on hover; ✕ beside each done item. Escape in a list selects the whole widget.
 
-**Implementation.** `SmartChecklists.swift` (groups, Done sections, copies and how they're drawn) and `NoteTextView+SmartChecklists`. Moving items and putting the groups in order is the core's, in the edit's undo step; after an edit the view made itself, `settleNativeEdits` asks for it once the event is over.
+**Implementation.** `ChecklistView`, laid over the widget's character: its list is a `NoteTextView` on the core's list editor, and Done another that can't be edited. What's done in the list goes through the note's core (`inputAtChecklist`), so undo is the note's. `SmartChecklists.swift` and `ChecklistMark.swift` are only for showing old Done sections nobody has converted, and are to go. Checks: `ChecklistWidgetTests`.
 
 ### Numbered lists ([features/numbered-lists.md](../features/numbered-lists.md))
 
@@ -366,3 +366,4 @@ Hovering a chip shows its address as a tooltip, in tables' cells too.
 - 2026-12-23 — Settings ▸ Sync remembers the server address, username and password, the password in the Keychain (`macos/sync/improvements`). Signing out keeps them.
 - 2026-12-23 — Syncs over protocol 3 (rust-core step 7.6); an edit the text view makes itself (dictation, corrections) goes into the note as only what changed. See [long/2026-12-23-protocol-3.md](../long/2026-12-23-protocol-3.md).
 - 2026-12-23 — A gap noted: Settings ▸ Sync stuck on "Connecting…" once, after the server was replaced by 0.9, while syncs went through.
+- 2026-12-25 — Checklist widgets, in place of smart checklists. See [features/checklist-widget.md](../features/checklist-widget.md).
