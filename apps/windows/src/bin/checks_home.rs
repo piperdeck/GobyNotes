@@ -636,6 +636,24 @@ fn seen(g: &Gfx, handle: HWND, path: &str) -> std::result::Result<(Vec<u8>, i32,
 #[path = "../checks_ime.rs"]
 mod ime;
 
+/// Notes that were open come back: a strip is still one, and the last of the others is in front.
+fn live_back(g: &Rc<Gfx>) -> std::result::Result<(String, String), Box<dyn std::error::Error>> {
+    use goby_win32::places::{self, Kept};
+    let f = Folder::new("live-back", vec![note(1, "one", ""), note(2, "two", ""), note(3, "three", "")]);
+    for n in 1..=3 { places::write(&id(n), &Kept { at: Some((100 + 330 * n as i32, 120)), size: (300.0, 300.0), pinned: false, collapsed: n != 2 }); }
+    let it = Home::hidden(f.1.clone(), g.clone(), Some(false), (980.0, 640.0))?;
+    reopen(it, were_open(it));
+    wait(900);
+    let all = it.borrow().open_notes();
+    let of = |w: &HWND| { let w = window::of(*w).unwrap().borrow(); (w.name.clone(), w.strip()) };
+    let mut strips: Vec<_> = all.iter().map(of).collect();
+    strips.sort();
+    let got = format!("{strips:?}, in front: {:?}", all.iter().find(|w| **w == unsafe { GetForegroundWindow() }).map(of));
+    for w in all { unsafe { SendMessageW(w, WM_CLOSE, None, None); } }
+    for n in 1..=3 { places::forget(&id(n)); }
+    Ok((got, r#"[("one", true), ("three", true), ("two", false)], in front: Some(("two", false))"#.into()))
+}
+
 fn live(g: &Rc<Gfx>, log: &str, ime: bool, out: &mut Vec<String>) -> Done {
     let f = Folder::new("live", samples::notes(40));
     let it = Home::open(f.1.clone(), g.clone(), Some(false), (980.0, 640.0))?;
@@ -807,24 +825,10 @@ fn live(g: &Rc<Gfx>, log: &str, ime: bool, out: &mut Vec<String>) -> Done {
         wait(200);
         check("the grid's cards, at the screen's own scale", match cards(g, handle) { Ok(()) => "right".into(), Err(e) => e.to_string() }, "right");
 
-        // Notes that were open come back: a strip is still one, and the last of the others is in front.
-        {
-            use goby_win32::places::{self, Kept};
-            let f = Folder::new("live-back", vec![note(1, "one", ""), note(2, "two", ""), note(3, "three", "")]);
-            for n in 1..=3 { places::write(&id(n), &Kept { at: Some((100 + 330 * n as i32, 120)), size: (300.0, 300.0), pinned: false, collapsed: n != 2 }); }
-            let it = Home::hidden(f.1.clone(), g.clone(), Some(false), (980.0, 640.0))?;
-            reopen(it, were_open(it));
-            wait(900);
-            let all = it.borrow().open_notes();
-            let of = |w: &HWND| { let w = window::of(*w).unwrap().borrow(); (w.name.clone(), w.strip()) };
-            let mut strips: Vec<_> = all.iter().map(of).collect();
-            strips.sort();
-            check("notes come back as they were", format!("{strips:?}, in front: {:?}", all.iter().find(|w| **w == unsafe { GetForegroundWindow() }).map(of)), r#"[("one", true), ("three", true), ("two", false)], in front: Some(("two", false))"#);
-            for w in all { unsafe { SendMessageW(w, WM_CLOSE, None, None); } }
-            for n in 1..=3 { places::forget(&id(n)); }
-            unsafe { let _ = SetForegroundWindow(handle); }
-            wait(200);
-        }
+        let (got, wanted) = live_back(g)?;
+        check("notes come back as they were", got, &wanted);
+        unsafe { let _ = SetForegroundWindow(handle); }
+        wait(200);
 
         // The grid, by its button; then in the dark, with a menu open.
         it.borrow_mut().invoke(&Part::Layout);
