@@ -9,7 +9,7 @@
 `CLAUDE.md` there says how to build it. It opens a copy of the notes, `%LOCALAPPDATA%\Goby-test\Notes`, and is installed in the VM as "Goby-test", beside the Qt app. What it has:
 
 - **The note:** everything the Qt editor does: every text feature (lists, checklists, smart checklists, headings, folding, quotes, code, formatting, several cursors, copy and paste), tags, stamps, links (an address only), widgets with their values, math, and tables, with the Qt app's shortcuts (below); and input methods, screen readers, light and dark, in a frameless window that snaps. **Missing, as in Qt:** images, code colouring, clicking chips, find, HTML on the clipboard.
-- **All Notes:** the sidebar with tags, search, sorting, list and grid, choosing several, the right-click menu, dragging onto Archive and Trash, opening and making notes.
+- **All Notes:** the sidebar with tags, search, sorting, list and grid, choosing several, the right-click menu, dragging onto Archive and Trash, opening and making notes; tags sorted, dragged into an order, renamed and deleted in every note; Add Tag and Color on notes; sorting by date stamp; Empty Trash and the 30-day purge; and its place, layout and orders come back.
 - **The note window's bar and menus:** formatting, text style, font, color, text size, title, star, archive and trash: see [long/2026-12-24-win32-note-bar.md](../long/2026-12-24-win32-note-bar.md).
 - **Pinning, collapsing and window places**, kept on the device: see [long/2026-12-24-win32-pins-and-collapsing.md](../long/2026-12-24-win32-pins-and-collapsing.md).
 - **The program:** one running copy, the icon, and a tray icon that keeps it running: see [long/2026-12-23-win32-app-itself.md](../long/2026-12-23-win32-app-itself.md).
@@ -18,7 +18,7 @@
 
 1. ~~What the Qt editor does and this doesn't.~~ **Done 2026-12-23:** see [long/2026-12-23-win32-editor-matches-qt.md](../long/2026-12-23-win32-editor-matches-qt.md).
 2. **The app itself:** built and installed 2026-12-23, on a copy of the notes. Left: the switch to the real library in `%LOCALAPPDATA%\Goby\Notes`. Then the Qt app can go, once Piper agrees and `core/cxx/src/files.rs` (which this app includes) has moved.
-3. ~~The note window's bar and menus~~ (decisions 10–12), **done 2026-12-24.** Pinning, collapsing and window places (decision 15) too, and notes that were open coming back at start. Left here: the rest of All Notes.
+3. ~~The note window's bar and menus~~ (decisions 10–12), **done 2026-12-24.** Pinning, collapsing and window places (decision 15) too, and notes that were open coming back at start. The rest of All Notes too, 2026-12-25, but for tag colors, which wait for the settings (they're a synced one).
 4. **Settings, sync**, and what's left of the first tester build (decision 22).
 
 **Still to check:** a real PC (typing speed, Mica, x64). **Known faults:** ⭐, ✅, ⚡ and other emoji below U+3000 are black; in a long note or a big table, some presses take over 8 ms (the median is 3–5); high contrast, Windows' text size and moving between screens of different scales aren't handled.
@@ -348,3 +348,4 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 - 2026-12-24 — Pinning, collapsing with peeking, and window places, kept in the registry by note ID. See [long/2026-12-24-win32-pins-and-collapsing.md](../long/2026-12-24-win32-pins-and-collapsing.md).
 - 2026-12-24 — Notes that were open come back at start, by the note's `closed` key, with All Notes unless it was closed by hand. See [long/2026-12-24-win32-pins-and-collapsing.md](../long/2026-12-24-win32-pins-and-collapsing.md), "Coming back at start".
 - 2026-12-25 — Checklist widgets in the Win32 app, in place of smart checklists. See [features/checklist-widget.md](../features/checklist-widget.md).
+- 2026-12-25 — The rest of All Notes, but for tag colors. A tag is added, renamed or deleted across a note by an edit in the core (`Input::Tags`), so it's undone in one step in an open note's window, and other apps can use it. See [long/2026-12-25-win32-rest-of-all-notes.md](../long/2026-12-25-win32-rest-of-all-notes.md).

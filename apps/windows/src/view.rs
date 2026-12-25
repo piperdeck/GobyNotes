@@ -486,6 +486,16 @@ impl View {
         if let Some(at) = table && self.ed.table(at).is_some() { self.edit_cell(at, 0, 0)?; }
         Ok(())
     }
+    /// A tag added, renamed or deleted everywhere in the note, which stays where it was.
+    pub fn edit_tags(&mut self, op: goby_core::editor::TagOp) -> Result<()> {
+        self.leave_checklist()?;
+        self.leave_table()?;
+        let (was, at) = (self.scroll_at(), self.spans());
+        let edit = self.ed.input(Input::Tags(op), &at);
+        self.apply_and(edit, false)?;
+        self.scroll_to(was);
+        self.place_checklists()
+    }
     pub fn undo(&mut self) -> Result<()> { self.break_run(); let e = self.ed.undo(); self.stepped(e) }
     pub fn redo(&mut self) -> Result<()> { self.break_run(); let e = self.ed.redo(); self.stepped(e) }
     fn break_run(&mut self) { self.ed.break_run(); }

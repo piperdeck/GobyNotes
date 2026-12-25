@@ -31,6 +31,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
+mod tags;
+pub use tags::{Asking, TagSort};
+use tags::Prompt;
+
 const SIDE: f32 = 208.0;
 const TOP: f32 = 56.0;
 const ROW: f32 = 68.0;
@@ -53,20 +57,29 @@ impl Place {
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Hash)]
-pub enum Part { Place(Place), Tag(String), Search, Sort, Layout, New, List, Note(String) }
+pub enum Part { Place(Place), TagSort, Tag(String), Search, Sort, Layout, New, List, Note(String), /** What a tag's called, while that's asked. */ Name, Yes, No }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Command { Open, Star, Archive, Unarchive, Trash, PutBack, Delete }
+pub enum Command { Open, Star, Tag, Color(&'static str), Archive, Unarchive, Trash, PutBack, Delete, Empty }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Sort { Changed, Made }
+pub enum Sort { Changed, Made, Stamp }
 
 /// What's done once the window isn't busy with a message, since each runs messages of its own.
 #[derive(Clone, PartialEq, Debug)]
-pub enum Ask { Menu(i32, i32), SortMenu, Delete, Open(Vec<String>) }
+pub enum Ask { Menu(i32, i32), SortMenu, TagMenu(String, i32, i32), TagSortMenu, Delete, Empty, Open(Vec<String>) }
 
 #[derive(Clone, PartialEq, Debug)]
-pub struct Item { pub id: String, pub title: Option<String>, pub tags: Vec<String>, pub preview: String, pub place: Place, pub starred: bool, closed: bool, color: String, changed: String, made: String, trashed: Option<String> }
+pub struct Item { pub id: String, pub title: Option<String>, pub tags: Vec<String>, pub preview: String, pub place: Place, pub starred: bool, closed: bool, color: String, changed: String, made: String, trashed: Option<String>, stamp: String }
+
+/// The latest of a note's date stamps, those in its tables and checklists too, or "".
+fn latest(v: &Json, stamps: bool) -> &str {
+    match v {
+        Json::Object(o) => o.iter().map(|(k, v)| match v { Json::String(d) if stamps && k == "date" => d, v => latest(v, stamps || k == "stamps") }).max().unwrap_or(""),
+        Json::Array(a) => a.iter().map(|v| latest(v, stamps)).max().unwrap_or(""),
+        _ => "",
+    }
+}
 
 /// Changes what a note is besides its text, whether or not it's open: the library keeps an open note's text its editor's.
 pub fn change_note(library: &NoteLibrary, id: &str, how: impl Fn(&mut serde_json::Map<String, Json>)) -> bool {
@@ -86,7 +99,7 @@ fn item(library: &NoteLibrary, id: &str) -> Option<Item> {
     for l in &s.preview_lines { if preview.len() > 400 { break; } if !preview.is_empty() { preview.push_str("   "); } preview.push_str(l); }
     Some(Item {
         id: id.into(), title: s.explicit_title, tags: s.tags, preview, place, starred: note.get("starred") == Some(&Json::Bool(true)), closed: note.get("closed") == Some(&Json::Bool(true)),
-        color: get("color").unwrap_or_default(), changed: get("modifiedAt").unwrap_or_default(), made: get("createdAt").unwrap_or_default(), trashed: get("trashedAt"),
+        color: get("color").unwrap_or_default(), changed: get("modifiedAt").unwrap_or_default(), made: get("createdAt").unwrap_or_default(), trashed: get("trashedAt"), stamp: latest(&note, false).into(),
     })
 }
 
@@ -109,7 +122,7 @@ impl Theme {
     fn solid(&self) -> Rgb { if self.dark { 0x202020 } else { 0xF3F3F3 } }
 }
 
-enum Press { Note { at: (f32, f32), id: String, was_chosen: bool, dragging: bool }, Thumb { from: f32 }, Field }
+enum Press { Note { at: (f32, f32), id: String, was_chosen: bool, dragging: bool }, Tag { at: (f32, f32), name: String, dragging: bool }, Thumb { from: f32 }, Field }
 
 pub struct Home {
     pub library: Arc<NoteLibrary>,
@@ -131,6 +144,11 @@ pub struct Home {
     pub tags: Vec<(String, usize)>,
     pub place: Place,
     pub tag: Option<String>,
+    pub tag_sort: TagSort,
+    /// The order by hand, in lower case.
+    tag_order: Vec<String>,
+    side_scroll: f32,
+    pub prompt: Option<Prompt>,
     pub query: String,
     pub grid: bool,
     pub sort: Sort,
@@ -154,6 +172,8 @@ pub struct Home {
     pub stays: bool,
     /// Goby's ending: the notes it closes are still open, for next time.
     pub leaving: bool,
+    /// It filled the screen when it was last there, and does when it's next shown.
+    fills: bool,
 }
 
 fn inside(r: &D2D_RECT_F, (x, y): (f32, f32)) -> bool { x >= r.left && x < r.right && y >= r.top && y < r.bottom }
@@ -166,9 +186,9 @@ impl Home {
         let items = library.ids().into_iter().filter_map(|id| Some((id.clone(), item(&library, &id)?))).collect();
         let field = Field::new(handle, RECT::default(), 14.0, theme.ink, mix(theme.solid(), theme.accent, 110), scale)?;
         let mut h = Home {
-            library, gfx, handle, scale, size, theme, fixed_theme: dark.is_some(), target: None, field, field_element: None, items, shown: vec![], stars: 0, tags: vec![], place: Place::Active, tag: None,
+            library, gfx, handle, scale, size, theme, fixed_theme: dark.is_some(), target: None, field, field_element: None, items, shown: vec![], stars: 0, tags: vec![], place: Place::Active, tag: None, tag_sort: TagSort::Count, tag_order: vec![], side_scroll: 0.0, prompt: None,
             query: String::new(), grid: false, sort: Sort::Changed, scroll: 0.0, chosen: BTreeSet::new(), lead: None, anchor: None, focus: Part::List, by_keyboard: false, active: false,
-            hover: None, pointer: (-1.0, -1.0), press: None, cards: HashMap::new(), opened: HashMap::new(), ask: None, stays: false, leaving: false,
+            hover: None, pointer: (-1.0, -1.0), press: None, cards: HashMap::new(), opened: HashMap::new(), ask: None, stays: false, leaving: false, fills: false,
         };
         h.resize(size)?;
         h.show();
@@ -189,21 +209,13 @@ impl Home {
         let terms: Vec<String> = self.query.split_whitespace().map(String::from).collect();
         let here: Vec<String> = self.items.values().filter(|i| i.place == self.place).map(|i| i.id.clone()).collect();
         let found = if terms.is_empty() { here } else { self.library.search(terms, Some(here)) };
+        self.tags = self.tags_of(&found);
         // (Tags ignore case.)
-        let mut tags: BTreeMap<String, (String, usize)> = BTreeMap::new();
-        for id in &found {
-            let mut once = HashSet::new();
-            for t in &self.items[id].tags { if once.insert(t.to_lowercase()) { tags.entry(t.to_lowercase()).or_insert((t.clone(), 0)).1 += 1; } }
-        }
-        self.tags = tags.into_values().collect();
         let tag = self.tag.as_ref().map(|t| t.to_lowercase());
-        // The chosen tag stays in the list with no notes, so it can be let go of.
-        if let Some(t) = &self.tag && !self.tags.iter().any(|(n, _)| n.to_lowercase() == t.to_lowercase()) {
-            let at = self.tags.partition_point(|(n, _)| n.to_lowercase() < t.to_lowercase());
-            self.tags.insert(at, (t.clone(), 0));
-        }
+        let spelled = tag.as_ref().and_then(|t| self.tags.iter().find(|(n, _)| n.to_lowercase() == *t)).map(|t| t.0.clone());
+        self.tag = spelled;
         let mut shown: Vec<&Item> = found.iter().map(|id| &self.items[id]).filter(|i| tag.as_ref().is_none_or(|t| i.tags.iter().any(|n| n.to_lowercase() == *t))).collect();
-        let key = |i: &Item| if self.sort == Sort::Changed { i.changed.clone() } else { i.made.clone() };
+        let key = |i: &Item| match self.sort { Sort::Changed => (i.changed.clone(), String::new()), Sort::Made => (i.made.clone(), String::new()), Sort::Stamp => (i.stamp.clone(), i.changed.clone()) };
         shown.sort_by(|a, b| b.starred.cmp(&a.starred).then_with(|| key(b).cmp(&key(a))).then_with(|| a.id.cmp(&b.id)));
         let stars = shown.iter().filter(|i| i.starred).count();
         let shown: Vec<String> = shown.into_iter().map(|i| i.id.clone()).collect();
@@ -219,6 +231,8 @@ impl Home {
         }
         if !self.anchor.as_ref().is_some_and(|a| on.contains(a)) { self.anchor = self.lead.clone(); }
         if let Part::Tag(t) = &self.focus && !self.tags.iter().any(|(n, _)| n == t) { self.focus = Part::Place(self.place); }
+        if self.focus == Part::TagSort && self.tags.is_empty() { self.focus = Part::Place(self.place); }
+        self.scroll_tags(self.side_scroll);
         self.scroll_to(self.scroll);
         self.redraw();
     }
@@ -258,15 +272,17 @@ impl Home {
     }
 
     /// Everything but the notes, in the order Tab and screen readers go: its place and its name.
-    /// shortcut: more tags than fit aren't reached with the mouse; scroll the sidebar with the real one.
-    pub fn parts(&self) -> Vec<(Part, D2D_RECT_F, String)> {
+    /// While a tag's name is asked for, only that.
+    pub fn parts(&self) -> Vec<(Part, D2D_RECT_F, String)> { self.prompt_parts().unwrap_or_else(|| self.all_parts()) }
+    fn all_parts(&self) -> Vec<(Part, D2D_RECT_F, String)> {
         let row = |y: f32| rect(6.0, y, SIDE - 8.0, y + 34.0);
         let mut out: Vec<_> = Place::ALL.iter().enumerate().map(|(n, p)| (Part::Place(*p), row(10.0 + 37.0 * n as f32), p.name().to_string())).collect();
-        out.extend(self.tags.iter().enumerate().map(|(n, (t, _))| (Part::Tag(t.clone()), row(160.0 + 37.0 * n as f32), format!("#{t}"))));
+        if !self.tags.is_empty() { out.push((Part::TagSort, rect(SIDE - 42.0, 128.0, SIDE - 10.0, 154.0), "Sort tags".into())); }
+        out.extend(self.tags.iter().enumerate().map(|(n, (t, _))| (Part::Tag(t.clone()), self.tag_row(n), format!("#{t}"))));
         let l = self.list();
         let (new, layout) = (l.right - 14.0 - 104.0, l.right - 14.0 - 104.0 - 80.0);
         out.push((Part::Search, rect(l.left + 14.0, 12.0, (layout - 100.0 - 8.0).max(l.left + 60.0), 44.0), "Search".into()));
-        out.push((Part::Sort, rect(layout - 100.0, 12.0, layout - 4.0, 44.0), if self.sort == Sort::Changed { "Changed" } else { "Created" }.into()));
+        out.push((Part::Sort, rect(layout - 100.0, 12.0, layout - 4.0, 44.0), match self.sort { Sort::Changed => "Changed", Sort::Made => "Created", Sort::Stamp => "Stamped" }.into()));
         out.push((Part::Layout, rect(layout, 12.0, new - 4.0, 44.0), if self.grid { "List" } else { "Grid" }.into()));
         out.push((Part::New, rect(new, 12.0, new + 104.0, 44.0), "New Note".into()));
         out.push((Part::List, l, self.place.name().into()));
@@ -277,10 +293,10 @@ impl Home {
         self.parts().into_iter().find(|p| p.0 == *part).map(|p| p.1)
     }
     pub fn hit(&self, x: f32, y: f32) -> Option<Part> {
-        if inside(&self.list(), (x, y)) {
+        if self.prompt.is_none() && inside(&self.list(), (x, y)) {
             return Some(self.visible().find(|n| inside(&self.rect_of(*n), (x, y))).map_or(Part::List, |n| Part::Note(self.shown[n].clone())));
         }
-        self.parts().into_iter().find(|p| inside(&p.1, (x, y))).map(|p| p.0)
+        self.parts().into_iter().find(|p| inside(&p.1, (x, y)) && (!matches!(p.0, Part::Tag(_)) || inside(&self.tags_area(), (x, y)))).map(|p| p.0)
     }
     /// The scrollbar's thumb.
     fn thumb(&self) -> Option<D2D_RECT_F> {
@@ -294,9 +310,10 @@ impl Home {
 
     pub fn resize(&mut self, size: (f32, f32)) -> Result<()> {
         self.size = size;
-        let r = self.place_of(&Part::Search).unwrap();
-        let p = |v: f32| (v * self.scale).round() as i32;
-        self.field.place(RECT { left: p(r.left + 34.0), top: p(r.top + 6.0), right: p(r.right - 8.0), bottom: p(r.bottom - 4.0) })?;
+        let r = self.all_parts().into_iter().find(|p| p.0 == Part::Search).unwrap().1;
+        self.field.place(self.pixels(rect(r.left + 34.0, r.top + 6.0, r.right - 8.0, r.bottom - 4.0)))?;
+        if let Some(p) = &self.prompt { p.field.place(self.pixels(self.prompt_places()[0]))?; }
+        self.scroll_tags(self.side_scroll);
         self.scroll_to(self.scroll);
         self.redraw();
         Ok(())
@@ -320,20 +337,25 @@ impl Home {
                 self.scroll = 0.0;
                 self.redraw();
                 if let Some(l) = self.lead.clone() { self.reveal(&l); }
+                self.keep();
             }
+            Part::TagSort => self.ask = Some(Ask::TagSortMenu),
+            Part::Yes | Part::No => self.answer_prompt(*part == Part::Yes),
+            Part::Name => {}
             Part::New => self.make(),
             Part::Note(id) => self.ask = Some(Ask::Open(vec![id.clone()])),
             Part::Search | Part::List => self.focus_on(part.clone()),
         }
     }
     pub fn focus_on(&mut self, part: Part) {
-        self.field.focus(part == Part::Search && (self.active || self.handle.is_invalid()));
+        self.field.focus(part == Part::Search && self.prompt.is_none() && (self.active || self.handle.is_invalid()));
         if part == Part::List && self.lead.is_none() { self.lead = self.shown.first().cloned(); }
+        if let Part::Tag(t) = &part { self.reveal_tag(t); }
         self.focus = part;
         self.redraw();
     }
     /// What has the focus, down to the note.
-    pub fn focused(&self) -> Part { match (&self.focus, &self.lead) { (Part::List, Some(l)) => Part::Note(l.clone()), (p, _) => p.clone() } }
+    pub fn focused(&self) -> Part { if self.prompt.is_some() { return Part::Name; } match (&self.focus, &self.lead) { (Part::List, Some(l)) => Part::Note(l.clone()), (p, _) => p.clone() } }
 
     fn make(&mut self) {
         let now = now();
@@ -367,12 +389,16 @@ impl Home {
     /// What can be done with the notes chosen.
     pub fn commands(&self) -> Vec<(Command, &'static str)> {
         let starred = self.chosen.iter().all(|id| self.items.get(id).is_some_and(|i| i.starred));
-        match self.place {
-            _ if self.chosen.is_empty() => vec![],
+        let look = || [(Command::Tag, "Add Tag…")].into_iter().chain(COLORS.map(|c| (Command::Color(c), c)));
+        let mut all = match self.place {
+            Place::Trash if self.chosen.is_empty() => vec![],
+            _ if self.chosen.is_empty() => return vec![],
             Place::Active => vec![(Command::Open, "Open\tEnter"), (Command::Star, if starred { "Unstar\tCtrl+Shift+S" } else { "Star\tCtrl+Shift+S" }), (Command::Archive, "Archive\tCtrl+Shift+A"), (Command::Trash, "Move to Trash\tDelete")],
             Place::Archive => vec![(Command::Open, "Open\tEnter"), (Command::Unarchive, "Unarchive\tCtrl+Shift+A"), (Command::Trash, "Move to Trash\tDelete")],
             Place::Trash => vec![(Command::Open, "Put Back and Open\tEnter"), (Command::PutBack, "Put Back"), (Command::Delete, "Delete Forever…\tDelete")],
-        }
+        };
+        if self.place == Place::Trash { if self.count(Place::Trash) > 0 { all.push((Command::Empty, "Empty Trash…")); } } else { let last = all.len() - 2; all.splice(last..last, look()); }
+        all
     }
     pub fn command(&mut self, what: Command) {
         if !self.commands().iter().any(|c| c.0 == what) { return; }
@@ -388,6 +414,9 @@ impl Home {
             Command::Trash => self.move_to(&ids, Place::Trash),
             Command::PutBack => self.change(&ids, |n| { n.remove("trashedAt"); }),
             Command::Delete => self.ask = Some(Ask::Delete),
+            Command::Empty => self.ask = Some(Ask::Empty),
+            Command::Tag => if let Err(e) = self.ask_for(Asking::Tag(ids)) { eprintln!("Goby: asking for a tag: {e}"); },
+            Command::Color(c) => self.change(&ids, |n| { n.insert("color".into(), c.into()); }),
         }
     }
     pub fn move_to(&mut self, ids: &[String], place: Place) {
@@ -404,12 +433,21 @@ impl Home {
             // (Out of the archive or the trash, a note's listed, not on screen.)
             let shut = self.window_of(id).is_none();
             change_note(&self.library, id, |n| { how(n); if shut { n.insert("closed".into(), true.into()); } });
+            if let Some(w) = self.window_of(id).and_then(window::of) && let Err(e) = w.borrow_mut().refresh() { eprintln!("Goby: note {id}'s window: {e}"); }
         }
         self.reload(ids);
     }
     /// For good: only after asking.
     pub fn delete(&mut self) {
         let ids: Vec<String> = self.chosen.iter().filter(|id| self.items[*id].place == Place::Trash).cloned().collect();
+        self.remove(ids);
+    }
+    fn trashed(&self, which: impl Fn(&str) -> bool) -> Vec<String> { self.items.values().filter(|i| i.place == Place::Trash && i.trashed.as_deref().is_some_and(&which)).map(|i| i.id.clone()).collect() }
+    /// For good: only after asking.
+    pub fn empty_trash(&mut self) { let ids = self.trashed(|_| true); self.remove(ids); }
+    /// Notes that have been in the trash for 30 days go for good.
+    pub fn purge(&mut self) { let now = now(); let ids = self.trashed(|t| days(t, &now).is_some_and(|d| d >= 30.0)); if !ids.is_empty() { self.remove(ids); } }
+    fn remove(&mut self, ids: Vec<String>) {
         for id in &ids { self.library.delete(id.clone()); places::forget(id); }
         self.reload(&ids);
     }
@@ -417,7 +455,8 @@ impl Home {
     // MARK: Keyboard and mouse
 
     pub fn key(&mut self, key: VIRTUAL_KEY, m: &Mods) -> bool {
-        let stops: Vec<Part> = [match &self.focus { p @ (Part::Place(_) | Part::Tag(_)) => p.clone(), _ => Part::Place(self.place) }, Part::Search, Part::Sort, Part::Layout, Part::New, Part::List].into();
+        let stops: Vec<Part> = [match &self.focus { p @ (Part::Place(_) | Part::Tag(_)) => p.clone(), _ => Part::Place(self.place) }, Part::TagSort, Part::Search, Part::Sort, Part::Layout, Part::New, Part::List].into_iter().filter(|p| *p != Part::TagSort || !self.tags.is_empty()).collect();
+        if key == VK_ESCAPE && matches!(self.press, Some(Press::Tag { .. })) { self.press = None; self.redraw(); return true; }
         let was_by_keyboard = std::mem::replace(&mut self.by_keyboard, true);
         match (key, m.ctrl, m.shift, m.alt) {
             (VK_TAB, false, back, false) => {
@@ -506,6 +545,8 @@ impl Home {
             }
             Some(Part::List) => { if !m.ctrl { self.chosen.clear(); } self.focus_on(Part::List); }
             Some(Part::Search) => { self.focus_on(Part::Search); self.press = Some(Press::Field); }
+            // (Pressed once it's let go of, as it may be dragged.)
+            Some(Part::Tag(name)) => { self.focus_on(Part::Tag(name.clone())); self.press = Some(Press::Tag { at: (x, y), name, dragging: false }); }
             Some(part) => { self.focus_on(part.clone()); self.invoke(&part); }
             None => {}
         }
@@ -516,7 +557,7 @@ impl Home {
         let hover = self.hit(x, y).filter(|p| *p != Part::List);
         if hover != self.hover { self.hover = hover; self.redraw(); }
         match &mut self.press {
-            Some(Press::Note { at, dragging, .. }) => {
+            Some(Press::Note { at, dragging, .. } | Press::Tag { at, dragging, .. }) => {
                 if (x - at.0).abs().max((y - at.1).abs()) > 5.0 { *dragging = true; }
                 if *dragging { self.redraw(); }
             }
@@ -530,7 +571,9 @@ impl Home {
         self.scroll_to((top - l.top - 4.0) / room.max(1.0) * (self.whole() - (l.bottom - l.top)));
     }
     pub fn released(&mut self, x: f32, y: f32) {
-        if let Some(Press::Note { id, was_chosen, dragging, .. }) = self.press.take() {
+        let press = self.press.take();
+        if let Some(Press::Tag { name, dragging, .. }) = press { if !dragging { self.invoke(&Part::Tag(name)); } else if inside(&self.tags_area(), (x, y)) { self.move_tag(&name, self.tag_gap(y)); } }
+        else if let Some(Press::Note { id, was_chosen, dragging, .. }) = press {
             if !dragging { if was_chosen { self.choose(&id, false, false); } }
             else if let Some(Part::Place(p)) = self.hit(x, y) { let ids: Vec<String> = self.chosen.iter().cloned().collect(); if p != self.place { self.move_to(&ids, p); } }
         }
@@ -587,7 +630,10 @@ impl Home {
         pen.round(rect(l.left, l.top, l.right + 20.0, l.bottom + 20.0), 8.0, t.layer());
 
         if !self.tags.is_empty() { say("Tags", TEXT, 12.0, 600, 18.0, 142.0, 100.0, t.faint)?; }
-        for (part, r, name) in self.parts() {
+        for (part, r, name) in self.all_parts() {
+            let tag = matches!(part, Part::Tag(_));
+            if tag && (r.bottom < self.tags_area().top || r.top > self.size.1) { continue; }
+            if tag { unsafe { to.PushAxisAlignedClip(&self.tags_area(), D2D1_ANTIALIAS_MODE_ALIASED); } }
             let mid = (r.top + r.bottom) / 2.0;
             let hovered = self.hover.as_ref() == Some(&part);
             match &part {
@@ -614,6 +660,7 @@ impl Home {
                     say("\u{E721}", ICONS, 14.0, 400, r.left + 11.0, mid, 20.0, t.faint)?;
                     if self.query.is_empty() { say("Search", TEXT, 14.0, 400, r.left + 36.0, mid, r.right - r.left - 40.0, t.faint)?; }
                 }
+                Part::TagSort => { if hovered { pen.round(r, 4.0, t.hover()); } say("\u{E8CB}", ICONS, 13.0, 400, r.left + 10.0, mid, 20.0, t.faint)?; }
                 Part::List => {}
                 _ => {
                     let accent = part == Part::New;
@@ -625,7 +672,9 @@ impl Home {
                 }
             }
             if self.focus == part && !matches!(part, Part::Search | Part::List) { ring(r, 5.0); }
+            if tag { unsafe { to.PopAxisAlignedClip(); } }
         }
+        self.draw_tag_bits(&pen)?;
 
         unsafe { to.PushAxisAlignedClip(&l, D2D1_ANTIALIAS_MODE_ALIASED); }
         for n in self.visible() {
@@ -652,13 +701,19 @@ impl Home {
         pen.points(false);
         self.field.draw(to)?;
         if let Some((x, y, h)) = self.field.caret() { pen.fill(rect(x as f32, y as f32, x as f32 + self.scale.round(), (y + h) as f32), t.ink); }
+        let Some(p) = &self.prompt else { return Ok(()) };
+        pen.points(true);
+        self.draw_prompt(&pen, p)?;
+        pen.points(false);
+        p.field.draw(to)?;
+        if let Some((x, y, h)) = p.field.caret() { pen.fill(rect(x as f32, y as f32, x as f32 + self.scale.round(), (y + h) as f32), t.ink); }
         Ok(())
     }
 
-    /// When it was last changed (or made), or how long the trash keeps it.
+    /// When it was last changed (or made, or its latest stamp), or how long the trash keeps it.
     fn when(&self, i: &Item) -> String {
         if let Some(t) = &i.trashed { let left = 30.0 - days(t, &now()).unwrap_or(0.0); return match left.ceil().max(0.0) as i64 { 1 => "1 day left".into(), n => format!("{n} days left") }; }
-        stamp(if self.sort == Sort::Changed { &i.changed } else { &i.made }, true).unwrap_or_default()
+        stamp(match self.sort { Sort::Made => &i.made, Sort::Stamp if !i.stamp.is_empty() => &i.stamp, _ => &i.changed }, true).unwrap_or_default()
     }
 
     fn draw_row(&self, pen: &Pen, i: &Item, r: D2D_RECT_F, on: bool, hovered: bool) -> Result<()> {
@@ -760,7 +815,8 @@ impl Home {
 
     // MARK: The window
 
-    pub fn field_element(&mut self, parent: IRawElementProviderFragment) -> Result<IRawElementProviderFragment> {
+    pub fn field_element(&mut self, part: &Part, parent: IRawElementProviderFragment) -> Result<IRawElementProviderFragment> {
+        if *part == Part::Name { return self.prompt.as_mut().ok_or(E_FAIL)?.element(parent); }
         if self.field_element.is_none() { self.field_element = Some(self.field.element(parent)?); }
         Ok(self.field_element.clone().unwrap())
     }
@@ -778,7 +834,9 @@ impl Home {
 
     fn message(&mut self, message: u32, w: WPARAM, l: LPARAM) -> Result<Option<LRESULT>> {
         const DONE: Option<LRESULT> = Some(LRESULT(0));
-        let point = || (((l.0 & 0xFFFF) as i16) as f32 / self.scale, ((l.0 >> 16 & 0xFFFF) as i16) as f32 / self.scale);
+        if let Some(out) = self.prompt_message(message, w, l) { return Ok(out); }
+        let scale = self.scale;
+        let point = || (((l.0 & 0xFFFF) as i16) as f32 / scale, ((l.0 >> 16 & 0xFFFF) as i16) as f32 / scale);
         let mods = || Mods { ctrl: held(VK_CONTROL), shift: held(VK_SHIFT), alt: held(VK_MENU) };
         Ok(match message {
             WM_PAINT => {
@@ -808,7 +866,7 @@ impl Home {
             WM_KEYUP | WM_IME_STARTCOMPOSITION..=WM_IME_KEYLAST | WM_IME_SETCONTEXT..=WM_IME_KEYUP if self.focus == Part::Search => self.edit(message, w, l),
             WM_SETFOCUS | WM_KILLFOCUS => {
                 self.active = message == WM_SETFOCUS;
-                self.field.focus(self.active && self.focus == Part::Search);
+                self.field.focus(self.active && self.focus == Part::Search && self.prompt.is_none());
                 unsafe { if self.active { SetTimer(Some(self.handle), BLINK, GetCaretBlinkTime(), None); } else { let _ = KillTimer(Some(self.handle), BLINK); } }
                 self.tick();
                 self.redraw();
@@ -838,7 +896,7 @@ impl Home {
                 unsafe { let _ = ReleaseCapture(); }
                 DONE
             }
-            WM_CAPTURECHANGED => { if self.dragging() { self.press = None; self.redraw(); } DONE }
+            WM_CAPTURECHANGED => { if self.dragging() || matches!(self.press, Some(Press::Tag { dragging: true, .. })) { self.press = None; self.redraw(); } DONE }
             WM_LBUTTONDBLCLK => {
                 let (x, y) = point();
                 match self.hit(x, y) { Some(Part::Note(_)) => self.command(Command::Open), Some(Part::Search) => { self.edit(message, w, l); } Some(p) if p != Part::List => self.invoke(&p), _ => {} }
@@ -846,28 +904,47 @@ impl Home {
             }
             WM_RBUTTONDOWN => {
                 let (x, y) = point();
-                if let Some(Part::Note(id)) = self.hit(x, y) { if !self.chosen.contains(&id) { self.choose(&id, false, false); } self.focus_on(Part::List); }
+                match self.hit(x, y) {
+                    Some(Part::Note(id)) => { if !self.chosen.contains(&id) { self.choose(&id, false, false); } self.focus_on(Part::List); }
+                    Some(Part::List) => { self.chosen.clear(); self.focus_on(Part::List); }
+                    Some(tag @ Part::Tag(_)) => self.focus_on(tag),
+                    _ => {}
+                }
                 DONE
             }
             WM_CONTEXTMENU => {
+                let on;
                 let mut at = POINT { x: (l.0 & 0xFFFF) as i16 as i32, y: (l.0 >> 16 & 0xFFFF) as i16 as i32 };
                 if l.0 == -1 {
-                    let Some(r) = self.lead.as_ref().filter(|_| self.focus == Part::List).and_then(|l| self.place_of(&Part::Note(l.clone()))) else { return Ok(DONE) };
+                    on = self.focused();
+                    let Some(r) = self.place_of(&on) else { return Ok(DONE) };
                     at = POINT { x: ((r.left + 30.0) * self.scale) as i32, y: ((r.top + 30.0) * self.scale) as i32 };
                     unsafe { let _ = ClientToScreen(self.handle, &mut at); }
                 } else {
                     let mut p = at;
                     unsafe { let _ = ScreenToClient(self.handle, &mut p); }
-                    if !matches!(self.hit(p.x as f32 / self.scale, p.y as f32 / self.scale), Some(Part::Note(_))) { return Ok(DONE); }
+                    let Some(part) = self.hit(p.x as f32 / self.scale, p.y as f32 / self.scale) else { return Ok(DONE) };
+                    on = part;
                 }
-                self.ask = Some(Ask::Menu(at.x, at.y));
+                match on {
+                    Part::Note(_) | Part::List if !self.commands().is_empty() => self.ask = Some(Ask::Menu(at.x, at.y)),
+                    Part::Tag(t) => self.ask = Some(Ask::TagMenu(t, at.x, at.y)),
+                    _ => {}
+                }
                 DONE
             }
-            WM_MOUSEWHEEL => { self.scroll_to(self.scroll - ((w.0 >> 16) as i16) as f32 / 120.0 * 96.0); let (x, y) = self.pointer; self.moved(x, y); DONE }
+            WM_MOUSEWHEEL => {
+                let by = ((w.0 >> 16) as i16) as f32 / 120.0 * 96.0;
+                let (x, y) = self.pointer;
+                if (0.0..SIDE).contains(&x) { self.scroll_tags(self.side_scroll - by); } else { self.scroll_to(self.scroll - by); }
+                self.moved(x, y);
+                DONE
+            }
+            WM_EXITSIZEMOVE => { self.keep(); DONE }
             WM_SETCURSOR if l.0 & 0xFFFF == HTCLIENT as isize => { unsafe { SetCursor(LoadCursorW(None, if self.hover == Some(Part::Search) { IDC_IBEAM } else { IDC_ARROW }).ok()); } Some(LRESULT(1)) }
             WM_SETTINGCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED => { self.dress(if self.fixed_theme { self.theme.dark } else { window::is_dark() })?; None }
             // shortcut: moved to a screen with another scale, it keeps its own until it's opened again; so do notes.
-            WM_CLOSE if self.stays => { places::keep_all_notes(false); unsafe { let _ = ShowWindow(self.handle, SW_HIDE); } DONE }
+            WM_CLOSE if self.stays => { self.keep(); places::keep_all_notes(false); unsafe { let _ = ShowWindow(self.handle, SW_HIDE); } DONE }
             WM_DESTROY => { unsafe { PostQuitMessage(0); } DONE }
             _ => None,
         })
@@ -892,6 +969,8 @@ impl Home {
             self.field.set(&text);
             self.field.focus(focused);
             self.field_element = None;
+            // (Its text was in the old colours.)
+            self.answer_prompt(false);
             self.cards.clear();
         }
         self.theme = theme;
@@ -939,11 +1018,47 @@ impl Home {
     }
 }
 
+/// How it was when Goby last ended: its place, layout and orders.
+/// shortcut: its size is in pixels, so on a screen with another scale it looks bigger or smaller; keep the scale too if that's noticed.
+pub fn restore(home: &RefCell<Home>) {
+    let Some(k) = places::home() else { return };
+    let handle = {
+        let mut h = home.borrow_mut();
+        h.grid = k["grid"] == true;
+        h.sort = match k["sort"].as_str() { Some("made") => Sort::Made, Some("stamp") => Sort::Stamp, _ => Sort::Changed };
+        h.tag_sort = match k["tagSort"].as_str() { Some("name") => TagSort::Name, Some("recent") => TagSort::Recent, Some("hand") => TagSort::Hand, _ => TagSort::Count };
+        h.tag_order = k["tagOrder"].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(String::from)).collect();
+        h.fills = k["fills"] == true;
+        h.show();
+        h.handle
+    };
+    let side: Vec<i32> = k["place"].as_array().into_iter().flatten().filter_map(|n| n.as_i64().and_then(|n| n.try_into().ok())).collect();
+    let [left, top, right, bottom] = side[..] else { return };
+    // (Windows brings it back onto a screen, if its own has gone.)
+    if right > left && bottom > top { unsafe { let _ = SetWindowPlacement(handle, &WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, showCmd: SW_HIDE.0 as u32, rcNormalPosition: RECT { left, top, right, bottom }, ..Default::default() }); } }
+}
+impl Home {
+    /// Keeps how it is, for next time.
+    pub fn keep(&self) {
+        if !self.stays { return; }
+        let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        if unsafe { GetWindowPlacement(self.handle, &mut p) }.is_err() { return; }
+        let (r, fills) = (p.rcNormalPosition, self.fills || unsafe { IsZoomed(self.handle) }.as_bool());
+        places::keep_home(&serde_json::json!({
+            "place": [r.left, r.top, r.right, r.bottom], "fills": fills, "grid": self.grid,
+            "sort": match self.sort { Sort::Changed => "changed", Sort::Made => "made", Sort::Stamp => "stamp" },
+            "tagSort": match self.tag_sort { TagSort::Name => "name", TagSort::Count => "count", TagSort::Recent => "recent", TagSort::Hand => "hand" },
+            "tagOrder": self.tag_order,
+        }));
+    }
+}
+
 /// In front, whether it was hidden, minimised or behind.
 pub fn bring(home: &RefCell<Home>) {
     let handle = home.borrow().handle;
     places::keep_all_notes(true);
-    unsafe { let _ = ShowWindow(handle, if IsIconic(handle).as_bool() { SW_RESTORE } else { SW_SHOW }); let _ = SetForegroundWindow(handle); }
+    let fills = std::mem::take(&mut home.borrow_mut().fills);
+    unsafe { let _ = ShowWindow(handle, if fills { SW_SHOWMAXIMIZED } else if IsIconic(handle).as_bool() { SW_RESTORE } else { SW_SHOW }); let _ = SetForegroundWindow(handle); }
 }
 pub fn open_note(home: &'static RefCell<Home>, id: String) {
     // (It may have come from a file.)
@@ -958,37 +1073,69 @@ pub fn new_note(home: &'static RefCell<Home>) {
 /// What was asked for, with the window free to take messages.
 fn answer(home: &'static RefCell<Home>, ask: Ask) {
     let handle = home.borrow().handle;
-    let menu = |rows: &[(String, bool)], at: POINT| -> usize {
+    // A row's name, whether it's ticked, and whether it goes in the Color submenu.
+    let menu = |rows: &[(String, bool, bool)], at: POINT| -> usize {
         unsafe {
             let Ok(menu) = CreatePopupMenu() else { return 0 };
-            for (n, (name, on)) in rows.iter().enumerate() { let _ = AppendMenuW(menu, MF_STRING | if *on { MF_CHECKED } else { MF_ENABLED }, n + 1, &HSTRING::from(name)); }
+            let mut colors = None;
+            for (n, (name, on, color)) in rows.iter().enumerate() {
+                if *color && colors.is_none() && let Ok(inner) = CreatePopupMenu() { let _ = AppendMenuW(menu, MF_POPUP, inner.0 as usize, w!("Color")); colors = Some(inner); }
+                let _ = AppendMenuW(colors.filter(|_| *color).unwrap_or(menu), MF_STRING | if *on { MF_CHECKED } else { MF_ENABLED }, n + 1, &HSTRING::from(name));
+            }
             let picked = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, None, handle, None).0;
             let _ = DestroyMenu(menu);
             picked as usize
         }
     };
+    let under = |part: Part| {
+        let h = home.borrow();
+        let r = h.place_of(&part).unwrap_or_default();
+        let mut at = POINT { x: (r.left * h.scale) as i32, y: ((r.bottom + 2.0) * h.scale) as i32 };
+        unsafe { let _ = ClientToScreen(handle, &mut at); }
+        at
+    };
+    let sure = |text: String| unsafe { MessageBoxW(Some(handle), &HSTRING::from(text), w!("Goby"), MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) } == IDOK;
     match ask {
         Ask::Menu(x, y) => {
-            let commands = home.borrow().commands();
-            let picked = menu(&commands.iter().map(|c| (c.1.to_string(), false)).collect::<Vec<_>>(), POINT { x, y });
+            let (commands, rows) = {
+                let h = home.borrow();
+                let rows = h.commands().iter().map(|c| match c.0 {
+                    Command::Color(name) => (name[..1].to_uppercase() + &name[1..], h.chosen.iter().all(|id| { let c = &h.items[id].color; c == name || c.is_empty() && name == "yellow" }), true),
+                    _ => (c.1.to_string(), false, false),
+                }).collect::<Vec<_>>();
+                (h.commands(), rows)
+            };
+            let picked = menu(&rows, POINT { x, y });
             if picked > 0 { home.borrow_mut().command(commands[picked - 1].0); }
         }
         Ask::SortMenu => {
-            let (sort, at) = {
-                let h = home.borrow();
-                let r = h.place_of(&Part::Sort).unwrap();
-                let mut at = POINT { x: (r.left * h.scale) as i32, y: ((r.bottom + 2.0) * h.scale) as i32 };
-                unsafe { let _ = ClientToScreen(handle, &mut at); }
-                (h.sort, at)
-            };
-            let picked = menu(&[("Last Changed".into(), sort == Sort::Changed), ("Date Created".into(), sort == Sort::Made)], at);
-            if picked > 0 { let mut h = home.borrow_mut(); h.sort = if picked == 1 { Sort::Changed } else { Sort::Made }; h.show(); }
+            const ALL: [(Sort, &str); 3] = [(Sort::Changed, "Last Changed"), (Sort::Made, "Date Created"), (Sort::Stamp, "Date Stamp")];
+            let sort = home.borrow().sort;
+            let picked = menu(&ALL.map(|s| (s.1.into(), s.0 == sort, false)), under(Part::Sort));
+            if picked > 0 { let mut h = home.borrow_mut(); h.sort = ALL[picked - 1].0; h.show(); h.keep(); }
         }
+        Ask::TagSortMenu => {
+            let sort = home.borrow().tag_sort;
+            let picked = menu(&TagSort::ALL.map(|s| (s.1.into(), s.0 == sort, false)), under(Part::TagSort));
+            if picked > 0 { home.borrow_mut().sort_tags(TagSort::ALL[picked - 1].0); }
+        }
+        Ask::TagMenu(tag, x, y) => match menu(&[("Rename…".into(), false, false), ("Delete…".into(), false, false)], POINT { x, y }) {
+            1 => if let Err(e) = home.borrow_mut().ask_for(Asking::Rename(tag)) { eprintln!("Goby: renaming a tag: {e}"); },
+            2 => {
+                let n = home.borrow().with_tag(&tag).len();
+                if sure(format!("Delete the tag #{tag}? It's taken out of {}.", if n == 1 { "the note it's in".into() } else { format!("the {n} notes it's in") })) { home.borrow_mut().delete_tag(&tag); }
+            }
+            _ => {}
+        },
         Ask::Delete => {
             let n = home.borrow().chosen.len();
             let text = if n == 1 { "Delete this note forever?".into() } else { format!("Delete these {n} notes forever?") };
-            let yes = unsafe { MessageBoxW(Some(handle), &HSTRING::from(format!("{text} This can't be undone.")), w!("Goby"), MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) } == IDOK;
-            if yes { home.borrow_mut().delete(); }
+            if sure(format!("{text} This can't be undone.")) { home.borrow_mut().delete(); }
+        }
+        Ask::Empty => {
+            let n = home.borrow().count(Place::Trash);
+            let text = if n == 1 { "Delete the note in the trash forever?".into() } else { format!("Delete the {n} notes in the trash forever?") };
+            if sure(format!("{text} This can't be undone.")) { home.borrow_mut().empty_trash(); }
         }
         Ask::Open(ids) => for id in ids { open_window(home, id, true); }
     }

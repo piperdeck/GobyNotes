@@ -1611,7 +1611,8 @@ fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
     let mut menu = vec![mouse(MOUSEEVENTF_LEFTDOWN), mouse(MOUSEEVENTF_LEFTUP)];
     for k in [VK_DOWN, VK_DOWN, VK_RETURN] { menu.extend([one(k, 0, 0), one(k, 0, 2)]); }
     send(&menu)?;
-    check("its menu dissolves it", now(), "one\ntwo\nthree");
+    // (There's always a line after a widget to type on.)
+    check("its menu dissolves it", now(), "one\ntwo\nthree\n");
     agree(&w.borrow().view)?;
     chord(&[VK_CONTROL, VK_A])?; chord(&[VK_BACK])?; chord(&[VK_BACK])?; unicode("éà'")?;
 

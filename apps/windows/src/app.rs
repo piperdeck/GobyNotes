@@ -19,6 +19,7 @@ const CLASS: PCWSTR = w!("GobyApp");
 const TRAY: u32 = WM_APP + 1;
 const ASKED: u32 = WM_APP + 2;
 const KEEP: usize = 0x4B1;
+const PURGE: usize = 0x4B2;
 const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 
 pub struct App {
@@ -85,11 +86,13 @@ impl App {
             RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(procedure), hInstance: module.into(), lpszClassName: CLASS, ..Default::default() });
             // Never shown, but not a message-only window, which isn't told that Windows is shutting down.
             let handle = CreateWindowExW(WINDOW_EX_STYLE(0), CLASS, &HSTRING::from(name), WS_OVERLAPPED, 0, 0, 0, 0, None, None, Some(module.into()), None)?;
-            home.borrow_mut().stays = true;
+            home::restore(home);
+            { let mut h = home.borrow_mut(); h.stays = true; h.purge(); }
             let app: &'static App = Box::leak(Box::new(App { handle, library, files, home, asked: RefCell::default(), asking: Cell::new(false), told: Cell::new(false), taskbar_made: RegisterWindowMessageW(w!("TaskbarCreated")) }));
             APP.set(Some(app));
             app.show_icon();
             SetTimer(Some(handle), KEEP, 2000, None);
+            SetTimer(Some(handle), PURGE, 3_600_000, None);
             Ok(app)
         }
     }
@@ -150,7 +153,7 @@ impl App {
 
     /// Everything open is closed and written, to come back next time.
     fn finish(&self) {
-        self.home.borrow_mut().leaving = true;
+        { let mut h = self.home.borrow_mut(); h.leaving = true; h.keep(); }
         let open = self.home.borrow().open_notes();
         for w in open { unsafe { SendMessageW(w, WM_CLOSE, None, None); } }
         self.library.ids();
@@ -196,6 +199,7 @@ extern "system" fn procedure(handle: HWND, message: u32, w: WPARAM, l: LPARAM) -
                 _ => {}
             },
             WM_TIMER if w.0 == KEEP => app.keep(),
+            WM_TIMER if w.0 == PURGE => app.home.borrow_mut().purge(),
             WM_CLOSE => app.quit(),
             // Windows ends the program once this returns.
             WM_ENDSESSION if w.0 != 0 => app.finish(),

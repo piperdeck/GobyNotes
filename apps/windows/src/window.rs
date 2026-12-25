@@ -430,6 +430,8 @@ impl NoteWindow {
         self.redraw();
         Ok(())
     }
+    /// A tag added, renamed or deleted from All Notes: undone here.
+    pub fn edit_tags(&mut self, op: goby_core::editor::TagOp) -> Result<()> { self.view.edit_tags(op)?; self.refresh() }
     fn change(&mut self, how: impl Fn(&mut Keys)) -> Result<()> {
         match &self.library {
             Some((library, id)) => if !crate::home::change_note(library, id, how) { return Err(Error::new(E_FAIL, "the note wasn't saved")); },
