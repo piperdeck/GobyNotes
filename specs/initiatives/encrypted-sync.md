@@ -117,7 +117,8 @@ Keys don't change with every message, so whoever gets a note's key can read ever
 - **Account key:** a signing pair and an encryption pair, made on the first device. The server has the public halves. The private halves stay on the person's devices, in the platform's secure storage.
 - **Note key:** a random key for each note, sealed to each member's account key. The personal document has its own, sealed only to its person.
 - **Members list:** who has a note, their roles and public keys, and which note key is current, numbered and signed by the owner. Devices follow this list, not the server's word, so a server can't add a reader or turn a viewer into an editor. A device refuses a list older than one it has seen. Make Owner is signed by the old owner.
-- **Removing someone** makes a new note key for everyone left, used from then on.
+- **Sharing needs the other person's key**, so they must have set up encryption first. Until they have, the app says so and doesn't share the note.
+- **Removing someone** makes a new note key for everyone left, used from then on. The owner's device then uploads a new snapshot of the whole note under the new key, so someone added later can read all of it with the current key alone. The older entries are kept for 30 days, as after any compacting.
 
 **The password isn't a key.** It goes to the server at sign-in, so nothing can be encrypted with it. Sign-in, an admin's reset and temporary passwords all stay as they are, and none of them lets anyone read notes. A new device gets the account key in one of two ways:
 
@@ -166,6 +167,7 @@ Every device already has its notes' full history, so most of this is uploading t
 3. It reads them back from the server and checks they're the same note, and only then has the server delete the readable copy.
 
 - **A shared note waits for its owner.** Until they update, the others can edit it offline, and their changes merge afterwards.
+- **Someone it's shared with who hasn't set up encryption** keeps their place. The owner's device gives them the note key once they have.
 - **An account nobody uses** keeps its readable notes. The admin panel lists these, and the admin can delete them.
 - **Readable copies hide elsewhere too:** deleted rows in SQLite's file and its WAL (`secure_delete`, then `VACUUM`), `/data/backups/`, and `chunks_automerge_repo`. The server cleans these up once an admin agrees. Backups kept elsewhere are the admin's to delete, and the app says so.
 - **The server backs itself up first**, and that backup is readable. Delete it when the move is finished.
@@ -188,7 +190,7 @@ The Mac and Android, and Windows if it syncs by then. The logic is in the core; 
 - **The server knows nothing:** sync notes containing a known phrase, a known image and a known tag, then search all of `/data` for them.
 - **A hostile server:** changed, repeated, reordered and missing entries, an old members list, a swapped public key, and a viewer's change passed on. Devices refuse or report each.
 - **Fixtures** in `format/fixtures/` for every encrypted form, so each platform reads what the others write.
-- **Keys:** a removed member can't read later changes; a recovered account reads everything; a lost device reads nothing new.
+- **Keys:** a removed member can't read later changes; someone added after a removal reads the whole note; a recovered account reads everything; a lost device reads nothing new.
 - **Speed:** a first sync of 10,000 notes on a phone, and live typing every 100 ms.
 
 ## Open questions, for Piper
@@ -206,3 +208,4 @@ Read 2026-12-25: [Keyhive](https://github.com/inkandswitch/keyhive) and its [des
 ## Changes
 
 - 2026-12-25 — Initiative written: the server as one Rust program, then end-to-end encryption. It replaces the design that was under "Later" in [sync.md](../features/sync.md).
+- 2026-12-25 — Added: a new snapshot under the new key when someone's removed, and sharing only with people who've set up encryption.
