@@ -157,7 +157,7 @@ impl Editor {
     /// from outside is caught by `guard`.
     pub(super) fn refuses(&self, input: &Input, sel: Span, sections: &[DoneSection]) -> bool {
         if matches!(input, Input::ToggleFold { .. } | Input::Reveal | Input::ToggleChecked { .. } | Input::MoveLinesUp | Input::MoveLinesDown
-            | Input::DeleteDoneItem { .. } | Input::UncheckDone { .. } | Input::DeleteDone { .. }) { return false; }
+            | Input::DeleteDoneItem { .. } | Input::UncheckDone { .. } | Input::DeleteDone { .. } | Input::Tags(_)) { return false; }
         sections.iter().any(|s| {
             if sel.length > 0 {
                 let apart = sel.end() <= s.range.location || sel.location >= s.range.end();

@@ -393,7 +393,7 @@ fn checklist_input(input: Input) -> Option<Input> {
         }
         Input::SetHeading(_) | Input::ToggleCodeBlock | Input::DeleteDoneItem { .. } | Input::UncheckDone { .. } | Input::DeleteDone { .. }
             | Input::ToggleFold { .. } | Input::Reveal | Input::InsertOperation { .. } | Input::InsertObject { .. } | Input::Table { .. }
-            | Input::MakeChecklist | Input::DissolveChecklist { .. } | Input::Checklist { .. } => return None,
+            | Input::MakeChecklist | Input::DissolveChecklist { .. } | Input::Checklist { .. } | Input::Tags(_) => return None,
         input => input,
     })
 }

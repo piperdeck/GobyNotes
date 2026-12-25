@@ -2417,3 +2417,60 @@ fn a_recorded_edit_goes_in_as_only_what_changed() {
     assert_eq!(journal.changes.iter().map(|c| (c.at, c.removed, String::from_utf16_lossy(&c.text))).collect::<Vec<_>>(),
                vec![(4, 0, "QQ".to_string())]);
 }
+
+/// A tag's `#name` shown for each, in the note and its checklist widgets.
+fn tagged(c: &Content) -> String {
+    let tag = |o: &Json| (o["location"].as_u64().unwrap(), format!("#{}", o["name"].as_str().unwrap()));
+    let n = Json::Object(c.to_note());
+    let spell = |n: &Json| {
+        let names: std::collections::BTreeMap<u64, String> = n["tags"].as_array().into_iter().flatten().map(tag).collect();
+        n["text"].as_str().unwrap_or("").encode_utf16().enumerate().map(|(at, u)| names.get(&(at as u64)).cloned().unwrap_or(String::from_utf16_lossy(&[u]))).collect::<String>()
+    };
+    let lists = n["widgets"].as_array().into_iter().flatten().map(|w| format!("[{}]", spell(&w["content"]))).collect::<Vec<_>>();
+    lists.iter().fold(spell(&n), |s, l| s.replacen('\u{FFFC}', l, 1))
+}
+
+#[test]
+fn tags_are_added_renamed_and_deleted_across_a_note() {
+    let tag = |at: usize, name: &str| json!({"location": at, "name": name});
+    let run = |text: &str, keys: Json, op: TagOp, sel: Span, after: &str, at: Span| {
+        let before = content_with(text, keys);
+        let mut ed = Editor::new(before.clone(), Settings::default());
+        let edit = ed.input(Input::Tags(op.clone()), &[sel]);
+        assert_eq!((tagged(&ed.content).as_str(), edit.selection[0]), (after, at), "{op:?} in {text:?}");
+        replays(&before, &edit, &ed.content);
+        if edit.changes.is_empty() { assert!(!ed.can_undo()); return; }
+        ed.undo();
+        assert_eq!(ed.content, before, "one undo takes it all back");
+        assert!(!ed.can_undo());
+    };
+    let at = |a| Span::new(a, 0);
+    let add = |n: &str| TagOp::Add(n.into());
+    let rename = |o: &str, n: &str| TagOp::Rename { old: o.into(), new: n.into() };
+    let delete = |n: &str| TagOp::Delete(n.into());
+    // Added after the first line's tags, or on a line of its own above, which keeps the old first line's style.
+    run("\u{FFFC} a\nb", json!({"tags": [tag(0, "x")]}), add("y"), at(3), "#x#y a\nb", at(4));
+    run("a\nb", json!({"styles": [{"line": 0, "style": "bullet"}]}), add("y"), at(1), "#y\na\nb", at(3));
+    run("", json!({}), add("y"), at(0), "#y", at(1));
+    run("\u{FFFC} a", json!({"tags": [tag(0, "Home")]}), add("home"), at(1), "#Home a", at(1));
+    // Renamed everywhere, whatever its case, the caret staying; and gone where the note has the new one.
+    run("a \u{FFFC}\n\u{FFFC}", json!({"tags": [tag(2, "Old"), tag(4, "old")], "bold": [[0, 3]]}), rename("old", "new"), at(2), "a #new\n#new", at(2));
+    run("\u{FFFC}", json!({"tags": [tag(0, "old")]}), rename("old", "Old"), at(0), "#Old", at(0));
+    run("\u{FFFC} \u{FFFC} a", json!({"tags": [tag(0, "old"), tag(2, "new")]}), rename("old", "New"), at(5), "#new a", at(3));
+    // Deleted with a space beside it, and its line if that was all.
+    run("a \u{FFFC} b", json!({"tags": [tag(2, "x")]}), delete("X"), at(5), "a b", at(3));
+    run("a \u{FFFC}", json!({"tags": [tag(2, "x")]}), delete("x"), at(3), "a", at(1));
+    run("(\u{FFFC})", json!({"tags": [tag(1, "x")]}), delete("x"), at(0), "()", at(0));
+    run("\u{FFFC}\nb", json!({"tags": [tag(0, "x")], "styles": [{"line": 1, "style": "bullet"}]}), delete("x"), at(3), "b", at(1));
+    run("a\n\t\u{FFFC} \u{FFFC}", json!({"tags": [tag(3, "x"), tag(5, "X")]}), delete("x"), at(0), "a", at(0));
+    run("\u{FFFC}", json!({"tags": [tag(0, "x")]}), delete("x"), at(1), "", at(0));
+    run("a", json!({}), delete("x"), at(1), "a", at(1));
+    // In a checklist widget too, Done or not, where an item that was only the tag stays.
+    let list = json!({"kind": "checklist", "location": 2, "content": {"text": "\u{FFFC}\nb \u{FFFC}", "tags": [tag(0, "x"), tag(4, "x")],
+        "styles": [{"line": 0, "style": "checklist", "checked": true}, {"line": 1, "style": "checklist", "checked": false}]}});
+    let keys = json!({"widgets": [list], "tags": [tag(4, "x")]});
+    run("a\n\u{FFFC}\n\u{FFFC} c", keys.clone(), rename("x", "y"), at(0), "a\n[#y\nb #y]\n#y c", at(0));
+    run("a\n\u{FFFC}\n\u{FFFC} c", keys.clone(), delete("x"), at(0), "a\n[\nb]\nc", at(0));
+    run("a\n\u{FFFC}\n\u{FFFC} c", keys, add("x"), at(0), "a\n[#x\nb #x]\n#x c", at(0));
+    for (text, name) in [("#to-buy", Some("to-buy")), (" café ", Some("café")), ("a b", None), ("12", None), ("", None), ("a#b", None)] { assert_eq!(tag_name(text).as_deref(), name, "{text:?}"); }
+}

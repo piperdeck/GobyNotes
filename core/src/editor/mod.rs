@@ -30,6 +30,8 @@ mod pairing;
 mod paste;
 mod smart_checklists;
 mod tables;
+mod tags;
+pub use tags::{TagOp, tag_name};
 pub use tables::{Cell, CellCursor, CellCursors, CellRange, Table, TableOp};
 pub use smart_checklists::DoneSection;
 pub(crate) use smart_checklists::converted;
@@ -177,6 +179,8 @@ pub enum Input {
     DissolveChecklist { at: usize },
     /// Changes the checklist widget at `at`.
     Checklist { at: usize, op: ChecklistOp },
+    /// Adds a tag to the note, or renames or deletes one everywhere in it.
+    Tags(TagOp),
 }
 
 /// Something for the front end to do besides changing its text.
@@ -382,6 +386,7 @@ impl Editor {
             Input::MakeChecklist => self.make_checklist(&selection),
             Input::DissolveChecklist { at } => self.dissolve_checklist(at),
             Input::Checklist { at, op } => self.change_checklist(at, op).map(|run| (selection.clone(), run)),
+            Input::Tags(op) => self.change_tags(op, &selection),
             Input::Reveal => { self.reveal(&selection.iter().flat_map(|s| [s.location, s.end()]).collect::<Vec<_>>()); Some((selection.clone(), Run::Alone)) }
             input => self.at_cursors(input, selection.clone(), typing, &dashes),
         };
