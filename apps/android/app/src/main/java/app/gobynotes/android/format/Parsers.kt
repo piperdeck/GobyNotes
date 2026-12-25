@@ -189,7 +189,7 @@ fun coreNote(s: CharSequence): uniffi.goby_core.OpenNote {
             Marker.NUMBERED -> "numbered"
             null -> if (p.heading > 0) "heading" else "body"
         }
-        uniffi.goby_core.ParagraphStyle(para.location.toUInt(), name, p.heading.toUInt(), false, null, false)
+        uniffi.goby_core.ParagraphStyle(para.location.toUInt(), name, p.heading.toUInt(), null, false)
     }
     return uniffi.goby_core.OpenNote(s.toString(), styles)
 }

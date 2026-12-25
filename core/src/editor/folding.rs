@@ -6,7 +6,7 @@
 //! the section and carries on from that end, as the feature says. Folding is how a person sees the note, not an edit:
 //! it's no undo step, though the note keeps it (`collapsed`).
 
-use super::content::{Change, OBJECT};
+use super::content::Change;
 use super::editing::tabs;
 use super::{Editor, Input, Run};
 use crate::parse::Span;
@@ -26,14 +26,6 @@ impl Editor {
         code
     }
 
-    /// A smart checklist's Done header: a line that's one U+FFFC holding a `done` mark.
-    pub(super) fn is_done_header(&self, line: usize) -> bool {
-        let c = &self.content;
-        let start = c.content_start(line);
-        c.end(line) == start + 1 && c.text[start] == OBJECT && !c.lines[line].has_marker()
-            && c.objects.get(&start).is_some_and(|o| o.list == "checklist" && o.json.get("kind").and_then(|k| k.as_str()) == Some("done"))
-    }
-
     /// No marker, and nothing but spaces in its text.
     pub(super) fn is_blank(&self, line: usize) -> bool {
         let c = &self.content;
@@ -42,8 +34,8 @@ impl Editor {
     }
 
     /// What folding line `line` hides, or none when nothing's under it: a heading's section up to the next heading of
-    /// the same or a higher level (without the blank lines before it); a Done header's items; any other line's
-    /// deeper-indented lines straight after it. Never in code.
+    /// the same or a higher level (without the blank lines before it); any other line's deeper-indented
+    /// lines straight after it. Never in code.
     pub fn hidden(&self, line: usize) -> Option<Span> { self.hidden_with(line, &self.code_lines()) }
 
     fn hidden_with(&self, k: usize, code: &[bool]) -> Option<Span> {
@@ -54,17 +46,6 @@ impl Editor {
         let from = c.start(k + 1);
         if from >= c.text.len() { return None; }
         let base = c.indent(k);
-        if self.is_done_header(k) {
-            let mut i = k + 1;
-            while i < count && c.start(i) < c.text.len() && !code[i] {
-                if c.lines[i].is_checkbox() || self.is_done_header(i) {
-                    if c.indent(i) < base { break; }
-                } else if c.indent(i) <= base || self.is_blank(i) { break; }
-                i += 1;
-            }
-            let end = if i < count { c.start(i) } else { c.text.len() };
-            return (end > from).then(|| Span::new(from, end - from));
-        }
         let level = if code[k] { 0 } else { c.lines[k].heading() };
         let mut last = from;
         for i in k + 1..count {
@@ -166,7 +147,6 @@ impl Editor {
         match input {
             Input::Return => {
                 let (owner, hidden) = if let Some(h) = own { (line, h) } else if let Some(s) = past { (s.line, s.hidden) } else { return None };
-                if self.is_done_header(owner) { return None; }
                 Some(self.line_after_section(owner, hidden))
             }
             Input::Delete if own.is_some() => { self.set_folded(line, false); None }

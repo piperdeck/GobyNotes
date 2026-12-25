@@ -1,6 +1,6 @@
 //! Lists, quotes and checklist items set from commands, the text style picker, and checking items
 //! (specs/features/lists.md, checklists.md, editing.md "Text style"): the Mac's `toggleList`, `applyTextStyle` and
-//! `toggleCheckboxes`. Smart checklists are `smart_checklists.rs`'s.
+//! `toggleCheckboxes`. Checklist widgets are `checklist_widget.rs`'s.
 
 use super::{Editor, Run, style};
 use crate::parse::Span;
@@ -70,7 +70,6 @@ impl Editor {
         let c = &self.content;
         let mut boxes: Vec<usize> = lines.into_iter().filter(|&k| c.lines[k].is_checkbox()).collect();
         if boxes.is_empty() { self.beep(); return Some((sels.to_vec(), Run::Alone)); }
-        if self.smart_checklists() { return self.toggle_smart(sels, boxes, nested); }
         let checked = |k: usize| c.lines[k].style.as_ref().and_then(|s| s.get("checked")).and_then(|v| v.as_bool()).unwrap_or(false);
         let check = boxes.iter().any(|&k| !checked(k));
         if nested {

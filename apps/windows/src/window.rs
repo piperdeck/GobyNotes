@@ -56,15 +56,13 @@ impl Question {
 pub enum Ask {
     /// The right-click menu, at a place on the screen.
     Menu(i32, i32),
-    /// The menu of the Done section whose header line starts there.
-    Done(usize),
     /// The menu of the checklist widget there, and its Done's.
     Checklist(usize),
     ChecklistDone(usize),
 }
 
 #[derive(Clone, PartialEq, Debug)]
-enum Command { Table(TableAct), None, Undo, Redo, Cut, Copy, Paste, SelectAll, MakeChecklist, Checklist(usize, Input), Uncheck(usize), Delete(usize) }
+enum Command { Table(TableAct), None, Undo, Redo, Cut, Copy, Paste, SelectAll, MakeChecklist, Checklist(usize, Input) }
 
 /// Before anything else on the thread.
 pub fn start() -> Result<Rc<Gfx>> {
@@ -251,7 +249,6 @@ impl NoteWindow {
             ("Delete Checked Items", Command::Checklist(at, Input::Checklist { at, op: ChecklistOp::DeleteDone }), true, false)];
         match ask {
             Ask::Menu(..) => {}
-            Ask::Done(at) => return vec![("Uncheck All Items", Command::Uncheck(at), true, false), ("Delete Checked Items", Command::Delete(at), true, false)],
             Ask::Checklist(at) => return checklist(at),
             Ask::ChecklistDone(at) => return done(at),
         }
@@ -285,8 +282,6 @@ impl NoteWindow {
             Command::SelectAll => { self.view.key(VK_A, &Mods { ctrl: true, ..Default::default() })?; }
             Command::MakeChecklist => self.view.act(Input::MakeChecklist)?,
             Command::Checklist(at, input) => self.view.act_on_checklist(at, input)?,
-            Command::Uncheck(at) => self.view.act(Input::UncheckDone { at })?,
-            Command::Delete(at) => self.view.act(Input::DeleteDone { at })?,
         }
         self.redraw();
         Ok(())
@@ -299,7 +294,6 @@ impl NoteWindow {
             Ask::Menu(..) => { let (x, y, h) = self.view.caret_place(); POINT { x, y: y + h } }
             Ask::Checklist(at) | Ask::ChecklistDone(at) => self.view.checklist_parts(at).map(|p| if ask == Ask::Checklist(at) { p.dots } else { p.header.map_or(p.dots, |h| h.1) })
                 .map_or(POINT::default(), |r| POINT { x: (r.left * self.scale) as i32, y: ((r.bottom + 2.0) * self.scale) as i32 }),
-            Ask::Done(at) => self.view.dots(self.view.ed.content.line_of(at)).map_or(POINT::default(), |r| POINT { x: (r.left * self.scale) as i32, y: ((r.bottom + 2.0) * self.scale) as i32 }),
         };
         unsafe { let _ = ClientToScreen(self.handle, &mut at); }
         at

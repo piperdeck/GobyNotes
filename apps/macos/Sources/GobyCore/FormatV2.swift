@@ -136,29 +136,19 @@ extension FormatV2 {
     /// `note` as a file holds it.
     init(_ note: Note) {
         let starts = Self.lineStarts(note.text as NSString)
-        var styleAt = Dictionary(note.styles.map { ($0.line, $0) }, uniquingKeysWith: { a, _ in a })
-        // Smart-checklist items go into their entries.
-        for mark in note.checklist where mark.kind == .item {
-            let k = Self.line(of: mark.location, in: starts)
-            // shortcut: an item mark on a line that's no longer a checklist item is dropped, as the tidy would drop it.
-            guard styleAt[k]?.style == "checklist" else { continue }
-            styleAt[k]!.id = mark.id
-            styleAt[k]!.extras.values.merge(mark.extras.values) { a, _ in a }
-        }
         self.init(text: note.text, bold: note.bold, italic: note.italic, strikethrough: note.strikethrough,
                   highlights: note.highlights, links: note.links, images: note.images, widgets: note.widgets,
-                  tables: note.tables, stamps: note.stamps, styles: styleAt.values.sorted { $0.line < $1.line },
+                  tables: note.tables, stamps: note.stamps, styles: note.styles.sorted { $0.line < $1.line },
                   collapsed: Array(Set(note.collapsed.map { Self.line(of: $0, in: starts) })).sorted(),
                   anchors: note.anchors.map { LineAnchor(line: Self.line(of: $0.location, in: starts), id: $0.id, extras: $0.extras) }
                     .sorted { $0.line < $1.line },
-                  checklist: note.checklist.filter { $0.kind != .item }, tags: note.tagObjects)
+                  checklist: note.checklist, tags: note.tagObjects)
     }
 
     /// Fills `note` (decoded with formatVersion 2's keys) as it's kept in memory.
     func apply(to note: inout Note) {
         let starts = Self.lineStarts(text as NSString)
         func lineStart(_ k: Int) -> Int { starts[min(max(k, 0), starts.count - 1)] }
-        var items: [ChecklistMark] = []
         note.text = text
         note.bold = bold
         note.italic = italic
@@ -170,18 +160,8 @@ extension FormatV2 {
         note.tables = tables
         note.stamps = stamps
         note.tagObjects = tags
-        note.styles = styles.filter { $0.line >= 0 && $0.line < starts.count }.sorted { $0.line < $1.line }.map { style in
-            guard style.style == "checklist", let id = style.id else { return style }
-            // An item's id, and the keys this version doesn't know, go with its mark.
-            var mark = ChecklistMark(location: lineStart(style.line), kind: .item, id: id)
-            mark.extras = style.extras
-            items.append(mark)
-            var kept = style
-            kept.id = nil
-            kept.extras = UnknownKeys()
-            return kept
-        }
-        note.checklist = (checklist + items).sorted { $0.location < $1.location }
+        note.styles = styles.filter { $0.line >= 0 && $0.line < starts.count }.sorted { $0.line < $1.line }
+        note.checklist = checklist.sorted { $0.location < $1.location }
         note.collapsed = collapsed.map(lineStart)
         note.anchors = anchors.map { var a = NoteAnchor(location: lineStart($0.line), id: $0.id); a.extras = $0.extras; return a }
     }

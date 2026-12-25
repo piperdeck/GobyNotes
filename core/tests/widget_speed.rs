@@ -59,7 +59,7 @@ fn a_table_of_contents_in_a_long_note() {
     let mut at = 2u32;
     for line in block.repeat(500).lines() {
         if line.starts_with("Heading") {
-            styles.push(ParagraphStyle { location: at, style: "heading".into(), level: 2, done: false, numbering: None, ends_lists: false });
+            styles.push(ParagraphStyle { location: at, style: "heading".into(), level: 2, numbering: None, ends_lists: false });
             objects.push(ObjectText { location: at + 8, text: "#tag".into() });
         }
         at += line.encode_utf16().count() as u32 + 1;

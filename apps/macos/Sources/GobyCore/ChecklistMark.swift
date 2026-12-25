@@ -1,8 +1,8 @@
 import Foundation
 
-/// What smart checklists save in a note, each at a location in its text: a Done section's
-/// header (a U+FFFC), an item that has a copy in a Done section (the start of its paragraph),
-/// or such a copy (a U+FFFC standing in for the item's text).
+/// What Done sections, from before checklist widgets, saved in a note, each at a location in its text: a section's
+/// header (a U+FFFC), or a copy of an item in one (a U+FFFC standing in for the item's text). In formatVersion 1, also
+/// an item that has a copy (the start of its paragraph); in 2, the item's id is in its line's style.
 public struct ChecklistMark: Codable, Equatable {
     public enum Kind: String, Codable {
         case done, item, copy

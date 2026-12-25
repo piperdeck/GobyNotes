@@ -1,4 +1,4 @@
-// The objects in a note's text (tags, date stamps, link chips, widgets, tables, images, smart checklists' marks), each
+// The objects in a note's text (tags, date stamps, link chips, widgets, tables, images, old Done sections' marks), each
 // a U+FFFC drawn by `ObjectRenderer` from its JSON, which the editor keeps on the character's format.
 #pragma once
 

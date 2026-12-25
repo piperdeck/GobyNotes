@@ -41,7 +41,6 @@ impl Editor {
     pub(super) fn delete_backward(&mut self, sel: Span) -> Option<(Span, Run)> {
         if let Some(done) = self.delete_in_math(sel, false) { return Some(done); }
         if sel.length > 0 { return Some(self.delete_selection(sel)); }
-        if let Some(done) = self.backspace_at_done(sel) { return Some(done); }
         let at = sel.location;
         let text = &self.content.text;
         if at > 0 && at < text.len() && self.closers.contains(&at) && self.is_empty_pair(text[at - 1], text[at]) {
@@ -113,7 +112,6 @@ impl Editor {
     /// Delete) does there, taking off a marker or joining lines. With a selection, deletes it.
     pub(super) fn delete_word(&mut self, sel: Span, forward: bool) -> Option<(Span, Run)> {
         if sel.length > 0 { return if forward { self.delete_forward(sel) } else { self.delete_backward(sel) }; }
-        if !forward && let Some(done) = self.backspace_at_done(sel) { return Some(done); }
         let c = &self.content;
         let at = sel.location;
         let line = c.line_of(at);

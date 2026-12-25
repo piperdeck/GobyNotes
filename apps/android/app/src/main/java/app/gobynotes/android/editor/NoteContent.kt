@@ -284,14 +284,13 @@ object NoteContent {
             }
             while (next < objects.size && objects[next].first < para.location) next++
             var k = next
-            var done = false; var ends = false
+            var ends = false
             while (k < objects.size && objects[k].first < maxOf(para.end, para.location + 1)) {
-                val (at, o) = objects[k++]
-                if (p.marker == null && p.contentEnd - p.contentStart == 1 && at == p.contentStart && (o as? Obj.Check)?.json?.str("kind") == "done") done = true
+                val o = objects[k++].second
                 if ((o as? Obj.Widget)?.json?.str("kind") == "end") ends = true
             }
             val numbering = if (name == "numbered") NumberingOptions(mark?.json?.str("start") ?: "auto", mark?.json?.obj("format")?.let(NumberedLists::coreFormat)) else null
-            return ParagraphStyle(para.location.toUInt(), name, level.coerceAtLeast(0).toUInt(), done, numbering, ends)
+            return ParagraphStyle(para.location.toUInt(), name, level.coerceAtLeast(0).toUInt(), numbering, ends)
         }
         val out = ArrayList<ParagraphStyle>()
         var at = from

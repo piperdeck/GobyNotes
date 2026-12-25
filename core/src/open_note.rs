@@ -19,8 +19,6 @@ pub struct ParagraphStyle {
     pub location: u32,
     pub style: String,
     pub level: u32,
-    /// A Done section's header: the paragraph is one U+FFFC, a smart checklist's Done mark.
-    pub done: bool,
     /// A numbered item's options: where its count comes from, and its format (none: the default for its indent).
     pub numbering: Option<NumberingOptions>,
     /// It holds an `:end` widget, which ends every numbered list above it.
@@ -98,7 +96,6 @@ impl From<Span> for TextSpan {
 struct Style {
     style: String,
     level: u32,
-    done: bool,
     numbering: Option<NumberingOptions>,
     ends_lists: bool,
 }
@@ -472,7 +469,7 @@ impl State {
             let target = (p.location as usize).min(self.text.len());
             index += self.text[at..target].iter().filter(|c| is_newline(**c)).count();
             at = target;
-            if let Some(slot) = self.styles.get_mut(index) { *slot = Style { style: p.style, level: p.level, done: p.done, numbering: p.numbering, ends_lists: p.ends_lists }; }
+            if let Some(slot) = self.styles.get_mut(index) { *slot = Style { style: p.style, level: p.level, numbering: p.numbering, ends_lists: p.ends_lists }; }
         }
         self.blocks = None;
     }
@@ -609,7 +606,7 @@ impl OpenNote {
         let mut styles: Vec<Style> = (0..paras.len()).map(|k| s.styles.get(k).unwrap_or(&default).clone()).collect();
         for c in changes {
             if let Ok(k) = paras.binary_search_by_key(&(c.location as usize), |p| p.start) {
-                styles[k] = Style { style: c.style, level: c.level, done: c.done, numbering: c.numbering, ends_lists: c.ends_lists };
+                styles[k] = Style { style: c.style, level: c.level, numbering: c.numbering, ends_lists: c.ends_lists };
             }
         }
         let mut out = Vec::new();
@@ -730,10 +727,10 @@ impl OpenNote {
         Some(PasteEdit { range: range.into(), pieces, then_insert })
     }
 
-    /// Each paragraph's style as the core has it (`style level`, `done`), for checking the mirror.
+    /// Each paragraph's style as the core has it (`style level`), for checking the mirror.
     pub fn debug_styles(&self) -> Vec<String> {
         self.state.lock().unwrap().current().styles.iter()
-            .map(|s| format!("{} {}{}", s.style, s.level, if s.done { " done" } else { "" })).collect()
+            .map(|s| format!("{} {}", s.style, s.level)).collect()
     }
 
     /// The text as the core has it, for checking the mirror.
@@ -772,18 +769,6 @@ fn hidden(text: &[u16], styles: &[Style], paras: &[Para], blocks: &[Span], k: us
     // A paragraph with something after it, ending in a break, outside code.
     if p.next == p.start || p.next >= text.len() || p.end == p.next || in_code(k) { return None; }
     let base = indent(text, &p);
-    if style(k).done && !style(k).has_marker() {
-        let mut i = k + 1;
-        while i < paras.len() && paras[i].next > paras[i].start && !in_code(i) {
-            let (line, st) = (&paras[i], style(i));
-            if st.style == "checklist" || (st.done && !st.has_marker()) {
-                if indent(text, line) < base { break; }
-            } else if indent(text, line) <= base || is_blank(text, line, st) { break; }
-            i += 1;
-        }
-        let end = paras.get(i).map_or(text.len(), |q| q.start);
-        return (end > p.next).then(|| Span::new(p.next, end - p.next));
-    }
     let level = style(k).heading();
     let mut last = p.next;
     for i in k + 1..paras.len() {
@@ -876,7 +861,7 @@ fn fenced_blocks(text: &[u16], styles: &[Style]) -> Vec<Span> {
 mod tests {
     use super::*;
 
-    fn style(location: u32, style: &str) -> ParagraphStyle { ParagraphStyle { location, style: style.into(), level: 0, done: false, numbering: None, ends_lists: false } }
+    fn style(location: u32, style: &str) -> ParagraphStyle { ParagraphStyle { location, style: style.into(), level: 0, numbering: None, ends_lists: false } }
 
     #[test]
     fn paste_widgets_insert_or_overwrite() {
@@ -917,7 +902,7 @@ mod tests {
     fn tables_of_contents_list_the_headings() {
         // A heading with an emoji and a tag, ":toc", a heading in code, a heading of only an image, and one more.
         let text = "\u{1F600} Plan \u{FFFC} \n\u{FFFC}\n```\nCode\n```\n\u{FFFC}\nLater";
-        let h = |location, level| ParagraphStyle { location, style: "heading".into(), level, done: false, numbering: None, ends_lists: false };
+        let h = |location, level| ParagraphStyle { location, style: "heading".into(), level, numbering: None, ends_lists: false };
         let n = OpenNote::new(text.into(), vec![h(0, 1), h(17, 2), h(26, 2), h(28, 3)]);
         let toc = vec![WidgetInput { location: 11, json: r#"{"kind": "toc"}"#.into(), done_folded: false }];
         let r = n.widgets(toc, vec![], vec![], vec![ObjectText { location: 8, text: "#work".into() }]);
@@ -981,7 +966,7 @@ mod tests {
 
     #[test]
     fn quote_runs() {
-        let quote = |location| ParagraphStyle { location, style: "quote".into(), level: 0, done: false, numbering: None, ends_lists: false };
+        let quote = |location| ParagraphStyle { location, style: "quote".into(), level: 0, numbering: None, ends_lists: false };
         // Two quotes, the first with a line quoted inside it; a run is found whole from any line of it.
         let n = OpenNote::new("x\na\n\tb\nc\ny\nd".into(), vec![quote(2), quote(4), quote(7), quote(11)]);
         let lines = |runs: Vec<QuoteRun>| runs.iter().map(|r| (r.lines.iter().map(|l| (l.paragraph.location, l.indent)).collect::<Vec<_>>(), r.base)).collect::<Vec<_>>();
@@ -991,7 +976,7 @@ mod tests {
 
     #[test]
     fn numbering() {
-        let item = |location, start: &str| ParagraphStyle { location, style: "numbered".into(), level: 0, done: false,
+        let item = |location, start: &str| ParagraphStyle { location, style: "numbered".into(), level: 0,
             numbering: Some(NumberingOptions { start: start.into(), format: None }), ends_lists: false };
         let defaults = vec![
             NumberFormat { style: "numbers".into(), punctuation: "period".into(), background: true, background_color: None },
@@ -1010,7 +995,7 @@ mod tests {
 
     #[test]
     fn folds() {
-        let heading = |location, level| ParagraphStyle { location, style: "heading".into(), level, done: false, numbering: None, ends_lists: false };
+        let heading = |location, level| ParagraphStyle { location, style: "heading".into(), level, numbering: None, ends_lists: false };
         // A heading hides its section, up to the next heading as high, but not the blank line before that.
         let n = OpenNote::new("Top\na\n\tb\n\nNext\nc".into(), vec![heading(0, 1), heading(10, 1)]);
         assert_eq!(n.hidden_range(0), Some(TextSpan { location: 4, length: 5 }));
