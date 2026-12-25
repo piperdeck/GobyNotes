@@ -17,7 +17,7 @@
 **Next, in this order** (*Claude's suggestion*):
 
 1. ~~What the Qt editor did and this didn't.~~ **Done 2026-12-23:** see [long/2026-12-23-win32-editor-matches-qt.md](../long/2026-12-23-win32-editor-matches-qt.md).
-2. **The app itself:** built and installed 2026-12-23, on a copy of the notes. Left: the switch to the real library in `%LOCALAPPDATA%\Goby\Notes`, and to the name `Goby`, once Piper agrees. The installed Qt app (`%LOCALAPPDATA%\Programs\Goby`, and the scheduled tasks `Goby` and `Goby quit`) is still in the VM until then.
+2. **The app itself:** built and installed 2026-12-23, on a copy of the notes. Left: the switch to the real library in `%LOCALAPPDATA%\Goby\Notes`, and to the name `Goby`, once Piper agrees. The notes there are only scratch ones, for testing (Piper, 2026-12-25).
 3. ~~The note window's bar and menus~~ (decisions 10–12), **done 2026-12-24.** Pinning, collapsing and window places (decision 15) too, and notes that were open coming back at start. The rest of All Notes too, 2026-12-25, but for tag colors, which wait for the settings (they're a synced one).
 4. **Settings, sync**, and what's left of the first tester build (decision 22).
 
@@ -344,4 +344,4 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 - 2026-12-25 — The rest of All Notes, but for tag colors. A tag is added, renamed or deleted across a note by an edit in the core (`Input::Tags`), so it's undone in one step in an open note's window, and other apps can use it. See [long/2026-12-25-win32-rest-of-all-notes.md](../long/2026-12-25-win32-rest-of-all-notes.md).
 - 2026-12-25 — The smart checklists code is gone, from the Qt app too, where checking an item now just ticks it. See [features/checklist-widget.md](../features/checklist-widget.md).
 - 2026-12-25 — The feature sections' implementation notes describe the Win32 app; the last ones that named Qt classes are rewritten.
-- 2026-12-25 — The Qt app and its bridge (`apps/desktop/`, `core/cxx/`) deleted from the repository (Piper). `files.rs` and `setup-windows.ps1` (without Qt, CMake, Ninja and Python) moved to `apps/windows/`, whose `build.cmd` now runs the core's tests too.
+- 2026-12-25 — The Qt app and its bridge (`apps/desktop/`, `core/cxx/`) deleted from the repository (Piper). `files.rs` and `setup-windows.ps1` (without Qt, CMake, Ninja and Python) moved to `apps/windows/`, whose `build.cmd` now runs the core's tests too. The installed app, its tasks and `C:\Qt` are gone from the VM.
