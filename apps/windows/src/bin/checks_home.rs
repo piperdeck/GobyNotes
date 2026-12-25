@@ -588,7 +588,8 @@ fn one_copy_runs_and_saves(_: &Rc<Gfx>) -> Done {
     done?;
     yes!(kept(&id(1)).1.contains("bye "), "typed, then quit");
     // What was open comes back, with All Notes if it was: after it's closed by hand, not until there's nothing else.
-    let home = |process: u32| { let mut last = None; while let Ok(w) = unsafe { FindWindowExW(None, last, w!("GobyHome"), None) } { let mut p = 0; unsafe { GetWindowThreadProcessId(w, Some(&mut p)); } if p == process { return unsafe { IsWindowVisible(w) }.as_bool().then_some(w); } last = Some(w); } None };
+    // (Asked by its style: over SSH there's no desktop on screen, and Windows calls no window visible.)
+    let home = |process: u32| { let mut last = None; while let Ok(w) = unsafe { FindWindowExW(None, last, w!("GobyHome"), None) } { let mut p = 0; unsafe { GetWindowThreadProcessId(w, Some(&mut p)); } if p == process { return (unsafe { GetWindowLongPtrW(w, GWL_STYLE) } as u32 & WS_VISIBLE.0 != 0).then_some(w); } last = Some(w); } None };
     for (notes, all_notes, close) in [(3, true, 1), (2, false, 2), (0, true, 0)] {
         let mut one = start("")?;
         let done = (|| -> Done {
