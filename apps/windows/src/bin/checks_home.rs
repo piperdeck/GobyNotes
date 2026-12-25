@@ -592,7 +592,8 @@ fn one_copy_runs_and_saves(_: &Rc<Gfx>) -> Done {
     for (notes, all_notes, close) in [(3, true, 1), (2, false, 2), (0, true, 0)] {
         let mut one = start("")?;
         let done = (|| -> Done {
-            until(&format!("{notes} notes back"), &mut || windows(one.id()).len() == notes && home(one.id()).is_some() == all_notes)?;
+            let mut saw = (0, false);
+            until(&format!("{notes} notes back"), &mut || { saw = (windows(one.id()).len(), home(one.id()).is_some()); saw == (notes, all_notes) }).map_err(|e| format!("{e}: {saw:?}"))?;
             std::thread::sleep(Duration::from_millis(300));
             same!((windows(one.id()).len(), home(one.id()).is_some()), (notes, all_notes), "back");
             for w in windows(one.id()).into_iter().take(close).chain(home(one.id())) { unsafe { PostMessageW(Some(w), WM_CLOSE, WPARAM(0), LPARAM(0))?; } }
