@@ -447,7 +447,8 @@ impl Engine {
             })?;
             self.0.documents.lock().unwrap().insert(entry.personal_document.clone(), (id.to_string(), Part::Personal));
             live.seen.insert(id.to_string(), lib.heads(id).unwrap_or_default());
-            return Ok(());
+            // From before checklist widgets: made to have them, which goes back up.
+            return if lib.convert(id) { self.exchange(live, id) } else { Ok(()) };
         };
         let mut seen = seen;
         // Until it's adopted, the two personal documents have separate histories, and aren't exchanged.
@@ -493,7 +494,7 @@ impl Engine {
             (shared_heads, personal_heads)
         };
         live.seen.insert(id.to_string(), now);
-        Ok(())
+        if lib.convert(id) { self.exchange(live, id) } else { Ok(()) }
     }
 
     // Changes coming down
@@ -593,12 +594,13 @@ async fn watch(weak: Weak<Inner>, id: String, mut changes: impl futures::Stream 
     }
 }
 
-/// The images a note uses, its tables' cells' included.
+/// The images a note uses, its tables' cells' and checklist widgets' included.
 fn images(n: &Note) -> Vec<String> {
     let files = |v: Option<&serde_json::Value>| v.and_then(|v| v.as_array()).into_iter().flatten()
         .filter_map(|i| i.get("file")?.as_str().map(String::from)).collect::<Vec<_>>();
     let mut out = files(n.get("images"));
     for t in n.get("tables").and_then(|t| t.as_array()).into_iter().flatten() { out.extend(files(t.get("images"))); }
+    for w in n.get("widgets").and_then(|w| w.as_array()).into_iter().flatten() { out.extend(files(w.get("content").and_then(|c| c.get("images")))); }
     out
 }
 

@@ -179,6 +179,7 @@
       "location" : 17,
       "sum" : {
         "endOfLine" : true,
+        "ignoreChecklistWidgets" : false,
         "ignoreCode" : true,
         "ignoreCollapsed" : false,
         "ignoreHeadings" : false,
@@ -191,6 +192,7 @@
       "count" : {
         "blankLines" : false,
         "ignoreCase" : false,
+        "ignoreChecklistWidgets" : false,
         "ignoreCode" : false,
         "ignoreCollapsed" : false,
         "ignoreHeadings" : false,

@@ -447,7 +447,7 @@ public final class NoteStyle {
 enum NoteStyler {
     /// Attributes that survive a restyle. Underline is kept only so input-method marked text renders.
     static let preservedKeys: [NSAttributedString.Key] = [
-        .stBold, .stItalic, .stHighlight, .stStrikethrough, .stAutoCloser, .stCollapsed, .stFolded, .stAnchor, .stChecklistID, .stLineStyle, .attachment, .underlineStyle, .underlineColor, .markedClauseSegment, .textAlternatives,
+        .stBold, .stItalic, .stHighlight, .stStrikethrough, .stAutoCloser, .stCollapsed, .stFolded, .stAnchor, .stChecklistID, .stContextRow, .stLineStyle, .attachment, .underlineStyle, .underlineColor, .markedClauseSegment, .textAlternatives,
     ]
 
     static func restyleAll(_ storage: NSTextStorage, style: NoteStyle) {
@@ -537,7 +537,8 @@ enum NoteStyler {
                                                   markerRoom: prefix.marker != nil && prefix.markerLength == 0)
         let isFence = inCodeBlock && CodeParser.isFence(ns, prefix)
         // A copy of an unchecked item in a Done section is as faded as the checked items there.
-        let isCopy = !inCodeBlock && prefix.marker?.isCheckbox == true && prefix.contentRange.length > 0
+        let isCopy = para.length > 0 && storage.attribute(.stContextRow, at: para.location, effectiveRange: nil) != nil
+            || !inCodeBlock && prefix.marker?.isCheckbox == true && prefix.contentRange.length > 0
             && storage.attribute(.attachment, at: prefix.contentStart, effectiveRange: nil) is CopyAttachment
         let color = isFence ? Theme.codeDelimiter
             : prefix.marker == .checked || isCopy ? Theme.checkedText : prefix.isQuote ? Theme.quoteText : Theme.text

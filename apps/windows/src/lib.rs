@@ -6,6 +6,7 @@ pub mod app;
 mod access;
 pub mod bar;
 pub mod cells;
+pub mod checklist;
 pub mod clip;
 pub mod draw;
 mod elements;

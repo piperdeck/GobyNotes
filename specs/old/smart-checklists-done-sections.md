@@ -1,10 +1,12 @@
+> **Old spec (moved here 2026-12-25).** Superseded by [features/checklist-widget.md](../features/checklist-widget.md).
+
 # Smart checklists
 
 With smart checklists on, checked items move out of the way into a Done section at the end of their checklist.
 
 ## Turning it on
 
-A [setting](settings.md), off by default. A note can override it for itself (use the setting, on, or off). Turning it off puts checked items back under their parents.
+A [setting](../features/settings.md), off by default. A note can override it for itself (use the setting, on, or off). Turning it off puts checked items back under their parents.
 
 ## Checklist groups and Done sections
 
@@ -25,7 +27,7 @@ A [setting](settings.md), off by default. A note can override it for itself (use
 
 ## Changes
 
-- 2026-11-28 — Smart checklists, from [old/smart-checklists.md](../old/smart-checklists.md). A per-note setting. Tidying shares the edit's undo step; undoing a join parts the groups again; Return at a Done header and indenting after a Done section fixed.
+- 2026-11-28 — Smart checklists, from [smart-checklists.md](smart-checklists.md). A per-note setting. Tidying shares the edit's undo step; undoing a join parts the groups again; Return at a Done header and indenting after a Done section fixed.
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
 - 2026-12-05 — An item with a copy is marked by its line's style entry (formatVersion 2).
 - 2026-12-16 — After pasting checked items, the caret goes after the Done section.

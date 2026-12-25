@@ -106,9 +106,9 @@ struct SettingsView: View {
                     }
                 }
                 Toggle("Allow spell checking", isOn: $settings.allowSpellcheck)
-                Toggle(isOn: $settings.smartChecklists) {
-                    Text("Smart checklists")
-                    Text("Checking an item checks everything under it, and moves it all to a Done section at the end of its checklist.")
+                Toggle(isOn: $settings.autoChecklistWidgets) {
+                    Text("Automatically create checklist widgets")
+                    Text("Making a line a checklist, or pasting one, makes a checklist widget, which puts checked items away under Done.")
                 }
                 Toggle("Show line numbers in code blocks", isOn: $settings.codeLineNumbers)
                 Toggle(isOn: $settings.stickyHeadings) {

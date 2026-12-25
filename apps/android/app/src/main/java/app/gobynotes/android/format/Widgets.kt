@@ -72,7 +72,7 @@ data class CountOptions(
     val mode: String = "words", val whitespace: Boolean = true, val punctuation: Boolean = true,
     val blankLines: Boolean = false, val pattern: String = "", val ignoreCase: Boolean = false,
     val ignoreHeadings: Boolean = false, val ignoreCode: Boolean = false, val ignoreCollapsed: Boolean = false,
-    val ignoreTables: Boolean = false,
+    val ignoreTables: Boolean = false, val ignoreChecklistWidgets: Boolean = false,
 ) {
     companion object {
         fun of(o: JsonObject?): CountOptions {
@@ -81,7 +81,8 @@ data class CountOptions(
             return CountOptions(o.str("mode") ?: if (o.bool("characters") == true) "characters" else "words",
                 o.bool("whitespace") ?: d.whitespace, o.bool("punctuation") ?: d.punctuation, o.bool("blankLines") ?: d.blankLines,
                 o.str("pattern") ?: d.pattern, o.bool("ignoreCase") ?: d.ignoreCase, o.bool("ignoreHeadings") ?: d.ignoreHeadings,
-                o.bool("ignoreCode") ?: d.ignoreCode, o.bool("ignoreCollapsed") ?: d.ignoreCollapsed, o.bool("ignoreTables") ?: d.ignoreTables)
+                o.bool("ignoreCode") ?: d.ignoreCode, o.bool("ignoreCollapsed") ?: d.ignoreCollapsed, o.bool("ignoreTables") ?: d.ignoreTables,
+                o.bool("ignoreChecklistWidgets") ?: d.ignoreChecklistWidgets)
         }
     }
 }
@@ -101,13 +102,15 @@ data class MathOptions(val fractions: Boolean = false, val improper: Boolean = f
 data class SumOptions(
     val endOfLine: Boolean = false, val ignoreTables: Boolean = true, val ignoreCode: Boolean = true,
     val ignoreQuotes: Boolean = true, val ignoreHeadings: Boolean = false, val ignoreCollapsed: Boolean = false,
+    val ignoreChecklistWidgets: Boolean = false,
 ) {
     companion object {
         fun of(o: JsonObject?): SumOptions {
             val d = SumOptions()
             o ?: return d
             return SumOptions(o.bool("endOfLine") ?: d.endOfLine, o.bool("ignoreTables") ?: d.ignoreTables, o.bool("ignoreCode") ?: d.ignoreCode,
-                o.bool("ignoreQuotes") ?: d.ignoreQuotes, o.bool("ignoreHeadings") ?: d.ignoreHeadings, o.bool("ignoreCollapsed") ?: d.ignoreCollapsed)
+                o.bool("ignoreQuotes") ?: d.ignoreQuotes, o.bool("ignoreHeadings") ?: d.ignoreHeadings, o.bool("ignoreCollapsed") ?: d.ignoreCollapsed,
+                o.bool("ignoreChecklistWidgets") ?: d.ignoreChecklistWidgets)
         }
     }
 }

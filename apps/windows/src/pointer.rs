@@ -102,14 +102,17 @@ impl View {
     /// Where a checked item's ✕ is, in a Done section.
     pub fn cross(&self, line: usize) -> Option<D2D_RECT_F> {
         let c = &self.ed.content;
+        if let Some((_, context)) = self.rows.get(line) {
+            if *context || !c.lines[line].is_checkbox() { return None; }
+        }
         // (A copy of an item above it isn't checked, so it has none.)
         let checked = c.lines[line].style.as_ref().and_then(|s| s.get("checked")).and_then(|v| v.as_bool()) == Some(true);
-        if !checked || self.is_hidden(line) || !self.on_done_item(c.start(line)) { return None; }
+        if self.rows.is_empty() && (!checked || self.is_hidden(line) || !self.on_done_item(c.start(line))) { return None; }
         let y = self.point(c.content_start(line))?.1 - self.look.size * 0.27;
         let x = self.bounds().right;
         Some(rect(x - 8.0, y - 8.0, x + 8.0, y + 8.0))
     }
-    fn circle(&self, line: usize) -> Option<D2D_RECT_F> {
+    pub(crate) fn circle(&self, line: usize) -> Option<D2D_RECT_F> {
         let c = &self.ed.content;
         if !c.lines[line].is_checkbox() || self.is_done_header(line) { return None; }
         let (x, y) = self.point(c.content_start(line))?;
@@ -122,11 +125,17 @@ impl View {
         let frame = self.bounds();
         if let Some(row) = self.list_hit(frame, x, y) { return self.choose(row); }
         if let Some(c) = &mut self.cell && let Some(row) = c.view.list_hit(frame, x, y) { c.view.choose(row)?; return self.put_cell(); }
+        if self.inside.is_some() && let Some(row) = self.inner().and_then(|v| v.list_hit(frame, x, y)) { self.inner_mut().unwrap().choose(row)?; return self.take_wanted(); }
         self.close_list();
         self.answer_chosen = None;
         self.press = Press::None;
-        if !self.is_cell && self.table_down(x, y, clicks, m)? { return Ok(()); }
+        // (From in a checklist, the note has no cursor of its own for Alt to add to.)
+        let plain = Mods { alt: m.alt && self.inside.is_none(), ..m.clone() };
+        if !self.is_cell && (self.table_down(x, y, clicks, m)? || self.checklist_down(x, y, clicks, m)?) { return Ok(()); }
+        let m = &plain;
         let at = self.character(x, y);
+        // Below a checklist that ends the note: into it, as there's no place for a cursor beside it.
+        if !m.shift && let Some((list, before)) = self.beside_checklist(at) { return self.enter_checklist(list, before, None); }
         if m.alt { return self.add_cursor(at, clicks); }
         let k = self.line_at(x, y);
         let start = self.ed.content.start(k);
@@ -157,7 +166,7 @@ impl View {
     /// The right button: the caret goes where it's clicked, unless that's in what's selected.
     pub fn right_down(&mut self, x: f32, y: f32) -> Result<()> {
         self.close_list();
-        if !self.is_cell && self.table_right_down(x, y)? { return Ok(()); }
+        if !self.is_cell && (self.table_right_down(x, y)? || self.checklist_right_down(x, y)?) { return Ok(()); }
         let at = self.character(x, y);
         if self.spans().iter().any(|s| at >= s.location && at <= s.location + s.length) || self.answer_chosen.is_some() { return Ok(()); }
         let at = self.settled(at, at, false);
@@ -167,6 +176,7 @@ impl View {
     pub fn moved(&mut self, x: f32, y: f32, m: &Mods) -> Result<()> {
         match self.press { Press::Table { .. } => return self.table_moved(x, y), Press::Spots { .. } => return self.spots_moved(x, y), _ => {} }
         if self.cell.as_ref().is_some_and(|c| c.view.press != Press::None) { return self.in_cell(|v| v.moved(x, y, m)); }
+        if self.list_pressed() { return self.inner_mut().unwrap().moved(x, y, m); }
         match self.press.clone() {
             Press::Adding { from: Some(from), before, dragged } => {
                 let to = self.settled(self.character(x, y), from, false);
@@ -178,11 +188,12 @@ impl View {
         }
         let k = self.line_at(x, y);
         self.hovered = self.cross(k).filter(|r| y >= r.top && y < r.bottom).map(|_| k);
-        Ok(())
+        self.hover_done(x, y)
     }
     pub fn up(&mut self, x: f32, y: f32, m: &Mods) -> Result<()> {
         match self.press { Press::Table { .. } => return self.table_up(m), Press::Spots { .. } => return self.spots_up(), _ => {} }
         if self.cell.as_ref().is_some_and(|c| c.view.press != Press::None) { return self.in_cell(|v| v.up(x, y, m)); }
+        if self.list_pressed() { return self.list_up(x, y, m); }
         match std::mem::take(&mut self.press) {
             Press::Adding { from: Some(from), mut before, dragged: false } if before.len() > 1 => {
                 // A click on a caret that was already there, when there are others, takes it away.
@@ -210,7 +221,7 @@ impl View {
                     let end = self.ed.content.text.len();
                     self.select(before.1.min(end), before.1.min(end))?;
                 }
-                Ok(())
+                self.settle_beside()
             }
             _ => Ok(()),
         }
@@ -224,7 +235,7 @@ impl View {
     }
 
     /// The line at a point: the folded one, beside what it hides.
-    fn line_at(&self, x: f32, y: f32) -> usize {
+    pub(crate) fn line_at(&self, x: f32, y: f32) -> usize {
         let at = self.character(x, y);
         self.ed.content.line_of(self.folds.iter().find(|f| at > f.0 && at <= f.1).map_or(at, |f| f.0))
     }
@@ -250,6 +261,7 @@ impl View {
 
     /// Whether the pointer's over text there, rather than something to click.
     pub fn is_text(&self, x: f32, y: f32) -> bool {
+        if let Some(is) = self.is_list_text(x, y) { return is; }
         let k = self.line_at(x, y);
         let on = |r: Option<D2D_RECT_F>| r.is_some_and(|r| x >= r.left && x < r.right && y >= r.top && y < r.bottom);
         x >= self.bounds().left && self.list_hit(self.bounds(), x, y).is_none() && !on(self.circle(k)) && !on(self.cross(k))

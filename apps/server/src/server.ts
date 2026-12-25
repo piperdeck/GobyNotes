@@ -233,6 +233,8 @@ export class Server {
     for (const [key, value] of Object.entries((doc?.objects ?? {}) as Record<string, any>)) {
       const o = plain(value) as any
       if (key.startsWith("images/") && typeof o?.file === "string") images.add(o.file)
+      const listed = key.startsWith("widgets/") ? Object.entries(o?.content?.objects ?? {}) as [string, any][] : []
+      for (const [k, i] of listed) if (k.startsWith("images/") && typeof i?.file === "string") images.add(i.file)
       if (key.startsWith("tables/")) for (const i of Array.isArray(o?.images) ? o.images : []) if (typeof i?.file === "string") images.add(i.file)
     }
     const known = new Set(this.db.prepare("SELECT image FROM note_images WHERE note_id = ?").all(note.id).map((r: any) => r.image as string))

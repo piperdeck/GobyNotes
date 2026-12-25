@@ -20,7 +20,7 @@ test("GET /api/info needs no sign-in", async () => {
   assert.equal(r.status, 200)
   assert.deepEqual(Object.keys(r.json).sort(), ["allowsHttp", "name", "protocols", "version"])
   assert.equal(r.json.name, "Test server")
-  assert.deepEqual(r.json.protocols, [3])
+  assert.deepEqual(r.json.protocols, [4])
 })
 
 test("signing in: wrong passwords, rate limits per username, too-old apps, and every other call needs a token", async () => {
@@ -113,6 +113,13 @@ test("images: the name must be the hash, the size is limited, and only people wh
   h.change((d: any) => { d.objects["images/0123456789abcdef"] = { file: name, alignment: "left" } })
   await until(async () => (await call(t, "GET", `/api/images/${name}`, sharee.token)).status === 200, 3000, "the sharee to see the image")
   assert.equal((await call(t, "GET", `/api/images/${name}`, stranger.token)).status, 404)
+  // One in a checklist widget counts as the note's too.
+  h.change((d: any) => { delete d.objects["images/0123456789abcdef"] })
+  await until(async () => (await call(t, "GET", `/api/images/${name}`, sharee.token)).status === 404, 3000, "the image to be gone")
+  h.change((d: any) => {
+    d.objects["widgets/0123456789abcdef"] = { kind: "checklist", content: { objects: { "images/0123456789abcdef": { file: name, alignment: "left" } } } }
+  })
+  await until(async () => (await call(t, "GET", `/api/images/${name}`, sharee.token)).status === 200, 3000, "the sharee to see the list's image")
   c.close()
 })
 

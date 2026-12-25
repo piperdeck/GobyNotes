@@ -34,7 +34,7 @@ impl Editor {
         }
 
         // At the end of an opening ``` line, the closing fence goes in below.
-        if caret_at_end && c.is_fence(line) && !c.fenced_blocks().iter().any(|(a, b)| (*a..=*b).contains(&line)) {
+        if caret_at_end && !self.is_checklist && c.is_fence(line) && !c.fenced_blocks().iter().any(|(a, b)| (*a..=*b).contains(&line)) {
             let mut text = vec![NEWLINE];
             text.extend(tabs(indent));
             let caret = sel.location + text.len();

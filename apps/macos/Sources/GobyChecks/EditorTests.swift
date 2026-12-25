@@ -511,14 +511,14 @@ struct IndentTests {
 
 @MainActor
 struct DeleteAndCaretTests {
-    func backspaceAtItemStartRemovesMarkerThenIndent() {
+    func backspaceAtItemStartRemovesIndentThenMarker() {
         let e = Editor()
         e.type("* a")
         e.tab()
         e.select(1)  // inside "\t• "
         expect(e.caret == 3)  // snapped to content start
         e.backspace()
-        expect(e.text == "\ta")
+        expect(e.text == "• a")
         e.backspace()
         expect(e.text == "a")
     }
@@ -1110,7 +1110,7 @@ let allChecks: [(String, () throws -> Void)] = [
     ("IndentTests.tabIndentsAndShiftTabOutdents", { IndentTests().tabIndentsAndShiftTabOutdents() }),
     ("IndentTests.tabIndentsEverySelectedLine", { IndentTests().tabIndentsEverySelectedLine() }),
     ("IndentTests.tabWorksAnywhereInTheLine", { IndentTests().tabWorksAnywhereInTheLine() }),
-    ("DeleteAndCaretTests.backspaceAtItemStartRemovesMarkerThenIndent", { DeleteAndCaretTests().backspaceAtItemStartRemovesMarkerThenIndent() }),
+    ("DeleteAndCaretTests.backspaceAtItemStartRemovesIndentThenMarker", { DeleteAndCaretTests().backspaceAtItemStartRemovesIndentThenMarker() }),
     ("DeleteAndCaretTests.caretCannotLandInsideMarker", { DeleteAndCaretTests().caretCannotLandInsideMarker() }),
     ("DeleteAndCaretTests.moveLeftFromItemStartGoesToPreviousLine", { DeleteAndCaretTests().moveLeftFromItemStartGoesToPreviousLine() }),
     ("DeleteAndCaretTests.forwardDeleteJoinsWithoutMarker", { DeleteAndCaretTests().forwardDeleteJoinsWithoutMarker() }),

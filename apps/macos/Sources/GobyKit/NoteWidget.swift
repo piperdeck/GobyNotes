@@ -40,7 +40,23 @@ final class WidgetBlock: NSObject {
     /// What a `:sum` adds up.
     var sum: NoteWidget.SumOptions = .init() { didSet { savedJSON = nil } }
     /// Keys of the saved object this version doesn't know, saved back with it.
-    var extras = UnknownKeys() { didSet { savedJSON = nil } }
+    var extras: UnknownKeys {
+        get {
+            if let given {
+                self.given = nil
+                known = (try? JSONDecoder().decode(NoteWidget.self, from: Data("{\"location\":0,\(given.dropFirst())".utf8)))?.extras ?? known
+            }
+            return known
+        }
+        set { (known, given, savedJSON) = (newValue, nil, nil); revision += 1 }
+    }
+    private var known = UnknownKeys()
+    /// Goes up with each change to `extras`, for a checklist's view to see that there's one.
+    private(set) var revision = 0
+    /// A checklist's JSON from the core, read into `extras` only when they're asked for: it comes with every key typed.
+    private var given: String?
+    /// How tall a checklist's view is, which its cell makes room for.
+    var height: CGFloat = 0
     /// `json`, kept until an option changes: it's asked for after every edit.
     private var savedJSON: String?
     /// What the chip shows, as the core worked it out with the rest of the note's widgets
@@ -78,6 +94,12 @@ final class WidgetBlock: NSObject {
         savedJSON = made
         return made
     }
+
+    /// A checklist's items, as a note of their own.
+    var items: Note? { noteWidget(at: 0).items }
+
+    /// Makes a checklist what the core says it is now.
+    func take(checklist json: String) { (given, savedJSON) = (json, json); revision += 1 }
 
     /// What the chip shows, as the core says (no pixels or colours: those are the cell's): from
     /// the note's widgets worked out, or from its options alone for one that isn't (a `:paste` in
@@ -194,7 +216,7 @@ final class WidgetCell: NSTextAttachmentCell {
         case .paste:
             s.append(NSAttributedString(string: "Paste  ", attributes: dim))
             s.append(NSAttributedString(string: shown.detail, attributes: strong))
-        case .numlist, .toc:
+        case .numlist, .toc, .checklist:
             break
         case .end:
             s.append(NSAttributedString(string: "end", attributes: [
@@ -230,6 +252,10 @@ final class WidgetCell: NSTextAttachmentCell {
         let m = Self.metrics(for: font)
         let height = ceil(font.ascender - font.descender) + m.padY * 2
         let y = (font.descender - m.padY).rounded()
+        if block.kind == .checklist {
+            // Its `ChecklistView` is laid over it.
+            return NSRect(x: 0, y: font.descender.rounded(), width: max(40, lineWidth), height: block.height > 0 ? block.height : height)
+        }
         if block.kind == .end { return NSRect(x: 0, y: y, width: max(40, lineWidth - 1), height: height) }
         if block.kind == .hr {
             // As tall as two lines of text, with the rule through the middle of the text line.
@@ -287,7 +313,22 @@ final class WidgetCell: NSTextAttachmentCell {
         draw(cellFrame, font: Self.font(at: charIndex, in: layoutManager), in: controlView)
     }
 
+    /// The box a widget is in, in `rect`; outlined in the accent color when it's selected.
+    static func drawBox(_ rect: NSRect, font: NSFont, isSelected: Bool = false) {
+        let box = rect.insetBy(dx: isSelected ? 1 : 0.5, dy: isSelected ? 1 : 0.5)
+        // As round as a one-line chip, whatever its height.
+        let oneLine = ceil(font.ascender - font.descender) + metrics(for: font).padY * 2 - 1
+        let radius = min(box.height / 2, oneLine / 2, font.pointSize * 0.45)
+        let shape = NSBezierPath(roundedRect: box, xRadius: radius, yRadius: radius)
+        NSColor.labelColor.withAlphaComponent(0.07).setFill()
+        shape.fill()
+        (isSelected ? NSColor.controlAccentColor : NSColor.labelColor.withAlphaComponent(0.16)).setStroke()
+        shape.lineWidth = isSelected ? 2 : 1
+        shape.stroke()
+    }
+
     private func draw(_ rect: NSRect, font: NSFont, in controlView: NSView?) {
+        guard block.kind != .checklist else { return }
         let m = Self.metrics(for: font)
         let text = label(font)
         let textSize = text.size()
@@ -319,16 +360,7 @@ final class WidgetCell: NSTextAttachmentCell {
             return
         }
 
-        let box = rect.insetBy(dx: 0.5, dy: 0.5)
-        // As round as a one-line chip, whatever its height.
-        let oneLine = ceil(font.ascender - font.descender) + m.padY * 2 - 1
-        let radius = min(box.height / 2, oneLine / 2, font.pointSize * 0.45)
-        let shape = NSBezierPath(roundedRect: box, xRadius: radius, yRadius: radius)
-        NSColor.labelColor.withAlphaComponent(0.07).setFill()
-        shape.fill()
-        NSColor.labelColor.withAlphaComponent(0.16).setStroke()
-        shape.lineWidth = 1
-        shape.stroke()
+        Self.drawBox(rect, font: font)
 
         if block.kind == .toc {
             if let controlView { drawnFrame = (rect, ObjectIdentifier(controlView)) }
@@ -441,8 +473,11 @@ final class WidgetCell: NSTextAttachmentCell {
             tocPlaceholder(font).draw(at: NSPoint(x: row.minX + pad, y: row.minY + (row.height - lineHeight) / 2))
             return
         }
+        // (Setting the text of rows out of sight is slow in a note with many headings.)
+        let clip = NSGraphicsContext.current?.cgContext.boundingBoxOfClipPath ?? rect
         for (i, entry) in block.toc.enumerated() {
             let row = tocRowRect(i, inCell: rect, font: font, flipped: flipped)
+            guard row.intersects(clip) else { continue }
             if i == block.tocCurrent {
                 // The heading this table of contents is under.
                 let radius = min(row.height / 2, font.pointSize * 0.35)

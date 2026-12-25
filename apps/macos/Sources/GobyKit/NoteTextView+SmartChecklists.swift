@@ -1,19 +1,12 @@
 import AppKit
 import GobyCore
 
-/// Smart checklists in the editor: checking an item moves it (and everything under it) to its
-/// group's Done section, which can be expanded and unchecked from but not otherwise edited.
+/// Old Done sections, from before checklist widgets: a note someone else has shared can still have one until a device that
+/// can edit it makes it a widget, and it's shown as it was. Also the items in a checklist widget's Done.
 extension NoteTextView {
     var isChangingHistory: Bool { undoManager.map { $0.isUndoing || $0.isRedoing } ?? false }
 
     // MARK: Tidying
-
-    /// Brings the text in line with the setting, outside the undo history: with smart
-    /// checklists on, checked items go into Done sections; off, Done sections are taken apart.
-    func conformChecklists() {
-        sentSettings = nil
-        updateCoreSettings()
-    }
 
     /// After an edit, the checklists are put in order once it's settled, in the same undo step
     /// as the edit: undone on its own, putting them in order would leave its groups half
@@ -56,45 +49,11 @@ extension NoteTextView {
         }
     }
 
-    // MARK: Keeping Done sections as they are
-
-    /// Whether an edit may go ahead: it may not cut into a Done section, only leave it be or
-    /// take it all, and the header has to stay at the start of its line.
-    func allowsChecklistEdit(_ ranges: [NSRange], _ strings: [String]?) -> Bool {
-        guard smartChecklistsEnabled, !isTidyingChecklists, ownedStorage.length > 0 else { return true }
-        let sections = doneSections
-        guard !sections.isEmpty else { return true }
-        let ns = self.ns
-        for (i, r) in ranges.enumerated() {
-            let replacement = strings.flatMap { i < $0.count ? $0[i] as NSString : nil }
-            for section in sections {
-                let start = section.range.location, end = NSMaxRange(section.range)
-                if r.length > 0, r.location <= start, NSMaxRange(r) >= end { continue }
-                if NSMaxRange(r) <= start {
-                    guard NSMaxRange(r) == start, let replacement else { continue }
-                    let before: unichar? = replacement.length > 0 ? replacement.character(at: replacement.length - 1)
-                        : r.location > 0 ? ns.character(at: r.location - 1) : nil
-                    if let before, !LineParser.isNewline(before) { return false }
-                    continue
-                }
-                if r.location >= end {
-                    if r.location == end, end > 0, !LineParser.isNewline(ns.character(at: end - 1)),
-                       let replacement, replacement.length > 0, !LineParser.isNewline(replacement.character(at: 0)) { return false }
-                    continue
-                }
-                return false
-            }
-        }
-        return true
-    }
-
     public override func shouldChangeText(inRanges affectedRanges: [NSValue], replacementStrings: [String]?) -> Bool {
         if nativeEdit == nil { selectionBeforeEdit = coreSelection }
-        // Like text that can't be edited on a web page, a Done section just doesn't change: no beep.
         isAskingAppKit = true
         defer { isAskingAppKit = false }
-        guard allowsChecklistEdit(affectedRanges.map(\.rangeValue), replacementStrings),
-              super.shouldChangeText(inRanges: affectedRanges, replacementStrings: replacementStrings) else { return false }
+        guard super.shouldChangeText(inRanges: affectedRanges, replacementStrings: replacementStrings) else { return false }
         proposeTextEdit(affectedRanges.map(\.rangeValue), replacementStrings)
         keepAnchors(affectedRanges.map(\.rangeValue), replacementStrings)
         return true
@@ -104,20 +63,10 @@ extension NoteTextView {
         if nativeEdit == nil { selectionBeforeEdit = coreSelection }
         isAskingAppKit = true
         defer { isAskingAppKit = false }
-        guard allowsChecklistEdit([affectedCharRange], replacementString.map { [$0] }),
-              super.shouldChangeText(in: affectedCharRange, replacementString: replacementString) else { return false }
+        guard super.shouldChangeText(in: affectedCharRange, replacementString: replacementString) else { return false }
         proposeTextEdit([affectedCharRange], replacementString.map { [$0] })
         keepAnchors([affectedCharRange], replacementString.map { [$0] })
         return true
-    }
-
-    // MARK: Checking
-
-    func isCopy(_ prefix: LinePrefix) -> Bool { copyBlock(of: prefix) != nil }
-
-    func copyBlock(of prefix: LinePrefix) -> CopyBlock? {
-        guard prefix.marker?.isCheckbox == true, prefix.contentRange.length > 0 else { return nil }
-        return (ownedStorage.attribute(.attachment, at: prefix.contentStart, effectiveRange: nil) as? CopyAttachment)?.block
     }
 
     // MARK: Done headers
@@ -173,56 +122,19 @@ extension NoteTextView {
         chevronView.needsDisplay = true
     }
 
-    /// The ⋯ menu of the Done section whose header starts at `header`.
-    func showDoneMenu(header: Int, at rect: NSRect) {
-        let menu = NSMenu()
-        let uncheck = NSMenuItem(title: "Uncheck All Items", action: #selector(uncheckAllDone(_:)), keyEquivalent: "")
-        let delete = NSMenuItem(title: "Delete Checked Items", action: #selector(deleteCheckedDone(_:)), keyEquivalent: "")
-        for item in [uncheck, delete] {
-            item.target = self
-            item.representedObject = header
-            menu.addItem(item)
-        }
-        menu.popUp(positioning: nil, at: NSPoint(x: rect.minX, y: rect.maxY + 2), in: self)
-    }
-
-    private func doneSection(for sender: Any?) -> SmartChecklists.DoneSection? {
-        guard let header = (sender as? NSMenuItem)?.representedObject as? Int else { return nil }
-        return doneSections.first { $0.header == header }
-    }
-
-    @objc func uncheckAllDone(_ sender: Any?) {
-        guard let section = doneSection(for: sender) else { return }
-        uncheckAll(in: section)
-    }
-
-    @objc func deleteCheckedDone(_ sender: Any?) {
-        guard let section = doneSection(for: sender) else { return }
-        deleteChecked(in: section)
-    }
-
-    func uncheckAll(in section: SmartChecklists.DoneSection) {
-        perform(.uncheckDone(at: UInt32(section.header)), name: "Uncheck All Items")
-    }
-
-    func deleteChecked(in section: SmartChecklists.DoneSection) {
-        perform(.deleteDone(at: UInt32(section.header)), name: "Delete Checked Items")
-    }
 }
 
-// MARK: - Deleting checked items, and keeping the caret off them
+// MARK: - Checked items
 
 extension NoteTextView {
-    /// The checked item (in an open Done section) on the line at `point`'s height, by its paragraph.
+    /// The checked item (in a checklist widget's Done) on the line at `point`'s height, by its paragraph.
     func doneItem(at point: NSPoint) -> LinePrefix? {
-        guard ownedStorage.length > 0, let container = textContainer else { return nil }
+        guard let doneOf, doneOf.note.isEditable, ownedStorage.length > 0, let container = textContainer else { return nil }
         let p = NSPoint(x: max(0, point.x - textContainerOrigin.x), y: point.y - textContainerOrigin.y)
         let index = noteLayoutManager.characterIndex(for: p, in: container, fractionOfDistanceBetweenInsertionPoints: nil)
-        guard index < ownedStorage.length, !foldedRanges.contains(where: { NSLocationInRange(index, $0) }) else { return nil }
+        guard index < ownedStorage.length else { return nil }
         let prefix = LineParser.parse(ownedStorage, paragraphContaining: index)
-        guard prefix.marker == .checked, !isCopy(prefix),
-              doneSections.contains(where: {
-                  NSLocationInRange(prefix.start, $0.range) && prefix.start > $0.header }) else { return nil }
+        guard prefix.marker == .checked, !doneOf.isContext(prefix) else { return nil }
         let glyphs = noteLayoutManager.glyphRange(forCharacterRange: prefix.paragraphRange, actualCharacterRange: nil)
         var band = NSRect.null
         noteLayoutManager.enumerateLineFragments(forGlyphRange: glyphs) { rect, _, _, _, _ in band = band.union(rect) }
@@ -253,13 +165,13 @@ extension NoteTextView {
 
     /// Whether `point` is on the ✕ of the checked item under the pointer.
     func doneItemDelete(at point: NSPoint) -> Int? {
-        guard isEditable, let item = doneItem(at: point),
+        guard let item = doneItem(at: point),
               let rect = doneItemDeleteRect(forParagraph: item.start), rect.insetBy(dx: -4, dy: -4).contains(point) else { return nil }
         return item.start
     }
 
     func drawDoneItemDelete(in dirtyRect: NSRect) {
-        guard isEditable, let start = hoveredDoneItem, start < ownedStorage.length,
+        guard let start = hoveredDoneItem, start < ownedStorage.length,
               let rect = doneItemDeleteRect(forParagraph: start), rect.intersects(dirtyRect) else { return }
         let r = rect.insetBy(dx: rect.width * 0.22, dy: rect.height * 0.22)
         let cross = NSBezierPath()
@@ -273,49 +185,17 @@ extension NoteTextView {
         cross.stroke()
     }
 
-    /// Deletes the checked item on the line starting at `start`, with everything under it.
-    func deleteDoneItem(at start: Int) {
-        hoveredDoneItem = nil
-        perform(.deleteDoneItem(at: UInt32(start)), name: "Delete Item")
-        needsDisplay = true
-    }
-
-    /// A caret can't sit on a Done section's items: one that would goes past the section, or
-    /// back to the end of its header, whichever way it was going. A click there (or a drag
-    /// that comes back to where it started) doesn't move the caret at all, so it never shows
-    /// on the item, even while the button is down. Selections are left alone.
-    func keepingCaretOffDoneItems(_ ranges: [NSValue], from oldRanges: [NSValue], byMouse: Bool) -> [NSValue] {
-        let old = oldRanges.first?.rangeValue.location ?? 0
-        guard smartChecklistsEnabled, ranges.count == 1, let r = ranges.first?.rangeValue, r.length == 0 else { return ranges }
-        guard let section = doneSections.first(where: {
-            let items = NSMaxRange(ns.paragraphRange(for: NSRange(location: $0.header, length: 0)))
-            // The end of the note is on the section's last item when the section ends the note
-            // (on a line of its own); after a line below the section, it's on that line.
-            return r.location >= items && (r.location < NSMaxRange($0.range)
-                || (r.location == ns.length && NSMaxRange($0.range) == ns.length
-                    && !LineParser.isNewline(ns.character(at: ns.length - 1))))
-        }) else { return ranges }
-        if byMouse { return oldRanges }
-        let headerEnd = LineParser.parse(ownedStorage, paragraphContaining: section.header).contentEnd
-        let after = NSMaxRange(section.range)
-        let canGoAfter = after < ns.length || (after == ns.length && LineParser.isNewline(ns.character(at: after - 1)))
-        let target = r.location > old && canGoAfter ? after : headerEnd
-        return [NSValue(range: NSRange(location: target, length: 0))]
-    }
-
     public override func moveWordRight(_ sender: Any?) {
-        stoppingBeforeDone { super.moveWordRight(sender) }
+        stoppingAtPunctuation { super.moveWordRight(sender) }
     }
 
     public override func moveWordForward(_ sender: Any?) {
-        stoppingBeforeDone { super.moveWordForward(sender) }
+        stoppingAtPunctuation { super.moveWordForward(sender) }
     }
 
-    /// A move by words from a line with text still after the caret, that would go on past the
-    /// line's end into a Done section below (whose header and items aren't words to stop at),
-    /// or from a checklist item with only punctuation left (into the next item, past its
-    /// checkbox), stops at the end of the line instead: past what's left of it.
-    private func stoppingBeforeDone(_ move: () -> Void) {
+    /// A move by words from a checklist item with only punctuation left after the caret, that would go on into the next item
+    /// (past its checkbox), stops at the end of the line instead: past what's left of it.
+    private func stoppingAtPunctuation(_ move: () -> Void) {
         let old = selectedRange()
         move()
         guard selectedRanges.count == 1, old.length == 0 else { return }
@@ -324,10 +204,7 @@ extension NoteTextView {
         guard line.contentEnd > old.location, new > line.contentEnd else { return }
         let rest = ns.substring(with: NSRange(location: old.location, length: line.contentEnd - old.location))
         let onlyPunctuation = rest.unicodeScalars.allSatisfy { !CharacterSet.alphanumerics.contains($0) }
-        let intoDone = smartChecklistsEnabled && doneSections.contains(where: {
-            $0.header >= NSMaxRange(line.paragraphRange) && $0.header <= new
-        })
-        guard intoDone || (onlyPunctuation && line.marker?.isCheckbox == true) else { return }
+        guard onlyPunctuation, line.marker?.isCheckbox == true else { return }
         setSelectedRange(NSRange(location: line.contentEnd, length: 0))
     }
 

@@ -62,7 +62,7 @@ fn documents(note: &Note) -> (AutoCommit, AutoCommit) {
 #[test]
 fn every_fixture_round_trips() {
     let notes = notes();
-    assert_eq!(notes.len(), 17, "every note fixture");
+    assert_eq!(notes.len(), 18, "every note fixture");
     for (name, note) in notes {
         let (mut shared, mut personal) = documents(&note);
         same(&name, &sync::read(&shared, Some(&personal), Some(&note)).unwrap(), &note);
@@ -228,4 +228,57 @@ fn folds_into_a_replaced_text_are_dropped() {
     sync::save(&note, &mut shared, &mut personal, true, MESSAGE, TIME).unwrap();
     let back = sync::read(&shared, Some(&personal), None).unwrap();
     assert_eq!(back.get("collapsed"), note.get("collapsed"), "the folds are written again into the new text");
+}
+
+/// A checklist widget's content is text in the document, so a letter typed in it is one letter there, and an app that
+/// finds something else under `content` writes it as text.
+#[test]
+fn a_checklist_widgets_content_is_text() {
+    use automerge::{ObjType, ROOT, ReadDoc, Value, transaction::Transactable};
+    let mut note = load(&fixtures().join("notes/checklist-widget.json"));
+    let (mut shared, mut personal) = documents(&note);
+    let (_, objects) = shared.get(ROOT, "objects").unwrap().unwrap();
+    let before = shared.get_heads();
+    let content = |n: &mut Note| n["widgets"][0]["content"]["text"].as_str().unwrap().to_string();
+    let typed = content(&mut note).replacen("milk", "milky", 1);
+    note["widgets"][0]["content"]["text"] = typed.into();
+    for list in ["tags", "links", "images", "stamps"] {
+        for o in note["widgets"][0]["content"][list].as_array_mut().unwrap() { o["location"] = (o["location"].as_u64().unwrap() + 1).into(); }
+    }
+    note["widgets"][0]["content"]["highlights"][0][0] = (note["widgets"][0]["content"]["highlights"][0][0].as_u64().unwrap() + 1).into();
+    note["widgets"][0]["content"]["bold"][0][1] = 5.into();
+    sync::save(&note, &mut shared, &mut personal, true, MESSAGE, TIME).unwrap();
+    same("typed in", &sync::read(&shared, Some(&personal), Some(&note)).unwrap(), &note);
+    let ops: usize = shared.get_changes(&before).iter().map(|c| c.len()).sum();
+    assert_eq!(ops, 1, "one letter");
+
+    for key in shared.keys(&objects).filter(|k| k.starts_with("widgets/")).collect::<Vec<_>>() {
+        let (_, widget) = shared.get(&objects, key.as_str()).unwrap().unwrap();
+        if let Some((Value::Object(ObjType::Map), _)) = shared.get(&widget, "content").unwrap() { shared.put(&widget, "content", "odd").unwrap(); }
+    }
+    sync::save(&note, &mut shared, &mut personal, true, MESSAGE, TIME).unwrap();
+    same("written again", &sync::read(&shared, Some(&personal), Some(&note)).unwrap(), &note);
+}
+
+/// Two people editing different cells of one table at once, as an editor's edits (a change to an object replaces its
+/// character with itself): one table, with both edits.
+#[test]
+fn edits_to_an_object_change_it_where_it_is() {
+    let note = |a: &str, b: &str| -> Note {
+        let j = serde_json::json!({"id": "6F9619FF-8B86-D011-B42D-00C04FC964FF", "formatVersion": 2, "text": "x\n\u{FFFC}\ny", "tags": [],
+            "tables": [{"location": 2, "cells": [[a, b]]}]});
+        goby_core::note::load(&j.to_string()).unwrap()
+    };
+    let base = note("one", "two");
+    let (mut s, mut p) = documents(&base);
+    let (mut shared, mut personal) = (s.document().clone(), p.document().clone());
+    let mut other = (shared.fork(), personal.fork());
+    let before: Vec<u16> = "x\n\u{FFFC}\ny".encode_utf16().collect();
+    let edit = [sync::Splice { at: 2, removed: 1, text: &[0xFFFC] }];
+    sync::save_edit(&note("one!", "two"), &before, &edit, false, &mut shared, &mut personal, true, MESSAGE, TIME).unwrap();
+    sync::save_edit(&note("one", "two?"), &before, &edit, false, &mut other.0, &mut other.1, true, MESSAGE, TIME).unwrap();
+    shared.merge(&mut other.0).unwrap();
+    let merged = sync::read(&shared, Some(&personal), None).unwrap();
+    assert_eq!(merged["text"], "x\n\u{FFFC}\ny");
+    assert_eq!(merged["tables"][0]["cells"], serde_json::json!([["one!", "two?"]]));
 }

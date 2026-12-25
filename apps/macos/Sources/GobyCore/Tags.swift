@@ -167,10 +167,11 @@ public struct NoteTag: Codable, Equatable {
 }
 
 extension Note {
-    /// The note's tags, without their `#`, in order, each spelling once.
+    /// The note's tags, those in checklist widgets too, without their `#`, in order, each spelling once.
     public var tags: [String] {
         var seen = Set<String>()
-        return tagObjects.sorted { $0.location < $1.location }.map(\.name).filter { seen.insert($0).inserted }
+        let lists = widgets.filter { $0.kind == .checklist }.map { ($0.location, $0.listTags) }
+        return (tagObjects.map { ($0.location, [$0.name]) } + lists).sorted { $0.0 < $1.0 }.flatMap(\.1).filter { seen.insert($0).inserted }
     }
 
     /// Turns `#tag` text (outside code) into tags, moving every offset after each to match. A note saved before tags

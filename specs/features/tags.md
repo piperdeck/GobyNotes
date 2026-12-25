@@ -35,3 +35,4 @@ A U+FFFC in `text` with an entry in `tags`, `{location, name}` (`format/NoteForm
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
 - 2026-12-12 — Tags are objects in the note, not text, and only choosing from the list makes one: it opens only when a `#` is typed with whitespace or the end of the line after the caret, its first row makes a new tag, and a `#word` left unchosen, or pasted from elsewhere, stays text ([long/2026-12-12-tags-as-objects.md](../long/2026-12-12-tags-as-objects.md)).
 - 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).
+- 2026-12-25 — Renaming or deleting a tag everywhere reaches the items in [checklist widgets](checklist-widget.md). An item that was only the tag stays, empty.

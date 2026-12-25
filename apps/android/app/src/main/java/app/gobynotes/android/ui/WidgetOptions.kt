@@ -17,6 +17,7 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -33,6 +34,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import app.gobynotes.android.editor.ChecklistView
 import app.gobynotes.android.editor.NoteEditText
 import app.gobynotes.android.editor.ObjectSpan
 import app.gobynotes.android.format.Macro
@@ -81,6 +83,26 @@ fun Suggestions(editor: NoteEditText, selection: androidx.compose.runtime.IntSta
 }
 
 
+/** An option that's on or off, in a sheet. */
+@Composable
+private fun Toggle(label: String, on: Boolean, enabled: Boolean = true, set: (Boolean) -> Unit) =
+    ListItem(headlineContent = { Text(label) }, colors = ListItemDefaults.colors(containerColor = Color.Transparent), trailingContent = { Switch(on, set, enabled = enabled) },
+        modifier = Modifier.clickable(enabled = enabled) { set(!on) })
+
+/** A checklist widget's options: whether it has a Done section, and dissolving it. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChecklistOptionsSheet(view: ChecklistView, dismiss: () -> Unit) {
+    var hasDone by remember { mutableStateOf(view.hasDoneSection) }
+    ModalBottomSheet(dismiss) {
+        Text("Checklist", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
+        Toggle("Done section", hasDone) { view.toggleDoneSection(); hasDone = view.hasDoneSection }
+        OutlinedButton({ dismiss(); view.dissolve() }, Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 24.dp)) {
+            Text("Dissolve checklist widget")
+        }
+    }
+}
+
 /** A widget's options: which way it looks, and what it counts or adds up. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -100,26 +122,24 @@ fun WidgetOptionsSheet(editor: NoteEditText, span: ObjectSpan, dismiss: () -> Un
                         SegmentedButtonDefaults.itemShape(i, directions.size)) { Text(name) }
                 }
             }
-            @Composable fun toggle(label: String, on: Boolean, enabled: Boolean = true, set: (Boolean) -> Unit) =
-                ListItem(headlineContent = { Text(label) }, colors = ListItemDefaults.colors(containerColor = Color.Transparent), trailingContent = { Switch(on, set, enabled = enabled) },
-                    modifier = Modifier.clickable(enabled = enabled) { set(!on) })
             // The core sets an option, writing its group whole and keeping keys this version doesn't know.
             fun option(key: String, value: JsonElement) = change(widgetWith(widget, key, value))
             when (kind) {
                 "sum" -> {
                     val o = SumOptions.of(widget.obj("sum"))
-                    toggle("Only the number that ends each line", o.endOfLine) { option("sum.endOfLine", json(it)) }
-                    toggle("Leave out tables", o.ignoreTables) { option("sum.ignoreTables", json(it)) }
-                    toggle("Leave out code", o.ignoreCode) { option("sum.ignoreCode", json(it)) }
-                    toggle("Leave out numbers in quotes", o.ignoreQuotes) { option("sum.ignoreQuotes", json(it)) }
-                    toggle("Leave out headings", o.ignoreHeadings) { option("sum.ignoreHeadings", json(it)) }
-                    toggle("Leave out collapsed sections", o.ignoreCollapsed) { option("sum.ignoreCollapsed", json(it)) }
+                    Toggle("Only the number that ends each line", o.endOfLine) { option("sum.endOfLine", json(it)) }
+                    Toggle("Leave out tables", o.ignoreTables) { option("sum.ignoreTables", json(it)) }
+                    Toggle("Leave out checklist widgets", o.ignoreChecklistWidgets) { option("sum.ignoreChecklistWidgets", json(it)) }
+                    Toggle("Leave out code", o.ignoreCode) { option("sum.ignoreCode", json(it)) }
+                    Toggle("Leave out numbers in quotes", o.ignoreQuotes) { option("sum.ignoreQuotes", json(it)) }
+                    Toggle("Leave out headings", o.ignoreHeadings) { option("sum.ignoreHeadings", json(it)) }
+                    Toggle("Leave out collapsed sections", o.ignoreCollapsed) { option("sum.ignoreCollapsed", json(it)) }
                 }
                 "math" -> {
                     val o = MathOptions.of(widget.obj("math"))
-                    toggle("Show fractions", o.fractions) { option("math.fractions", json(it)) }
-                    toggle("As improper fractions (13/4)", o.improper, enabled = o.fractions) { option("math.improper", json(it)) }
-                    toggle("Leave out headings", o.ignoreHeadings) { option("math.ignoreHeadings", json(it)) }
+                    Toggle("Show fractions", o.fractions) { option("math.fractions", json(it)) }
+                    Toggle("As improper fractions (13/4)", o.improper, enabled = o.fractions) { option("math.improper", json(it)) }
+                    Toggle("Leave out headings", o.ignoreHeadings) { option("math.ignoreHeadings", json(it)) }
                 }
                 "count" -> {
                     val o = CountOptions.of(widget.obj("count"))
@@ -131,25 +151,26 @@ fun WidgetOptionsSheet(editor: NoteEditText, span: ObjectSpan, dismiss: () -> Un
                     }
                     when (o.mode) {
                         "characters" -> {
-                            toggle("Count spaces", o.whitespace) { option("count.whitespace", json(it)) }
-                            toggle("Count punctuation and symbols", o.punctuation) { option("count.punctuation", json(it)) }
+                            Toggle("Count spaces", o.whitespace) { option("count.whitespace", json(it)) }
+                            Toggle("Count punctuation and symbols", o.punctuation) { option("count.punctuation", json(it)) }
                         }
-                        "lines" -> toggle("Count blank lines", o.blankLines) { option("count.blankLines", json(it)) }
+                        "lines" -> Toggle("Count blank lines", o.blankLines) { option("count.blankLines", json(it)) }
                         "regex" -> {
                             var pattern by remember { mutableStateOf(o.pattern) }
                             OutlinedTextField(pattern, { pattern = it; option("count.pattern", json(it)) }, label = { Text("Regular expression") },
                                 singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp))
-                            toggle("Ignore case", o.ignoreCase) { option("count.ignoreCase", json(it)) }
+                            Toggle("Ignore case", o.ignoreCase) { option("count.ignoreCase", json(it)) }
                         }
                     }
-                    toggle("Leave out headings", o.ignoreHeadings) { option("count.ignoreHeadings", json(it)) }
-                    toggle("Leave out code", o.ignoreCode) { option("count.ignoreCode", json(it)) }
-                    toggle("Leave out collapsed sections", o.ignoreCollapsed) { option("count.ignoreCollapsed", json(it)) }
-                    toggle("Leave out tables", o.ignoreTables) { option("count.ignoreTables", json(it)) }
+                    Toggle("Leave out headings", o.ignoreHeadings) { option("count.ignoreHeadings", json(it)) }
+                    Toggle("Leave out code", o.ignoreCode) { option("count.ignoreCode", json(it)) }
+                    Toggle("Leave out collapsed sections", o.ignoreCollapsed) { option("count.ignoreCollapsed", json(it)) }
+                    Toggle("Leave out tables", o.ignoreTables) { option("count.ignoreTables", json(it)) }
+                    Toggle("Leave out checklist widgets", o.ignoreChecklistWidgets) { option("count.ignoreChecklistWidgets", json(it)) }
                 }
                 "paste" -> {
                     val overwrite = widget.obj("paste")?.let { it["overwrite"]?.toString() == "true" } == true
-                    toggle("Overwrite the next line", overwrite) { on ->
+                    Toggle("Overwrite the next line", overwrite) { on ->
                         // Switching it stops going back and forth.
                         change(JsonObject(widgetWith(widgetWith(widget, "paste.backAndForth", JsonNull), "paste.overwrite", json(on))))
                     }

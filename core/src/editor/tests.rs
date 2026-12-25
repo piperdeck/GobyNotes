@@ -41,7 +41,7 @@ fn untag(line: &str) -> (Option<Json>, &str) {
 }
 
 /// A note and its selection from the notation.
-fn note(s: &str) -> (Content, Span) {
+pub(super) fn note(s: &str) -> (Content, Span) {
     let mut text = String::new();
     let mut styles = Vec::new();
     let mut collapsed = Vec::new();
@@ -65,7 +65,7 @@ fn note(s: &str) -> (Content, Span) {
 }
 
 /// The notation for a note and its selection.
-fn show(c: &Content, sel: Span) -> String {
+pub(super) fn show(c: &Content, sel: Span) -> String {
     let mut out = String::new();
     for k in 0..c.line_count() {
         if k > 0 { out.push('\n'); }
@@ -87,7 +87,7 @@ fn show(c: &Content, sel: Span) -> String {
 fn editor(c: Content) -> Editor { Editor::new(c, Settings::default()) }
 
 /// Checks `edit` against a copy of `before` with its changes applied, as a front end applies them.
-fn replays(before: &Content, edit: &Edit, after: &Content) {
+pub(super) fn replays(before: &Content, edit: &Edit, after: &Content) {
     let mut copy = before.clone();
     for c in &edit.changes { copy.apply(c); }
     assert_eq!(&copy, after, "the changes, applied in order, don't make the note");
@@ -139,7 +139,7 @@ fn typing(before: &str, keys: &str, after: &str) -> Editor {
     ed
 }
 
-fn ty(s: &str) -> Input { Input::Type { text: s.into(), kinds: None } }
+pub(super) fn ty(s: &str) -> Input { Input::Type { text: s.into(), kinds: None } }
 
 // MARK: The model
 
@@ -321,8 +321,11 @@ fn line_breaks_stay_in_the_line() {
 #[test]
 fn backspace_at_the_start_of_a_line() {
     check("{h1}|Title", Input::Backspace, "|Title");
-    check("{b}\t|item", Input::Backspace, "\t|item");
+    // Its indentation goes first, a level at a time and with what's nested under it, then its style.
+    check("{b}\t\t|item", Input::Backspace, "{b}\t|item");
+    check("{b}\t|item\n{b}\t\tunder", Input::Backspace, "{b}|item\n{b}\tunder");
     check("\t|item", Input::Backspace, "|item");
+    check("{q}\t|item", Input::Backspace, "{q}|item");
     check("{b}|item", Input::Backspace, "|item");
     check("{b}one\n{c}|two", Input::Backspace, "{b}one\n|two");
     check("{b}one\n|two", Input::Backspace, "{b}one|two");
@@ -1186,11 +1189,13 @@ fn checking_moves_an_item_to_a_folded_done_section() {
     e.check(1).check(0).is(&["[ ] c", "Done", "[x] b", "[x] a", ""]);
     // With it off, they stay put.
     Smart::with(&["[ ] a", "[ ] b"], false).check(0).is(&["[x] a", "[ ] b"]);
-    // The note's own choice wins.
+    // The note's own choice can turn them off, not on.
     let mut e = Smart::with(&["[x] a", "[ ] b"], false);
     e.ed.set_smart_checklists(Some(true), &[]);
-    e.is(&["[ ] b", "Done", "[x] a", ""]);
-    assert_eq!(e.ed.content.to_note()["smartChecklists"], true);
+    e.is(&["[x] a", "[ ] b"]);
+    let mut e = Smart::new(&["[x] a", "[ ] b"]);
+    e.ed.set_smart_checklists(Some(false), &[]);
+    e.is(&["[ ] b", "[x] a", ""]);
 }
 
 #[test]

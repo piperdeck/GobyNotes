@@ -16,7 +16,7 @@ final class ImageAnimator {
 extension NoteTextView {
     /// The animated images in the note, with where each is in the text.
     var animatedImages: [(Int, ImageBlock)] {
-        ownedStorage.attachments(ImageAttachment.self).map { ($0.location, $0.attachment.block) }.filter { $0.1.animation != nil }
+        noteAttachments(ImageAttachment.self).map { ($0.location, $0.attachment.block) }.filter { $0.1.animation != nil }
     }
 
     /// Starts the clock if the note holds animated images and is in a window, and stops it otherwise.

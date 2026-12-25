@@ -21,7 +21,7 @@ public final class Settings: ObservableObject {
             Key.autoHideTitleBars: true,
             Key.autoPairs: true,
             Key.disableSpellcheck: false,
-            Key.smartChecklists: false,
+            Key.autoChecklistWidgets: true,
             Key.codeLineNumbers: true,
             Key.stickyHeadings: true,
             Key.readerLayout: true,
@@ -43,7 +43,7 @@ public final class Settings: ObservableObject {
         static let autoHideTitleBars = "autoHideTitleBars"
         static let autoPairs = "autoPairs"
         static let disableSpellcheck = "disableSpellcheck"
-        static let smartChecklists = "smartChecklists"
+        static let autoChecklistWidgets = "autoChecklistWidgets"
         static let codeLineNumbers = "codeLineNumbers"
         static let stickyHeadings = "stickyHeadings"
         static let readerLayout = "readerLayout"
@@ -346,11 +346,10 @@ public final class Settings: ObservableObject {
         set { set(!newValue, Key.disableSpellcheck) }
     }
 
-    /// Checked items move, with everything under them, to a Done section at the end of their
-    /// checklist.
-    public var smartChecklists: Bool {
-        get { defaults.bool(forKey: Key.smartChecklists) }
-        set { set(newValue, Key.smartChecklists) }
+    /// Giving lines the checklist style, and pasting checklists, makes checklist widgets.
+    public var autoChecklistWidgets: Bool {
+        get { defaults.bool(forKey: Key.autoChecklistWidgets) }
+        set { set(newValue, Key.autoChecklistWidgets) }
     }
 
     // MARK: Export

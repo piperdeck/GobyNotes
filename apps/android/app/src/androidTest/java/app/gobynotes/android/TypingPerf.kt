@@ -28,6 +28,45 @@ class TypingPerf {
      * a debug build's `verifyCore` stops. */
     @Test fun typingInATodoSizedNote() = typeInto(180, folds = true)
 
+    /** In a checklist widget of 200 items (more characters than a debug build checks against the core), in a note of 37,000:
+     * each key changes the list and the note. */
+    @Test fun typingInALongChecklist() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val body = "some text with a sum of 12 and 30\n".repeat(560)
+        val content = JsonObject(mapOf("text" to JsonPrimitive((1..200).joinToString("\n") { "item number $it, as long as most are" }),
+            "styles" to JsonArray((0 until 200).map { JsonObject(mapOf("line" to JsonPrimitive(it), "style" to JsonPrimitive("checklist"), "checked" to JsonPrimitive(it % 4 == 0))) })))
+        val widget = JsonObject(mapOf("location" to JsonPrimitive(body.length), "kind" to JsonPrimitive("checklist"), "content" to content))
+        val note = Note.new().with("text" to JsonPrimitive("$body\uFFFC\n$body"), "widgets" to JsonArray(listOf(widget)), "collapsed" to JsonArray(listOf(JsonPrimitive(560))))
+        var report = ""
+        instrumentation.runOnMainSync {
+            Library.init(context)
+            val library = Library.shared
+            library.save(note)
+            val e = NoteEditText(context)
+            e.library = library.core
+            e.load(note)
+            val scroller = app.gobynotes.android.editor.NoteScroller(context, e)
+            fun layOut() {
+                scroller.measure(android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY), android.view.View.MeasureSpec.makeMeasureSpec(2000, android.view.View.MeasureSpec.EXACTLY))
+                scroller.layout(0, 0, 1080, 2000)
+            }
+            layOut()
+            val list = e.checklists.values.single().list
+            list.requestFocus()
+            list.setSelection(list.text.toString().indexOf("item number 102") + 15)
+            val keys = "the quick brown fox jumps over the lazy dog ".repeat(2)
+            val start = SystemClock.elapsedRealtimeNanos()
+            for (ch in keys) { val at = list.selectionStart; list.text!!.replace(at, at, ch.toString()); layOut() }
+            report = "%.2f ms a keystroke in a checklist widget".format((SystemClock.elapsedRealtimeNanos() - start) / 1e6 / keys.length)
+            org.junit.Assert.assertTrue(library.core.note(note.id)!!.contains("item number 102$keys"))
+            e.close()
+            library.delete(note.id)
+        }
+        android.util.Log.i("TypingPerf", report)
+        instrumentation.sendStatus(0, android.os.Bundle().apply { putString("perf", "$report ") })
+    }
+
     private fun typeInto(blocks: Int, folds: Boolean = false) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val block = "Heading\nsome text with a sum of 12 and 30\nbullet item\nchecked item\n> a quote\nplain line of body text here\n"

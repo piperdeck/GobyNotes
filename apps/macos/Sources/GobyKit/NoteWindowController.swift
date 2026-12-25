@@ -82,17 +82,19 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         chrome.titleField.delegate = self
         chrome.titleField.onDoubleClick = { [weak self] in self?.beginEditingTitle() }
         textView.noteID = note.id
-        // Opened with the note's own smart checklists setting, given to the view before the note's text goes in: each
-        // time the editor is given settings it puts the note's checklists in line with them, and writes that into the
-        // note, so starting from off took its Done sections apart for everyone and put them back once the real setting
-        // came, each time it was opened (two devices opening it at once doubled every line that moved).
-        textView.smartChecklistsEnabled = note.smartChecklists ?? Settings.shared.smartChecklists
+        textView.autoChecklistWidgets = Settings.shared.autoChecklistWidgets
+        // Saved with an old Done section, the note is the library's now, which has made it a widget (unless it can't be edited).
+        let hasDone = { (note: Note) in note.checklist.contains { $0.kind == .done } }
+        if hasDone(note), let json = store.library.note(id: note.id.uuidString), let kept = try? NoteStore.decoder.decode(Note.self, from: Data(json.utf8)) {
+            self.note.takeContent(of: kept)
+        }
+        textView.hasOldDoneSections = hasDone(self.note)
         var openSettings = NoteTextView.blankSettings
-        openSettings.smartChecklists = textView.smartChecklistsEnabled
+        openSettings.smartChecklists = textView.hasOldDoneSections
         if let editor = try? store.library.open(id: note.id.uuidString, settings: openSettings) {
             textView.bind(to: editor)
         }
-        textView.setContent(NoteDocument.attributedString(note))
+        textView.setContent(NoteDocument.attributedString(self.note))
         textView.onFoldChange = { [weak self] in self?.scheduleSave() }
         textView.onPlaceChange = { [weak self] in self?.reportPresence() }
         textView.onAnchorChange = { [weak self] in self?.scheduleSave() }
@@ -189,18 +191,39 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     var liveTitle: String {
         let custom = note.customTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard custom.isEmpty else { return custom }
-        // The title comes from the first lines, so it's read from growing slices of the top of
-        // the note rather than from the whole note on every keystroke.
-        let storage = textView.ownedStorage
+        return Self.title(of: textView)
+    }
+
+    /// The title a text gives itself: read from growing slices of its top rather than from all of it on every
+    /// keystroke, stopping at a checklist widget to ask its list, which reads less than the widget does.
+    private static func title(of view: NoteTextView) -> String {
+        let storage = view.ownedStorage
         let ns = storage.string as NSString
-        var end = 0
-        repeat {
-            end = min(ns.length, max(end * 4, 2000))
+        var start = 0, size = 200
+        while start < ns.length {
+            var end = min(ns.length, start + size)
             if end < ns.length { end = NSMaxRange(ns.lineRange(for: NSRange(location: end, length: 0))) }
-            let top = storage.attributedSubstring(from: NSRange(location: 0, length: end))
-            let slice = NoteDocument.content(of: top)
-            if end == ns.length || !slice.displayLines.isEmpty { return slice.title }
-        } while true
+            let slice = NSRange(location: start, length: end - start)
+            var list: (Int, WidgetBlock)?
+            storage.enumerateAttribute(.attachment, in: slice) { value, range, stop in
+                guard let block = (value as? WidgetAttachment)?.block, block.kind == .checklist else { return }
+                list = (range.location, block)
+                stop.pointee = true
+            }
+            let top = storage.attributedSubstring(from: NSRange(location: start, length: (list?.0 ?? end) - start))
+            if top.length > 0, let line = NoteDocument.content(of: top).displayLines.first { return line }
+            if let (at, block) = list {
+                // (An item that's done isn't in the list's view, so the first being one means reading the widget.)
+                let view = view.checklistViews[ObjectIdentifier(block)].flatMap { $0.startsDone ? nil : $0.list }
+                let title = view.map(title) ?? block.items?.title ?? ""
+                if !title.isEmpty { return title }
+                end = at + 1
+            }
+            start = end
+            size *= 4
+        }
+        // A note of nothing but tags is titled by them.
+        return ns.length > 0 ? NoteDocument.content(of: storage).title : ""
     }
 
     private func updateTitle() {
@@ -718,7 +741,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         textView.readerLineLength = settings.readerLineLengthIfOn
         textView.readerContentsHidden = !settings.readerContents || settings.contentsHidden(for: note.id)
         textView.autoPairOpeners = settings.autoPairOpeners
-        textView.smartChecklistsEnabled = note.smartChecklists ?? settings.smartChecklists
+        textView.autoChecklistWidgets = settings.autoChecklistWidgets
         // Numbered lists left as they come take their look from Settings.
         textView.refreshNumlists()
         textView.isContinuousSpellCheckingEnabled = settings.allowSpellcheck
@@ -853,8 +876,8 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
 
     func textStyleMenu() -> NSMenu {
         let menu = NSMenu(title: "Text Style")
-        let current = textView.currentTextStyle
-        for style in NoteTextView.TextStyle.allCases where textView.editingTable == nil || style.fitsCell {
+        let current = textView.focused.currentTextStyle
+        for style in NoteTextView.TextStyle.allCases where (textView.editingTable == nil || style.fitsCell) && (textView.editingChecklist == nil || style.fitsChecklist) {
             let item = NSMenuItem(title: style.rawValue, action: #selector(chooseTextStyle(_:)), keyEquivalent: "")
             item.representedObject = style.rawValue
             item.state = style == current ? .on : .off
@@ -866,7 +889,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
 
     @objc func chooseTextStyle(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let style = NoteTextView.TextStyle(rawValue: raw) else { return }
-        textView.applyTextStyle(style)
+        textView.focused.applyTextStyle(style)
     }
 
     func fontMenu() -> NSMenu {
@@ -878,7 +901,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     /// Highlight colors for the note's text, from its title bar.
     func highlightColorMenu() -> NSMenu {
         let menu = NoteTextView.highlightColorMenu()
-        menu.items.forEach { $0.target = textView }
+        menu.items.forEach { $0.target = textView.focused }
         return menu
     }
 
@@ -900,7 +923,7 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
                 menu.addItem(entry)
             case .bold, .italic, .strikethrough, .code, .highlight:
                 let entry = NSMenuItem(title: item.title, action: item.action, keyEquivalent: "")
-                entry.target = textView
+                entry.target = textView.focused
                 menu.addItem(entry)
                 if item == .highlight { menu.addItem(submenuItem(highlightColorMenu())) }
             case .textStyle:
@@ -924,7 +947,6 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
             share.target = self
             menu.addItem(share)
         }
-        menu.addItem(submenuItem(smartChecklistsMenu()))
         if Settings.shared.readerLayout, Settings.shared.readerContents {
             let contents = NSMenuItem(title: Settings.shared.contentsHidden(for: note.id) ? "Show Table of Contents" : "Hide Table of Contents",
                                       action: #selector(toggleReaderContents(_:)), keyEquivalent: "")
@@ -948,35 +970,6 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
     /// Shows or hides the headings in the margin, for this note on this Mac.
     @objc func toggleReaderContents(_ sender: Any?) {
         Settings.shared.setContentsHidden(!Settings.shared.contentsHidden(for: note.id), for: note.id)
-    }
-
-    /// The ⋯ menu's Smart Checklists: whether this note goes by Settings or has them on or off.
-    func smartChecklistsMenu() -> NSMenu {
-        let menu = NSMenu(title: "Smart Checklists")
-        let global = Settings.shared.smartChecklists ? "On" : "Off"
-        for (title, tag, choice) in [("Use Global Setting (\(global))", 0, nil), ("On", 1, true), ("Off", 2, false)] as [(String, Int, Bool?)] {
-            let item = NSMenuItem(title: title, action: #selector(chooseSmartChecklists(_:)), keyEquivalent: "")
-            item.tag = tag
-            item.target = self
-            item.state = note.smartChecklists == choice ? .on : .off
-            menu.addItem(item)
-            if tag == 0 { menu.addItem(.separator()) }
-        }
-        return menu
-    }
-
-    /// Menu action; the item's tag is 0 for Settings' choice, 1 for on and 2 for off.
-    @objc func chooseSmartChecklists(_ sender: Any?) {
-        guard let tag = (sender as? NSMenuItem)?.tag else { return }
-        setSmartChecklists(tag == 0 ? nil : tag == 1)
-    }
-
-    /// Turns smart checklists on or off for this note alone, or (nil) back to Settings' choice.
-    func setSmartChecklists(_ choice: Bool?) {
-        guard note.smartChecklists != choice else { return }
-        note.smartChecklists = choice
-        textView.smartChecklistsEnabled = choice ?? Settings.shared.smartChecklists
-        scheduleSave()
     }
 
     /// The Archive button, Note ▸ Archive or ⌃⌘A: closes the window and keeps the note out of
@@ -1657,35 +1650,48 @@ final class NoteTitleBar: NSView {
         collapseButton.setSymbol(collapsed ? "chevron.right" : "chevron.down")
         collapseButton.setAccessibilityLabel(collapsed ? "Expand Note" : "Collapse Note")
         button(.color).image = NotePalette.swatch(color, diameter: 13)
+        shownFormatting = nil
         refreshFormatting()
     }
+
+    /// What the buttons show about the text and the selection.
+    private struct Formatting: Equatable {
+        var undo: String?
+        var active: [Bool]
+        var highlight: HighlightColor?
+        var style: NoteTextView.TextStyle
+        var font: NoteFont
+        var canStyle: Bool
+    }
+    private var shownFormatting: Formatting?
 
     /// Bold, italic, code and highlight light up when they apply to the selection; undo is available
     /// when there's something to undo.
     func refreshFormatting() {
         // Kept up to date while the bar is hidden too, for the badges of what's on.
         guard let controller else { return }
-        let textView = controller.textView
+        let textView = controller.textView.focused
+        let items: [Item] = [.bold, .italic, .strikethrough, .highlight, .code]
+        let now = Formatting(undo: controller.canUndo ? controller.undoTitle : nil,
+                             active: [.stBold, .stItalic, .stStrikethrough, .stHighlight].map(textView.isActive) + [textView.isSelectionCode],
+                             highlight: textView.activeHighlightColor, style: textView.currentTextStyle, font: textView.style.family,
+                             canStyle: textView.canStyleSelection)
+        // Several things ask for this on every keystroke, and laying the bar and its badges out again is slow.
+        guard now != shownFormatting else { return }
+        shownFormatting = now
         let undo = button(.undo)
-        undo.isEnabled = controller.canUndo
-        undo.toolTip = controller.canUndo ? controller.undoTitle : "Undo"
-        button(.bold).isActive = textView.isActive(.stBold)
-        button(.italic).isActive = textView.isActive(.stItalic)
-        button(.strikethrough).isActive = textView.isActive(.stStrikethrough)
-        button(.highlight).isActive = textView.isActive(.stHighlight)
+        undo.isEnabled = now.undo != nil
+        undo.toolTip = now.undo ?? "Undo"
+        for (item, active) in zip(items, now.active) {
+            button(item).isActive = active
+            button(item).isEnabled = now.canStyle
+        }
         // The highlighter, while on, sits on the color it's highlighting in.
-        button(.highlight).activeFill = textView.activeHighlightColor?.fill
-        button(.code).isActive = textView.isSelectionCode
+        button(.highlight).activeFill = now.highlight?.fill
         // The pickers show what's chosen; the text style's is on unless it's body text, the font's never is.
-        let style = textView.currentTextStyle
-        button(.textStyle).isActive = style != .body
-        button(.textStyle).setText(style.shortName)
-        button(.font).setText(textView.style.family.shortName)
-        button(.bold).isEnabled = textView.canStyleSelection
-        button(.italic).isEnabled = textView.canStyleSelection
-        button(.strikethrough).isEnabled = textView.canStyleSelection
-        button(.highlight).isEnabled = textView.canStyleSelection
-        button(.code).isEnabled = textView.canStyleSelection
+        button(.textStyle).isActive = now.style != .body
+        button(.textStyle).setText(now.style.shortName)
+        button(.font).setText(now.font.shortName)
         (superview as? NoteChromeView)?.refreshBadges()
     }
 
@@ -1695,7 +1701,7 @@ final class NoteTitleBar: NSView {
         case .undo:
             controller.undoInNote(sender)
         case .bold, .italic, .strikethrough, .code, .highlight:
-            if let action = item.action { NSApp.sendAction(action, to: controller.textView, from: sender) }
+            if let action = item.action { NSApp.sendAction(action, to: controller.textView.focused, from: sender) }
             refreshFormatting()
         case .textStyle: controller.popUp(controller.textStyleMenu(), from: sender)
         case .font: controller.popUp(controller.fontMenu(), from: sender)
@@ -2019,8 +2025,9 @@ final class NoteWindow: NSWindow {
 extension Note {
     /// Takes the text and everything in it (formatting, links, images, widgets, tables…) from
     /// a text view showing the note.
-    mutating func takeContent(from textView: NoteTextView) {
-        let content = textView.savedContent
+    mutating func takeContent(from textView: NoteTextView) { takeContent(of: textView.savedContent) }
+
+    mutating func takeContent(of content: Note) {
         text = content.text
         bold = content.bold
         italic = content.italic

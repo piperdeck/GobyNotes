@@ -45,6 +45,7 @@ fn view(gfx: &Rc<Gfx>, file: &str, width: i32, height: i32, scale: f32, dark: bo
     let look = window::look(&ed, dark);
     let mut v = View::new(ed, None, gfx.clone(), look, scale, HWND::default(), window::text_area((width as f32 * scale) as i32, (height as f32 * scale) as i32, scale))?;
     v.focus_all(true)?;
+    v.place_checklists()?;
     Ok(v)
 }
 macro_rules! same { ($got:expr, $wanted:expr, $($what:tt)+) => { match (&$got, &$wanted) { (got, wanted) => if got != wanted { return Err(format!("{}: got {got:?}, wanted {wanted:?}", format!($($what)+)).into()); } } } }
@@ -460,12 +461,12 @@ fn tags_are_chosen_from_the_list(g: &Rc<Gfx>) -> Done {
 fn copying_gives_markdown_and_pasting_makes_structure(g: &Rc<Gfx>) -> Done {
     let v = &mut view(g, &note("", ""), 460, 640, 1.0, false)?;
     v.paste(None, Some("# Trip\r\n- [x] book cabin\r\n- call sam".into()), false)?;
-    same!(text(v), "Trip\nbook cabin\ncall sam", "pasted");
-    same!([0, 1, 2].map(|k| v.ed.content.lines[k].name().to_string()), ["heading", "checklist", "bullet"], "styles");
+    same!((text(v).as_str(), held(v, 5).as_str()), ("Trip\n\u{FFFC}\ncall sam", "x book cabin"), "pasted, the item in a widget");
+    same!([0, 2].map(|k| v.ed.content.lines[k].name().to_string()), ["heading", "bullet"], "styles");
     agree(v)?;
     press(v, VK_A, &CTRL)?;
     let c = v.copied().ok_or("nothing copied")?;
-    same!((c.markdown.as_str(), c.plain.as_str()), ("# Trip\n- [x] book cabin\n- call sam", "Trip\nbook cabin\ncall sam"), "copied");
+    same!(c.markdown, "# Trip\n- [x] book cabin\n- call sam", "copied");
     let end = v.ed.content.text.len();
     v.select(end, end)?;
     v.paste(None, Some("\n- not a bullet".into()), true)?;
@@ -478,40 +479,6 @@ fn copying_gives_markdown_and_pasting_makes_structure(g: &Rc<Gfx>) -> Done {
     v.select(3, 3)?;
     v.paste(Some(&own), Some("not this".into()), false)?;
     same!((text(v).as_str(), v.ed.content.objects[&5].json["mystery"].as_i64(), has(v, "bold", 3)), ("a \u{FFFC}a \u{FFFC}", Some(1), true), "Goby's own");
-    agree(v)
-}
-
-fn smart_checklists_put_checked_items_away(g: &Rc<Gfx>) -> Done {
-    let open = |v: &mut View, k: usize| v.toggle_fold(k, false);
-    let v = &mut view(g, &note(r"a\nb\nc\nafter", r#","smartChecklists":true,"styles":[{"line":0,"style":"checklist","checked":false},{"line":1,"style":"checklist","checked":false},{"line":2,"style":"checklist","checked":false}]"#), 460, 640, 1.0, false)?;
-    v.select(5, 5)?;
-    let (x, y) = v.point(0).ok_or("no place")?;
-    click(v, (x - 14.0, y - 4.0), &NONE)?;
-    let done = "b\nc\n\u{FFFC}\na\nafter";
-    same!((text(v).as_str(), caret(v), v.label(4).as_str()), (done, 3, "Done  1"), "a circle clicked, the caret staying in its line");
-    yes!(v.is_hidden(3), "put away");
-    agree(v)?;
-    open(v, 2)?;
-    v.select(5, 5)?;
-    press(v, VK_RIGHT, &NONE)?; same!(caret(v), 8, "→ goes past its items");
-    press(v, VK_LEFT, &NONE)?; same!(caret(v), 5, "← goes back to its header");
-    let p = spot(v, 6); click(v, p, &NONE)?;
-    same!(caret(v), 5, "a click on one leaves the caret be");
-    typed(v, "z")?;
-    same!(text(v), done, "nothing's typed there");
-    let p = spot(v, 6); v.moved(p.0, p.1, &NONE)?;
-    shot(g, v, 460, 640, 1.0)?;
-    let p = middle(v.cross(3))?; click(v, p, &NONE)?;
-    same!(text(v), "b\nc\nafter", "its ✕ deletes it");
-    v.undo()?;
-    same!(text(v), done, "undone");
-    let p = middle(v.dots(2))?; click(v, p, &NONE)?;
-    same!(v.ask.take(), Some(window::Ask::Done(4)), "its ⋯ is a menu");
-    v.act(Input::UncheckDone { at: 4 })?;
-    same!(text(v), "b\nc\na\nafter", "all unchecked");
-    v.undo()?;
-    v.set_smart_checklists(Some(false))?;
-    same!((text(v).as_str(), v.ed.content.smart_checklists()), ("b\nc\na\nafter", Some(false)), "turned off for the note");
     agree(v)
 }
 
@@ -848,7 +815,7 @@ fn anything_done_in_a_table_agrees(g: &Rc<Gfx>) -> Done {
             }
             v.ask = None;
             let last = || format!("round {round}, after {}", did[did.len().saturating_sub(6)..].join(", "));
-            agree(v).map_err(|e| format!("{}: {e}", last()))?;
+            agree(v).and_then(|()| caret_agrees(v)).map_err(|e| format!("{}: {e}", last()))?;
             if let (Some((r, c)), Some(at)) = (v.active(), v.ed.tables().first().copied()) {
                 let held = v.ed.cell_editor(at, r, c).ok_or_else(|| format!("{}: the cell's gone", last()))?.content.text;
                 let shown = text(v.editing().unwrap());
@@ -891,10 +858,296 @@ fn anything_done_agrees(g: &Rc<Gfx>) -> Done {
                 _ => { let k = random.below(v.ed.content.line_count()); what = format!("fold {k}"); if v.foldable.contains(&k) && !v.is_hidden(k) { v.toggle_fold(k, random.below(2) == 0)?; } }
             }
             agree(v)?;
+            caret_agrees(v)?;
             if n % 50 == 0 { shot(g, v, 460, 640, 1.0)?; }
             Ok(())
         })();
         if let Err(e) = done { return Err(format!("edit {n} ({what}) at {at} to {to}, folds {folds:?} then {:?}: {e}", v.folds).into()); }
+    }
+    Ok(())
+}
+
+// MARK: Checklist widgets
+
+/// A checklist widget at `at`: each line as its tabs, `x` or `o` for a checked or unchecked item, and its text.
+fn widget(at: usize, lines: &str, more: &str) -> String {
+    let (mut text, mut styles) = (vec![], vec![]);
+    for (k, l) in lines.split('|').enumerate() {
+        let tabs = l.len() - l.trim_start_matches('\t').len();
+        let (kind, rest) = l[tabs..].split_at(2);
+        text.push("\\t".repeat(tabs) + rest);
+        match kind { "x " | "o " => styles.push(format!(r#"{{"line":{k},"style":"checklist","checked":{}}}"#, kind == "x ")), "- " => styles.push(format!(r#"{{"line":{k},"style":"bullet"}}"#)), _ => {} }
+    }
+    format!(r#","widgets":[{{"location":{at},"kind":"checklist","direction":"down","content":{{"text":"{}","styles":[{}]}}{more}}}]"#, text.join("\\n"), styles.join(","))
+}
+/// All of a widget's list, as `widget` takes it.
+fn held(v: &View, at: usize) -> String {
+    let Some(c) = v.ed.checklist(at) else { return "no widget".into() };
+    (0..c.line_count()).map(|k| {
+        let l = &c.lines[k];
+        let kind = match (l.name(), l.style.as_ref().is_some_and(|s| s.get("checked").is_some_and(|v| v == true))) { ("checklist", true) => "x ", ("checklist", _) => "o ", ("bullet", _) => "- ", _ => "  " };
+        "\t".repeat(c.indent(k)) + kind + &String::from_utf16_lossy(&c.text[c.content_start(k)..c.end(k)])
+    }).collect::<Vec<_>>().join("|")
+}
+fn listed(v: &View) -> String { v.inside().and_then(|at| v.list_at(at)).map_or("not in a list".into(), text) }
+fn list_caret(v: &View) -> usize { v.inside().and_then(|at| v.list_at(at)).map_or(999, caret) }
+/// (Its places in a list are from the last time it was laid out: `lists_agree` does that too.)
+fn at_circle(v: &View, k: usize) -> (f32, f32) { let (x, y) = v.point(v.ed.content.content_start(k)).unwrap(); (x - 14.0, y - 4.0) }
+
+/// The caret's drawn where the cursor is, in the note, a cell or a list.
+fn caret_agrees(v: &mut View) -> Done {
+    let (x, y, h) = v.caret_place();
+    let l = match v.inside() { Some(at) => v.list_at(at).unwrap(), None if v.active().is_some() => &*v.editing().unwrap(), None => v };
+    let at = caret(l);
+    if l.cursors().len() > 1 || l.ends().0 != at { return Ok(()); }
+    let near = |(px, py): (f32, f32)| (x as f32 - px).abs() < 3.0 && (y as f32) < py && (y + h) as f32 > py - 4.0;
+    // (End leaves it at the end of a wrapped line, which is also the start of the next.)
+    let wrapped = at > 0 && l.point(at - 1).is_some_and(|(_, py)| (y as f32) < py && (y + h) as f32 > py - 4.0) && l.point(at).is_some_and(|p| p.1 > l.point(at - 1).unwrap().1);
+    let p = l.point(at).ok_or("no caret")?;
+    yes!(near(p) || wrapped, "the caret's drawn at {x}, {y} ({h} tall), but is at {p:?}, {at} in {:?}", text(l));
+    Ok(())
+}
+
+/// The widgets' views show what the core has in them, in the room the note keeps for it.
+fn lists_agree(v: &mut View) -> Done {
+    agree(v)?;
+    v.place_checklists()?;
+    for at in v.ed.checklists() {
+        let list = v.list_at(at).ok_or(format!("no view at {at}"))?;
+        agree(list)?;
+        let fresh = v.ed.checklist_editor(at).ok_or("no editor")?;
+        same!(text(list), String::from_utf16_lossy(&fresh_text(fresh)), "the list at {at}");
+        let done = v.ed.done_rows(at).ok_or("no Done")?;
+        let folded = v.ed.content.lines[v.ed.content.line_of(at)].folded;
+        same!(v.done_at(at).is_some(), !folded && !done.lines.is_empty(), "Done's there at {at}");
+        if let Some(d) = v.done_at(at) { agree(d)?; let c = Content::from_note(done.note); yes!(goby_win32::checklist::same(&d.ed.content, &c), "Done at {at}: got {:?}, wanted {c:?}", d.ed.content); }
+        if let Some(p) = v.checklist_parts(at) {
+            let end = list.boxes(0, 1).first().map_or(p.list.top, |b| b.top);
+            yes!(p.frame.top < p.list.top && p.list.bottom < p.frame.bottom && end > -10000.0, "the list's in its box at {at}");
+        }
+    }
+    caret_agrees(v)?;
+    let c = &v.ed.content;
+    if v.inside().is_none() && v.active().is_none() {
+        let (a, b) = v.ends();
+        yes!(a != b || !v.ed.checklists().contains(&c.content_start(c.line_of(b))), "a caret beside a widget, at {b}: {:?}, cursors {:?}, folds {:?}, box {:?}", text(v), v.cursors(), v.ed.content.lines.iter().map(|l| (l.name().to_string(), l.folded)).collect::<Vec<_>>(), v.checklist_parts(b).map(|p| p.frame));
+    }
+    Ok(())
+}
+fn fresh_text(mut e: goby_core::editor::ChecklistEditor) -> Vec<u16> { let mut ed = editor(&note("", "")); e.swap(&mut ed); ed.content.text }
+
+fn checklists_are_typed_in(g: &Rc<Gfx>) -> Done {
+    let v = &mut view(g, &note("", ""), 460, 640, 1.0, false)?;
+    typed(v, "-[ milk")?;
+    same!((held(v, 0).as_str(), listed(v).as_str(), list_caret(v)), ("o milk", "milk", 4), "made by typing");
+    press(v, VK_RETURN, &NONE)?; typed(v, "eggs")?; press(v, VK_TAB, &NONE)?;
+    press(v, VK_RETURN, &NONE)?; typed(v, "six")?;
+    same!(held(v, 0), "o milk|\to eggs|\to six", "Return and Tab");
+    lists_agree(v)?;
+    press(v, VK_B, &CTRL)?; typed(v, " b")?;
+    yes!(v.list_at(0).unwrap().ed.content.marks.contains_key("bold"), "bold");
+    press(v, VK_Z, &CTRL)?; press(v, VK_Z, &CTRL)?;
+    lists_agree(v)?;
+    yes!(v.inside() == Some(0), "undo stays in the list");
+    while v.ed.can_undo() { v.undo()?; lists_agree(v)?; }
+    same!((text(v).as_str(), v.inside()), ("", None), "all undone");
+    while v.ed.can_redo() { v.redo()?; lists_agree(v)?; }
+    // ⌫ until an item's gone: to the end of the one above, the caret drawn there.
+    let v = &mut view(g, &note("\u{FFFC}\\nafter", &widget(0, "o one|\to ab|o c", "")), 460, 640, 1.0, false)?;
+    v.enter_checklist(0, false, None)?;
+    press(v, VK_BACK, &NONE)?; caret_agrees(v)?;
+    press(v, VK_BACK, &NONE)?; caret_agrees(v)?;
+    same!((held(v, 0).as_str(), v.inside(), list_caret(v)), ("o one|\to ab", Some(0), 7), "⌫ on an empty item");
+    press(v, VK_TAB, &SHIFT)?; caret_agrees(v)?;
+    same!((held(v, 0).as_str(), list_caret(v)), ("o one|o ab", 6), "Shift+Tab");
+    // A line that isn't an item goes out into the note, and splits it.
+    let v = &mut view(g, &note("\u{FFFC}\\nafter", &widget(0, "o one|o two|o three", "")), 460, 640, 1.0, false)?;
+    v.focus_all(true)?;
+    let p = v.checklist_parts(0).ok_or("no box")?;
+    click(v, (p.list.left + 40.0, p.list.top + 5.0), &NONE)?;
+    yes!(v.inside() == Some(0), "a click goes in");
+    press(v, VK_DOWN, &NONE)?; press(v, VK_L, &BOTH)?; press(v, VK_HOME, &NONE)?;
+    same!((text(v).as_str(), v.inside(), caret(v)), ("\u{FFFC}\ntwo\n\u{FFFC}\nafter", None, 2), "no longer an item, it splits it");
+    same!((held(v, 0).as_str(), held(v, 6).as_str()), ("o one", "o three"), "in two");
+    typed(v, "!")?;
+    lists_agree(v)?;
+    press(v, VK_Z, &CTRL)?; press(v, VK_Z, &CTRL)?;
+    same!((held(v, 0).as_str(), v.inside()), ("o one|o two|o three", Some(0)), "undone, back in the list");
+    lists_agree(v)
+}
+
+fn checklists_are_gone_through(g: &Rc<Gfx>) -> Done {
+    let v = &mut view(g, &note("above\\n\u{FFFC}\\nbelow", &widget(6, "o one|o two", "")), 460, 640, 1.0, false)?;
+    v.select(5, 5)?;
+    press(v, VK_RIGHT, &NONE)?; same!((v.inside(), list_caret(v)), (Some(6), 0), "→ goes in at the start");
+    press(v, VK_LEFT, &NONE)?; same!((v.inside(), caret(v)), (None, 5), "← goes out");
+    press(v, VK_DOWN, &NONE)?; same!(v.inside(), Some(6), "↓ goes in");
+    yes!(list_caret(v) <= 3, "in the first item: {}", list_caret(v));
+    press(v, VK_DOWN, &NONE)?; yes!(list_caret(v) >= 4, "on to the second item");
+    press(v, VK_DOWN, &NONE)?; same!((v.inside(), v.ed.content.line_of(caret(v))), (None, 2), "↓ goes out below");
+    press(v, VK_UP, &NONE)?; yes!(v.inside() == Some(6) && list_caret(v) >= 4, "↑ goes in at the bottom");
+    typed(v, "x")?;
+    lists_agree(v)?;
+    press(v, VK_ESCAPE, &NONE)?; same!((v.inside(), v.ends()), (None, (6, 7)), "Escape selects the whole of it");
+    press(v, VK_DELETE, &NONE)?; yes!(v.ed.checklists().is_empty(), "and Delete deletes it");
+    v.undo()?; lists_agree(v)?;
+    // Lines beside it deleted: the caret goes into the list.
+    let v = &mut view(g, &note("\\n\u{FFFC}\\n\\nbelow", &widget(1, "o one|o two", "")), 460, 640, 1.0, false)?;
+    v.select(0, 0)?; press(v, VK_DELETE, &NONE)?;
+    same!((text(v).as_str(), v.inside(), list_caret(v)), ("\u{FFFC}\n\nbelow", Some(0), 0), "⌦ above");
+    v.leave_checklist()?; v.select(2, 2)?; press(v, VK_BACK, &NONE)?;
+    same!((text(v).as_str(), v.inside(), list_caret(v)), ("\u{FFFC}\nbelow", Some(0), 7), "⌫ below");
+    // First in the note, a line's made above it.
+    press(v, VK_HOME, &NONE)?; press(v, VK_UP, &NONE)?; press(v, VK_UP, &NONE)?;
+    same!((text(v).as_str(), v.inside(), caret(v)), ("\n\u{FFFC}\nbelow", None, 0), "a line above");
+    lists_agree(v)
+}
+
+fn checked_items_go_into_done(g: &Rc<Gfx>) -> Done {
+    let v = &mut view(g, &note("above\\n\u{FFFC}\\nbelow", &(widget(6, "o a|\to b|\to c|o d", "") + r#","collapsed":[1]"#)), 460, 640, 1.0, false)?;
+    v.select(2, 2)?;
+    let p = at_circle(v.list_at(6).unwrap(), 1); click(v, p, &NONE)?;
+    same!((held(v, 6).as_str(), v.done_count(6), v.inside(), caret(v)), ("o a|\tx b|\to c|o d", 1, None, 2), "ticked, the caret staying in the note");
+    lists_agree(v)?;
+    let header = |v: &View| { let r = v.checklist_parts(6).unwrap().header.unwrap(); (r.0.left + 60.0, (r.0.top + r.0.bottom) / 2.0) };
+    let p = header(v); click(v, p, &NONE)?;
+    same!(v.done_at(6).map(text), Some("a\n\tb".into()), "unfolded, under the item it's in");
+    lists_agree(v)?;
+    yes!(v.done_at(6).unwrap().cross(0).is_none(), "no ✕ on what isn't done");
+    let p = middle(v.done_at(6).unwrap().cross(1))?;
+    v.moved(p.0, p.1, &NONE)?; shot(g, v, 460, 640, 1.0)?;
+    click(v, p, &NONE)?;
+    same!(held(v, 6), "o a|\to c|o d", "its ✕ deletes it");
+    v.undo()?; lists_agree(v)?;
+    let p = at_circle(v.done_at(6).unwrap(), 1); click(v, p, &NONE)?;
+    same!((held(v, 6).as_str(), v.done_count(6)), ("o a|\to b|\to c|o d", 0), "unticked, back where it was");
+    // From the keyboard, and with the caret in the list.
+    v.leave_checklist()?; v.select(5, 5)?; press(v, VK_RIGHT, &NONE)?;
+    press(v, VK_RETURN, &CTRL)?;
+    same!((held(v, 6).as_str(), listed(v).as_str(), v.done_count(6)), ("x a|\tx b|\tx c|o d", "d", 3), "an item, with what's under it");
+    lists_agree(v)?;
+    use goby_core::editor::ChecklistOp;
+    v.act_on_checklist(6, Input::Checklist { at: 6, op: ChecklistOp::SetDone { on: false } })?;
+    same!((listed(v).as_str(), v.has_done(6), v.done_count(6)), ("a\n\tb\n\tc\nd", false, 0), "with no Done, they stay in the list");
+    lists_agree(v)?;
+    v.act_on_checklist(6, Input::Checklist { at: 6, op: ChecklistOp::SetDone { on: true } })?;
+    v.act_on_checklist(6, Input::Checklist { at: 6, op: ChecklistOp::DeleteDone })?;
+    same!(held(v, 6), "o d", "all deleted");
+    let p = middle(v.checklist_parts(6).map(|p| p.dots))?; click(v, p, &NONE)?;
+    same!(v.ask.take(), Some(window::Ask::Checklist(6)), "its ⋯ is a menu");
+    v.act_on_checklist(6, Input::DissolveChecklist { at: 6 })?;
+    same!((text(v).as_str(), v.inside(), v.ed.content.lines[1].name()), ("above\nd\nbelow", None, "checklist"), "dissolved");
+    v.undo()?;
+    lists_agree(v)
+}
+
+fn items_are_selected_whole(g: &Rc<Gfx>) -> Done {
+    let v = &mut view(g, &note("\u{FFFC}\\nafter", &widget(0, "o one|o two|o three", "")), 460, 640, 1.0, false)?;
+    let (a, b) = { let l = v.list_at(0).unwrap(); (beside(l, 1), beside(l, 6)) };
+    // (RichEdit only selects by dragging in a window: `live` does that.)
+    v.down(a.0, a.1, 1, &NONE)?; v.moved(b.0, b.1, &NONE)?;
+    v.editing().unwrap().set_cursors(&[(1, 6)])?;
+    v.up(b.0, b.1, &NONE)?;
+    same!(v.list_at(0).unwrap().ends(), (0, 8), "dragged from one to another");
+    same!(v.copied().map(|c| c.markdown), Some("- [ ] one\n- [ ] two\n".into()), "copied");
+    shot(g, v, 460, 640, 1.0)?;
+    press(v, VK_DELETE, &NONE)?;
+    same!(held(v, 0), "o three", "deleted");
+    v.undo()?;
+    let end = v.list_at(0).unwrap().ed.content.text.len();
+    v.editing().unwrap().set_cursors(&[(end, end)])?;
+    press(v, VK_UP, &SHIFT)?;
+    same!(span_of(v), (4, 13), "Shift+↑ too");
+    typed(v, "z")?;
+    same!(held(v, 0), "o one|o z", "typed over");
+    v.paste(None, Some("- [x] p\n- [ ] q".into()), false)?;
+    lists_agree(v)?;
+    // From outside, it's all of it.
+    v.leave_checklist()?;
+    let end = v.ed.content.text.len();
+    v.select(0, end)?;
+    yes!(v.copied().is_some_and(|c| c.markdown.starts_with("- [ ] one") && c.markdown.contains("after")), "the note copied, with its items");
+    press(v, VK_DELETE, &NONE)?;
+    same!(text(v), "", "deleted");
+    v.undo()?;
+    lists_agree(v)?;
+    let v = &mut view(g, &note("", ""), 460, 640, 1.0, false)?;
+    v.paste(None, Some("- [ ] a\n- [ ] b".into()), false)?;
+    same!((held(v, 0).as_str(), v.inside()), ("o a|o b", Some(0)), "Markdown pasted makes one");
+    lists_agree(v)
+}
+fn span_of(v: &View) -> (usize, usize) { let e = v.list_at(v.inside().unwrap()).unwrap().ends(); (e.0.min(e.1), e.0.max(e.1)) }
+
+fn long_checklists_scroll(g: &Rc<Gfx>) -> Done {
+    let lines = (0..60).map(|k| format!("o item {k}")).collect::<Vec<_>>().join("|");
+    let v = &mut view(g, &note("above\\n\u{FFFC}\\nbelow", &widget(6, &lines, "")), 460, 400, 1.0, false)?;
+    v.select(8, 8)?; press(v, VK_UP, &NONE)?;
+    let seen = |v: &View| { let (_, y, h) = v.caret_place(); y >= 30 && y + h <= 400 };
+    yes!(v.inside() == Some(6) && seen(v), "the last item shows: {:?}", v.caret_place());
+    for _ in 0..40 { press(v, VK_UP, &NONE)?; yes!(seen(v), "going up: {:?}", v.caret_place()); }
+    typed(v, "word that goes on for long enough to need another line of the list to hold all of it")?;
+    yes!(seen(v), "typing: {:?}", v.caret_place());
+    shot(g, v, 460, 400, 1.0)?;
+    let (_, y, _) = v.caret_place();
+    let p = at_circle(v.list_at(6).unwrap(), v.list_at(6).unwrap().ed.content.line_of(list_caret(v)) - 1);
+    click(v, p, &NONE)?;
+    yes!((v.caret_place().1 - y).abs() < 30, "ticking doesn't scroll: {y} to {}", v.caret_place().1);
+    v.place(window::text_area(300, 400, 1.0))?;
+    lists_agree(v)
+}
+
+fn changes_from_elsewhere_in_a_checklist(g: &Rc<Gfx>) -> Done {
+    let v = &mut view(g, &note("above\\n\u{FFFC}\\nbelow", &widget(6, "o one|o two", "")), 460, 640, 1.0, false)?;
+    v.select(8, 8)?; press(v, VK_LEFT, &NONE)?;
+    let file = |v: &View| serde_json::Value::Object(v.ed.content.to_note()).to_string();
+    let mut other = view(g, &file(v), 460, 640, 1.0, false)?;
+    other.select(0, 0)?; typed(&mut other, "z")?; press(&mut other, VK_END, &NONE)?; press(&mut other, VK_RIGHT, &NONE)?; typed(&mut other, "new ")?;
+    yes!(v.receive(&file(&other))?, "received");
+    same!((held(v, 7).as_str(), v.inside(), list_caret(v)), ("o new one|o two", Some(7), 11), "the caret's place kept");
+    typed(v, "!")?;
+    same!(held(v, 7), "o new one|o two!", "gone on with");
+    lists_agree(v)?;
+    v.undo()?;
+    same!(held(v, 7), "o new one|o two", "only what was typed here undone");
+    yes!(v.receive(&note("after", ""))?, "received");
+    same!((text(v).as_str(), v.inside()), ("after", None), "gone");
+    typed(v, "y")?;
+    yes!(text(v).contains('y'), "typed in the note");
+    lists_agree(v)
+}
+
+/// Keys and clicks at random around a checklist: its view always shows what the note has.
+fn anything_done_in_a_checklist_agrees(g: &Rc<Gfx>) -> Done {
+    let mut random = Random(20261224);
+    for round in 0..6 {
+        let v = &mut view(g, &note("above\\n\u{FFFC}\\nbelow", &(widget(6, "o one|\to two|\tx three|\t- note|x four|o five", "") + r#","collapsed":[1]"#)), 360, 400, 1.0, false)?;
+        v.act_on_checklist(6, Input::ToggleFold { recursive: false })?;
+        let mut did = vec![];
+        for _ in 0..200 {
+            let keys = [VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_TAB, VK_RETURN, VK_RETURN, VK_BACK, VK_DELETE, VK_HOME, VK_END, VK_ESCAPE, VK_A, VK_B, VK_L, VK_Z, VK_Y];
+            let p = (random.below(340) as f32, 34.0 + random.below(300) as f32);
+            let done = (|| -> Done {
+                match random.below(12) {
+                    0..3 => { let t = ["a", "b c", "-[ ", "é👍", "12", "#t "][random.below(6)]; did.push(format!("{t:?}")); v.typed(t)?; }
+                    3..8 => {
+                        let k = keys[random.below(keys.len())];
+                        let m = match k { VK_A | VK_B | VK_Z | VK_Y => CTRL, VK_L => BOTH, VK_UP | VK_DOWN => [NONE, NONE, SHIFT, ALT][random.below(4)].clone(), _ => [NONE, NONE, SHIFT, CTRL][random.below(4)].clone() };
+                        did.push(format!("{k:?} {}{}{}", m.ctrl as u8, m.shift as u8, m.alt as u8));
+                        v.key(k, &m)?;
+                    }
+                    8 => { did.push(format!("click {p:?}")); click(v, p, &NONE)?; }
+                    9 => { did.push(format!("Alt+click {p:?}")); click(v, p, &ALT)?; }
+                    10 => { did.push("paste".into()); v.paste(None, Some(["- [ ] p\n\t- [x] q", "plain", "# head\n- [x] r"][random.below(3)].into()), false)?; }
+                    _ => { let to = (random.below(340) as f32, 34.0 + random.below(300) as f32); did.push(format!("drag {p:?} {to:?}")); drag(v, p, to)?; }
+                }
+                v.ask = None;
+                lists_agree(v)?;
+                if let Some(l) = v.editing() { let n = l.ed.content.text.len(); yes!(l.cursors().iter().all(|c| c.0.max(c.1) <= n), "a cursor past the end"); }
+                Ok(())
+            })();
+            if let Err(e) = done { return Err(format!("round {round}, after {}: {e}", did[did.len().saturating_sub(8)..].join(", ")).into()); }
+        }
+        shot(g, v, 360, 400, 1.0)?;
     }
     Ok(())
 }
@@ -956,6 +1209,21 @@ fn shots(gfx: &Rc<Gfx>, dir: &str) -> Done {
         press(v, VK_END, &NONE)?; typed(v, "!")?;
         save(gfx, &shot(gfx, v, 460, 400, 2.0)?, &format!(r"{dir}\{name}-frozen.png"))?;
 
+        // Checklist widgets: with its Done open and the caret in it, items selected, and one that's selected whole.
+        let v = &mut view(gfx, &note("Shopping\\n\u{FFFC}\\nand after", &(widget(9, "o Milk, and whatever else there is in the shop that looks good enough to eat|\to Oat|\tx Soya|\t- a note|o Eggs|x Bread", "") + r#","styles":[{"line":0,"style":"heading","level":2}]"#)), 460, 400, 2.0, dark)?;
+        let p = v.done_at(9).ok_or("no Done")?.cross(1); let p = middle(p)?; v.moved(p.0, p.1, &NONE)?;
+        v.select(8, 8)?; press(v, VK_RIGHT, &NONE)?; press(v, VK_END, &NONE)?;
+        save(gfx, &shot(gfx, v, 460, 400, 2.0)?, &format!(r"{dir}\{name}-checklist.png"))?;
+        press(v, VK_DOWN, &NONE)?; press(v, VK_DOWN, &SHIFT)?;
+        save(gfx, &shot(gfx, v, 460, 400, 2.0)?, &format!(r"{dir}\{name}-checklist-items.png"))?;
+        press(v, VK_ESCAPE, &NONE)?;
+        save(gfx, &shot(gfx, v, 460, 400, 2.0)?, &format!(r"{dir}\{name}-checklist-whole.png"))?;
+        // As a card in All Notes has it.
+        let v = &mut view(gfx, &note("Shopping\\n\u{FFFC}", &widget(9, "o Milk|\to Oat|o Eggs|x Bread", "")), 190, 200, 2.0, dark)?;
+        v.focus_all(false)?;
+        v.for_show();
+        save(gfx, &shot(gfx, v, 190, 200, 2.0)?, &format!(r"{dir}\{name}-checklist-card.png"))?;
+
         // Several cursors, math with its list, and a Done section.
         let v = &mut view(gfx, &note("one two\\nthree\\n\\n\u{FFFC}\\ncats := 4\\ncats * 3 =\\n", r#","widgets":[{"location":15,"kind":"math","direction":"both"}]"#), 460, 400, 2.0, dark)?;
         v.set_cursors(&[(4, 7), (8, 11), (1, 1)])?;
@@ -964,6 +1232,39 @@ fn shots(gfx: &Rc<Gfx>, dir: &str) -> Done {
         v.set_cursors(&[(end, end)])?;
         typed(v, "ca")?;
         save(gfx, &shot(gfx, v, 460, 400, 2.0)?, &format!(r"{dir}\{name}-math.png"))?;
+    }
+    Ok(())
+}
+
+/// Typing in a 200-item checklist, at its start and its end, with its Done folded and open. Drawn into a picture, so it runs over SSH.
+fn lists_perf(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
+    let items = (0..200).map(|k| format!("{} item {k} of the list", if k % 5 == 4 { "x" } else { "o" })).collect::<Vec<_>>().join("|");
+    let prose = vec!["note paper list window hello thing ".repeat(10); 60].join("\\n");
+    let picture = unsafe { gfx.wic.CreateBitmap(920, 1280, &GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad)? };
+    let how = D2D1_RENDER_TARGET_PROPERTIES { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96.0, dpiY: 96.0, ..Default::default() };
+    let to = unsafe { gfx.d2d.CreateWicBitmapRenderTarget(&picture, &how)? };
+    for open in [false, true] {
+        let folded = if open { "" } else { r#","collapsed":[0]"# };
+        let v = &mut view(gfx, &note(&format!("\u{FFFC}\\n{prose}"), &(widget(0, &items, "") + folded)), 460, 640, 2.0, false)?;
+        for (name, below) in [("first item", false), ("last item", true)] {
+            v.leave_checklist()?;
+            v.select(2, 2)?;
+            press(v, VK_UP, &NONE)?;
+            if !below { press(v, VK_HOME, &CTRL)?; }
+            yes!(v.inside() == Some(0), "in the list");
+            for what in ["letter", "Return, then undo"] {
+                let mut times = vec![];
+                for n in 0..120 {
+                    let clock = Instant::now();
+                    if what == "letter" { v.typed("x")?; } else { if n % 2 == 0 { press(v, VK_RETURN, &NONE)?; } else { press(v, VK_Z, &CTRL)?; } }
+                    let typed = clock.elapsed();
+                    unsafe { window::draw(v, &to)?; }
+                    if n >= 20 { times.push((clock.elapsed().as_secs_f64() * 1000.0, typed.as_secs_f64() * 1000.0)); }
+                }
+                times.sort_by(|a, b| a.0.total_cmp(&b.0));
+                out.push(format!("200 items, Done {}, {name:<10} {what:<23} median {:.2} ms ({:.2} before drawing), 95% {:.2}", if open { "open  " } else { "folded" }, times[50].0, times[50].1, times[95].0));
+            }
+        }
     }
     Ok(())
 }
@@ -1026,6 +1327,7 @@ fn perf(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
         drop(library);
         std::fs::remove_dir_all(&folder)?;
     }
+    lists_perf(gfx, out)?;
     let rows = (0..30).map(|r| format!("[{}]", (0..9).map(|c| format!("\"row {r}, {c}\"")).collect::<Vec<_>>().join(","))).collect::<Vec<_>>().join(",");
     let w = window::NoteWindow::open(editor(&note("\u{FFFC}\\nafter", &format!(r#","tables":[{{"location":0,"cells":[{rows}],"frozenRows":1}}]"#))), None, gfx.clone(), Some(false), (460.0, 640.0))?;
     let mut w = w.borrow_mut();
@@ -1257,15 +1559,15 @@ fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
     clear()?;
 
     // The mouse, a menu, the clipboard and the box for a link's address, in a table.
-    let held = || cells(&w.borrow().view);
+    let rows_held = || cells(&w.borrow().view);
     // (Backspace again, since it's still a bullet.)
     chord(&[VK_CONTROL, VK_A])?; chord(&[VK_BACK])?; chord(&[VK_BACK])?;
     unicode(";table a")?;
     check("a table named", now(), "\u{FFFC}\n");
     chord(&[VK_TAB])?; unicode("b")?; chord(&[VK_RETURN])?; unicode("c")?;
-    check("a table typed", held(), "a|b/c|");
+    check("a table typed", rows_held(), "a|b/c|");
     chord(&[VK_MENU, VK_RETURN])?; unicode("d")?;
-    check("Alt+Enter adds a row", held(), "a|b/c|/d|");
+    check("Alt+Enter adds a row", rows_held(), "a|b/c|/d|");
     let at = |r, c| cell_at(&w.borrow().view, r, c);
     let (from, to) = (at(0, 0)?, at(1, 1)?);
     click(from.0, from.1, &both)?;
@@ -1277,7 +1579,7 @@ fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
     let (x, y) = at(2, 1)?;
     click(x, y, &both)?;
     chord(&[VK_CONTROL, VK_V])?;
-    check("copied and pasted", held(), "a|b/c|/d|b/|");
+    check("copied and pasted", rows_held(), "a|b/c|/d|b/|");
     let (x, y) = w.borrow().view.handle_place(0, Hit::Row(0)).ok_or("no handle")?;
     click(x, y, &[])?;
     // (All at once: the menu has the keys until it's gone.)
@@ -1285,14 +1587,33 @@ fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
     let mut menu = vec![mouse(MOUSEEVENTF_RIGHTDOWN), mouse(MOUSEEVENTF_RIGHTUP)];
     for k in [VK_DOWN, VK_DOWN, VK_DOWN, VK_RETURN] { menu.extend([one(k, 0, 0), one(k, 0, 2)]); }
     send(&menu)?;
-    check("a row's menu deletes it", held(), "c|/d|b");
+    check("a row's menu deletes it", rows_held(), "c|/d|b");
     let (x, y) = at(0, 1)?;
     click(x, y, &both)?;
     chord(&[VK_CONTROL, VK_K])?; unicode("goby.example")?; chord(&[VK_RETURN])?;
     check("Ctrl+K puts a link in", format!("{:?}", w.borrow().view.ed.table(0).unwrap().cells[0][1].text.objects.first().map(|o| o.1.json["url"].to_string())), r#"Some("\"goby.example\"")"#);
     agree(&w.borrow().view)?;
     chord(&[VK_ESCAPE])?; chord(&[VK_DELETE])?;
-    chord(&[VK_CONTROL, VK_A])?; chord(&[VK_BACK])?; unicode("éà'")?;
+
+    // A checklist: typed, an item ticked, a drag from one to another, and its menu from the keyboard.
+    chord(&[VK_CONTROL, VK_A])?; chord(&[VK_BACK])?;
+    unicode("-[ one")?; chord(&[VK_RETURN])?; unicode("two")?; chord(&[VK_RETURN])?; unicode("three")?;
+    check("a checklist typed", held(&w.borrow().view, 0), "o one|o two|o three");
+    let in_list = |at: usize| -> Result<(f32, f32), Box<dyn std::error::Error>> { let w = w.borrow(); Ok(beside(w.view.list_at(0).ok_or("no list")?, at)) };
+    let (from, to) = (in_list(1)?, in_list(6)?);
+    click(from.0, from.1, &both[..1])?; click(to.0, to.1 - 2.0, &[])?; click(to.0, to.1, &both[1..])?;
+    check("a drag selects items whole", format!("{:?}", w.borrow().view.list_at(0).map(|l| l.ends())), "Some((0, 8))");
+    let (x, y) = { let w = w.borrow(); at_circle(w.view.list_at(0).ok_or("no list")?, 0) };
+    click(x, y, &both)?;
+    check("a circle ticks it", held(&w.borrow().view, 0), "x one|o two|o three");
+    let (x, y) = middle(w.borrow().view.checklist_parts(0).map(|p| p.dots))?;
+    click(x, y, &[])?;
+    let mut menu = vec![mouse(MOUSEEVENTF_LEFTDOWN), mouse(MOUSEEVENTF_LEFTUP)];
+    for k in [VK_DOWN, VK_DOWN, VK_RETURN] { menu.extend([one(k, 0, 0), one(k, 0, 2)]); }
+    send(&menu)?;
+    check("its menu dissolves it", now(), "one\ntwo\nthree");
+    agree(&w.borrow().view)?;
+    chord(&[VK_CONTROL, VK_A])?; chord(&[VK_BACK])?; chord(&[VK_BACK])?; unicode("éà'")?;
 
     // The note's bar: it comes with the pointer and goes with it, its buttons press, and they have menus.
     use goby_win32::bar::{self, Button};
@@ -1457,6 +1778,7 @@ fn main() -> Done {
             wait(20_000);
             return Ok(());
         }
+        ["lists"] => { let mut out = vec![]; lists_perf(&gfx, &mut out)?; println!("{}", out.join("\n")); return Ok(()); }
         [what @ ("live" | "ime" | "perf"), log] => {
             // (A crash would leave nothing to read.)
             let crashed = log.to_string();
@@ -1482,7 +1804,6 @@ fn main() -> Done {
         ("typed_names_make_widgets_and_stamps", typed_names_make_widgets_and_stamps),
         ("tags_are_chosen_from_the_list", tags_are_chosen_from_the_list),
         ("copying_gives_markdown_and_pasting_makes_structure", copying_gives_markdown_and_pasting_makes_structure),
-        ("smart_checklists_put_checked_items_away", smart_checklists_put_checked_items_away),
         ("circles_and_chevrons_are_clicked", circles_and_chevrons_are_clicked),
         ("math_is_edited_and_answered", math_is_edited_and_answered),
         ("tables_are_typed_in", tables_are_typed_in),
@@ -1492,6 +1813,13 @@ fn main() -> Done {
         ("several_cursors_in_a_table", several_cursors_in_a_table),
         ("changes_from_elsewhere_in_a_table", changes_from_elsewhere_in_a_table),
         ("anything_done_in_a_table_agrees", anything_done_in_a_table_agrees),
+        ("checklists_are_typed_in", checklists_are_typed_in),
+        ("checklists_are_gone_through", checklists_are_gone_through),
+        ("checked_items_go_into_done", checked_items_go_into_done),
+        ("items_are_selected_whole", items_are_selected_whole),
+        ("long_checklists_scroll", long_checklists_scroll),
+        ("changes_from_elsewhere_in_a_checklist", changes_from_elsewhere_in_a_checklist),
+        ("anything_done_in_a_checklist_agrees", anything_done_in_a_checklist_agrees),
         ("anything_done_agrees", anything_done_agrees),
     ];
     let mut failed = 0;

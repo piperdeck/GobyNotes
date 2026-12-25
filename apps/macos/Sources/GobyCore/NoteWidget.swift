@@ -22,13 +22,15 @@ public struct NoteWidget: Codable, Equatable {
         case numlist
         /// A table of contents: the note's headings, each a link to its heading.
         case toc
+        /// A checklist: a list to edit and, under it, the items that are Done. Its `content` is in the widget's `extras`.
+        case checklist
         /// A kind this version doesn't know, written by a newer Goby or another app. It's
         /// shown as a plain chip and saved back as it was; its own name is in the widget's
         /// `extras`, with everything else about it.
         case unknown
 
         /// Every kind that can be typed or picked: all but `unknown`.
-        public static var allCases: [Kind] { [.sum, .count, .math, .end, .hr, .paste, .numlist, .toc] }
+        public static var allCases: [Kind] { [.sum, .count, .math, .end, .hr, .paste, .numlist, .toc, .checklist] }
 
         /// What the widget is typed as, after the colon.
         public var name: String { rawValue }
@@ -44,6 +46,7 @@ public struct NoteWidget: Codable, Equatable {
             case .paste: return "Writes out what you copy"
             case .numlist: return "An item in a numbered list"
             case .toc: return "A table of contents of the headings"
+            case .checklist: return "A checklist, with what's done put away"
             case .unknown: return "A widget from a newer Goby"
             }
         }
@@ -55,7 +58,7 @@ public struct NoteWidget: Codable, Equatable {
         }
 
         /// Whether it looks up or down the note.
-        public var hasDirection: Bool { ![.end, .hr, .numlist, .toc, .unknown].contains(self) }
+        public var hasDirection: Bool { ![.end, .hr, .numlist, .toc, .checklist, .unknown].contains(self) }
 
         /// Which way it looks when first typed: both ways, except a `:paste`, which writes downwards.
         public var defaultDirection: Direction { hasDirection && self != .paste ? .both : .down }
@@ -116,13 +119,15 @@ public struct NoteWidget: Codable, Equatable {
         public var ignoreCollapsed: Bool
         /// Text in tables' cells is left out.
         public var ignoreTables: Bool
+        /// Checklist widgets are left out (never the note's own checklist lines).
+        public var ignoreChecklistWidgets: Bool
         /// Keys this version doesn't know, written back as they were.
         public var extras = UnknownKeys()
 
         public init(mode: Mode = .words, whitespace: Bool = true, punctuation: Bool = true,
                     blankLines: Bool = false, pattern: String = "", ignoreCase: Bool = false,
                     ignoreHeadings: Bool = false, ignoreCode: Bool = false, ignoreCollapsed: Bool = false,
-                    ignoreTables: Bool = false) {
+                    ignoreTables: Bool = false, ignoreChecklistWidgets: Bool = false) {
             self.mode = mode
             self.whitespace = whitespace
             self.punctuation = punctuation
@@ -133,6 +138,7 @@ public struct NoteWidget: Codable, Equatable {
             self.ignoreCode = ignoreCode
             self.ignoreCollapsed = ignoreCollapsed
             self.ignoreTables = ignoreTables
+            self.ignoreChecklistWidgets = ignoreChecklistWidgets
         }
 
         public static let words = CountOptions()
@@ -141,7 +147,7 @@ public struct NoteWidget: Codable, Equatable {
         public var unit: String { mode == .regex ? (pattern.isEmpty ? "regex" : pattern) : mode.rawValue }
 
         enum CodingKeys: String, CodingKey, CaseIterable {
-            case mode, whitespace, punctuation, blankLines, pattern, ignoreCase, ignoreHeadings, ignoreCode, ignoreCollapsed, ignoreTables
+            case mode, whitespace, punctuation, blankLines, pattern, ignoreCase, ignoreHeadings, ignoreCode, ignoreCollapsed, ignoreTables, ignoreChecklistWidgets
             /// Before modes, counting characters rather than words.
             case characters
         }
@@ -159,7 +165,8 @@ public struct NoteWidget: Codable, Equatable {
                       ignoreHeadings: try c.decodeIfPresent(Bool.self, forKey: .ignoreHeadings) ?? d.ignoreHeadings,
                       ignoreCode: try c.decodeIfPresent(Bool.self, forKey: .ignoreCode) ?? d.ignoreCode,
                       ignoreCollapsed: try c.decodeIfPresent(Bool.self, forKey: .ignoreCollapsed) ?? d.ignoreCollapsed,
-                      ignoreTables: try c.decodeIfPresent(Bool.self, forKey: .ignoreTables) ?? d.ignoreTables)
+                      ignoreTables: try c.decodeIfPresent(Bool.self, forKey: .ignoreTables) ?? d.ignoreTables,
+                      ignoreChecklistWidgets: try c.decodeIfPresent(Bool.self, forKey: .ignoreChecklistWidgets) ?? d.ignoreChecklistWidgets)
             // `widgets` is an option counts no longer have.
             extras = try UnknownKeys(from: decoder, known: CodingKeys.self, alsoKnown: ["widgets"])
         }
@@ -176,6 +183,7 @@ public struct NoteWidget: Codable, Equatable {
             try c.encode(ignoreCode, forKey: .ignoreCode)
             try c.encode(ignoreCollapsed, forKey: .ignoreCollapsed)
             try c.encode(ignoreTables, forKey: .ignoreTables)
+            try c.encode(ignoreChecklistWidgets, forKey: .ignoreChecklistWidgets)
             try extras.encode(to: encoder)
         }
     }
@@ -232,11 +240,13 @@ public struct NoteWidget: Codable, Equatable {
         public var ignoreHeadings: Bool
         /// Numbers hidden in collapsed sections are left out.
         public var ignoreCollapsed: Bool
+        /// Numbers in checklist widgets are left out (never those in the note's own checklist lines).
+        public var ignoreChecklistWidgets: Bool
 
         /// Keys this version doesn't know, written back as they were.
         public var extras = UnknownKeys()
 
-        enum CodingKeys: String, CodingKey, CaseIterable { case endOfLine, ignoreTables, ignoreCode, ignoreQuotes, ignoreHeadings, ignoreCollapsed }
+        enum CodingKeys: String, CodingKey, CaseIterable { case endOfLine, ignoreTables, ignoreCode, ignoreQuotes, ignoreHeadings, ignoreCollapsed, ignoreChecklistWidgets }
 
         public func encode(to encoder: Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
@@ -246,17 +256,19 @@ public struct NoteWidget: Codable, Equatable {
             try c.encode(ignoreQuotes, forKey: .ignoreQuotes)
             try c.encode(ignoreHeadings, forKey: .ignoreHeadings)
             try c.encode(ignoreCollapsed, forKey: .ignoreCollapsed)
+            try c.encode(ignoreChecklistWidgets, forKey: .ignoreChecklistWidgets)
             try extras.encode(to: encoder)
         }
 
         public init(endOfLine: Bool = false, ignoreTables: Bool = true, ignoreCode: Bool = true, ignoreQuotes: Bool = true,
-                    ignoreHeadings: Bool = false, ignoreCollapsed: Bool = false) {
+                    ignoreHeadings: Bool = false, ignoreCollapsed: Bool = false, ignoreChecklistWidgets: Bool = false) {
             self.endOfLine = endOfLine
             self.ignoreTables = ignoreTables
             self.ignoreCode = ignoreCode
             self.ignoreQuotes = ignoreQuotes
             self.ignoreHeadings = ignoreHeadings
             self.ignoreCollapsed = ignoreCollapsed
+            self.ignoreChecklistWidgets = ignoreChecklistWidgets
         }
 
         public init(from decoder: Decoder) throws {
@@ -267,7 +279,8 @@ public struct NoteWidget: Codable, Equatable {
                       ignoreCode: try c.decodeIfPresent(Bool.self, forKey: .ignoreCode) ?? d.ignoreCode,
                       ignoreQuotes: try c.decodeIfPresent(Bool.self, forKey: .ignoreQuotes) ?? d.ignoreQuotes,
                       ignoreHeadings: try c.decodeIfPresent(Bool.self, forKey: .ignoreHeadings) ?? d.ignoreHeadings,
-                      ignoreCollapsed: try c.decodeIfPresent(Bool.self, forKey: .ignoreCollapsed) ?? d.ignoreCollapsed)
+                      ignoreCollapsed: try c.decodeIfPresent(Bool.self, forKey: .ignoreCollapsed) ?? d.ignoreCollapsed,
+                      ignoreChecklistWidgets: try c.decodeIfPresent(Bool.self, forKey: .ignoreChecklistWidgets) ?? d.ignoreChecklistWidgets)
             extras = try UnknownKeys(from: decoder, known: CodingKeys.self)
         }
     }
@@ -410,4 +423,37 @@ public struct NoteWidget: Codable, Equatable {
         return trimmed.allSatisfy { $0 == first }
     }
 
+}
+
+// MARK: - What a checklist widget holds
+
+extension NoteWidget {
+    private var content: [String: JSONValue]? {
+        guard kind == .checklist, case .object(let content)? = extras.values["content"] else { return nil }
+        return content
+    }
+
+    /// A checklist's items, done or not, as a note of their own.
+    public var items: Note? {
+        guard var content else { return nil }
+        content["id"] = .string(UUID().uuidString)
+        content["formatVersion"] = .int(2)
+        if content["tags"] == nil { content["tags"] = .array([]) }
+        return (try? JSONEncoder().encode(content)).flatMap { try? NoteStore.decoder.decode(Note.self, from: $0) }
+    }
+
+    /// The files of the images in a checklist, read as `listTags` are.
+    var listImages: [String] {
+        guard case .array(let images)? = content?["images"] else { return [] }
+        return images.compactMap { if case .object(let image) = $0, case .string(let file)? = image["file"] { file } else { nil } }
+    }
+
+    /// The names of the tags on a checklist's items, in order. (Read without its items: every note's are asked for at once.)
+    public var listTags: [String] {
+        guard case .array(let tags)? = content?["tags"] else { return [] }
+        return tags.compactMap { tag -> (Int, String)? in
+            guard case .object(let tag) = tag, case .int(let location)? = tag["location"], case .string(let name)? = tag["name"] else { return nil }
+            return (location, name)
+        }.sorted { $0.0 < $1.0 }.map(\.1)
+    }
 }

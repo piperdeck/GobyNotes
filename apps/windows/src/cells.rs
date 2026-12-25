@@ -10,7 +10,6 @@ use std::collections::HashMap;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::System::Diagnostics::Debug::MessageBeep;
-use windows::Win32::UI::Controls::RichEdit::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::Result;
@@ -63,7 +62,7 @@ impl View {
     /// The table the keyboard's in.
     fn table_in(&self) -> Option<usize> { self.cell.as_ref().map(|c| c.at).or(self.chosen.map(|c| c.at)) }
     fn shape(&self, at: usize) -> (usize, usize) { self.tables.get(&at).map_or((1, 1), |d| (d.table.rows(), d.table.columns())) }
-    pub fn editing(&mut self) -> Option<&mut View> { self.cell.as_mut().map(|c| &mut *c.view) }
+    pub fn editing(&mut self) -> Option<&mut View> { self.inner_mut() }
     /// The cell being edited: its row and column.
     pub fn active(&self) -> Option<(usize, usize)> { self.cell.as_ref().map(|c| (c.row, c.column)) }
 
@@ -76,6 +75,7 @@ impl View {
         let (row, column) = (row.min(rows - 1), column.min(columns - 1));
         let (start, kept) = self.cell.as_ref().filter(|c| c.at == at).map_or((column, 0), |c| (if keep_start { c.start } else { column }, c.view.ends().1));
         self.close_list();
+        self.leave_checklist()?;
         if self.table_in().is_some_and(|t| t != at) { self.leave_table()?; }
         (self.cell, self.chosen) = (None, None);
         // The note's own cursor waits at the table, where undo finds it.
@@ -113,6 +113,11 @@ impl View {
         let Some(at) = self.table_in() else { return Ok(()) };
         let column = self.active().map_or(0, |c| c.1);
         self.leave_table()?;
+        self.go_beyond(at, below, by_arrow, column, None)
+    }
+    /// To the line after the table or checklist at `at`, or the one before. `x`: where the caret was, going up or down out
+    /// of a checklist.
+    pub(crate) fn go_beyond(&mut self, at: usize, below: bool, by_arrow: bool, column: usize, x: Option<f32>) -> Result<()> {
         let c = &self.ed.content;
         let k = c.line_of(at);
         let next = if below { (k + 1 < c.line_count()).then_some(k + 1) } else { k.checked_sub(1) };
@@ -120,12 +125,22 @@ impl View {
         if by_arrow && let Some(other) = place.filter(|p| self.tables.contains_key(p)) {
             return self.enter(other, (if below { 0 } else { self.shape(other).0 - 1 }, column), if below { Put::Start } else { Put::End }, false, vec![]);
         }
+        if by_arrow && let Some(other) = place.filter(|p| self.checklists.contains_key(p)) { return self.enter_checklist(other, below, x); }
         let holds = place.is_none_or(|p| c.objects.get(&p).is_some_and(|o| matches!(o.list.as_str(), "tables" | "images" | "widgets")));
         let to = match (holds, below) {
-            (true, true) => return self.act_at(Input::Return, vec![Span::new(at + 1, 0)]),
-            (true, false) => { self.act_at(Input::Return, vec![Span::new(at, 0)])?; at }
+            // (A line to type on, between the two.)
+            (true, _) => {
+                let edit = self.ed.input(Input::Return, &[Span::new(if below { at + 1 } else { at }, 0)]);
+                let to = if below { edit.selection.first().map_or(at + 2, |s| s.location) } else { at };
+                self.apply_and(Edit { selection: vec![Span::new(to, 0)], ..edit }, false)?;
+                to
+            }
             (false, true) => place.unwrap(),
             (false, false) => self.settled(c.end(k - 1), at, true),
+        };
+        let to = match (x, self.top(to), self.bottom(to)) {
+            (Some(x), Some(top), Some(bottom)) if !holds => self.settled(self.character(x, (top + bottom) / 2.0), to, false),
+            _ => to,
         };
         self.select(to, to)?;
         self.show_caret();
@@ -134,6 +149,11 @@ impl View {
     /// The arrows go into a table from the line beside it.
     pub(crate) fn enter_from(&mut self, was: usize, key: VIRTUAL_KEY) -> Result<()> {
         let (from, now) = self.ends();
+        // Into a checklist by any key: its line has no place for a caret.
+        if from == now && self.extra.is_empty() && let Some((at, _)) = self.beside_checklist(now) {
+            let x = if matches!(key, VK_UP | VK_DOWN) { self.point(was).map(|p| p.0) } else { None };
+            return self.enter_checklist(at, was < at, x);
+        }
         let c = &self.ed.content;
         let k = c.line_of(now);
         let at = c.content_start(k);
@@ -195,8 +215,14 @@ impl View {
     }
     /// What undo or redo gave back.
     pub(crate) fn stepped(&mut self, edit: Edit) -> Result<()> {
+        // (Nothing to undo: the keyboard stays where it is.)
+        if edit.changes.is_empty() && edit.selection.is_empty() { return self.apply_and(edit, false); }
         let (cells, at) = (edit.cells.clone(), edit.selection.first().map(|s| s.location));
+        self.leave_checklist()?;
         self.apply_and(edit, self.table_in().is_none())?;
+        if let Some(at) = at.filter(|at| !cells.is_empty() && self.checklists.contains_key(at)) {
+            return self.enter_list(at, &cells.iter().map(|c| spot(c).2).collect::<Vec<_>>());
+        }
         match at { Some(at) if !cells.is_empty() => self.set_spots(at, cells.iter().map(spot).collect()), _ => self.show_cell() }
     }
     fn insert_line(&mut self, at: usize, columns: bool, index: usize) -> Result<()> {
@@ -350,6 +376,7 @@ impl View {
     }
     pub(crate) fn select_cells(&mut self, at: usize, anchor: (usize, usize), head: (usize, usize)) -> Result<()> {
         if self.table_in().is_some_and(|t| t != at) { self.leave_table()?; }
+        self.leave_checklist()?;
         self.close_list();
         let (rows, columns) = self.shape(at);
         let within = |p: (usize, usize)| (p.0.min(rows - 1), p.1.min(columns - 1));
@@ -523,12 +550,8 @@ impl View {
     /// Scrolls the table and the note so that a cell shows.
     fn reveal(&mut self, at: usize, row: usize, column: usize) -> Result<()> {
         if let Some(d) = self.tables.get_mut(&at) { d.reveal(column); }
-        let (Some(r), b) = (self.cell_rect(at, row, column), self.bounds()) else { return Ok(()) };
-        let by = if r.bottom + 4.0 > b.bottom && r.top - 4.0 > b.top { (r.bottom + 4.0 - b.bottom).min(r.top - 4.0 - b.top) } else if r.top - 4.0 < b.top && r.bottom < b.bottom { r.top - 4.0 - b.top } else { return Ok(()) };
-        let mut p = POINT::default();
-        self.send(EM_GETSCROLLPOS, 0, &mut p as *mut _ as isize);
-        p.y = (p.y + (by * self.scale).round() as i32).max(0);
-        self.send(EM_SETSCROLLPOS, 0, &p as *const _ as isize);
+        let Some(r) = self.cell_rect(at, row, column) else { return Ok(()) };
+        self.show_between(r.top, r.bottom);
         Ok(())
     }
     /// Sideways, with the wheel: true when there's a table there to scroll.

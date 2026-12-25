@@ -1,4 +1,5 @@
 {
+  "autoChecklistWidgets" : false,
   "autoPairs" : true,
   "autoPairsOff" : [
     "angleBrackets",

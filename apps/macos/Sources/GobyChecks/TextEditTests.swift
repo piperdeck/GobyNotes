@@ -7,7 +7,8 @@ import AppKit
 @MainActor
 struct TextEditTests {
     func typingInALineIsATextEditAndReturnIsNot() {
-        let e = Editor.smart(["intro", "[ ] a"])
+        let e = Editor()
+        e.view.setContent(NSAttributedString(string: "intro\n[ ] a"))
         e.select(5)
         e.type("x")
         expect(e.view.lastEditWasText)
@@ -30,24 +31,15 @@ struct TextEditTests {
         expect(!e.view.lastEditWasText)
     }
 
-    /// The Done sections and headings worked out before typing above them move along with it.
+    /// The headings worked out before typing above them move along with it.
     func whatsBelowATextEditMovesAlong() {
-        let e = Editor.smart(["intro", "# Heading", "[ ] milk", "[ ] eggs"])
-        e.check(line: 3)
-        expect(e.checklist == ["intro", "# Heading", "[ ] milk", "Done", "[x] eggs", ""])
+        let e = Editor()
+        e.view.setContent(NSAttributedString(string: "intro\n# Heading\n[ ] milk"))
         _ = e.view.headings
-        _ = e.view.doneSections
         e.select(5)
         e.type("duction")
         expect(e.view.lastEditWasText)
-        let fresh = SmartChecklists.doneSections(in: e.view.textStorage!)
-        expect(e.view.doneSections.map(\.header) == fresh.map(\.header))
-        expect(e.view.doneSections.map(\.range) == fresh.map(\.range))
         expect(e.view.headings == HeadingLinks.headings(in: e.view.textStorage!))
-        // And a Done section still can't be typed in.
-        let before = e.text
-        e.view.insertText("z", replacementRange: NSRange(location: NSMaxRange(fresh[0].range) - 1, length: 0))
-        expect(e.text == before)
     }
 }
 

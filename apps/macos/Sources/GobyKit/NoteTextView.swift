@@ -34,9 +34,21 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         core = editor
         isBound = true
     }
-    private(set) lazy var noteUndo = NoteUndoManager(self)
+    private lazy var ownUndo = NoteUndoManager(self)
+    var noteUndo: NoteUndoManager { host?.noteUndo ?? ownUndo }
     /// (None while AppKit is asked about an edit: it would register its own undo of it, whatever `allowsUndo` is.)
-    public override var undoManager: UndoManager? { isAskingAppKit ? nil : noteUndo }
+    public override var undoManager: UndoManager? { isAskingAppKit ? nil : host?.undoManager ?? ownUndo }
+    /// The note this is a checklist widget's items in, when it is: undo is the note's, and so is what surrounds the text.
+    weak var host: NoteTextView?
+    /// The checklist widget this is the list of.
+    weak var checklist: ChecklistView?
+    /// The checklist widget this shows what's Done of.
+    weak var doneOf: ChecklistView?
+    /// Each checklist widget's view, by its block, and whether the text has any (`positionChecklists`).
+    var checklistViews: [ObjectIdentifier: ChecklistView] = [:]
+    /// What those views' lists were last told to go by (`ChecklistView.settings`).
+    var checklistSettings: [AnyHashable] = []
+    var hasChecklists = false
     var isAskingAppKit = false
     /// The settings the core was last given.
     var sentSettings: EditSettings?
@@ -61,20 +73,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// The straight characters whose pairs close themselves, while `autoPairsEnabled` is on
     /// (curly quotes go by the straight ones they're typed with).
     public var autoPairOpeners: Set<unichar> = Set(Settings.AutoPair.allCases.map(\.opener))
-    /// Whether checked items move to a Done section at the end of their checklist. Turning it
-    /// on puts the note's checked items away; turning it off takes its Done sections apart.
-    public var smartChecklistsEnabled = false {
-        didSet {
-            guard smartChecklistsEnabled != oldValue || !checklistsConformed else { return }
-            checklistsConformed = true
-            conformChecklists()
-        }
-    }
-    /// Whether the text has been brought in line with `smartChecklistsEnabled` since it was loaded.
-    var checklistsConformed = false
-    /// Set while checklists are being put in order, or edited on purpose by smart checklists,
-    /// so Done sections may change.
-    var isTidyingChecklists = false
+    /// Whether giving lines the checklist style, and pasting checklists, makes checklist widgets.
+    public var autoChecklistWidgets = false
+    /// The note still has an old Done section (only its owner and editors' devices make those widgets), which stays as it is.
+    var hasOldDoneSections = false
     var checklistTidyScheduled = false
     /// The Done section under the pointer, whose chevron and menu button show.
     weak var hoveredDone: DoneBlock?
@@ -108,6 +110,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     var tagCompletion: TagCompletion?
     /// The tags used in other notes, one list per note, offered while a tag is typed.
     public var otherNotesTags: () -> [[String]] = { [] }
+    /// `foldedRanges`, `foldSections` and `noteAttachments`, asked for many times on each keystroke, until the text
+    /// storage's next edit.
+    var foldedRangesCache: [NSRange]?
+    var foldSectionsCache: [(paragraph: NSRange, hidden: NSRange)]?
+    var noteAttachmentsCache: [(location: Int, attachment: NSTextAttachment)]?
     /// What the widgets worked out after the last edit.
     var widgetResults = WidgetEngine.Results()
     /// Every numbered list item's number and look, by its location, after the last edit.
@@ -288,6 +295,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         noteLayoutManager.onLayoutComplete = { [weak self] in
             guard let self else { return }
             self.setNeedsTablePositioning()
+            // Composing in a list can make it taller, before the note has any edit to make room for.
+            if self.composing != nil {
+                self.checklist?.setNeedsLayingOut()
+                self.host?.setNeedsTablePositioning()
+            }
             self.stickyHeadingView.refreshSoon()
             // Extra carets move with the text when it's laid out again (when the note is resized, say).
             if self.hasExtraCursors, !self.extraCursorRefreshScheduled {
@@ -345,7 +357,6 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         hoveredFold = nil
         hoveredDone = nil
         hoveredDoneItem = nil
-        checklistsConformed = false
         clearExtraCursors()
         headingCache = nil
         refreshFolds()
@@ -411,6 +422,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     public func textStorage(_ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorageEditActions,
                             range editedRange: NSRange, changeInLength delta: Int) {
+        (foldedRangesCache, foldSectionsCache, noteAttachmentsCache) = (nil, nil, nil)
         mirrorEdit(editedMask, range: editedRange, delta: delta)
         if editedMask.contains(.editedCharacters) { textDidChangeUnderCursors(editedRange: editedRange, delta: delta) }
         guard !isRestyling else {
@@ -529,7 +541,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
                 signpost("Anchors") { refreshAnchors() }
             }
             signpost("Widgets") { refreshWidgets() }
-            if hasTables { signpost("Tables") { positionTables() } }
+            if hasTables || hasChecklists { signpost("Tables") { positionTables() } }
             // An item's copies show its text.
             if self.paragraph(paragraph, has: .stChecklistID) { signpost("Checklist display") { refreshChecklistDisplay() } }
             return
@@ -558,7 +570,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     /// `scrollPastEnd`, or, in a window shorter than that, half the window's height, so the
     /// caret is left at the middle. None outside a scroll view.
     var scrollPastEndSpace: CGFloat {
-        guard let visible = enclosingScrollView?.contentView.bounds.height, visible > 0 else { return 0 }
+        guard host == nil, let visible = enclosingScrollView?.contentView.bounds.height, visible > 0 else { return 0 }
         return visible < Self.scrollPastEnd ? (visible / 2).rounded() : Self.scrollPastEnd
     }
 
@@ -916,6 +928,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     public override func doCommand(by selector: Selector) {
         if handleWidgetMenuCommand(selector) { return }
         if hasExtraCursors, handleMultiCursorCommand(selector) { return }
+        // Escape in a checklist widget selects it all, as one thing.
+        if let checklist, !hasMarkedText(), selector == #selector(cancelOperation(_:)) || selector == #selector(complete(_:)) {
+            return checklist.note.selectChecklist(checklist)
+        }
         super.doCommand(by: selector)
     }
 
@@ -949,6 +965,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     public override func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()
         if became, hasExtraCursors { refreshExtraCursorDisplay() }
+        // Going into a widget that was selected as one thing leaves it selected no more.
+        if became, let checklist, checklist.isSelectedAsObject {
+            checklist.note.setSelectedRange(NSRange(location: checklist.at, length: 0))
+        }
         return became
     }
 
@@ -972,6 +992,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             table.activate(TableView.Cell(row: 0, column: 0))
             return
         }
+        if !hasExtraCursors, selectedRange().length == 1, let list = checklistView(at: selectedRange().location) { return list.enter(fromAbove: true) }
         perform(.return)
         // Bold, italic, strikethrough and highlighting stay on the line they were used on: the new line starts plain.
         clearInlineTypingFormatting()
@@ -1062,8 +1083,11 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             if !isChangingHistory { revealFolds(containing: adjusted.map(\.rangeValue)) }
         }
         adjusted = adjustingForFolds(adjusted, from: selectedRange())
-        if !stillSelecting || isTrackingClick {
-            adjusted = keepingCaretOffDoneItems(adjusted, from: selectedRanges, byMouse: isTrackingClick)
+        // From one item of a checklist widget to another, whole items are selected.
+        if checklist != nil, nativeEdit == nil, composing == nil, !isApplyingCore {
+            adjusted = adjusted.map { r in
+                r.rangeValue.length == 0 || NSMaxRange(r.rangeValue) > ns.length ? r : NSValue(range: NSRange(core.listSelection(selection: r.rangeValue.span)))
+            }
         }
         if adjusted.count == 1, let r = adjusted.first?.rangeValue, r.length == 0, r.location <= ns.length {
             let prefix = linePrefix(containing: r.location)
@@ -1104,37 +1128,41 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
     public override func moveDown(_ sender: Any?) {
         caretPastEllipsis = false
-        let before = selectedRange()
+        if leaveChecklist(below: true) { return }
+        let before = selectedRange(), x = hasChecklists ? caretRect(at: before.location).minX : nil
         super.moveDown(sender)
-        enterTableIfCaretLanded(from: before, down: true)
+        enterTableIfCaretLanded(from: before, down: true, x: x)
     }
 
     public override func moveUp(_ sender: Any?) {
         caretPastEllipsis = false
-        let before = selectedRange()
+        if leaveChecklist(below: false) { return }
+        let before = selectedRange(), x = hasChecklists ? caretRect(at: before.location).minX : nil
         super.moveUp(sender)
-        enterTableIfCaretLanded(from: before, down: false)
+        enterTableIfCaretLanded(from: before, down: false, x: x)
     }
 
     public override func moveLeft(_ sender: Any?) {
         if stepLeftOverEllipsis() { return }
-        if enterTableSideways(right: false) { return }
+        if leaveChecklist(below: false, sideways: true) || enterTableSideways(right: false) { return }
         if !moveBackOverPrefix() { super.moveLeft(sender) }
     }
 
     public override func moveBackward(_ sender: Any?) {
         if stepLeftOverEllipsis() { return }
-        if enterTableSideways(right: false) { return }
+        if leaveChecklist(below: false, sideways: true) || enterTableSideways(right: false) { return }
         if !moveBackOverPrefix() { super.moveBackward(sender) }
     }
 
     public override func moveRight(_ sender: Any?) {
         if stepRightOverEllipsis() { return }
+        if leaveChecklist(below: true, sideways: true) { return }
         if !enterTableSideways(right: true) { super.moveRight(sender) }
     }
 
     public override func moveForward(_ sender: Any?) {
         if stepRightOverEllipsis() { return }
+        if leaveChecklist(below: true, sideways: true) { return }
         if !enterTableSideways(right: true) { super.moveForward(sender) }
     }
 
@@ -1234,16 +1262,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             return
         }
         if !event.modifierFlags.contains(.control), handleImageMouseDown(event, at: point) { return }
-        if event.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty, let item = doneItemDelete(at: point) {
-            deleteDoneItem(at: item)
-            return
-        }
+        if event.modifierFlags.intersection([.shift, .command, .control]).isEmpty, doneOf?.click(at: point) == true { return }
         if event.modifierFlags.intersection([.shift, .command, .control]).isEmpty, let header = doneHeader(at: point) {
-            if isEditable, header.menu.contains(point) {
-                showDoneMenu(header: header.paragraph.location, at: header.menu)
-            } else {
-                toggleFold(atParagraph: header.paragraph.location)
-            }
+            toggleFold(atParagraph: header.paragraph.location)
             return
         }
         if event.modifierFlags.intersection([.shift, .command, .control]).isEmpty, let section = ellipsis(at: point) {
@@ -1413,7 +1434,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
                         || stamp(at: point) != nil || numlistLabel(at: point) != nil))
             || chip(at: point) != nil || chevronParagraph(at: point) != nil || stickyChevron(at: point) != nil
             || doneHeader(at: point) != nil
-            || doneItemDelete(at: point) != nil || ellipsis(at: point) != nil || tocHeading(at: point) != nil
+            || doneOf?.note.isEditable == true && (doneItemDelete(at: point) != nil || checkboxParagraph(at: point) != nil) || ellipsis(at: point) != nil || tocHeading(at: point) != nil
     }
 
     /// The collapsed section whose ellipsis is under `point`.
@@ -1435,7 +1456,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         guard cropSession == nil else { return }
         let point = convert(event.locationInWindow, from: nil)
         // A table sets its own cursors.
-        if uncoveredRect.contains(point), tableView(atPoint: point) != nil {
+        if uncoveredRect.contains(point), tableView(atPoint: point) != nil || checklistViews.values.contains(where: { !$0.isHidden && $0.frame.contains(point) }) {
             setHoveredChip(nil)
             showingHandCursor = false
             return
@@ -1464,7 +1485,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         setHoveredSum(widgetChip(at: point).flatMap { $0.block.kind == .sum ? $0 : nil })
         setHoveredFold(stickyHeading(at: point)?.paragraph ?? foldableParagraph(at: point))
         setHoveredDone(hoveredDoneSection(at: point))
-        setHoveredDoneItem(isEditable ? doneItem(at: point)?.start : nil)
+        setHoveredDoneItem(doneItem(at: point)?.start)
         let overCheckbox = isOverClickable(point)
         var cursor: NSCursor? = overCheckbox ? .pointingHand : nil
         if let hit = image(at: point) {
@@ -1773,6 +1794,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
 
         /// Whether a table's cell can have it.
         var fitsCell: Bool { ![.bullet, .numlist, .codeBlock].contains(self) }
+
+        /// Whether a line of a checklist widget can have it.
+        var fitsChecklist: Bool { [.body, .bullet, .checklist].contains(self) }
     }
 
     /// The text style of the caret's line (or the selection's first line).
@@ -1973,6 +1997,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         // Bold, italic and code apply to the cell being edited, or the selected cells.
         if let table = editingTable, let valid = table.validateFormatItem(item) { return valid }
         guard let valid = validateNoteFormatItem(item) else { return nil }
+        // A checklist widget has checklist lines, bullets and body text only.
+        if checklist != nil, [#selector(setHeading(_:)), #selector(toggleNumberedList(_:)), #selector(toggleQuote(_:))].contains(item.action) { return false }
         // While a table's cell is being edited, the note's other formatting doesn't apply.
         return editingTable == nil && valid
     }
@@ -1999,6 +2025,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             return isEditable
         case #selector(toggleChecked(_:)), #selector(toggleCheckedWithChildren(_:)):
             return isEditable && selectedPrefixes.contains { $0.marker?.isCheckbox == true }
+        case #selector(toggleChecklistWidget(_:)):
+            (item as? NSMenuItem)?.title = checklist == nil ? "Make Checklist Widget" : "Dissolve Checklist Widget"
+            return isEditable && (checklist != nil || selectedPrefixes.contains { $0.marker?.isCheckbox == true })
         case #selector(insertLink(_:)):
             return isEditable && !isSelectionInCode
         case #selector(showMathOperations(_:)):

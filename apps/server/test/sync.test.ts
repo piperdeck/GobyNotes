@@ -296,10 +296,10 @@ test("a device whose connection is cut mid-edit catches up after reconnecting, b
   cb.close()
 })
 
-test("an app on protocol 2 is told to update", async () => {
+test("an app on protocol 3 is told to update", async () => {
   await user(t, "old-app")
-  const r = await call(t, "POST", "/api/sessions", null, { username: "old-app", password: "old-app-password", deviceName: "Old Mac", platform: "macOS", protocol: 2 })
+  const r = await call(t, "POST", "/api/sessions", null, { username: "old-app", password: "old-app-password", deviceName: "Old Mac", platform: "macOS", protocol: 3 })
   assert.equal(r.status, 426)
   assert.equal(r.json.error, "app_too_old")
-  assert.deepEqual(r.json.protocols, [3])
+  assert.deepEqual(r.json.protocols, [4])
 })

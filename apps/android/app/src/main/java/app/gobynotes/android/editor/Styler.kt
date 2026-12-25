@@ -135,14 +135,15 @@ object CheckBox {
 // UpdateLayout: adding or removing it wraps its lines again, which a margin alone doesn't. Without it, a restyle wrapped
 // an indented item's lines (on the span hiding its tabs) while its margin was off, and they ran past the right edge.
 class LineMarker(val indent: Int, private val room: Int, private val marker: Marker, private val label: String?,
-                 private val colors: EditorColors, private val density: Float) : LeadingMarginSpan, android.text.style.UpdateLayout, Display {
-    override val key get() = listOf("marker", indent, room, marker, label, colors.accent, colors.muted, density)
+                 private val colors: EditorColors, private val density: Float, private val atTop: Boolean = false) : LeadingMarginSpan, android.text.style.UpdateLayout, Display {
+    override val key get() = listOf("marker", indent, room, marker, label, colors.accent, colors.muted, density, atTop)
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     override fun getLeadingMargin(first: Boolean) = indent + room
     override fun drawLeadingMargin(c: Canvas, p: Paint, x: Int, dir: Int, top: Int, baseline: Int, bottom: Int, text: CharSequence?, start: Int, end: Int, first: Boolean, layout: Layout?) {
         if (!first) return
         val x = (x + indent * dir).toFloat()
-        val cy = baseline + (p.ascent() + p.descent()) / 2
+        // Beside an image, level with its top.
+        val cy = if (atTop) top + (p.descent() - p.ascent()) / 2 else baseline + (p.ascent() + p.descent()) / 2
         when (marker) {
             Marker.UNCHECKED, Marker.CHECKED -> CheckBox.draw(c, x, cy, marker == Marker.CHECKED, colors.accent, colors.muted, density)
             Marker.NUMBERED -> labelPaint.apply { set(p); color = colors.muted }.let { c.drawText(label ?: "1.", x, cy - (p.ascent() + p.descent()) / 2, it) }
@@ -210,7 +211,10 @@ object Styler {
         // What the widgets show, and math's answers.
         val widgets = objects.mapNotNull { o -> (o.obj as? Obj.Widget)?.json?.let { s.getSpanStart(o) to it } }.toMap()
         val tables = objects.mapNotNull { o -> (o.obj as? Obj.Table)?.json?.let { s.getSpanStart(o) to cells(it) } }.toMap()
-        val collapsedStarts = s.getSpans(0, s.length, PlaceMark::class.java).filter { it.key == "collapsed" }.map { s.getSpanStart(it) }.toSet()
+        // A checklist widget's line folds only its Done, which its view shows.
+        val checklists = objects.filter { it.obj.isChecklist }.map { NoteContent.lineStart(s, s.getSpanStart(it)) }.toSet()
+        val foldedLines = s.getSpans(0, s.length, PlaceMark::class.java).filter { it.key == "collapsed" }.map { s.getSpanStart(it) }.toSet()
+        val collapsedStarts = foldedLines - checklists
         val folded = merged(core.foldSections(collapsedStarts.sorted().map { it.toUInt() }).map { span(it.hidden) })
         val results = WidgetEngine.evaluate(core, widgets, tables, folded)
         // A chip whose value changed is measured and drawn again: Android only lays out and redraws text whose spans change.
@@ -229,11 +233,11 @@ object Styler {
         renderer.blocks = blocks
         renderer.styledLength = text.length
         // Folding: a chevron beside every paragraph with something under it (asked once for them all).
-        renderer.foldable = core.foldSections(paras.map { it.location.toUInt() }).map { it.paragraph.location.toInt() }.toHashSet()
+        renderer.foldable = if (!renderer.folds) emptySet() else core.foldSections(paras.map { it.location.toUInt() }).map { it.paragraph.location.toInt() }.toHashSet().also { it -= checklists }
         renderer.collapsed = collapsedStarts
         renderer.folded = folded
 
-        val input = Input(text, renderer, density, textPaint, objects.map { s.getSpanStart(it) }.toHashSet(), blocks, folded)
+        val input = Input(text, renderer, density, textPaint, objects.associateBy { s.getSpanStart(it) }, blocks, folded)
         val global = wantedWhole(input, core, results)
         val local = ArrayList<Wanted>()
         for (para in paras) if (regions == null || regions.any { para.location >= it.location && para.location < maxOf(it.end, it.location + 1) }) wantedIn(input, para, local)
@@ -293,7 +297,7 @@ object Styler {
 
     /** What every display span is worked out from. */
     private class Input(val text: CharSequence, val renderer: ObjectRenderer, val density: Float, val textPaint: Paint?,
-                        val objectsAt: Set<Int>, val blocks: List<Span>, val folded: List<Span>) {
+                        val objectsAt: Map<Int, ObjectSpan>, val blocks: List<Span>, val folded: List<Span>) {
         fun inCode(at: Int) = blocks.any { at >= it.location && at < it.end }
     }
 
@@ -337,8 +341,10 @@ object Styler {
             val label = if (marker == Marker.NUMBERED) renderer.numberLabels[p.markerLocation] else null
             // A wider label than usual (`VIII.`) moves its item's text along.
             val width = if (label != null) maxOf(room, (density * 6 + (input.textPaint?.measureText(label) ?: (label.length * density * 8))).toInt()) else room
-            add(LineMarker(p.indent * tab, width, marker, label, colors, density), para.location, maxOf(para.end, para.location + 1).coerceAtMost(text.length))
-            if (marker == Marker.CHECKED) add(Faded(colors.disabled), p.contentStart, p.contentEnd)
+            // An image fits what's left of the line.
+            val image = input.objectsAt[p.contentStart]?.takeIf { it.obj is Obj.Image }?.also { it.inset = p.indent * tab + width }
+            add(LineMarker(p.indent * tab, width, marker, label, colors, density, atTop = image != null), para.location, maxOf(para.end, para.location + 1).coerceAtMost(text.length))
+            if (marker == Marker.CHECKED || para.location in renderer.faded) add(Faded(colors.disabled), p.contentStart, p.contentEnd)
         } else if (p.indent > 0) for (k in 1..p.indent) add(Tabs(k * tab), para.location, para.end)
         if (code) return
         if (p.heading > 0) {

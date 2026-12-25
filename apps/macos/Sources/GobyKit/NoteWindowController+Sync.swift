@@ -26,7 +26,7 @@ extension NoteWindowController {
     /// as it's made, so they're where the text view has them; otherwise they're in the saved text, which leaves out
     /// typing not yet saved (as Android does), going over the whole text.
     var presenceRanges: [NSRange] {
-        let table = textView.tableViews.values.first { $0.active != nil }.flatMap { textView.location(of: $0.block) }
+        let table = textView.tableViews.values.first { $0.active != nil }.flatMap { textView.location(of: $0.block) } ?? textView.editingChecklist?.at
         let ranges = table.map { [NSRange(location: $0, length: 1)] } ?? textView.selectedRanges.map(\.rangeValue)
         guard !textView.isBound else { return ranges }
         let now = textView.string as NSString, saved = note.text as NSString

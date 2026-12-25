@@ -4,6 +4,7 @@
 //! Two things come from outside the note: how a date stamp reads (the app's format and locale) and what another note,
 //! or a heading in it, is called, for links with no title of their own. `Context` brings them.
 
+use crate::editor::opened_note;
 use crate::note::Note;
 use crate::parse::{Span, tag_parser};
 use serde_json::Value as Json;
@@ -57,8 +58,10 @@ fn host(url: &str) -> Option<&str> {
 }
 
 /// The text with each link chip as its title, each date stamp as it reads, each tag as `#name` and each Done header or
-/// copy as its text; images, widgets and tables are left out. For titles, previews and search.
+/// copy as its text; images, widgets and tables are left out, but for a checklist widget's items, which are lines. For titles, previews and search.
 pub fn display_text(note: &Note, cx: &Context) -> String {
+    let opened = opened_note(note);
+    let note = opened.as_ref().unwrap_or(note);
     let text: Vec<u16> = note.get("text").and_then(Json::as_str).unwrap_or("").encode_utf16().collect();
     let mut replacements: Vec<(usize, String)> = Vec::new();
     let mut add = |key: &str, f: &dyn Fn(&serde_json::Map<String, Json>) -> Option<String>| {
@@ -115,6 +118,10 @@ pub struct Summary {
 }
 
 pub fn summary(note: &Note, cx: &Context) -> Summary {
+    let empty = |k: &str| note.get(k).and_then(Json::as_array).is_none_or(Vec::is_empty);
+    let has_objects = !["images", "widgets", "tables", "stamps"].iter().all(|k| empty(k));
+    let opened = opened_note(note);
+    let note = opened.as_ref().unwrap_or(note);
     let text = display_text(note, cx);
     let headings: std::collections::HashMap<i64, i64> = objects(note, "styles")
         .filter(|s| s.get("style").and_then(Json::as_str) == Some("heading"))
@@ -129,14 +136,13 @@ pub fn summary(note: &Note, cx: &Context) -> Summary {
         display.first().map(|(l, _)| l.clone()).or_else(|| all.iter().find(|(l, _)| !l.is_empty()).map(|(l, _)| l.clone())).unwrap_or_default()
     };
     let skip = usize::from(custom_title.is_empty() && explicit_title.is_some());
-    let empty = |k: &str| note.get(k).and_then(Json::as_array).is_none_or(Vec::is_empty);
     let mut tags: Vec<String> = Vec::new();
     for t in objects(note, "tags") {
         let Some(name) = t.get("name").and_then(Json::as_str) else { continue };
         if !tags.iter().any(|n| n == name) { tags.push(name.to_string()); }
     }
     Summary {
-        is_blank: ["images", "widgets", "tables", "stamps"].iter().all(|k| empty(k)) && all.iter().all(|(l, _)| l.is_empty()),
+        is_blank: !has_objects && all.iter().all(|(l, _)| l.is_empty()),
         lines: all.iter().filter(|(l, _)| !l.is_empty()).map(|(l, _)| l.clone()).collect(),
         preview_lines: display.iter().skip(skip).map(|(l, _)| l.clone()).collect(),
         title, custom_title, explicit_title, tags,
@@ -157,6 +163,8 @@ fn is_only_tags(line: &str) -> bool {
 /// addresses) and stamps' dates, folded (`fold`).
 /// shortcut: widgets and stamps in table cells are left out, where the Mac spells them as they're written for other apps.
 pub fn search_text(note: &Note, cx: &Context) -> String {
+    let opened = opened_note(note);
+    let note = opened.as_ref().unwrap_or(note);
     let mut parts = vec![display_text(note, cx)];
     parts.extend(objects(note, "links").filter_map(|l| l.get("url")?.as_str().map(str::to_string)));
     for table in objects(note, "tables") {

@@ -345,8 +345,8 @@ public struct Note: Codable, Identifiable, Equatable {
     /// The latest date stamp in the note, if it has one.
     public var latestStamp: Date? { allStamps.map(\.date).max() }
 
-    /// The files of every image the note uses, in its text or in its tables' cells.
+    /// The files of every image the note uses, in its text, its tables' cells or its checklist widgets.
     public var imageFiles: [String] {
-        images.map(\.file) + tables.flatMap { $0.content.allImages.map(\.file) }
+        images.map(\.file) + tables.flatMap { $0.content.allImages.map(\.file) } + widgets.flatMap(\.listImages)
     }
 }

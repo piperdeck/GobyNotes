@@ -9,7 +9,7 @@ use crate::places::{self, Kept};
 use crate::stack;
 use crate::view::{MARGIN, Mods, View};
 use goby_core::editor::ffi::Bound;
-use goby_core::editor::{Editor, Input, Settings};
+use goby_core::editor::{ChecklistOp, Editor, Input, Settings};
 use std::cell::RefCell;
 use goby_core::library::NoteLibrary;
 use std::rc::Rc;
@@ -50,7 +50,7 @@ pub fn settings() -> Settings {
     let mut zone = TIME_ZONE_INFORMATION::default();
     // 2: it's summer time.
     let extra = if unsafe { GetTimeZoneInformation(&mut zone) } == 2 { zone.DaylightBias } else { zone.StandardBias };
-    Settings { utc_offset_minutes: -(zone.Bias + extra), ..Default::default() }
+    Settings { utc_offset_minutes: -(zone.Bias + extra), auto_checklist_widgets: true, ..Default::default() }
 }
 
 /// What the box at the top of the note asks for.
@@ -76,10 +76,13 @@ pub enum Ask {
     Done(usize),
     /// One of the bar's buttons'.
     Bar(Button),
+    /// The menu of the checklist widget there, and its Done's.
+    Checklist(usize),
+    ChecklistDone(usize),
 }
 
 #[derive(Clone, PartialEq, Debug)]
-pub enum Command { Table(TableAct), Act(Input), Link, Key(&'static str, String), Resize(i32), Title, New, AllNotes, Star, Pin, Collapse, Archive, Trash, Close, Undo, Redo, Cut, Copy, Paste, SelectAll, Smart(Option<bool>), Uncheck(usize), Delete(usize) }
+pub enum Command { Table(TableAct), Act(Input), Link, Key(&'static str, String), Resize(i32), Title, New, AllNotes, Star, Pin, Collapse, Archive, Trash, Close, Undo, Redo, Cut, Copy, Paste, SelectAll, MakeChecklist, Checklist(usize, Input), Uncheck(usize), Delete(usize) }
 
 enum Row { Line, Do(String, Command, bool, bool), More(&'static str, Vec<Row>) }
 /// `can` it be done, and is it `ticked`.
@@ -524,10 +527,17 @@ impl NoteWindow {
         let key = |k: &str, or: &'static str| self.keys.get(k).and_then(|v| v.as_str()).unwrap_or(or).to_string();
         let fonts = || { let now = key("font", "sans"); FONTS.iter().map(|(f, name, _)| row(name, Command::Key("font", f.to_string()), true, *f == now)).collect::<Vec<_>>() };
         let colors = || { let now = key("color", "yellow"); COLORS.iter().map(|c| row(&(c[..1].to_uppercase() + &c[1..]), Command::Key("color", c.to_string()), true, *c == now)).collect::<Vec<_>>() };
-        let choice = v.ed.content.smart_checklists();
-        let smart = || Row::More("Smart Checklists", vec![row("Use Setting", Command::Smart(None), true, choice.is_none()), row("On", Command::Smart(Some(true)), true, choice == Some(true)), row("Off", Command::Smart(Some(false)), true, choice == Some(false))]);
+        let checklist = |at: usize| {
+            let on = v.has_done(at);
+            vec![row("Done Section", Command::Checklist(at, Input::Checklist { at, op: ChecklistOp::SetDone { on: !on } }), true, on), Row::Line,
+                row("Dissolve Checklist Widget", Command::Checklist(at, Input::DissolveChecklist { at }), true, false)]
+        };
+        let done = |at: usize| vec![row("Uncheck All Items", Command::Checklist(at, Input::Checklist { at, op: ChecklistOp::UncheckDone }), true, false),
+            row("Delete Checked Items", Command::Checklist(at, Input::Checklist { at, op: ChecklistOp::DeleteDone }), true, false)];
         match ask {
             Ask::Done(at) => vec![row("Uncheck All Items", Command::Uncheck(at), true, false), row("Delete Checked Items", Command::Delete(at), true, false)],
+            Ask::Checklist(at) => checklist(at),
+            Ask::ChecklistDone(at) => done(at),
             Ask::Bar(Button::Style) => styles(),
             Ask::Bar(Button::Font) => fonts(),
             Ask::Bar(Button::Color) => colors(),
@@ -537,7 +547,7 @@ impl NoteWindow {
                     row("New Note\tCtrl+N", Command::New, true, false), row("All Notes", Command::AllNotes, true, false), Row::Line,
                     row("Set Title…\tF2", Command::Title, true, false), Row::More("Text Style", styles()), Row::More("Format", formats()), Row::More("Font", fonts()),
                     Row::More("Text Size", vec![row("Bigger\tCtrl+=", Command::Resize(1), true, false), row("Smaller\tCtrl+-", Command::Resize(-1), true, false), row("Reset\tCtrl+0", Command::Resize(0), true, false)]),
-                    Row::More("Color", colors()), smart(), Row::Line,
+                    Row::More("Color", colors()), Row::Line,
                     row("Star\tCtrl+Shift+S", Command::Star, !archived, self.has_key("starred")), row("Pin\tCtrl+Shift+P", Command::Pin, true, self.kept.pinned), row("Collapse\tCtrl+Shift+M", Command::Collapse, true, self.kept.collapsed), row("Archive\tCtrl+Shift+A", Command::Archive, true, archived), row("Move to Trash", Command::Trash, true, false), Row::Line,
                     row("Close\tCtrl+W", Command::Close, true, false),
                 ]
@@ -550,9 +560,15 @@ impl NoteWindow {
                 let mut rows = vec![
                     row("Undo\tCtrl+Z", Command::Undo, v.ed.can_undo(), false), row("Redo\tCtrl+Y", Command::Redo, v.ed.can_redo(), false), Row::Line,
                     row("Cut\tCtrl+X", Command::Cut, selected && v.answer_chosen.is_none(), false), row("Copy\tCtrl+C", Command::Copy, selected, false), row("Paste\tCtrl+V", Command::Paste, clip::has(), false), Row::Line,
-                    Row::More("Text Style", styles()), Row::More("Format", formats()), row("Insert Link…\tCtrl+K", Command::Link, true, false), smart(), Row::Line,
+                    Row::More("Text Style", styles()), Row::More("Format", formats()), row("Insert Link…\tCtrl+K", Command::Link, true, false), Row::Line,
                     row("Select All\tCtrl+A", Command::SelectAll, true, false),
                 ];
+                // (The keyboard's way to a checklist's buttons.)
+                rows.push(Row::Line);
+                match v.inside() {
+                    Some(at) => { if v.done_count(at) > 0 { rows.extend(done(at)); } rows.extend(checklist(at)); }
+                    None => rows.push(row("Make Checklist Widget", Command::MakeChecklist, v.can_make_checklist(), false)),
+                }
                 if table.len() > 0 { rows.push(Row::Line); rows.extend(table); }
                 rows
             }
@@ -591,7 +607,8 @@ impl NoteWindow {
             Command::Copy => { self.copy(false)?; }
             Command::Paste => self.paste(false)?,
             Command::SelectAll => { self.view.key(VK_A, &Mods { ctrl: true, ..Default::default() })?; }
-            Command::Smart(choice) => self.view.set_smart_checklists(choice)?,
+            Command::MakeChecklist => self.view.act(Input::MakeChecklist)?,
+            Command::Checklist(at, input) => self.view.act_on_checklist(at, input)?,
             Command::Uncheck(at) => self.view.act(Input::UncheckDone { at })?,
             Command::Delete(at) => self.view.act(Input::DeleteDone { at })?,
         }
@@ -605,6 +622,8 @@ impl NoteWindow {
             // From the keyboard: under the caret.
             Ask::Menu(..) => { let (x, y, h) = self.view.caret_place(); POINT { x, y: y + h } }
             Ask::Bar(b) => return self.button_place(b).map_or(POINT::default(), |r| POINT { x: r.left, y: r.bottom + 2 }),
+            Ask::Checklist(at) | Ask::ChecklistDone(at) => self.view.checklist_parts(at).map(|p| if ask == Ask::Checklist(at) { p.dots } else { p.header.map_or(p.dots, |h| h.1) })
+                .map_or(POINT::default(), |r| POINT { x: (r.left * self.scale) as i32, y: ((r.bottom + 2.0) * self.scale) as i32 }),
             Ask::Done(at) => self.view.dots(self.view.ed.content.line_of(at)).map_or(POINT::default(), |r| POINT { x: (r.left * self.scale) as i32, y: ((r.bottom + 2.0) * self.scale) as i32 }),
         };
         unsafe { let _ = ClientToScreen(self.handle, &mut at); }

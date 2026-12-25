@@ -1,4 +1,4 @@
-> **Old spec (moved here 2026-12-04).** Superseded by [features/smart-checklists.md](../features/smart-checklists.md).
+> **Old spec (moved here 2026-12-04).** Superseded by [smart-checklists-done-sections.md](smart-checklists-done-sections.md), itself superseded by [features/checklist-widget.md](../features/checklist-widget.md).
 
 #stickler #spec
 # Smart Checklists

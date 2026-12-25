@@ -20,7 +20,8 @@ enum NoteMacro: Equatable {
     case stamp(NoteStamp.Kind)
 
     /// A table comes before a table of contents, so `:t` still offers it first.
-    static let builtIn: [NoteMacro] = NoteWidget.Kind.allCases.filter { $0 != .toc }.map { .widget($0) } + [.table, .widget(.toc)]
+    static let builtIn: [NoteMacro] = NoteWidget.Kind.allCases.filter { $0 != .toc && $0 != .checklist }.map { .widget($0) }
+        + [.table, .widget(.toc), .widget(.checklist)]
         + NoteStamp.Kind.allCases.map { .stamp($0) }
     static var all: [NoteMacro] { builtIn }
 
@@ -111,34 +112,67 @@ extension NoteTextView {
     // MARK: Working out what widgets show
 
     /// Every widget in the note, with its location.
-    var widgetAttachments: [(location: Int, attachment: WidgetAttachment)] { ownedStorage.attachments(WidgetAttachment.self) }
+    var widgetAttachments: [(location: Int, attachment: WidgetAttachment)] { noteAttachments(WidgetAttachment.self) }
+
+    /// Every attachment of type `A` in the note, with its location, in order.
+    func noteAttachments<A: NSTextAttachment>(_: A.Type) -> [(location: Int, attachment: A)] {
+        var all = ownedStorage.editedMask.isEmpty ? noteAttachmentsCache : nil
+        if all == nil {
+            all = ownedStorage.attachments(NSTextAttachment.self)
+            noteAttachmentsCache = ownedStorage.editedMask.isEmpty ? all : nil
+        }
+        return all!.compactMap { location, attachment in (attachment as? A).map { (location, $0) } }
+    }
+
+    /// Whether the attachment at `index` is laid out at the size it has now.
+    func isLaidOutToSize(_ index: Int) -> Bool {
+        guard let container = textContainer, let attachment = ownedStorage.attribute(.attachment, at: index, effectiveRange: nil) as? NSTextAttachment,
+              let cell = attachment.attachmentCell else { return false }
+        let glyph = noteLayoutManager.glyphIndexForCharacter(at: index)
+        guard glyph < noteLayoutManager.numberOfGlyphs else { return false }
+        let line = noteLayoutManager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        let size = cell.cellFrame(for: container, proposedLineFragment: line, glyphPosition: .zero, characterIndex: index).size
+        return size == noteLayoutManager.attachmentSize(forGlyphAt: glyph)
+    }
 
     /// Recomputes sums, word counts and answers, and the highlights on the numbers sums see.
-    /// Runs after every edit, since a widget can see the whole note.
-    func refreshWidgets() {
-        let found = widgetAttachments
+    /// Runs after every edit, since a widget can see the whole note. `inLists`: only what's in checklist widgets
+    /// or tables has changed, which no table of contents looks at.
+    func refreshWidgets(inLists: Bool = false) {
+        // (Looked for once: it goes over the whole note.)
+        let attachments = noteAttachments(NSTextAttachment.self)
+        let found = attachments.compactMap { location, attachment in (attachment as? WidgetAttachment).map { (location: location, attachment: $0) } }
+        let tables = attachments.compactMap { location, attachment in (attachment as? TableAttachment).map { (location, $0.block) } }
         guard !found.isEmpty || hasWidgetDecorations else { return }
         if selectedAnswer != nil { selectedAnswer = nil }
         syncCore()
-        let tocs = found.filter { $0.1.block.kind == .toc }
+        let tocs = inLists ? [] : found.filter { $0.1.block.kind == .toc }
         // Tables of contents read the objects in headings by their text, which only the editor knows.
         var objects: [Int: String] = [:]
         if !tocs.isEmpty {
-            ownedStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: ownedStorage.length), options: []) { value, run, _ in
-                guard let text = HeadingLinks.objectText(value) else { return }
-                for i in run.location..<NSMaxRange(run) { objects[i] = text }
-            }
+            for (location, attachment) in attachments { objects[location] = HeadingLinks.objectText(attachment) }
         }
-        let results = WidgetEngine.evaluate(coreNote, widgets: found.map {
+        // (Checklists are only there for sums and counts to look in.)
+        let looksInside = found.contains { [.sum, .count].contains($0.1.block.kind) }
+        var results = WidgetEngine.evaluate(coreNote, widgets: found.filter {
+            $0.1.block.kind == .checklist ? looksInside : $0.1.block.kind == .toc ? !inLists : true
+        }.map {
             WidgetEngine.Widget(location: $0.0, kind: $0.1.block.kind, direction: $0.1.block.direction,
-                                count: $0.1.block.count, math: $0.1.block.math, sum: $0.1.block.sum, json: $0.1.block.json)
-        }, tables: Dictionary(tableAttachments.map { ($0.0, $0.1.block.content.cells) },
+                                count: $0.1.block.count, math: $0.1.block.math, sum: $0.1.block.sum, json: $0.1.block.json,
+                                doneFolded: $0.1.block.kind == .checklist && ownedStorage.attribute(.stCollapsed, at: $0.0, effectiveRange: nil) != nil)
+        }, tables: Dictionary(tables.map { ($0.0, $0.1.content.cells) },
                               uniquingKeysWith: { a, _ in a }),
-           headingCells: Dictionary(tableAttachments.map { ($0.0, $0.1.block.content.headingCells) }, uniquingKeysWith: { a, _ in a }),
+           headingCells: Dictionary(tables.map { ($0.0, $0.1.content.headingCells) }, uniquingKeysWith: { a, _ in a }),
            folded: foldedRanges, objects: objects)
+        if inLists {
+            results.headings = widgetResults.headings
+            results.tocCurrent = widgetResults.tocCurrent
+            for (location, attachment) in found where attachment.block.kind == .toc { results.displays[location] = widgetResults.displays[location] }
+        }
 
         var changed: [Int] = []
-        for (location, attachment) in found {
+        // (A checklist shows its own view, and sizes itself.)
+        for (location, attachment) in found where attachment.block.kind != .checklist {
             let display = results.displays[location]
             if attachment.block.display != display {
                 attachment.block.display = display
@@ -158,11 +192,12 @@ extension NoteTextView {
                        "The core's headings differ from the editor's")
                 #endif
                 guard block.toc != entries || block.tocCurrent != current else { continue }
+                let looksSame = block.tocCurrent == current
                 let resized = block.toc.count != entries.count
                     || zip(block.toc, entries).contains { $0.level != $1.level || $0.text != $1.text }
                 block.toc = entries
                 block.tocCurrent = current
-                if resized { changed.append(location) } else { redrawn.append(location) }
+                if resized { changed.append(location) } else if !looksSame { redrawn.append(location) }
             }
         }
 
@@ -198,24 +233,30 @@ extension NoteTextView {
         noteLayoutManager.mathAnswers = Dictionary(results.answers.filter { $0.location >= 0 && $0.location < length }
             .map { ($0.location, $0.text) }, uniquingKeysWith: { a, _ in a })
         hasWidgetDecorations = !found.isEmpty
-        let unchanged = widgetResults == results
+        // (Chips are redrawn by themselves: the headings after an edit move, and a count may change, on every keystroke.)
+        var before = widgetResults
+        (before.headings, before.tocCurrent, before.displays, before.values) = (results.headings, results.tocCurrent, results.displays, results.values)
+        let unchanged = before == results
         widgetResults = results
         noteLayoutManager.answerSums = results.answerSums
         // The hovered sum may have moved.
         let oldHover = noteLayoutManager.hoveredSum
         noteLayoutManager.hoveredSum = hoveredSum.flatMap { sum in found.first { $0.1.block === sum }?.0 }
         updateSystemMathCompletion()
-        updateClipboardWatch()
+        updateClipboardWatch(known: found.filter { $0.1.block.kind == .paste }.count + tables.reduce(0) { $0 + $1.1.content.pasteWidgets.count })
+        refreshChecklistHighlights()
 
         // A chip whose value changed may have changed width.
-        for location in changed {
+        let resized = changed.filter { !isLaidOutToSize($0) }
+        redrawn += changed.filter { !resized.contains($0) }
+        for location in resized {
             noteLayoutManager.invalidateLayout(forCharacterRange: NSRange(location: location, length: 1), actualCharacterRange: nil)
         }
         for location in redrawn {
             noteLayoutManager.invalidateDisplay(forCharacterRange: NSRange(location: location, length: 1))
         }
         // Redrawing the whole view lays out what's visible again, so only when something widgets show changed.
-        if !changed.isEmpty || !unchanged || oldHover != noteLayoutManager.hoveredSum { needsDisplay = true }
+        if !resized.isEmpty || !unchanged || oldHover != noteLayoutManager.hoveredSum { needsDisplay = true }
     }
 
     /// Where the room for `answer` goes (the line's last character that isn't a space, its
@@ -254,6 +295,7 @@ extension NoteTextView {
         needsDisplay = true
         // Numbers in tables are highlighted by their tables.
         for (_, attachment) in tableAttachments { tableView(for: attachment.block)?.needsDisplay = true }
+        refreshChecklistHighlights()
     }
 
     // MARK: Changing direction
@@ -886,6 +928,7 @@ final class CountOptionsEditor: NSViewController {
     private let ignoreCode = NSButton(checkboxWithTitle: "Ignore code", target: nil, action: nil)
     private let ignoreCollapsed = NSButton(checkboxWithTitle: "Ignore collapsed sections", target: nil, action: nil)
     private let ignoreTables = NSButton(checkboxWithTitle: "Ignore tables", target: nil, action: nil)
+    private let ignoreChecklistWidgets = NSButton(checkboxWithTitle: "Ignore checklist widgets", target: nil, action: nil)
 
     static let cheatSheetURL = URL(string: "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Regular_expressions/Cheatsheet")!
 
@@ -902,7 +945,7 @@ final class CountOptionsEditor: NSViewController {
     override func loadView() {
         mode.addItems(withTitles: NoteWidget.CountOptions.Mode.allCases.map(\.title))
         for control in [mode, whitespace, punctuation, blankLines, pattern, ignoreCase,
-                        ignoreHeadings, ignoreCode, ignoreCollapsed, ignoreTables] as [NSControl] {
+                        ignoreHeadings, ignoreCode, ignoreCollapsed, ignoreTables, ignoreChecklistWidgets] as [NSControl] {
             control.target = self
             control.action = #selector(changed(_:))
         }
@@ -921,7 +964,7 @@ final class CountOptionsEditor: NSViewController {
         let top = NSStackView(views: [mode, direction])
         top.spacing = 8
         let views: [NSView] = [top, pattern, cheatSheet, whitespace, punctuation, blankLines, ignoreCase,
-                               ignoreHeadings, ignoreCode, ignoreCollapsed, ignoreTables]
+                               ignoreHeadings, ignoreCode, ignoreCollapsed, ignoreTables, ignoreChecklistWidgets]
         let (container, stack) = Self.popoverContent(views, spacing: 6)
         stack.setCustomSpacing(12, after: top)
         stack.setCustomSpacing(10, after: cheatSheet)
@@ -938,7 +981,8 @@ final class CountOptionsEditor: NSViewController {
         for (box, on) in [(whitespace, options.whitespace), (punctuation, options.punctuation),
                           (blankLines, options.blankLines), (ignoreCase, options.ignoreCase),
                           (ignoreHeadings, options.ignoreHeadings), (ignoreCode, options.ignoreCode),
-                          (ignoreCollapsed, options.ignoreCollapsed), (ignoreTables, options.ignoreTables)] {
+                          (ignoreCollapsed, options.ignoreCollapsed), (ignoreTables, options.ignoreTables),
+                          (ignoreChecklistWidgets, options.ignoreChecklistWidgets)] {
             box.state = on ? .on : .off
         }
         if pattern.currentEditor() == nil { pattern.stringValue = options.pattern }
@@ -965,6 +1009,7 @@ final class CountOptionsEditor: NSViewController {
         options.ignoreCode = ignoreCode.state == .on
         options.ignoreCollapsed = ignoreCollapsed.state == .on
         options.ignoreTables = ignoreTables.state == .on
+        options.ignoreChecklistWidgets = ignoreChecklistWidgets.state == .on
         refresh()
         onChange(options)
     }
@@ -991,6 +1036,7 @@ final class SumOptionsEditor: NSViewController {
     private let code = NSButton(checkboxWithTitle: "Ignore code", target: nil, action: nil)
     private let collapsed = NSButton(checkboxWithTitle: "Ignore collapsed sections", target: nil, action: nil)
     private let tables = NSButton(checkboxWithTitle: "Ignore tables", target: nil, action: nil)
+    private let checklists = NSButton(checkboxWithTitle: "Ignore checklist widgets", target: nil, action: nil)
     private let quotes = NSButton(checkboxWithTitle: "Ignore quoted text", target: nil, action: nil)
 
     init(options: NoteWidget.SumOptions, direction: NoteWidget.Direction = .both,
@@ -1012,7 +1058,7 @@ final class SumOptionsEditor: NSViewController {
     }
 
     override func loadView() {
-        for control in [endOfLine, everything, headings, code, collapsed, tables, quotes] {
+        for control in [endOfLine, everything, headings, code, collapsed, tables, checklists, quotes] {
             control.target = self
             control.action = #selector(changed(_:))
         }
@@ -1025,7 +1071,7 @@ final class SumOptionsEditor: NSViewController {
         modes.alignment = .leading
         modes.spacing = 3
         modes.setCustomSpacing(10, after: endDetail)
-        let ignores = NSStackView(views: [headings, code, collapsed, tables, quotes])
+        let ignores = NSStackView(views: [headings, code, collapsed, tables, checklists, quotes])
         ignores.orientation = .vertical
         ignores.alignment = .leading
         ignores.spacing = 6
@@ -1044,7 +1090,7 @@ final class SumOptionsEditor: NSViewController {
         endOfLine.state = options.endOfLine ? .on : .off
         everything.state = options.endOfLine ? .off : .on
         for (box, on) in [(headings, options.ignoreHeadings), (code, options.ignoreCode), (collapsed, options.ignoreCollapsed),
-                          (tables, options.ignoreTables), (quotes, options.ignoreQuotes)] {
+                          (tables, options.ignoreTables), (checklists, options.ignoreChecklistWidgets), (quotes, options.ignoreQuotes)] {
             box.state = on ? .on : .off
         }
     }
@@ -1056,6 +1102,7 @@ final class SumOptionsEditor: NSViewController {
         options.ignoreCode = code.state == .on
         options.ignoreCollapsed = collapsed.state == .on
         options.ignoreTables = tables.state == .on
+        options.ignoreChecklistWidgets = checklists.state == .on
         options.ignoreQuotes = quotes.state == .on
         refresh()
         onChange(options)

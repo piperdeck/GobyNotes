@@ -14,9 +14,12 @@ public enum WidgetEngine {
         public var sum: NoteWidget.SumOptions = .init()
         /// Its JSON as its file has it, when there's more to it than the above (a `:paste`'s options, an unknown kind's name).
         public var json: String?
+        /// For a checklist, whether its Done is folded away.
+        public var doneFolded = false
 
         public init(location: Int, kind: NoteWidget.Kind, direction: NoteWidget.Direction, count: NoteWidget.CountOptions = .words,
-                    math: NoteWidget.MathOptions = .init(), sum: NoteWidget.SumOptions = .init(), json: String? = nil) {
+                    math: NoteWidget.MathOptions = .init(), sum: NoteWidget.SumOptions = .init(), json: String? = nil, doneFolded: Bool = false) {
+            self.doneFolded = doneFolded
             self.json = json
             self.location = location
             self.kind = kind
@@ -94,6 +97,11 @@ public enum WidgetEngine {
         public var range: NSRange
         /// Where each sum that saw it is.
         public var sums: [Int]
+
+        public init(range: NSRange, sums: [Int]) {
+            self.range = range
+            self.sums = sums
+        }
     }
 
     public struct Answer: Equatable {
@@ -109,7 +117,7 @@ public enum WidgetEngine {
 extension WidgetEngine.Widget {
     /// The widget as a note file has it (format/NoteFormat.md, "Widget"), for the core.
     public var coreInput: WidgetInput {
-        if let json { return WidgetInput(location: UInt32(location), json: json) }
+        if let json { return WidgetInput(location: UInt32(location), json: json, doneFolded: doneFolded) }
         var object: [String: Any] = ["kind": kind.rawValue, "direction": direction.rawValue]
         func add<T: Encodable>(_ key: String, _ value: T) {
             if let data = try? JSONEncoder().encode(value), let json = try? JSONSerialization.jsonObject(with: data) { object[key] = json }

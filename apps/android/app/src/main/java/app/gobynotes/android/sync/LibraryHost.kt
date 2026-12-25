@@ -48,7 +48,7 @@ class LibraryHost(
     private fun stayAttached() = Library.stayAttached()
 
     companion object {
-        /** Every image a note uses: its own, and its tables' cells'. */
+        /** Every image a note uses: its own, its tables' cells' and its checklist widgets'. */
         fun imageFiles(note: Note): List<String> {
             val found = mutableListOf<String>()
             fun scan(e: JsonElement?) {
@@ -58,7 +58,7 @@ class LibraryHost(
                     else -> {}
                 }
             }
-            scan(note.json["images"]); scan(note.json["tables"])
+            scan(note.json["images"]); scan(note.json["tables"]); scan(note.json["widgets"])
             return found
         }
 

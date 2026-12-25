@@ -549,7 +549,7 @@ impl NoteEditor {
         use goby_core::table_paste::CellSpot;
         let c = &self.editor.content;
         let inputs: Vec<WidgetInput> = c.objects.iter().filter(|(_, o)| o.list == "widgets")
-            .map(|(at, o)| WidgetInput { location: *at as u32, json: serde_json::Value::Object(o.json.clone()).to_string() }).collect();
+            .map(|(at, o)| WidgetInput { location: *at as u32, json: serde_json::Value::Object(o.json.clone()).to_string(), done_folded: c.lines[c.line_of(*at)].folded }).collect();
         if inputs.is_empty() { return Vec::new(); }
         let folded: Vec<TextSpan> = self.editor.fold_sections().iter().map(|s| s.hidden.into()).collect();
         // Cells' text, for sums and counts that look in tables.

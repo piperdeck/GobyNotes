@@ -279,6 +279,7 @@ enum MainMenu {
             item("Bulleted List", #selector(NoteTextView.toggleBulletList(_:)), "7", [.command, .shift]),
             item("Numbered List", #selector(NoteTextView.toggleNumberedList(_:)), "8", [.command, .shift]),
             item("Checklist", #selector(NoteTextView.toggleChecklist(_:)), "l", [.command, .shift]),
+            item("Make Checklist Widget", #selector(NoteTextView.toggleChecklistWidget(_:)), "", []),
             item("Quote", #selector(NoteTextView.toggleQuote(_:)), "'"),
         ]
     }

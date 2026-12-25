@@ -123,7 +123,7 @@ final class DoneCell: NSTextAttachmentCell {
         draw(cellFrame, font: WidgetCell.font(at: charIndex, in: layoutManager))
     }
 
-    private func draw(_ rect: NSRect, font: NSFont) {
+    func draw(_ rect: NSRect, font: NSFont) {
         let text = label(font)
         // The label sits on the line's baseline, like the text around it.
         let baseline = Self.baseline(inCell: rect, font: font)

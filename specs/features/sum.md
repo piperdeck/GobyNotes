@@ -21,3 +21,4 @@ A `sum` widget with a `sum` options object. See `format/NoteFormat.md`.
 - 2026-11-28 — Options for Everything or End of line, and ignoring tables, backticks and quotes; highlighting the numbers added up; math answers count.
 - 2026-12-03 — Up & Down by default; ignoring headings and folded sections.
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
+- 2026-12-25 — Ignore Checklist Widgets, off by default. It skips [checklist widgets](checklist-widget.md) only, not checklist lines.

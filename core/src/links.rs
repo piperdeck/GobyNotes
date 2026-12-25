@@ -1,5 +1,5 @@
 //! The links table (specs/features/linked-from.md, "How the core keeps it"): for each note, the notes and headings it
-//! links to, from its `links` and its tables' `links`, and the other way round, which notes link to each. Worked out on
+//! links to, from its `links` and its tables' and checklist widgets' `links`, and the other way round, which notes link to each. Worked out on
 //! the device from the notes it has, and never stored: rebuilding it from the notes in memory takes a few milliseconds
 //! for thousands of notes (`tests/library.rs`, `the_links_table_is_quick_to_build`).
 
@@ -50,12 +50,15 @@ pub fn targets(id: &str, note: &Note) -> BTreeSet<Target> {
         .filter_map(|l| l.get("url")?.as_str().and_then(LinkTarget::parse)).collect::<Vec<_>>();
     let mut all = urls(note.get("links"));
     for t in note.get("tables").and_then(Json::as_array).into_iter().flatten() { all.extend(urls(t.get("links"))); }
+    for w in note.get("widgets").and_then(Json::as_array).into_iter().flatten() { all.extend(urls(w.get("content").and_then(|c| c.get("links")))); }
     all.into_iter().filter(|t| !t.note.eq_ignore_ascii_case(id)).map(|t| (t.note, t.anchor)).collect()
 }
 
 /// What a link to a note shows of it: whether it's trashed, its title, and its anchored headings' text. When this
 /// changes, the notes linking to it redraw their chips.
 pub fn shown(note: &Note) -> (bool, String, Vec<(String, String)>) {
+    let opened = crate::editor::opened_note(note);
+    let note = opened.as_ref().unwrap_or(note);
     let plain = Context { stamp: Box::new(|d, _| d.to_string()), link_target: Box::new(|_| None) };
     let text = display::display_text(note, &plain);
     let lines: Vec<&str> = text.split('\n').collect();

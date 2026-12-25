@@ -73,9 +73,10 @@ impl Editor {
 
     fn work_out(&self) -> Results {
         let c = &self.content;
-        let found: Vec<Widget> = c.objects.iter().filter(|(_, o)| o.list == "widgets")
+        // (Asked for with each keystroke, so without reading what other widgets hold.)
+        let found: Vec<Widget> = c.objects.iter().filter(|(_, o)| o.list == "widgets" && matches!(o.json.get("kind").and_then(Json::as_str), Some("math" | "end")))
             .map(|(at, o)| Widget::from_json(*at, &Json::Object(o.json.clone())))
-            .filter(|w| matches!(w.kind, Kind::Math | Kind::End)).collect();
+            .collect();
         if !found.iter().any(|w| w.kind == Kind::Math) { return Results::default(); }
         // Line breaks inside a line are spaces to math, as to every widget.
         let text = c.text.iter().map(|ch| if *ch == super::content::LINE_BREAK { ' ' as u16 } else { *ch }).collect();

@@ -127,6 +127,167 @@ class NoteEditText(context: Context) : EditText(context) {
     var isBound = false
         private set
     private var sentSettings: EditSettings? = null
+
+    // MARK: Checklist widgets
+
+    /** The checklist widget this is the list of, or shows what's Done of. */
+    var checklist: ChecklistView? = null
+    var doneOf: ChecklistView? = null
+    /** Each checklist widget's view, by its object. */
+    val checklists = LinkedHashMap<ObjectSpan, ChecklistView>()
+    /** Its ⋮ button, and its Done's. */
+    var onChecklistOptions: (ChecklistView) -> Unit = {}
+    var onDoneOptions: (ChecklistView) -> Unit = {}
+    /** The note's text or one of its lists' has taken the keyboard. */
+    var onEditing: (NoteEditText) -> Unit = {}
+    private val page get() = parent as? NotePage
+
+    /** The end of the text, as the core has it. */
+    val lastPlace get() = text?.let(::coreLength) ?: 0
+
+    /** The editor whose text `span` is in: the note's, or a checklist widget's. */
+    fun owner(span: ObjectSpan): NoteEditText =
+        checklists.values.flatMap { listOf(it.list, it.done) }.firstOrNull { (it.text?.getSpanStart(span) ?: -1) >= 0 } ?: this
+
+    fun checklistAt(at: Int): ChecklistView? = spanAt(at)?.let { checklists[it] }
+
+    /** The list being typed in, if one is. */
+    val editingChecklist get() = checklists.values.firstOrNull { it.list.isFocused }
+
+    /** Makes, brings up to date and takes away the checklist widgets' views, after a change to the text. */
+    private fun updateChecklists() {
+        val e = text ?: return
+        if (checklist != null || doneOf != null || editor == null) return
+        val found = e.getSpans(0, e.length, ObjectSpan::class.java).filter { it.obj.isChecklist }
+        if (found.isEmpty() && checklists.isEmpty()) return
+        for (gone in checklists.keys - found.toSet()) checklists.remove(gone)?.let { view ->
+            // Its text goes with it, so the keyboard moves on to the note first.
+            if (view.list.isFocused || view.done.isFocused) requestFocus()
+            page?.removeView(view)
+            view.list.close()
+        }
+        for (span in found) {
+            val view = checklists[span]
+            if (view != null) { view.update(); continue }
+            val list = editor?.checklistEditor(e.getSpanStart(span).toUInt()) ?: continue
+            ChecklistView(span, this, list).let { checklists[span] = it; page?.addView(it) }
+        }
+        fitChecklists()
+        page?.requestLayout()
+    }
+
+    /** Has each checklist widget's line as tall as its view. Returns whether any changed. */
+    fun fitChecklists(): Boolean {
+        val e = text ?: return false
+        var changed = false
+        for ((span, view) in checklists) {
+            val height = view.heightAt(renderer.blockWidth())
+            val at = e.getSpanStart(span)
+            if (span.height == height || at < 0) continue
+            span.height = height
+            changed = true
+            val was = applying
+            applying = true
+            e.removeSpan(span); e.setSpan(span, at, at + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            applying = was
+        }
+        return changed
+    }
+
+    /** Gives the checklist widgets the note's look and settings, after they're set. */
+    fun styleChecklists() { for (view in checklists.values) view.takeStyle() }
+
+    /** Looks and behaves as `note` does. Only what changed is set: setting any of it lays the text out again. */
+    fun takeStyle(note: NoteEditText) {
+        readOnly = note.readOnly || doneOf != null
+        if (readOnly && keyListener != null) keyListener = null
+        else if (!readOnly && inputType != note.inputType) inputType = note.inputType
+        if (currentTextColor != note.currentTextColor) setTextColor(note.currentTextColor)
+        if (typeface != note.typeface) typeface = note.typeface
+        if (textSize != note.textSize) setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, note.textSize)
+        if (lineSpacingExtra != note.lineSpacingExtra) setLineSpacing(note.lineSpacingExtra, 1f)
+        highlightColor = note.highlightColor
+        highlight = note.highlight
+        stampFormat = note.stampFormat
+        renderer.noteTitle = note.renderer.noteTitle
+        autoPairs = note.autoPairs
+        aliases = note.aliases
+        widgetChar = note.widgetChar
+        if (renderer.colors != note.renderer.colors) { renderer.colors = note.renderer.colors; restyle() }
+    }
+
+    /** What happens in a list is the note's to answer. */
+    fun forwardTo(note: NoteEditText) {
+        onSelection = { note.onSelection?.invoke() }
+        onLinkTap = { note.onLinkTap(it) }
+        onStampTap = { note.onStampTap(it) }
+        onObjectLongPress = { note.onObjectLongPress(it) }
+        onLinkShortcut = { note.onLinkShortcut() }
+        onPasteURL = { note.onPasteURL(it) }
+    }
+
+    override fun onFocusChanged(focused: Boolean, direction: Int, previouslyFocusedRect: android.graphics.Rect?) {
+        super.onFocusChanged(focused, direction, previouslyFocusedRect)
+        if (focused) (checklist?.note ?: this).let { it.onEditing(this) }
+    }
+
+    /** Shows `whole`, all of a list's text, in place of what's there. */
+    fun showAll(whole: TextChange) {
+        applying = true
+        try {
+            setText(NoteText(""), BufferType.EDITABLE)
+            make(text!!, whole)
+        } finally { applying = false }
+        reloadCore()
+        restyle()
+        verifyCore()
+    }
+
+    /** Shows a widget's Done, its lines that aren't done themselves faded. */
+    fun showDone(info: uniffi.goby_core.DoneInfo) {
+        val starts = ArrayList<Int>().apply { add(0); info.whole.text.forEachIndexed { i, c -> if (c == '\n') add(i + 1) } }
+        renderer.faded = starts.zip(info.rows).filter { it.second.context }.map { it.first }.toSet()
+        showAll(info.whole)
+    }
+
+    /** Shows and edits what `list`, the editor of a checklist widget's list, holds. */
+    fun loadList(list: NoteEditor) {
+        editor = list
+        showAll(list.whole())
+    }
+
+    /** Goes out of the list, to the line after the widget (at its start) or the one before (at its end). Where there's no
+     * text there, an empty line is made; another checklist widget is gone into instead (as the Mac's `leaveBlock`). */
+    private fun leaveChecklist(below: Boolean) {
+        val view = checklist ?: return
+        val note = view.note
+        val e = note.text ?: return
+        val at = view.at
+        if (at < 0) return
+        fun isBlock(i: Int) = i < e.length && (note.isLineBlock(i) || note.spanAt(i)?.obj is Obj.Image)
+        val (line, caret) = if (below) {
+            val next = NoteContent.lineEnd(e, at)
+            if (next <= at + 1) null to at + 1 else next to next
+        } else {
+            val start = NoteContent.lineStart(e, at)
+            if (start == 0) null to 0 else NoteContent.lineStart(e, start - 1).let { it to start - 1 }
+        }
+        line?.let(note::checklistAt)?.let { return it.enter(fromAbove = below) }
+        note.requestFocus()
+        if (line != null && !isBlock(line)) { note.setSelection(caret); return }
+        // A line to type on, between the two.
+        val between = if (below) line ?: caret else NoteContent.lineStart(e, at)
+        note.viewEdit { note.text!!.insert(between, "\n") }
+        note.setSelection(if (below && line == null) between + 1 else between)
+    }
+
+    /** Whether the caret is on the text's first line on screen, or its last. */
+    private fun caretIsAt(top: Boolean): Boolean {
+        val l = layout ?: return false
+        val line = l.getLineForOffset(selectionStart)
+        return if (top) line == 0 else line == l.getLineForOffset(lastPlace)
+    }
+
     /** In a debug build, where the core's answers and the Kotlin parsers' differed, or the core's note and the view's
      * ([checkCore], [verifyCore]). */
     val coreMismatches = ArrayList<String>()
@@ -142,6 +303,8 @@ class NoteEditText(context: Context) : EditText(context) {
         // Room in the left margin for folding chevrons, and on the right for the caret and letters that lean past their
         // width, which would otherwise be cut off at the edge.
         setPadding((density * 24).toInt(), paddingTop, (density * 8).toInt(), paddingBottom)
+        // Taller than the screen, it would be scrolled to its top or bottom as it's chosen.
+        revealOnFocusHint = false
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
         setHorizontallyScrolling(false)
         addTextChangedListener(object : TextWatcher {
@@ -203,6 +366,12 @@ class NoteEditText(context: Context) : EditText(context) {
         verifyCore()
     }
 
+    /** The cursor in a list, for the core to keep in place through a change from elsewhere. */
+    private fun listCursor(): Pair<UInt?, List<uniffi.goby_core.CellCaret>> {
+        val view = editingChecklist ?: return null to emptyList()
+        return view.at.toUInt() to view.list.selection().map { uniffi.goby_core.CellCaret(0u, 0u, it) }
+    }
+
     fun content(base: Note): Note = NoteContent.note(base, text!!)
 
     /**
@@ -218,7 +387,7 @@ class NoteEditText(context: Context) : EditText(context) {
             // typed here is in the documents already.
             trace("from elsewhere: catching up, composing ${composing(text!!)}")
             val scroll = shownTop
-            val result = try { ed.catchUp(selection(), null, emptyList()) } catch (e: Exception) { return load(note) }
+            val result = try { listCursor().let { (at, cells) -> ed.catchUp(selection(), at, cells) } } catch (e: Exception) { return load(note) }
             apply(result, selection())
             scrollNoteTo(scroll)
             return
@@ -230,7 +399,7 @@ class NoteEditText(context: Context) : EditText(context) {
         }
         trace("from elsewhere: ${coreLength(text!!)} → ${incoming.text.length} characters, typed again ${typed?.let { "${it.text.length} at ${it.start}" } ?: "none"}, composing ${composing(text!!)}")
         val scroll = shownTop
-        val result = try { ed.receive(incoming.encode(), selection(), null, emptyList()) } catch (e: Exception) { return load(note) }
+        val result = try { listCursor().let { (at, cells) -> ed.receive(incoming.encode(), selection(), at, cells) } } catch (e: Exception) { return load(note) }
         apply(result, selection())
         scrollNoteTo(scroll)
     }
@@ -280,6 +449,7 @@ class NoteEditText(context: Context) : EditText(context) {
         checkCore()
         // Spans changed size: lay the text out again.
         if (changed) requestLayout()
+        updateChecklists()
         invalidate()
     }
 
@@ -386,7 +556,9 @@ class NoteEditText(context: Context) : EditText(context) {
         numberedFormats = NumberedLists.coreDefaults,
         widgetChar = widgetChar,
         widgetAliases = aliases.flatMap { (name, list) -> list.map { WidgetAlias(it, name) } }.sortedWith(compareBy({ it.name }, { it.alias })),
-        smartChecklists = smartChecklists,
+        // An old Done section, in a note this device can't make a widget of, stays as it is.
+        smartChecklists = text?.let { e -> e.getSpans(0, e.length, ObjectSpan::class.java).any { it.obj is Obj.Check } } == true,
+        autoChecklistWidgets = autoChecklistWidgets,
     )
 
     /** Gives the core the settings, if any has changed, making whatever the note needs for them (smart checklists). */
@@ -417,6 +589,12 @@ class NoteEditText(context: Context) : EditText(context) {
         val ed = editor ?: return null
         if (readOnly) return null
         val sent = at?.let { listOf(TextSpan(it.location.toUInt(), it.length.toUInt())) } ?: selection()
+        checklist?.let { view ->
+            val step = view.input(input, sent) ?: return null
+            if (step.inside) apply(step.list, sent)
+            view.took(step)
+            return step.list
+        }
         val result = ed.input(input, sent)
         apply(result, sent)
         return result
@@ -424,7 +602,7 @@ class NoteEditText(context: Context) : EditText(context) {
 
     /** Makes the changes an edit gave, and puts the selection where it says (unless `select` is false). `sent`: the
      * selection the edit was made at, which the view keeps when the edit leaves it be. */
-    private fun apply(result: EditResult, sent: List<TextSpan>? = null, select: Boolean = true) {
+    internal fun apply(result: EditResult, sent: List<TextSpan>? = null, select: Boolean = true) {
         val e = text ?: return
         if (result.changes.isNotEmpty()) {
             applying = true
@@ -435,6 +613,8 @@ class NoteEditText(context: Context) : EditText(context) {
             val s = result.selection[0]
             val a = s.location.toInt().coerceIn(0, e.length)
             setSelection(a, (a + s.length.toInt()).coerceIn(a, e.length))
+            // The caret goes in a checklist widget (one just made, or one an undo was in).
+            if (result.cells.isNotEmpty()) checklistAt(a)?.focus(result.cells.map { it.span })
         }
         if (EditEffect.BEEP in result.effects) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         verifyCore()
@@ -446,10 +626,24 @@ class NoteEditText(context: Context) : EditText(context) {
     private fun make(e: Editable, c: TextChange) {
         if (tracing) trace("core: at ${c.location} ${c.length} → ${c.text.replace("\n", "⏎")} lines ${c.lines.map { "${it.style}${if (it.folded) " folded" else ""}" }}")
         val at = c.location.toInt()
+        if (takeChecklist(e, at, c)) return
         if (c.length > 0u || c.text.isNotEmpty()) e.replace(at, at + c.length.toInt(), c.text)
         give(e, at, c)
         giveLines(e, at, at + c.text.length, c.lines)
         NoteContent.tidyTrailer(e)
+    }
+
+    /** Whether a change is only to what a checklist widget holds, which is then its object's: the text stays as it is, so
+     * the note isn't laid out again. */
+    private fun takeChecklist(e: Editable, at: Int, c: TextChange): Boolean {
+        if (c.length != 1u || c.text != "\uFFFC" || c.marks.isNotEmpty() || c.lines.size != 1) return false
+        val span = spanAt(at)?.takeIf { it.obj.isChecklist } ?: return false
+        val o = c.objects.singleOrNull()?.takeIf { it.list == "widgets" } ?: return false
+        val new = Obj.Widget(Json.parseToJsonElement(o.json).jsonObject)
+        val (was, now) = lineInfo(e, NoteContent.lineStart(e, at)) to c.lines[0]
+        if (!new.isChecklist || parsed(was.style) != parsed(now.style) || parsed(was.anchor) != parsed(now.anchor) || was.folded != now.folded) return false
+        span.obj = new
+        return true
     }
 
     /** Gives the change's text, at `at` in the view, exactly its formatting and objects. */
@@ -554,6 +748,10 @@ class NoteEditText(context: Context) : EditText(context) {
     private fun recordEdit(at: Int, old: Int, new: Int, before: List<TextSpan>, how: RecordedEdit = RecordedEdit.STEP) {
         val ed = editor ?: return
         val e = text ?: return
+        checklist?.let { view ->
+            changed()
+            return view.record(at, old, fragment(e, at, at + new), lineInfos(e, Span(at, new)), before, selection(), how)
+        }
         ed.record(at.toUInt(), old.toUInt(), fragment(e, at, at + new), lineInfos(e, Span(at, new)), before, selection(), how, emptyList(), emptyList())
         changed()
         verifyCore()
@@ -578,18 +776,9 @@ class NoteEditText(context: Context) : EditText(context) {
         recordEdit(start, end - start + (was.length - now.length), end - start, before)
     }
 
-    // MARK: Smart checklists
-
-    /** Smart checklists on for this note (its own setting, or the app's): checked items move to a Done section, which
-     * the core keeps in order. Turning them off puts the checked items back. */
-    var smartChecklists = false
-        set(value) {
-            if (field == value) return
-            field = value
-            val ed = editor ?: return
-            sentSettings = coreSettings()
-            apply(ed.setSmartChecklists(value, selection()))
-        }
+    /** Giving lines the checklist style, or pasting them, makes a checklist widget of them (Settings). */
+    var autoChecklistWidgets = true
+        set(value) { if (field != value) { field = value; updateSettings() } }
 
     // MARK: Typing
 
@@ -619,7 +808,7 @@ class NoteEditText(context: Context) : EditText(context) {
         val r = Span(start + a, old.length - a - z)
         val t = new.substring(a, new.length - z)
         val now = android.os.SystemClock.uptimeMillis()
-        if (now - lastTyped > 1000) ed.breakRun()
+        if (now - lastTyped > 1000) (checklist?.note?.editor ?: ed).breakRun()
         lastTyped = now
         if (r.length == 0 && t.isEmpty()) {
             // Only sent again: the characters keep what they had.
@@ -639,9 +828,11 @@ class NoteEditText(context: Context) : EditText(context) {
             else -> EditInput.Type(t, null) to r
         }
         val sent = listOf(TextSpan(at.location.toUInt(), at.length.toUInt()))
-        val result = ed.input(input, sent)
+        // In a checklist widget's list, the edit is the note's too, once this text has its part.
+        val step = checklist?.let { it.input(input, sent) ?: return }
+        val result = step?.list ?: ed.input(input, sent)
         val c = result.changes.singleOrNull()
-        if (c != null && c.location.toInt() == r.location && c.length.toInt() == r.length && c.text == t) {
+        if (step?.inside != false && c != null && c.location.toInt() == r.location && c.length.toInt() == r.length && c.text == t) {
             applying = true
             try {
                 copySpans(k, start, count, 0, a)
@@ -654,13 +845,17 @@ class NoteEditText(context: Context) : EditText(context) {
             verifyCore()
             onHistory()
             onSelection?.invoke()
+            // Deleting the line beside a checklist widget goes into its list.
+            if (result.cells.isNotEmpty()) result.selection.firstOrNull()?.let { checklistAt(it.location.toInt()) }?.focus(result.cells.map { it.span })
         } else {
             applying = true
             try { takeBack(e, k, start, count) } finally { applying = false }
+            if (step?.inside == false) { changed(); checklist?.took(step); return }
             apply(result, null)
             // An edit that came to nothing leaves the selection where it was.
             if (result.changes.isEmpty() && result.selection.isEmpty()) setSelection(k.selStart.coerceIn(0, e.length), k.selEnd.coerceIn(0, e.length))
         }
+        if (step != null) checklist?.took(step)
     }
 
     /** Gives `n` characters the keyboard sent again, from `offset` in what it replaced (now at `start`), the formatting
@@ -704,19 +899,23 @@ class NoteEditText(context: Context) : EditText(context) {
 
     /** Called when what can be undone or redone changes. */
     var onHistory: () -> Unit = {}
-    val canUndo get() = editor?.canUndo() == true
-    val canRedo get() = editor?.canRedo() == true
+    val canUndo: Boolean get() = (checklist?.note?.editor ?: editor)?.canUndo() == true
+    val canRedo: Boolean get() = (checklist?.note?.editor ?: editor)?.canRedo() == true
 
     fun undo() = history(redo = false)
     fun redo() = history(redo = true)
 
     private fun history(redo: Boolean) {
+        checklist?.let { return it.note.history(redo) }
         val ed = editor ?: return
         if (readOnly || !(if (redo) ed.canRedo() else ed.canUndo())) return
         // The keyboard's word in progress is over: what it was composing may not be there any more.
-        text?.let { BaseInputConnection.removeComposingSpans(it) }
-        apply(if (redo) ed.redo() else ed.undo())
-        context.getSystemService(InputMethodManager::class.java)?.restartInput(this)
+        val typing = editingChecklist?.list
+        (typing ?: this).text?.let { BaseInputConnection.removeComposingSpans(it) }
+        val result = if (redo) ed.redo() else ed.undo()
+        if (typing != null && result.cells.isEmpty()) requestFocus()
+        apply(result)
+        context.getSystemService(InputMethodManager::class.java)?.restartInput(editingChecklist?.list ?: this)
     }
 
     // MARK: Folding
@@ -748,8 +947,36 @@ class NoteEditText(context: Context) : EditText(context) {
         @Suppress("SENSELESS_COMPARISON", "UNNECESSARY_SAFE_CALL")
         val folded = (renderer as ObjectRenderer?)?.folded ?: return
         invalidate()
+        // From one item of a checklist widget to another, whole items are selected.
+        if (checklist != null && !applying && selStart != selEnd && maxOf(selStart, selEnd) <= lastPlace) {
+            val (a, b) = minOf(selStart, selEnd) to maxOf(selStart, selEnd)
+            val whole = editor?.listSelection(TextSpan(a.toUInt(), (b - a).toUInt()))?.let(::span)
+            if (whole != null && (whole.location != a || whole.end != b)) { setSelection(whole.location, whole.end); return }
+        }
+        // A caret beside a checklist widget goes into its list, from the side it came.
+        val from = lastCaret
+        lastCaret = selStart
+        if (selStart == selEnd && !applying && isFocused && checklists.isNotEmpty()) text?.let { e ->
+            checklistAt(NoteContent.lineStart(e, selStart).let { a -> (a until NoteContent.lineEnd(e, a)).firstOrNull { e[it] != '\t' } ?: a })
+        }?.takeIf { it.visibility == VISIBLE }?.let { it.enter(fromAbove = from <= selStart); return }
         if (selStart == selEnd && folded.any { selStart >= it.location && selStart < it.end }) { keepCaretVisible(); return }
         onSelection?.invoke()
+    }
+
+    private var lastCaret = 0
+
+    private var lastPulse: Pair<Int, Int>? = null
+
+    /** Whether the selection isn't the one a dragged handle last pulsed for. */
+    internal fun handleMovedSelection(): Boolean {
+        val now = selectionStart to selectionEnd
+        return (now != lastPulse).also { lastPulse = now }
+    }
+
+    /** Android pulses for every character a dragged handle passes, though the selection only grows by whole items. */
+    override fun performHapticFeedback(feedbackConstant: Int, flags: Int): Boolean {
+        if (feedbackConstant == HapticFeedbackConstants.TEXT_HANDLE_MOVE && !handleMovedSelection()) return false
+        return super.performHapticFeedback(feedbackConstant, flags)
     }
 
     // MARK: Formatting
@@ -877,6 +1104,9 @@ class NoteEditText(context: Context) : EditText(context) {
 
     // MARK: Lines
 
+    /** Whether the selection starts on a checklist item. */
+    val isInChecklist get() = text?.let { NoteContent.style(it, NoteContent.lineStart(it, selectionStart))?.style } == "checklist"
+
     /** Sets `marker` on each selected line, or takes it off when they all have it. */
     fun toggleMarker(marker: Marker) {
         val kind = when (marker) { Marker.BULLET -> "bullet"; Marker.QUOTE -> "quote"; Marker.NUMBERED -> "numbered"; else -> "checklist" }
@@ -939,6 +1169,12 @@ class NoteEditText(context: Context) : EditText(context) {
      * its span, once it's there. */
     fun insertObject(obj: Obj): ObjectSpan? {
         val list = listName(obj)
+        // In a checklist widget an image is an item, which the core makes of what's pasted.
+        if (checklist != null && obj is Obj.Image) {
+            val image = JsonObject(obj.json + ("location" to json(0)))
+            perform(EditInput.PasteNote(Note.new().with("text" to json("\uFFFC"), "images" to kotlinx.serialization.json.JsonArray(listOf(image))).encode()))
+            return null
+        }
         val result = perform(EditInput.InsertObject(list, obj.json.toString())) ?: return null
         return placed(result, list).lastOrNull()?.let(::spanAt)
     }
@@ -952,8 +1188,8 @@ class NoteEditText(context: Context) : EditText(context) {
     fun moveToEnd() {
         val e = text ?: return
         val n = coreLength(e)
-        setSelection(n)
-        if (n > 0 && e[n - 1] != '\n') perform(EditInput.Type("\n", null))
+        requestFocus()
+        if (n > 0 && e[n - 1] != '\n') perform(EditInput.Type("\n", null), Span(n, 0)) else setSelection(n)
     }
 
     /** Adds text at the end of the note, on new lines, as one change. */
@@ -1029,6 +1265,7 @@ class NoteEditText(context: Context) : EditText(context) {
 
     /** Lets the note's editor go: a library's writes what's left of its edits. */
     fun close() {
+        for (view in checklists.values) view.list.close()
         editor?.destroy()
         editor = null
         isBound = false
@@ -1191,6 +1428,14 @@ class NoteEditText(context: Context) : EditText(context) {
         if (!readOnly && !event.isCtrlPressed) {
             when {
                 keyCode == android.view.KeyEvent.KEYCODE_TAB && !event.isAltPressed -> { perform(if (event.isShiftPressed) EditInput.Backtab else EditInput.Tab); return true }
+                // Out of a checklist widget, past its first line or its last.
+                checklist != null && !event.isShiftPressed && !event.isAltPressed && selectionStart == selectionEnd && when (keyCode) {
+                    android.view.KeyEvent.KEYCODE_DPAD_UP -> caretIsAt(top = true)
+                    android.view.KeyEvent.KEYCODE_DPAD_DOWN -> caretIsAt(top = false)
+                    android.view.KeyEvent.KEYCODE_DPAD_LEFT -> selectionStart == 0
+                    android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> selectionStart >= lastPlace
+                    else -> false
+                } -> { leaveChecklist(below = keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN || keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT); return true }
                 event.isAltPressed && keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP -> { moveLines(up = true); return true }
                 event.isAltPressed && keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN -> { moveLines(up = false); return true }
             }
@@ -1302,8 +1547,13 @@ class NoteEditText(context: Context) : EditText(context) {
             if (event.action == MotionEvent.ACTION_UP && event.eventTime - downAt < 400) foldAt(event.x, event.y)?.let(::toggleFold)
             return true
         }
+        if (pressBox(event)) return true
+        // Nor does it see a tap on a done item's ✕.
+        doneItemAt(event.x, event.y)?.let {
+            if (event.action == MotionEvent.ACTION_UP && event.eventTime - downAt < 400) doneOf?.deleteDone(it)
+            return true
+        }
         if (event.action == MotionEvent.ACTION_UP && event.eventTime - downAt < 400) {
-            if (toggleCheckbox(event.x, event.y)) return true
             val span = objectAt(event.x, event.y)
             val obj = span?.obj
             if (obj is Obj.Link) { obj.json.str("url")?.let(onLinkTap); return true }
@@ -1338,13 +1588,9 @@ class NoteEditText(context: Context) : EditText(context) {
             strokeCap = android.graphics.Paint.Cap.ROUND; strokeJoin = android.graphics.Paint.Join.ROUND
         }
         fun chevron(start: Int, dy: Float = 0f) {
-            val d = density * 3.5f
             val cx = totalPaddingLeft - density * 12
             val cy = totalPaddingTop + l.getLineBaseline(l.getLineForOffset(start)) - textSize * 0.35f + dy
-            val path = android.graphics.Path()
-            if (start in renderer.collapsed) { path.moveTo(cx - d / 2, cy - d); path.lineTo(cx + d / 2, cy); path.lineTo(cx - d / 2, cy + d) }
-            else { path.moveTo(cx - d, cy - d / 2); path.lineTo(cx, cy + d / 2); path.lineTo(cx + d, cy - d / 2) }
-            canvas.drawPath(path, paint)
+            drawChevron(canvas, cx, cy, density, start in renderer.collapsed, paint)
         }
         // Only those on screen: a long note has hundreds.
         val from = l.getLineStart(l.getLineForVertical(maxOf(0, shownTop - totalPaddingTop)))
@@ -1353,6 +1599,13 @@ class NoteEditText(context: Context) : EditText(context) {
             if (start < from || start > to || renderer.folded.any { start >= it.location && start < it.end }) continue
             chevron(start)
         }
+        doneOf?.let { view -> for (line in 0 until l.lineCount) {
+            val start = l.getLineStart(line)
+            if (NoteContent.lineStart(text!!, start) != start || !view.canDelete(start)) continue
+            val (cx, cy) = width - totalPaddingRight / 2f to totalPaddingTop + l.getLineTop(line) + textSize * 0.65f
+            val d = density * 4
+            canvas.drawLine(cx - d, cy - d, cx + d, cy + d, paint); canvas.drawLine(cx - d, cy + d, cx + d, cy - d, paint)
+        } }
         canvas.restore()
         // Stuck headings, innermost first so one being pushed up slides under the ones above it: the note's color,
         // then the text laid out again where the heading is drawn, then its chevron.
@@ -1410,7 +1663,7 @@ class NoteEditText(context: Context) : EditText(context) {
 
     /** The note scrolls in Android's own ScrollView ([NoteScroller]), which drags, flings and keeps the caret in view,
      * the editor as tall as its text. On its own (in tests), the editor scrolls itself. */
-    private val host get() = parent as? android.widget.ScrollView
+    private val host get() = (page?.parent ?: parent) as? android.widget.ScrollView
     /** The top of what's on screen, in the editor's coordinates. */
     val shownTop get() = host?.scrollY ?: scrollY
     private val shownHeight get() = host?.height ?: height
@@ -1431,7 +1684,7 @@ class NoteEditText(context: Context) : EditText(context) {
         for (i in listOf(selectionStart, selectionStart - 1)) {
             if (i < 0 || i >= e.length || e[i] != '\uFFFC') continue
             val span = e.getSpans(i, i + 1, ObjectSpan::class.java).firstOrNull()?.takeIf { it.obj is Obj.Image } ?: continue
-            val r = renderer.imageRect(span.obj.json, renderer.blockWidth())
+            val r = renderer.imageRect(span.obj.json, renderer.blockWidth(span.inset))
             val line = l.getLineForOffset(i)
             r.offset(totalPaddingLeft + l.getPrimaryHorizontal(i), (totalPaddingTop + l.getLineBaseline(line)).toFloat() - r.height())
             return span to r
@@ -1462,7 +1715,7 @@ class NoteEditText(context: Context) : EditText(context) {
                 val (span, r) = resizing ?: return false
                 val x = event.x
                 val width = when (span.obj.json.str("alignment")) { "center" -> 2 * (x - r.centerX()); "right" -> r.right - x; else -> x - r.left }
-                resizeWidth = width.coerceIn(density * 48, renderer.blockWidth().toFloat())
+                resizeWidth = width.coerceIn(density * 48, renderer.blockWidth(span.inset).toFloat())
                 invalidate()
                 return true
             }
@@ -1473,7 +1726,7 @@ class NoteEditText(context: Context) : EditText(context) {
                 resizeWidth = null
                 // Only a finished drag changes the image: laying the note out again mid-drag would end the touch.
                 if (event.action == MotionEvent.ACTION_UP && w != null) {
-                    val full = renderer.blockWidth().toFloat()
+                    val full = renderer.blockWidth(span.inset).toFloat()
                     update(span, if (w >= full - density) span.obj.json.with("maxWidth" to null) else span.obj.json.with("maxWidth" to json((w / density).toInt().toDouble())))
                 }
                 invalidate()
@@ -1585,23 +1838,64 @@ class NoteEditText(context: Context) : EditText(context) {
         val l = layout ?: return null
         val line = l.getLineForVertical((y - totalPaddingTop + scrollY).toInt())
         val start = paragraphRange(e, l.getLineStart(line)).location
+        // A checkbox starts where the margin ends, and is its own to tap.
+        if (x > totalPaddingLeft && LineParser.parse(e, paragraphRange(e, start)).marker?.isCheckbox == true) return null
         return start.takeIf { it in renderer.foldable && l.getLineForOffset(it) == line }
     }
 
-    /** A tap on a checklist box (anywhere in its 48dp target) checks or unchecks it. */
-    private fun toggleCheckbox(x: Float, y: Float): Boolean {
-        val e = text ?: return false
-        val l = layout ?: return false
-        val line = l.getLineForVertical((y - totalPaddingTop + scrollY).toInt())
-        val p = LineParser.parse(e, paragraphRange(e, l.getLineStart(line)))
-        if (p.marker?.isCheckbox != true || l.getLineForOffset(p.start) != line) return false
-        // The box is drawn in the line's leading room, after its indentation.
-        val marker = e.getSpans(p.start, p.start, LineMarker::class.java).firstOrNull() ?: return false
-        val left = totalPaddingLeft + marker.indent
-        if (x < left - density * 9 || x > left + density * 39) return false
-        toggleChecked(p.start)
-        cancelLongPress()
+    /** The checklist item whose box is nearest a point, by where its line starts, if it's near enough to be meant. A
+     * finger is bigger than a line, so the point can be on the line above or below, but not on that line's own text. */
+    internal fun boxAt(x: Float, y: Float): Int? {
+        val e = text ?: return null
+        val l = layout ?: return null
+        val at = y + scrollY
+        if ((doneOf?.note ?: this).readOnly || stuck.lastOrNull()?.let { at < it.top + it.height } == true) return null
+        val (tx, ty) = x - totalPaddingLeft to at - totalPaddingTop
+        fun marker(start: Int) = e.getSpans(start, start, LineMarker::class.java).firstOrNull { e.getSpanStart(it) == start }
+        val touched = l.getLineForVertical(ty.toInt())
+        val own = NoteContent.lineStart(e, l.getLineStart(touched))
+        val reach = density * 24
+        var best: Int? = null
+        var nearest = Float.MAX_VALUE
+        for (line in l.getLineForVertical((ty - reach).toInt())..l.getLineForVertical((ty + reach).toInt())) {
+            val start = l.getLineStart(line)
+            // (A line in a collapsed section has no height.)
+            if (NoteContent.lineStart(e, start) != start || l.getLineBottom(line) == l.getLineTop(line)) continue
+            if (LineParser.parse(e, paragraphRange(e, start)).marker?.isCheckbox != true) continue
+            val left = (marker(start) ?: continue).indent
+            // Level with the line's middle, or with an image's top.
+            val dy = ty - l.getLineTop(line) - minOf(l.getLineBottom(line) - l.getLineTop(line), lineHeight) / 2f
+            if (Math.abs(dy) > reach || tx < left - reach || tx > left + density * 39) continue
+            if (line != touched && tx >= (marker(own)?.indent?.takeIf { own != start }?.toFloat() ?: l.getPrimaryHorizontal(l.getLineStart(touched)))
+                && LineParser.parse(e, paragraphRange(e, own)).marker?.isCheckbox != true) continue
+            val far = Math.hypot((tx - left - density * 11).toDouble(), dy.toDouble()).toFloat()
+            if (far < nearest) { nearest = far; best = start }
+        }
+        return best
+    }
+
+    /** The box a finger went down on, and where. The text sees none of that touch, so the caret, the selection, the focus
+     * and the keyboard stay as they are. */
+    private var pressedBox: Int? = null
+    private var pressedAt = android.graphics.PointF()
+
+    private fun pressBox(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) { pressedBox = boxAt(event.x, event.y); pressedAt.set(event.x, event.y) }
+        val start = pressedBox ?: return false
+        if (event.actionMasked == MotionEvent.ACTION_UP && Math.hypot((event.x - pressedAt.x).toDouble(), (event.y - pressedAt.y).toDouble()) < density * 24)
+            doneOf?.toggleDone(start) ?: toggleChecked(start)
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) pressedBox = null
         return true
+    }
+
+    /** The item of a checklist widget's Done whose ✕ is under a point, by where its line starts. */
+    private fun doneItemAt(x: Float, y: Float): Int? {
+        val view = doneOf ?: return null
+        val l = layout ?: return null
+        if (x < width - totalPaddingRight) return null
+        val line = l.getLineForVertical((y - totalPaddingTop).toInt())
+        val start = l.getLineStart(line)
+        return start.takeIf { NoteContent.lineStart(text!!, it) == it && view.canDelete(it) }
     }
 
     /** Checks or unchecks the checklist item on the line starting at `start`, as tapping its box does. */
@@ -1626,6 +1920,15 @@ class NoteEditText(context: Context) : EditText(context) {
     }
 
     companion object {
+        /** A fold's chevron, around `cx`, `cy`. */
+        fun drawChevron(canvas: android.graphics.Canvas, cx: Float, cy: Float, density: Float, collapsed: Boolean, paint: android.graphics.Paint) {
+            val d = density * 3.5f
+            val path = android.graphics.Path()
+            if (collapsed) { path.moveTo(cx - d / 2, cy - d); path.lineTo(cx + d / 2, cy); path.lineTo(cx - d / 2, cy + d) }
+            else { path.moveTo(cx - d, cy - d / 2); path.lineTo(cx, cy + d / 2); path.lineTo(cx + d, cy - d / 2) }
+            canvas.drawPath(path, paint)
+        }
+
         /** The longest note a debug build checks against the core after every edit ([verifyCore], [checkCore]). */
         private const val VERIFIED = 4_000
 

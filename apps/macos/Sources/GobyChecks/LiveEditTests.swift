@@ -340,7 +340,7 @@ enum LiveEditTests {
                "modified \(saved.modifiedAt), window \(controller.note.modifiedAt), sent \(incoming.modifiedAt)")
     }
 
-    /// Opening a note whose checklists are in order (Done sections, smart checklists on) writes nothing into its documents:
+    /// Opening a note with checklists writes nothing into its documents:
     /// opened with blank settings, its Done sections were taken apart and put back, and two devices opening it at once
     /// doubled every line that moved.
     static func openingANoteWritesNothing() throws {
@@ -352,12 +352,8 @@ enum LiveEditTests {
         var note = try NoteStore.decoder.decode(Note.self, from: Data(contentsOf: file))
         note.trashedAt = nil
         note.archivedAt = nil
-        // The note leaves it to the setting, which is on.
-        note.smartChecklists = nil
-        let was = Settings.shared.smartChecklists
-        Settings.shared.smartChecklists = true
-        defer { Settings.shared.smartChecklists = was }
         notes.store.save(note)
+        // (Saving it is what made its old Done sections widgets.)
         let shared = notes.store.fileURL(for: note.id).appendingPathComponent("shared")
         let chunks = { (FileManager.default.enumerator(atPath: shared.path)?.allObjects.count) ?? 0 }
         let before = (chunks(), notes.store.library.note(id: note.id.uuidString))

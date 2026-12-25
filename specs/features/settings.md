@@ -13,7 +13,7 @@ Settings change how Goby behaves everywhere. Changes apply to open notes straigh
 | **Auto-hide title bars** (where notes have them) | On | No |
 | **[Auto-pairing](auto-pairing.md)** of quotation marks and brackets, and which pairs | On, every pair | Yes |
 | **Spell checking** | On | Yes |
-| **[Smart checklists](smart-checklists.md)** (a note can override it) | Off | Yes |
+| **Automatically create [checklist widgets](checklist-widget.md)** | On | Yes |
 | **[Code](code.md) line numbers** | On | Yes |
 | **[Sticky headings](headings.md)** | On | Yes |
 | **[Reader layout](reader-layout.md)** (desktop), its maximum line length, and whether its table of contents shows | On, 680 points, shown | No |
@@ -42,3 +42,4 @@ The synced settings, their keys and how devices read and write them are in `form
 - 2026-12-04 — Reader layout and its maximum line length (desktop, not synced).
 - 2026-12-04 — The light/dark/system setting is called Theme (it was Appearance, the same as its section).
 - 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).
+- 2026-12-25 — Automatically create checklist widgets, in place of smart checklists. It has a key of its own (`autoChecklistWidgets`), so everyone starts with it on.

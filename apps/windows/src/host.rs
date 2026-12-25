@@ -70,11 +70,13 @@ pub fn send(to: &ITextServices2, message: u32, w: usize, l: isize) -> (HRESULT, 
 
 /// Draws RichEdit in its `area`. It lays text out in the screen's pixels, but draws it in the target's units, so the two
 /// have to be the same: Goby's targets are always at 96 to the inch, whatever the screen.
-pub fn draw(it: &ITextServices2, to: &ID2D1RenderTarget, mut area: RECT) -> Result<()> {
+/// `within`: only what's between these heights.
+pub fn draw(it: &ITextServices2, to: &ID2D1RenderTarget, area: RECT, within: Option<(i32, i32)>) -> Result<()> {
+    let mut part = within.map_or(area, |(top, bottom)| RECT { top: area.top.max(top), bottom: area.bottom.min(bottom), ..area });
     unsafe {
         let dpi = screen_dpi() as f32;
         to.SetDpi(dpi, dpi);
-        let done = it.TxDrawD2D(to, &mut RECTL { left: area.left, top: area.top, right: area.right, bottom: area.bottom }, &mut area, 0);
+        let done = it.TxDrawD2D(to, &mut RECTL { left: area.left, top: area.top, right: area.right, bottom: area.bottom }, &mut part, 0);
         to.SetDpi(96.0, 96.0);
         done
     }
