@@ -330,7 +330,7 @@ pub struct NoteEditor {
 }
 
 /// What ties an editor to its note in the library: each call's edits go into the note's documents (`write`). Public for
-/// the other bindings (`core/cxx`), which hold their own `Editor`.
+/// a front end in Rust, which holds its own `Editor`.
 pub struct Bound {
     library: std::sync::Weak<crate::library::NoteLibrary>,
     id: String,
@@ -711,7 +711,6 @@ impl NoteEditor {
 }
 
 /// What a view draws beside the text, after each change, for a front end in Rust. (Swift and Kotlin ask an `OpenNote` of their own.)
-// shortcut: `core/cxx` works these out for Qt in its own copy, which goes when the Qt app does.
 pub fn structure(ed: &Editor) -> NoteStructure {
     use crate::open_note::{NumberingOptions, OpenNote, ParagraphStyle, TableCells, WidgetInput};
     let c = &ed.content;
@@ -751,7 +750,7 @@ pub fn structure(ed: &Editor) -> NoteStructure {
                 .map(move |(c, _)| crate::table_paste::CellSpot { row: r as u32, column: c as u32 })).collect(),
         }).collect();
         let hidden = folds.iter().map(|f| f.hidden.into()).collect();
-        // shortcut: objects' text (for tables of contents) isn't passed yet, as in `core/cxx`.
+        // shortcut: objects' text (for tables of contents) isn't passed yet; pass it once the Windows app shows them.
         out.widgets = note.widgets(widgets, tables, hidden, Vec::new()).displays;
     }
     out

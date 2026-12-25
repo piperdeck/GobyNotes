@@ -1,6 +1,5 @@
 //! Goby for Windows: Win32, with RichEdit for text (specs/apps/windows.md).
 #![cfg(windows)]
-#[path = "../../../core/cxx/src/files.rs"]
 pub mod files;
 pub mod app;
 mod access;

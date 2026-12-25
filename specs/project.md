@@ -123,7 +123,6 @@ apps/
   android/            the Android app (Kotlin, Compose, a custom EditText)
   server/             Goby Server (TypeScript on Node, in Docker)
   windows/            the Windows app (Rust, Win32 with RichEdit)
-  desktop/            the Qt app it replaces, deleted (with core/cxx/) once it's done
   ios/, linux/, web/, monitor/   later
 core/                 the Rust core every app is built on (core/README.md)
 spikes/automerge/     the Automerge spike and the multi-client sync simulation

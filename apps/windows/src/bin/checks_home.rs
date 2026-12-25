@@ -647,6 +647,21 @@ fn what_cant_be_saved_is_kept(_: &Rc<Gfx>) -> Done {
     Ok(())
 }
 
+/// A note file from before the library is taken into it whole, and backed up as it was.
+fn old_note_files_come_in(_: &Rc<Gfx>) -> Done {
+    let f = Folder::new("old", vec![]);
+    let (path, file) = (f.0.join(format!("{}.json", id(1))), note(1, "one", r#","kept":{"unknown":true}"#));
+    std::fs::write(&path, &file)?;
+    for time in ["first", "next"] {
+        let library = NoteLibrary::new(Arc::new(Files::new(f.0.clone())));
+        same!((library.load().len(), library.ids()), (0, vec![id(1)]), "the {time} time");
+        let n: serde_json::Value = serde_json::from_str(&library.note(id(1)).ok_or("no note")?)?;
+        same!((&n["text"], &n["kept"]["unknown"]), (&"one".into(), &true.into()), "what it holds, the {time} time");
+    }
+    yes!(!path.exists() && std::fs::read_to_string(f.0.join("json-backup").join(format!("{}.json", id(1))))? == file, "backed up as it was");
+    Ok(())
+}
+
 /// Goby.exe itself, on a folder of its own: a second copy hands over to the first, and what's typed is there afterwards,
 /// whether it's quit or killed.
 fn one_copy_runs_and_saves(_: &Rc<Gfx>) -> Done {
@@ -1010,7 +1025,7 @@ fn main() -> Done {
     let checks: &[(&str, fn(&Rc<Gfx>) -> Done)] = &[
         ("starred_come_first_then_the_newest", starred_come_first_then_the_newest), ("tags_and_search_narrow", tags_and_search_narrow), ("the_search_box_edits", the_search_box_edits), ("tags_go_in_order", tags_go_in_order), ("a_tag_changes_in_every_note", a_tag_changes_in_every_note), ("stamps_colors_and_the_trash", stamps_colors_and_the_trash), ("all_notes_looks_as_it_was", all_notes_looks_as_it_was),
         ("notes_are_chosen_as_in_explorer", notes_are_chosen_as_in_explorer), ("everything_has_the_keyboard", everything_has_the_keyboard), ("notes_change_state_and_keep_it", notes_change_state_and_keep_it),
-        ("a_new_note_is_made_and_opened", a_new_note_is_made_and_opened), ("cards_look_like_their_notes", cards_look_like_their_notes), ("anything_done_agrees_with_the_library", anything_done_agrees_with_the_library), ("the_bar_changes_the_note", the_bar_changes_the_note), ("windows_are_kept", windows_are_kept), ("blank_notes_go", blank_notes_go), ("open_notes_come_back", open_notes_come_back), ("what_cant_be_saved_is_kept", what_cant_be_saved_is_kept), ("one_copy_runs_and_saves", one_copy_runs_and_saves),
+        ("a_new_note_is_made_and_opened", a_new_note_is_made_and_opened), ("cards_look_like_their_notes", cards_look_like_their_notes), ("anything_done_agrees_with_the_library", anything_done_agrees_with_the_library), ("the_bar_changes_the_note", the_bar_changes_the_note), ("windows_are_kept", windows_are_kept), ("blank_notes_go", blank_notes_go), ("open_notes_come_back", open_notes_come_back), ("what_cant_be_saved_is_kept", what_cant_be_saved_is_kept), ("old_note_files_come_in", old_note_files_come_in), ("one_copy_runs_and_saves", one_copy_runs_and_saves),
     ];
     let mut failed = 0;
     let only = args.first().map_or("", |a| a);

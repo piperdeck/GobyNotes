@@ -3,8 +3,6 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File setup-windows.ps1
 $ErrorActionPreference = 'Stop'
 
-$QtVersion = '6.12.1'
-$QtRoot = 'C:\Qt'
 $Clone = 'C:\src\stickler'
 $Origin = 'piperdeck@10.211.55.2:/Users/piperdeck/Documents/GobyNotes'
 
@@ -19,10 +17,7 @@ function Install($id, [string[]]$extra = @()) {
     if ($Fine -notcontains $LASTEXITCODE) { throw "winget couldn't install $id ($LASTEXITCODE)" }
 }
 
-Install Python.Python.3.13 @('--scope', 'machine')
 Install Git.Git
-Install Kitware.CMake
-Install Ninja-build.Ninja
 Install Rustlang.Rustup
 # clang: `ring` (the core's TLS) builds its ARM64 assembly with it; Visual Studio's own LLVM folder has no compiler.
 Install LLVM.LLVM
@@ -36,18 +31,6 @@ Write-Host '== Rust'
 rustup toolchain install stable --profile minimal
 rustup default stable
 rustup target add aarch64-pc-windows-msvc x86_64-pc-windows-msvc
-
-$Python = 'C:\Program Files\Python313-arm64\python.exe'
-$GetQt = Join-Path $PSScriptRoot 'get-qt.py'
-foreach ($qt in @(
-        @{ Arch = 'win64_msvc2022_arm64'; Host = 'windows_arm64'; Folder = 'msvc2022_arm64' },
-        @{ Arch = 'win64_msvc2022_64'; Host = 'windows_x86'; Folder = 'msvc2022_64' })) {
-    $out = Join-Path $QtRoot "$QtVersion\$($qt.Folder)"
-    if (Test-Path "$out\bin\Qt6Core.dll") { Write-Host "== Qt $QtVersion $($qt.Folder): there already"; continue }
-    Write-Host "== Qt $QtVersion $($qt.Folder)"
-    & $Python -I $GetQt $QtVersion $qt.Arch $qt.Host $out qtimageformats
-    if ($LASTEXITCODE -ne 0) { throw "Qt $($qt.Folder) didn't install" }
-}
 
 if (-not (Test-Path "$Clone\.git")) {
     Write-Host "== Cloning $Origin"

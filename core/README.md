@@ -11,10 +11,10 @@ A note's logic, written once in Rust, for every app, on which every app's front 
 
 - **`core/`**, one Rust crate (or a few), with bindings:
   - **UniFFI** for Swift (Mac, iOS) and Kotlin (Android).
-  - **None** for Windows, whose front end is in Rust and calls the core directly (decided 2026-12-23, [windows.md](../specs/apps/windows.md), decision 3). `cxx` (`core/cxx`) serves the Qt app until that's deleted.
+  - **None** for Windows, whose front end is in Rust and calls the core directly (decided 2026-12-23, [windows.md](../specs/apps/windows.md), decision 3).
   - **wasm-bindgen** for the browser ([web](../specs/apps/web.md)) and for the server, which runs on Node.
 - **Native front ends** on the Mac (AppKit), iOS (UIKit) and Android (the custom `EditText`), because the editor is the product. Text input, keyboards, accessibility and the platform's look are where cross-platform toolkits fall short, and worst on phones.
-- **Windows** has a Win32 front end in Rust, with RichEdit for text ([Windows](../specs/apps/windows.md)); **Linux** will have a GTK one of its own ([Linux](../specs/apps/linux.md)). Qt isn't used on the Mac, phones or the web.
+- **Windows** has a Win32 front end in Rust, with RichEdit for text ([Windows](../specs/apps/windows.md)); **Linux** will have a GTK one of its own ([Linux](../specs/apps/linux.md)).
 - **The web** is the core built to WebAssembly, with a browser editor ([web.md](../specs/apps/web.md)).
 - **The format's fixtures** (`format/fixtures`) are the core's conformance tests. The format's rules don't change: unknown data is kept and written back unchanged.
 
@@ -54,14 +54,14 @@ Android also needs an NDK (Android Studio ▸ SDK Manager ▸ SDK Tools ▸ NDK)
 - **mac:** `build/apple/GobyCoreFFI.xcframework` (a static library) and the Swift bindings in `apps/macos/Sources/GobyRust/`. The Mac's `scripts/build.sh` and `scripts/check-all.sh` run it first, since SwiftPM won't load the package without the XCFramework.
 - **android:** `.so` files and Kotlin bindings in `apps/android/app/build/rust/`, plus this computer's library for the JVM unit tests. Gradle runs it before every build (`buildRustCore`).
 - **wasm:** `build/wasm/`, for Node (the server).
-- **Windows** builds the core as a crate of the app's (`apps/windows/`). The Qt app builds `cxx/` (the `goby-core-cxx` crate, the `cxx` bridge for Qt) from `apps/desktop/`'s CMake, through corrosion; it isn't built by the commands above.
+- **Windows** builds the core as a crate of the app's (`apps/windows/`).
 
 ## Tests
 
 - `cargo test -p goby-core`: the core itself, including the mapping against `format/fixtures/sync` (`GOBY_WRITE_SYNC_FIXTURES=1` rewrites them).
 - `cargo test --test server_sync -- --ignored`: three devices syncing through a real Goby Server, two of one account and one of another (needs Node and `apps/server`'s `npm install`).
-- `cargo test --lib editor`: the edit API (`src/editor/`, specs/old/edit-api.md), its rules tested in a notation of their own (`src/editor/tests.rs`), with the Mac's checks ported; `cargo test --release --test edit_speed -- --ignored --nocapture` measures a keystroke. `cargo test -p goby-core-cxx`: the bridge for Qt.
+- `cargo test --lib editor`: the edit API (`src/editor/`, specs/old/edit-api.md), its rules tested in a notation of their own (`src/editor/tests.rs`), with the Mac's checks ported; `cargo test --release --test edit_speed -- --ignored --nocapture` measures a keystroke.
 - `node scripts/check-wasm.mjs`: the WebAssembly build from Node.
 - The Mac's `swift run GobyChecks CoreTests` and Android's `CoreTest` call it through their bindings, beside each app's own Automerge library.
 
-`bindgen/` is the `uniffi-bindgen` tool, pinned to the core's UniFFI version. `cxx/` is the `cxx` bridge for the Qt app (`apps/desktop`).
+`bindgen/` is the `uniffi-bindgen` tool, pinned to the core's UniFFI version.

@@ -1,8 +1,8 @@
 @echo off
 rem Builds and checks the app, installs it, and starts it on the VM's desktop, quitting the copy that's running first.
 rem   scripts\install.cmd
-rem shortcut: beside the Qt app, as "Goby test", on the copy of the notes (`notes_folder` in app.rs). Both become `Goby`
-rem once this app takes the Qt app's place.
+rem shortcut: as "Goby-test", on the copy of the notes (`notes_folder` in app.rs). Both become `Goby` with the switch to the
+rem real notes (specs/apps/windows.md, "Next").
 setlocal
 set NAME=Goby-test
 call "%~dp0build.cmd" || exit /b 1
