@@ -19,6 +19,8 @@ struct Disk {
     storage: Mutex<BTreeMap<String, Vec<u8>>>,
     /// Each note the library told the app changed underneath it.
     notices: Mutex<Vec<String>>,
+    /// What the app does, once, as it's told of the next change.
+    on_change: Mutex<Option<Box<dyn FnOnce(String) + Send>>>,
 }
 
 impl LibraryHost for Disk {
@@ -37,7 +39,12 @@ impl LibraryHost for Disk {
     fn read_legacy(&self, _: String) -> Option<String> { None }
     fn backup_legacy(&self, _: String) {}
     /// An app takes a moment to show a change (the Mac redraws the window): changes from elsewhere keep arriving meanwhile.
-    fn changed(&self, id: String, _: Option<String>) { self.notices.lock().unwrap().push(id); std::thread::sleep(Duration::from_millis(3)); }
+    fn changed(&self, id: String, note: Option<String>) {
+        self.notices.lock().unwrap().push(id);
+        let act = self.on_change.lock().unwrap().take();
+        if let (Some(act), Some(note)) = (act, note) { act(note); }
+        std::thread::sleep(Duration::from_millis(3));
+    }
     fn links_changed(&self, _: Vec<String>) {}
 }
 
@@ -353,6 +360,40 @@ async fn a_note_made_signed_out_keeps_its_history() {
     // An edit on the phone reaches the Mac, into the same documents.
     edit(&phone, &phone_session, &id, "From the phone.".into()).await;
     until("the phone's edit on the Mac", async || mac.text(&id) == "From the phone.").await;
+    for s in [mac_session, phone_session] { s.stop().await; }
+    drop(server.stdin.take());
+    server.wait().unwrap();
+}
+
+/// An edit saved the moment a note first arrives, while the engine is still handing it to the app, goes up like any
+/// other. (No `sync_now` here: catching up again sends what an exchange missed, and would hide it.)
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn an_edit_made_as_a_note_arrives_goes_up() {
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/server.mjs");
+    let mut server = Command::new("node").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("node");
+    let mut line = String::new();
+    BufReader::new(server.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    let info: Json = serde_json::from_str(&line).expect("the server's details");
+    let s = |k: &str| info[k].as_str().unwrap().to_string();
+    let (base, user, password) = (s("base"), s("username"), s("password"));
+
+    let (mac, mac_session) = device(&base, &user, &password, "Mac", json!({})).await;
+    let (phone, phone_session) = device(&base, &user, &password, "Pixel", json!({})).await;
+    for s in [&mac_session, &phone_session] { until("both to connect", async || s.status() == SyncStatus::Connected).await; }
+    let library = phone.library.clone();
+    *phone.disk.on_change.lock().unwrap() = Some(Box::new(move |note| {
+        let mut note: Json = serde_json::from_str(&note).unwrap();
+        note["text"] = "Edited as it arrived.".into();
+        assert!(library.save(note.to_string()));
+    }));
+    let fixture = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../format/fixtures/notes/styles.json")).unwrap();
+    let id = serde_json::from_str::<Json>(&fixture).unwrap()["id"].as_str().unwrap().to_string();
+    mac.save_note(fixture);
+    mac_session.engine().note_changed(&id).await.unwrap();
+    until("the note on the phone, edited", async || phone.text(&id) == "Edited as it arrived.").await;
+    phone_session.engine().note_changed(&id).await.unwrap();
+    until("the phone's edit on the Mac", async || mac.text(&id) == "Edited as it arrived.").await;
     for s in [mac_session, phone_session] { s.stop().await; }
     drop(server.stdin.take());
     server.wait().unwrap();
