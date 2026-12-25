@@ -14,6 +14,16 @@ Built to decision 15 as recommended (per device), and to [features/pinning.md](.
 - A strip that Windows makes bigger (Win+Left, say) is open for good.
 - Coming to a strip without a click (Alt+Tab, the taskbar, All Notes) opens it. *To watch:* whether Windows gives a pinned strip the focus when another program's window closes, which would open it too.
 
+## Coming back at start
+
+- **What's open** is the note's own `closed` key, as on the Mac (`format/NoteFormat.md`), not something kept per device: it will sync, so a note open on the Mac opens here too. Opening a note removes it, closing sets it, and a note put back or unarchived from All Notes gets it, since it has no window. Neither changes `modifiedAt`.
+- **Goby ending isn't closing** (`Home::leaving`): Quit and Windows shutting down close the windows but leave the notes open, blank ones too. After a crash they're still open as well.
+- They open without being activated (`home::reopen`), so a strip stays a strip; then the last changed that isn't one goes in front.
+- **All Notes** follows the Mac's rule: it shows at start unless it was closed by hand (`AllNotesOpen` in `HKCU\Software\<app>`), and always when no note was open. Its own place isn't kept yet.
+- An archived note that was open doesn't come back, as on the Mac.
+- `Goby samples` opens none of its notes at start.
+- *At the switch to the real library:* a note without `closed` counts as open. The Qt app never wrote the key, so count them first.
+
 ## Not yet
 
-Notes that were open coming back at start; moving between screens of different scales; Ctrl+Tab.
+Moving between screens of different scales; Ctrl+Tab.
