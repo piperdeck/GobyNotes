@@ -68,7 +68,7 @@ Decided 2026-12-12. The goal is **four people using Goby every day**, who betwee
 
 1. ~~**Finish [Markdown characters](old/markdown-characters.md) on the Mac**, and merge it.~~ Done 2026-12-13. Android's editor and sync mapping 2 wait for the Rust core (decided 2026-12-12: Android isn't usable yet, and the core's mapping replaces the Swift and Kotlin ones).
 2. ~~**Android with sync**~~ Done 2026-12-13, on the Rust core (with the Mac moved onto it too). For Piper and their best friend: the [Rust core](old/rust-core.md)'s spike, mapping version 2 and storage (steps 1–3), then Android's sync on them ([server-sync](old/server-sync.md), step 5).
-3. **Windows**: the core's model (steps 4–6, done 2026-12-14), tried on Android first, then the editing rules and undo in the core and a Qt front end on them (step 7). The edit API is done and merged (2026-12-20): every editing rule and undo are in the core, the Mac and Android edit through it, and Windows has a first editor window on it ([old/edit-api.md](old/edit-api.md)). Then (2026-12-22) every app's notes became the core's library of Automerge documents, and (2026-12-23, in 0.9) sync became Goby's own protocol 3 with the core on both ends; that finished the [Rust core](old/rust-core.md) initiative. Next, Windows' All Notes, settings, sync and note window ([apps/windows.md](apps/windows.md)).
+3. **Windows**: the core's model (steps 4–6, done 2026-12-14), tried on Android first, then the editing rules and undo in the core (step 7). The edit API is done and merged (2026-12-20): every editing rule and undo are in the core, the Mac and Android edit through it, and Windows had a first editor window on it, in Qt ([old/edit-api.md](old/edit-api.md)). Then (2026-12-22) every app's notes became the core's library of Automerge documents, and (2026-12-23, in 0.9) sync became Goby's own protocol 3 with the core on both ends; that finished the [Rust core](old/rust-core.md) initiative. The Windows app is being built again in Win32, without Qt (2026-12-23): its editor, note windows and All Notes are done, and settings and sync are next ([apps/windows.md](apps/windows.md)).
 4. **iOS**: on the core, using the editing rules and undo Windows moved into it ([apps/ios.md](apps/ios.md)).
 
 Each step leaves every app building and shippable. Not on the roadmap: the web app, hosted Goby Sync and end-to-end encryption (needed before hosting), Linux. **Aspirational, if there's ever a team:** [P2P sync](features/p2p-sync.md) and [Markdown folders](features/markdown-folders.md) through [Goby Monitor](apps/monitor.md).
@@ -122,7 +122,9 @@ apps/
   macos/              the Mac app (Swift, AppKit)
   android/            the Android app (Kotlin, Compose, a custom EditText)
   server/             Goby Server (TypeScript on Node, in Docker)
-  ios/, windows/, linux/, web/, monitor/   later
+  windows/            the Windows app (Rust, Win32 with RichEdit)
+  desktop/            the Qt app it replaces, deleted (with core/cxx/) once it's done
+  ios/, linux/, web/, monitor/   later
 core/                 the Rust core every app is built on (core/README.md)
 spikes/automerge/     the Automerge spike and the multi-client sync simulation
 scripts/
