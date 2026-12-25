@@ -58,6 +58,8 @@ struct App {
     events: Mutex<Vec<SyncEvent>>,
     /// Typing waiting in an open note's editor, saved when the engine asks (`flush_edits`).
     typing: Mutex<Option<String>>,
+    /// Held by a test to stop the app's sync storing anything, so its engine stays busy.
+    storing: Mutex<()>,
 }
 
 impl Default for App {
@@ -65,7 +67,7 @@ impl Default for App {
         let disk = Arc::new(Disk::default());
         let library = NoteLibrary::new(disk.clone());
         library.load();
-        App { disk, library, images: Mutex::default(), settings: Mutex::default(), applied: Mutex::default(), events: Mutex::default(), typing: Mutex::default() }
+        App { disk, library, images: Mutex::default(), settings: Mutex::default(), applied: Mutex::default(), events: Mutex::default(), typing: Mutex::default(), storing: Mutex::default() }
     }
 }
 
@@ -91,7 +93,7 @@ impl SyncHost for App {
     fn write_image(&self, name: String, data: Vec<u8>) { self.images.lock().unwrap().insert(name, data); }
     fn load(&self, key: String) -> Option<Vec<u8>> { self.disk.load(key) }
     fn load_prefix(&self, prefix: String) -> Vec<Stored> { self.disk.load_prefix(prefix) }
-    fn put(&self, key: String, data: Vec<u8>) { self.disk.put(key, data) }
+    fn put(&self, key: String, data: Vec<u8>) { let _storing = self.storing.lock().unwrap(); self.disk.put(key, data) }
     fn remove(&self, key: String) { self.disk.remove(key) }
     fn event(&self, event: SyncEvent) { self.events.lock().unwrap().push(event); }
     fn settings(&self) -> String { self.settings.lock().unwrap().clone() }
@@ -245,9 +247,27 @@ async fn devices_sync_through_the_server() {
             if peers.iter().any(|p| p.user.username == "sam" && !p.is_mine && p.ranges == [TextRange { location: 5, length: 0 }])))
     }).await;
     sam_session.leave(&id).await;
-    until("Sam to leave the note, on the Mac", async || {
-        mac.events.lock().unwrap().iter().rev().find_map(|e| match e { SyncEvent::Peers { peers, .. } => Some(peers.is_empty()), _ => None }) == Some(true)
-    }).await;
+    let alone = || mac.events.lock().unwrap().iter().rev().find_map(|e| match e { SyncEvent::Peers { peers, .. } => Some(peers.is_empty()), _ => None }) == Some(true);
+    until("Sam to leave the note, on the Mac", async || alone()).await;
+    // Closed, or paused, while a cursor is still on its way out (the engine's busy): nothing says Sam's there after that.
+    for pausing in [false, true] {
+        let storing = sam.storing.lock().unwrap();
+        let engine = sam_session.engine().clone();
+        let busy = tokio::spawn(async move { let _ = engine.set_paused("ANOTHER", !pausing, false).await; });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        sam_session.present(&id, vec![TextRange { location: 5, length: 0 }]);
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let (session, note) = (sam_session.clone(), id.clone());
+        let going = tokio::spawn(async move { if pausing { session.set_paused(&note, true).await.unwrap() } else { session.leave(&note).await } });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        drop(storing);
+        busy.await.unwrap();
+        going.await.unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(alone(), "Sam's still in the note, on the Mac (pausing: {pausing})");
+    }
+    sam_session.leave(&id).await;
+    sam_session.set_paused(&id, false).await.unwrap();
 
     // A synced setting changed on the phone reaches the Mac; one set back to its default goes.
     phone_session.settings_changed(r#"{"defaultColor": null, "autoPairs": false}"#).await.unwrap();
