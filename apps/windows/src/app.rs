@@ -1,7 +1,7 @@
 //! Goby as a program: one running copy for each notes folder, its icon by the clock, and what outlives its windows.
 use crate::files::Files;
 use crate::home::{self, Home};
-use crate::window;
+use crate::{places, window};
 use goby_core::library::NoteLibrary;
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -104,6 +104,14 @@ impl App {
     }
     fn show_icon(&self) { let i = self.icon(); unsafe { if Shell_NotifyIconW(NIM_ADD, &i).as_bool() { let _ = Shell_NotifyIconW(NIM_SETVERSION, &i); } } }
 
+    /// The start: the notes that were open (if `again`), All Notes behind them if it was too, or if there's nothing else
+    /// to show, and what's asked for.
+    pub fn begin(&self, what: &str, again: bool) {
+        let were = if again { home::were_open(self.home) } else { vec![] };
+        if what.is_empty() && (were.is_empty() || places::all_notes_open()) { home::bring(self.home); }
+        home::reopen(self.home, were);
+        if !what.is_empty() { self.ask(what); }
+    }
     /// Opens what's asked for: a note by its ID, a note file, `new`, `quit`, or nothing for All Notes.
     pub fn ask(&self, what: &str) {
         self.asked.borrow_mut().push(what.into());
@@ -140,8 +148,9 @@ impl App {
         }
     }
 
-    /// Everything open is closed and written.
+    /// Everything open is closed and written, to come back next time.
     fn finish(&self) {
+        self.home.borrow_mut().leaving = true;
         let open = self.home.borrow().open_notes();
         for w in open { unsafe { SendMessageW(w, WM_CLOSE, None, None); } }
         self.library.ids();
@@ -154,6 +163,7 @@ impl App {
             MessageBoxW(None, w!("Goby couldn't save your latest changes. The disk may be full, or another program may be using your notes.\n\nQuit anyway, and lose them?"), w!("Goby"), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND)
         } == IDYES;
         self.asking.set(false);
+        self.home.borrow_mut().leaving = leave;
         if leave { unsafe { let _ = Shell_NotifyIconW(NIM_DELETE, &self.icon()); let _ = DestroyWindow(self.handle); } }
     }
 

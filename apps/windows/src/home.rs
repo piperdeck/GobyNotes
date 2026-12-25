@@ -66,7 +66,7 @@ pub enum Sort { Changed, Made }
 pub enum Ask { Menu(i32, i32), SortMenu, Delete, Open(Vec<String>) }
 
 #[derive(Clone, PartialEq, Debug)]
-pub struct Item { pub id: String, pub title: Option<String>, pub tags: Vec<String>, pub preview: String, pub place: Place, pub starred: bool, color: String, changed: String, made: String, trashed: Option<String> }
+pub struct Item { pub id: String, pub title: Option<String>, pub tags: Vec<String>, pub preview: String, pub place: Place, pub starred: bool, closed: bool, color: String, changed: String, made: String, trashed: Option<String> }
 
 /// Changes what a note is besides its text, whether or not it's open: the library keeps an open note's text its editor's.
 pub fn change_note(library: &NoteLibrary, id: &str, how: impl Fn(&mut serde_json::Map<String, Json>)) -> bool {
@@ -85,7 +85,7 @@ fn item(library: &NoteLibrary, id: &str) -> Option<Item> {
     let mut preview = String::new();
     for l in &s.preview_lines { if preview.len() > 400 { break; } if !preview.is_empty() { preview.push_str("   "); } preview.push_str(l); }
     Some(Item {
-        id: id.into(), title: s.explicit_title, tags: s.tags, preview, place, starred: note.get("starred") == Some(&Json::Bool(true)),
+        id: id.into(), title: s.explicit_title, tags: s.tags, preview, place, starred: note.get("starred") == Some(&Json::Bool(true)), closed: note.get("closed") == Some(&Json::Bool(true)),
         color: get("color").unwrap_or_default(), changed: get("modifiedAt").unwrap_or_default(), made: get("createdAt").unwrap_or_default(), trashed: get("trashedAt"),
     })
 }
@@ -152,6 +152,8 @@ pub struct Home {
     pub ask: Option<Ask>,
     /// Closing it only hides it, as the app goes on.
     pub stays: bool,
+    /// Goby's ending: the notes it closes are still open, for next time.
+    pub leaving: bool,
 }
 
 fn inside(r: &D2D_RECT_F, (x, y): (f32, f32)) -> bool { x >= r.left && x < r.right && y >= r.top && y < r.bottom }
@@ -166,7 +168,7 @@ impl Home {
         let mut h = Home {
             library, gfx, handle, scale, size, theme, fixed_theme: dark.is_some(), target: None, field, field_element: None, items, shown: vec![], stars: 0, tags: vec![], place: Place::Active, tag: None,
             query: String::new(), grid: false, sort: Sort::Changed, scroll: 0.0, chosen: BTreeSet::new(), lead: None, anchor: None, focus: Part::List, by_keyboard: false, active: false,
-            hover: None, pointer: (-1.0, -1.0), press: None, cards: HashMap::new(), opened: HashMap::new(), ask: None, stays: false,
+            hover: None, pointer: (-1.0, -1.0), press: None, cards: HashMap::new(), opened: HashMap::new(), ask: None, stays: false, leaving: false,
         };
         h.resize(size)?;
         h.show();
@@ -399,7 +401,9 @@ impl Home {
     }
     fn change(&mut self, ids: &[String], how: impl Fn(&mut serde_json::Map<String, Json>)) {
         for id in ids {
-            change_note(&self.library, id, &how);
+            // (Out of the archive or the trash, a note's listed, not on screen.)
+            let shut = self.window_of(id).is_none();
+            change_note(&self.library, id, |n| { how(n); if shut { n.insert("closed".into(), true.into()); } });
         }
         self.reload(ids);
     }
@@ -863,7 +867,7 @@ impl Home {
             WM_SETCURSOR if l.0 & 0xFFFF == HTCLIENT as isize => { unsafe { SetCursor(LoadCursorW(None, if self.hover == Some(Part::Search) { IDC_IBEAM } else { IDC_ARROW }).ok()); } Some(LRESULT(1)) }
             WM_SETTINGCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED => { self.dress(if self.fixed_theme { self.theme.dark } else { window::is_dark() })?; None }
             // shortcut: moved to a screen with another scale, it keeps its own until it's opened again; so do notes.
-            WM_CLOSE if self.stays => { unsafe { let _ = ShowWindow(self.handle, SW_HIDE); } DONE }
+            WM_CLOSE if self.stays => { places::keep_all_notes(false); unsafe { let _ = ShowWindow(self.handle, SW_HIDE); } DONE }
             WM_DESTROY => { unsafe { PostQuitMessage(0); } DONE }
             _ => None,
         })
@@ -913,6 +917,7 @@ impl Home {
         bring(it);
         Ok(it)
     }
+    fn window_of(&self, id: &str) -> Option<HWND> { self.opened.get(id).copied().filter(|h| unsafe { IsWindow(Some(*h)).as_bool() }) }
     /// The windows of the notes that are open.
     pub fn open_notes(&self) -> Vec<HWND> { self.opened.values().copied().filter(|h| unsafe { IsWindow(Some(*h)).as_bool() }).collect() }
     pub fn hidden(library: Arc<NoteLibrary>, gfx: Rc<Gfx>, dark: Option<bool>, size: (f32, f32)) -> Result<&'static RefCell<Home>> {
@@ -937,6 +942,7 @@ impl Home {
 /// In front, whether it was hidden, minimised or behind.
 pub fn bring(home: &RefCell<Home>) {
     let handle = home.borrow().handle;
+    places::keep_all_notes(true);
     unsafe { let _ = ShowWindow(handle, if IsIconic(handle).as_bool() { SW_RESTORE } else { SW_SHOW }); let _ = SetForegroundWindow(handle); }
 }
 pub fn open_note(home: &'static RefCell<Home>, id: String) {
@@ -984,29 +990,48 @@ fn answer(home: &'static RefCell<Home>, ask: Ask) {
             let yes = unsafe { MessageBoxW(Some(handle), &HSTRING::from(format!("{text} This can't be undone.")), w!("Goby"), MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) } == IDOK;
             if yes { home.borrow_mut().delete(); }
         }
-        Ask::Open(ids) => for id in ids {
-            let (library, gfx, dark, already) = { let h = home.borrow(); (h.library.clone(), h.gfx.clone(), h.fixed_theme.then_some(h.theme.dark), h.opened.get(&id).copied()) };
-            if let Some(w) = already && unsafe { IsWindow(Some(w)).as_bool() } { unsafe { if IsIconic(w).as_bool() { let _ = ShowWindow(w, SW_RESTORE); } let _ = SetForegroundWindow(w); } continue; }
-            let made = Bound::open(&library, id.clone(), window::settings()).map_err(|e| e.to_string())
-                .and_then(|(ed, bound)| NoteWindow::open(ed, Some(bound), gfx, dark, places::read(&id).unwrap_or(NEW_NOTE_SIZE.into())).map_err(|e| e.to_string()));
-            match made {
-                Ok(w) => {
-                    let (note, id_too) = (w.borrow().handle, id.clone());
-                    if let Err(e) = w.borrow_mut().belongs_to(library.clone(), id.clone()) { eprintln!("Goby: note {id}'s window: {e}"); }
-                    // Its last words are saved, with when; and a note left blank goes.
-                    w.borrow_mut().closing = Some(Box::new(move || {
-                        library.touch(id_too.clone(), now());
-                        library.ids();
-                        if library.summary(id_too.clone()).is_some_and(|s| s.is_blank) { places::forget(&id_too); library.delete(id_too); }
-                    }));
-                    let mut h = home.borrow_mut();
-                    h.opened.insert(id, note);
-                    h.redraw();
-                }
-                Err(e) => crate::app::tell(&format!("This note didn't open.\n\n{e}")),
-            }
-        }
+        Ask::Open(ids) => for id in ids { open_window(home, id, true); }
     }
+}
+
+/// A note in its window: the one it has, or a new one, in `front` or only on screen.
+fn open_window(home: &'static RefCell<Home>, id: String, front: bool) -> Option<&'static RefCell<NoteWindow>> {
+    let (library, gfx, dark, already) = { let h = home.borrow(); (h.library.clone(), h.gfx.clone(), h.fixed_theme.then_some(h.theme.dark), h.window_of(&id)) };
+    if let Some(w) = already { unsafe { if IsIconic(w).as_bool() { let _ = ShowWindow(w, SW_RESTORE); } let _ = SetForegroundWindow(w); } return window::of(w); }
+    let made = Bound::open(&library, id.clone(), window::settings()).map_err(|e| e.to_string())
+        .and_then(|(ed, bound)| NoteWindow::hidden(ed, Some(bound), gfx, dark, places::read(&id).unwrap_or(NEW_NOTE_SIZE.into())).map_err(|e| e.to_string()));
+    let w = match made { Ok(w) => w, Err(e) => { crate::app::tell(&format!("This note didn't open.\n\n{e}")); return None; } };
+    change_note(&library, &id, |n| { n.remove("closed"); });
+    let (note, id_too) = (w.borrow().handle, id.clone());
+    if let Err(e) = w.borrow_mut().belongs_to(library.clone(), id.clone()) { eprintln!("Goby: note {id}'s window: {e}"); }
+    // Its last words are saved, with when; and a note left blank goes. Closed by Goby ending, it's still open, for next time.
+    w.borrow_mut().closing = Some(Box::new(move || {
+        library.touch(id_too.clone(), now());
+        library.ids();
+        if home.borrow().leaving { return; }
+        if library.summary(id_too.clone()).is_some_and(|s| s.is_blank) { places::forget(&id_too); library.delete(id_too); }
+        // (Only an active note keeps this: the library drops it from one in the archive or the trash.)
+        else { change_note(&library, &id_too, |n| { n.insert("closed".into(), true.into()); }); }
+    }));
+    unsafe { let _ = ShowWindow(note, if front { SW_SHOW } else { SW_SHOWNOACTIVATE }); }
+    let mut h = home.borrow_mut();
+    h.opened.insert(id, note);
+    h.redraw();
+    Some(w)
+}
+
+/// The notes that were open when Goby last ended, the last changed at the end.
+pub fn were_open(home: &RefCell<Home>) -> Vec<String> {
+    let h = home.borrow();
+    let mut open: Vec<&Item> = h.items.values().filter(|i| i.place == Place::Active && !i.closed).collect();
+    open.sort_by(|a, b| (&a.changed, &a.id).cmp(&(&b.changed, &b.id)));
+    open.into_iter().map(|i| i.id.clone()).collect()
+}
+/// Opens them as they were, with the last in front. (Collapsed ones aren't: a strip opens when it's come to.)
+pub fn reopen(home: &'static RefCell<Home>, ids: Vec<String>) {
+    let all: Vec<_> = ids.into_iter().filter_map(|id| open_window(home, id, false)).collect();
+    let last = all.into_iter().rev().find(|w| !w.borrow().strip()).map(|w| w.borrow().handle);
+    if let Some(w) = last { unsafe { let _ = SetForegroundWindow(w); } }
 }
 
 thread_local! { static TOLD: Cell<u64> = const { Cell::new(0) }; }

@@ -8,7 +8,8 @@ use windows::core::*;
 
 /// The app's own key; the checks, and an app on a folder of its own, have another.
 pub static KEY: OnceLock<&'static str> = OnceLock::new();
-fn key() -> HSTRING { HSTRING::from(format!(r"Software\{}\Notes", KEY.get().unwrap_or(&"Goby-checks"))) }
+fn app() -> String { format!(r"Software\{}", KEY.get().unwrap_or(&"Goby-checks")) }
+fn key() -> HSTRING { HSTRING::from(app() + r"\Notes") }
 
 /// `at`: in the screen's pixels (none: wherever Windows puts it). `size`: in points, and open even if it's collapsed.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -32,3 +33,15 @@ pub fn write(id: &str, k: &Kept) {
     if done != ERROR_SUCCESS { eprintln!("Goby: a window's place wasn't kept: {done:?}"); }
 }
 pub fn forget(id: &str) { unsafe { let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &key(), &HSTRING::from(id)); } }
+
+const ALL_NOTES: PCWSTR = w!("AllNotesOpen");
+/// Whether All Notes was showing when Goby last ended: yes, unless it was closed by hand.
+pub fn all_notes_open() -> bool {
+    let (mut on, mut size) = (1u32, 4);
+    let read = unsafe { RegGetValueW(HKEY_CURRENT_USER, &HSTRING::from(app()), ALL_NOTES, RRF_RT_REG_DWORD, None, Some(&mut on as *mut _ as _), Some(&mut size)) };
+    read != ERROR_SUCCESS || on != 0
+}
+pub fn keep_all_notes(open: bool) {
+    let done = unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(app()), ALL_NOTES, REG_DWORD.0, Some(&(open as u32) as *const _ as _), 4) };
+    if done != ERROR_SUCCESS { eprintln!("Goby: whether All Notes is open wasn't kept: {done:?}"); }
+}

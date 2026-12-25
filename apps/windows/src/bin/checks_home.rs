@@ -49,11 +49,12 @@ impl Drop for Folder { fn drop(&mut self) { self.1.ids(); let _ = std::fs::remov
 fn id(n: usize) -> String { format!("00000000-0000-4000-8000-{n:012}") }
 fn note(n: usize, text: &str, extra: &str) -> String { format!(r#"{{"id":"{}","formatVersion":2,"text":"{text}","createdAt":"2026-01-{:02}T00:00:00Z","modifiedAt":"2026-02-{:02}T00:00:00Z"{extra}}}"#, id(n), 28 - n, n) }
 fn tagged(names: &[&str]) -> String { format!(r#","tags":[{}]"#, names.iter().enumerate().map(|(k, n)| format!(r#"{{"location":{k},"name":"{n}"}}"#)).collect::<Vec<_>>().join(",")) }
-/// Six: 2 is starred, 5 archived, 6 trashed.
+/// Six, none open: 2 is starred, 5 archived, 6 trashed.
+const SHUT: &str = r#","closed":true"#;
 fn few() -> Vec<String> {
     vec![
-        note(1, "￼ apples", &tagged(&["Garden"])), note(2, "pears", r#","starred":true"#), note(3, "￼￼ café plums", &tagged(&["garden", "home"])),
-        note(4, "figs", ""), note(5, "￼ old", &(tagged(&["home"]) + r#","archivedAt":"2026-02-05T00:00:00Z""#)), note(6, "gone", &format!(r#","trashedAt":"{}""#, now())),
+        note(1, "￼ apples", &(tagged(&["Garden"]) + SHUT)), note(2, "pears", r#","starred":true,"closed":true"#), note(3, "￼￼ café plums", &(tagged(&["garden", "home"]) + SHUT)),
+        note(4, "figs", SHUT), note(5, "￼ old", &(tagged(&["home"]) + r#","archivedAt":"2026-02-05T00:00:00Z""#)), note(6, "gone", &format!(r#","trashedAt":"{}""#, now())),
     ]
 }
 fn home(f: &Folder, g: &Rc<Gfx>, dark: bool) -> std::result::Result<Home, Box<dyn std::error::Error>> { Ok(Home::new(f.1.clone(), g.clone(), HWND::default(), (980.0, 640.0), 1.0, Some(dark))?) }
@@ -476,6 +477,40 @@ fn blank_notes_go(g: &Rc<Gfx>) -> Done {
     Ok(())
 }
 
+/// A note's open until it's closed: Goby ending isn't that, and the ones that were open come back as they were.
+fn open_notes_come_back(g: &Rc<Gfx>) -> Done {
+    use goby_win32::places::{self, Kept};
+    let archived = r#","archivedAt":"2026-02-05T00:00:00Z""#;
+    let f = Folder::new("back", vec![note(1, "one", ""), note(2, "two", SHUT), note(3, "three", archived), note(4, "", ""), note(5, "five", ""), note(6, "gone", &format!(r#","trashedAt":"{}""#, now()))]);
+    places::write(&id(5), &Kept { at: Some((100, 100)), size: (300.0, 300.0), pinned: false, collapsed: true });
+    let key = |n: usize, k: &str| serde_json::from_str::<serde_json::Value>(&f.1.note(id(n)).unwrap_or("null".into())).unwrap()[k].clone();
+    let start = || Home::hidden(f.1.clone(), g.clone(), Some(false), (980.0, 640.0));
+    let close = |it: &std::cell::RefCell<Home>| { let all = it.borrow().open_notes(); for w in all { unsafe { SendMessageW(w, WM_CLOSE, None, None); } } };
+    let it = start()?;
+    same!(were_open(it), [id(1), id(4), id(5)], "open, the last changed last");
+    reopen(it, were_open(it));
+    let all = it.borrow().open_notes();
+    same!((all.len(), all.iter().filter(|w| window::of(**w).unwrap().borrow().strip()).count()), (3, 1), "windows, and strips");
+    open_note(it, id(2)); open_note(it, id(3));
+    yes!(key(2, "closed").is_null(), "opened");
+    // Goby ends: they're all still open, but the one in the archive is only in the archive; and a blank one stays.
+    it.borrow_mut().leaving = true;
+    close(it);
+    let it = start()?;
+    same!(were_open(it), [id(1), id(2), id(4), id(5)], "after Goby ended");
+    reopen(it, were_open(it));
+    open_note(it, id(3));
+    close(it);
+    same!((were_open(start()?), f.1.ids().len()), (vec![], 5), "closed, and the blank one gone");
+    yes!(key(1, "closed") == true && key(3, "closed").is_null() && key(3, "archivedAt").is_string(), "{:?} {:?}", key(1, "closed"), key(3, "closed"));
+    same!(key(1, "modifiedAt"), "2026-02-01T00:00:00Z", "neither changes when it was changed");
+    // Out of the archive or the trash, it's listed and not on screen.
+    { let mut h = it.borrow_mut(); h.move_to(&[id(3)], Place::Active); h.go(Place::Trash); h.chosen = [id(6)].into(); h.command(Command::PutBack); }
+    same!((were_open(start()?), key(3, "archivedAt"), key(6, "trashedAt")), (vec![], serde_json::Value::Null, serde_json::Value::Null), "put back");
+    places::forget(&id(5));
+    Ok(())
+}
+
 /// Storage that won't take a file for a while loses nothing: not what's written then, nor the older chunks it replaces.
 fn what_cant_be_saved_is_kept(_: &Rc<Gfx>) -> Done {
     let f = Folder::new("unsaved", vec![]);
@@ -543,14 +578,31 @@ fn one_copy_runs_and_saves(_: &Rc<Gfx>) -> Done {
     ended?;
     let mut one = start(&id(1))?;
     let done = (|| -> Done {
-        until("a note's window", &mut || windows(one.id()).len() == 1)?;
-        for c in "bye ".encode_utf16() { unsafe { PostMessageW(Some(windows(one.id())[0]), WM_CHAR, WPARAM(c as usize), LPARAM(1))?; } }
+        until("a note's window, and the two that were open", &mut || windows(one.id()).len() == 3)?;
+        std::thread::sleep(Duration::from_millis(300));
+        for w in windows(one.id()) { for c in "bye ".encode_utf16() { unsafe { PostMessageW(Some(w), WM_CHAR, WPARAM(c as usize), LPARAM(1))?; } } }
         start("quit")?.wait()?;
         until("it quits", &mut || one.try_wait().is_ok_and(|e| e.is_some()))
     })();
     let _ = one.kill();
     done?;
     yes!(kept(&id(1)).1.contains("bye "), "typed, then quit");
+    // What was open comes back, with All Notes if it was: after it's closed by hand, not until there's nothing else.
+    let home = |process: u32| { let mut last = None; while let Ok(w) = unsafe { FindWindowExW(None, last, w!("GobyHome"), None) } { let mut p = 0; unsafe { GetWindowThreadProcessId(w, Some(&mut p)); } if p == process { return unsafe { IsWindowVisible(w) }.as_bool().then_some(w); } last = Some(w); } None };
+    for (notes, all_notes, close) in [(3, true, 1), (2, false, 2), (0, true, 0)] {
+        let mut one = start("")?;
+        let done = (|| -> Done {
+            until(&format!("{notes} notes back"), &mut || windows(one.id()).len() == notes && home(one.id()).is_some() == all_notes)?;
+            std::thread::sleep(Duration::from_millis(300));
+            same!((windows(one.id()).len(), home(one.id()).is_some()), (notes, all_notes), "back");
+            for w in windows(one.id()).into_iter().take(close).chain(home(one.id())) { unsafe { PostMessageW(Some(w), WM_CLOSE, WPARAM(0), LPARAM(0))?; } }
+            until("they close", &mut || windows(one.id()).len() == notes - close && home(one.id()).is_none())?;
+            start("quit")?.wait()?;
+            until("it quits", &mut || one.try_wait().is_ok_and(|e| e.is_some()))
+        })();
+        let _ = one.kill();
+        done?;
+    }
     Ok(())
 }
 
@@ -755,6 +807,25 @@ fn live(g: &Rc<Gfx>, log: &str, ime: bool, out: &mut Vec<String>) -> Done {
         wait(200);
         check("the grid's cards, at the screen's own scale", match cards(g, handle) { Ok(()) => "right".into(), Err(e) => e.to_string() }, "right");
 
+        // Notes that were open come back: a strip is still one, and the last of the others is in front.
+        {
+            use goby_win32::places::{self, Kept};
+            let f = Folder::new("live-back", vec![note(1, "one", ""), note(2, "two", ""), note(3, "three", "")]);
+            for n in 1..=3 { places::write(&id(n), &Kept { at: Some((100 + 330 * n as i32, 120)), size: (300.0, 300.0), pinned: false, collapsed: n != 2 }); }
+            let it = Home::hidden(f.1.clone(), g.clone(), Some(false), (980.0, 640.0))?;
+            reopen(it, were_open(it));
+            wait(900);
+            let all = it.borrow().open_notes();
+            let of = |w: &HWND| { let w = window::of(*w).unwrap().borrow(); (w.name.clone(), w.strip()) };
+            let mut strips: Vec<_> = all.iter().map(of).collect();
+            strips.sort();
+            check("notes come back as they were", format!("{strips:?}, in front: {:?}", all.iter().find(|w| **w == unsafe { GetForegroundWindow() }).map(of)), r#"[("one", true), ("three", true), ("two", false)], in front: Some(("two", false))"#);
+            for w in all { unsafe { SendMessageW(w, WM_CLOSE, None, None); } }
+            for n in 1..=3 { places::forget(&id(n)); }
+            unsafe { let _ = SetForegroundWindow(handle); }
+            wait(200);
+        }
+
         // The grid, by its button; then in the dark, with a menu open.
         it.borrow_mut().invoke(&Part::Layout);
         wait(700);
@@ -810,7 +881,7 @@ fn main() -> Done {
     let checks: &[(&str, fn(&Rc<Gfx>) -> Done)] = &[
         ("starred_come_first_then_the_newest", starred_come_first_then_the_newest), ("tags_and_search_narrow", tags_and_search_narrow), ("the_search_box_edits", the_search_box_edits),
         ("notes_are_chosen_as_in_explorer", notes_are_chosen_as_in_explorer), ("everything_has_the_keyboard", everything_has_the_keyboard), ("notes_change_state_and_keep_it", notes_change_state_and_keep_it),
-        ("a_new_note_is_made_and_opened", a_new_note_is_made_and_opened), ("cards_look_like_their_notes", cards_look_like_their_notes), ("anything_done_agrees_with_the_library", anything_done_agrees_with_the_library), ("the_bar_changes_the_note", the_bar_changes_the_note), ("windows_are_kept", windows_are_kept), ("blank_notes_go", blank_notes_go), ("what_cant_be_saved_is_kept", what_cant_be_saved_is_kept), ("one_copy_runs_and_saves", one_copy_runs_and_saves),
+        ("a_new_note_is_made_and_opened", a_new_note_is_made_and_opened), ("cards_look_like_their_notes", cards_look_like_their_notes), ("anything_done_agrees_with_the_library", anything_done_agrees_with_the_library), ("the_bar_changes_the_note", the_bar_changes_the_note), ("windows_are_kept", windows_are_kept), ("blank_notes_go", blank_notes_go), ("open_notes_come_back", open_notes_come_back), ("what_cant_be_saved_is_kept", what_cant_be_saved_is_kept), ("one_copy_runs_and_saves", one_copy_runs_and_saves),
     ];
     let mut failed = 0;
     let only = args.first().map_or("", |a| a);

@@ -31,7 +31,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if samples && library.ids().is_empty() { for n in samples::notes(60) { library.save(n); } }
     let home = Home::hidden(library.clone(), window::start()?, theme, (980.0, 680.0))?;
     let app = App::start(&name, library.clone(), files, home)?;
-    app.ask(&what);
+    // (The samples are all open, as far as they say.)
+    app.begin(&what, !samples);
     if !unreadable.is_empty() { app::tell(&format!("{} of your notes can't be read. They've been left as they are.", unreadable.len())); }
     window::run();
     library.ids(); // Everything's written.

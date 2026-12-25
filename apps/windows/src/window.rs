@@ -141,7 +141,7 @@ pub struct NoteWindow { pub view: View, pub handle: HWND, gfx: Rc<Gfx>, scale: f
     double: Option<(u32, i32, i32)>,
     fixed_theme: bool,
     /// What the note's called: its title, or its first line.
-    name: String,
+    pub name: String,
     /// What's kept of the window on this device.
     pub kept: Kept,
     /// A collapsed note's open, for the pointer or (`held`) for being used, until another window is.
@@ -169,6 +169,13 @@ pub fn held(key: VIRTUAL_KEY) -> bool { unsafe { GetKeyState(key.0 as i32) < 0 }
 impl NoteWindow {
     /// `dark`: always, or never (none: as Windows is).
     pub fn open(ed: Editor, bound: Option<Bound>, gfx: Rc<Gfx>, dark: Option<bool>, kept: impl Into<Kept>) -> Result<&'static RefCell<NoteWindow>> {
+        let it = NoteWindow::hidden(ed, bound, gfx, dark, kept)?;
+        let handle = it.borrow().handle;
+        unsafe { let _ = ShowWindow(handle, SW_SHOW); }
+        Ok(it)
+    }
+    /// Where it goes, but not shown yet.
+    pub fn hidden(ed: Editor, bound: Option<Bound>, gfx: Rc<Gfx>, dark: Option<bool>, kept: impl Into<Kept>) -> Result<&'static RefCell<NoteWindow>> {
         unsafe {
             let kept = kept.into();
             let module = GetModuleHandleW(None)?;
@@ -187,9 +194,8 @@ impl NoteWindow {
             let (wide, high) = ((kept.size.0 * scale) as i32, if kept.collapsed { it.borrow().strip_height() } else { it.borrow().open_height });
             let at = kept.at.filter(|(x, y)| on_screen(RECT { left: *x, top: *y, right: x + wide, bottom: y + (BAR * scale) as i32 }));
             let (x, y) = at.unwrap_or_default();
-            SetWindowPos(handle, None, x, y, wide, high, if at.is_none() { SWP_NOMOVE } else { SET_WINDOW_POS_FLAGS(0) } | SWP_NOZORDER | SWP_FRAMECHANGED)?;
+            SetWindowPos(handle, None, x, y, wide, high, if at.is_none() { SWP_NOMOVE } else { SET_WINDOW_POS_FLAGS(0) } | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED)?;
             if kept.pinned { stack::pin(handle, true); }
-            let _ = ShowWindow(handle, SW_SHOW);
             Ok(it)
         }
     }
