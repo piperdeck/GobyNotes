@@ -83,6 +83,8 @@ HTTP for everything but note editing; the full protocol is in `format/SyncFormat
 
 ## Later
 
+**One Rust program instead of Node, then end-to-end encryption:** [initiatives/encrypted-sync.md](../initiatives/encrypted-sync.md).
+
 A web app served by the server (keep the API free of native-client assumptions), online only ([web.md](web.md)), which needs a summaries endpoint for its note grid and search, and cookie sign-in for the API, WebSockets and images; passkeys; sharing by tag; mentions; a hosted version (keep storage behind interfaces, SQLite → Postgres and the images folder → object storage, and a note's live editing in one process at a time).
 
 ## Changes
@@ -103,3 +105,4 @@ A web app served by the server (keep the API free of native-client assumptions),
 - 2026-12-21 — What the rename left on the server side (the public address, the old deployment kept, the `STICKLER_*` fallback) noted under "Running it".
 - 2026-12-23 — Protocol 3 (0.9): `/api/ws` is Goby's own protocol, run by the core's `SyncServer` through WebAssembly; automerge-repo is gone, and documents move to a `documents` table once. See [long/2026-12-23-protocol-3.md](../long/2026-12-23-protocol-3.md).
 - 2026-12-23 — Brought up to date after 0.9: no automerge-repo left in "Running it" or the tests; `server_sync.rs` is what to run after changing `sync.ts`.
+- 2026-12-25 — Planned: the server as one Rust program, then end-to-end encryption ([initiatives/encrypted-sync.md](../initiatives/encrypted-sync.md)).

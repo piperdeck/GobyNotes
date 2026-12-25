@@ -71,7 +71,7 @@ Decided 2026-12-12. The goal is **four people using Goby every day**, who betwee
 3. **Windows**: the core's model (steps 4–6, done 2026-12-14), tried on Android first, then the editing rules and undo in the core and a Qt front end on them (step 7). The edit API is done and merged (2026-12-20): every editing rule and undo are in the core, the Mac and Android edit through it, and Windows has a first editor window on it ([old/edit-api.md](old/edit-api.md)). Then (2026-12-22) every app's notes became the core's library of Automerge documents, and (2026-12-23, in 0.9) sync became Goby's own protocol 3 with the core on both ends; that finished the [Rust core](old/rust-core.md) initiative. Next, Windows' All Notes, settings, sync and note window ([apps/windows.md](apps/windows.md)).
 4. **iOS**: on the core, using the editing rules and undo Windows moved into it ([apps/ios.md](apps/ios.md)).
 
-Each step leaves every app building and shippable. Not on the roadmap: the web app, hosted Goby Sync and end-to-end encryption (needed before hosting), Linux. **Aspirational, if there's ever a team:** [P2P sync](features/p2p-sync.md) and [Markdown folders](features/markdown-folders.md) through [Goby Monitor](apps/monitor.md).
+Each step leaves every app building and shippable. Not on the roadmap: the web app, hosted Goby Sync, the Rust server and end-to-end encryption ([initiatives/encrypted-sync.md](initiatives/encrypted-sync.md); encryption is needed before hosting), Linux. **Aspirational, if there's ever a team:** [P2P sync](features/p2p-sync.md) and [Markdown folders](features/markdown-folders.md) through [Goby Monitor](apps/monitor.md).
 
 ### Getting it to testers
 
@@ -183,3 +183,4 @@ Merge only when Piper asks. Always `git merge --no-ff` (even when asked to fast-
 - 2026-12-23 — Qt is dropped: Windows is built in Rust on Win32 and RichEdit (chosen after trials of it and WPF), and Linux with GTK.
 - 2026-12-23 — The Rust core initiative finished and moved to `old/` (every app and the server on the core, released in 0.9), with Windows still under way and iOS not started; the core's design rules moved to `core/README.md`.
 - 2026-12-25 — The checklist widgets initiative finished and moved to `old/` ([old/checklist-widgets.md](old/checklist-widgets.md)).
+- 2026-12-25 — Planned, not on the roadmap: the server as one Rust program, then end-to-end encryption ([initiatives/encrypted-sync.md](initiatives/encrypted-sync.md)).

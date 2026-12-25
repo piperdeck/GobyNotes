@@ -55,14 +55,9 @@ Keeps every note the person owns on the device, with its history. Notes others s
 
 Version History (every change already says who made it), a web app, passkeys.
 
-**End-to-end encryption** (needed before a hosted service, not for a self-hosted server among friends). Possible with sync, sharing and live editing kept, because Automerge merges on devices: each note gets its own key, changes are encrypted before they leave a device, sharing encrypts the note's key to the other person's public key, and removing someone moves the note to a new key. Ink & Switch's Keyhive (keys and access) and Beelay (a sync server that can't read what it syncs) are built for this; check how mature they are first. What it costs:
-- The server stops being an Automerge peer and stores encrypted chunks; devices compact history.
-- Everything the server does by reading notes goes: admin titles, export from the server, and the web app's summaries and search ([web.md](../apps/web.md)). **Until this is decided, don't add server features that read notes.**
-- A forgotten password loses notes unless there's a recovery key.
-- People need a way to check they're sharing with the right key (codes to compare, as in Signal).
-- The web app is the weak point: a compromised server could serve code that takes keys.
-- Who shares with whom, note sizes and timing stay visible to the server.
-The encryption would live in the Rust core (`core/`). The stopgap for hosting without it is encryption on the server's disks and an honest privacy policy. Syncing a raw library folder through Dropbox or iCloud ([old/folder-sync.md](../old/folder-sync.md)) is replaced by [P2P sync](p2p-sync.md) and [markdown folders](markdown-folders.md).
+**End-to-end encryption** (needed before a hosted service) is planned in [initiatives/encrypted-sync.md](../initiatives/encrypted-sync.md), with sync, sharing and live editing kept. **Until it's decided, don't add server features that read notes:** they'd have to go. The stopgap for hosting without it is encryption on the server's disks and an honest privacy policy.
+
+Syncing a raw library folder through Dropbox or iCloud ([old/folder-sync.md](../old/folder-sync.md)) is replaced by [P2P sync](p2p-sync.md) and [markdown folders](markdown-folders.md).
 
 ## Changes
 
@@ -82,3 +77,4 @@ The encryption would live in the Rust core (`core/`). The stopgap for hosting wi
 - 2026-12-23 — Android remembers the sign-in form's fields too (`android/sync/changes`).
 - 2026-12-23 — Protocol 3 (0.9), Goby's own, with the core on both ends; apps and servers on protocol 2 can't sync with it. See [long/2026-12-23-protocol-3.md](../long/2026-12-23-protocol-3.md).
 - 2026-12-25 — An edit saved while a note was still being handed to the app for the first time was counted as already sent, and didn't go up until the note changed again; it goes up straight away now, on every platform (`cross-platform/sync/bugs-3`).
+- 2026-12-25 — End-to-end encryption's design moved from Later to its own initiative, with the server's move to Rust ([initiatives/encrypted-sync.md](../initiatives/encrypted-sync.md)); nothing built.
