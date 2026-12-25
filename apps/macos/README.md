@@ -31,7 +31,7 @@ scripts/build.sh install    # also copies it to /Applications
 | Bigger or smaller text (whole note) | ⌘+ / ⌘− (⌘0 resets) |
 | Start a bullet list | Type `*` or `-`, then a space, at the start of a line |
 | Start a checklist | Type `-[` (or `- [`) at the start of a line |
-| Move checked items out of the way | Turn on Smart checklists in Settings. Checking an item checks everything under it and moves it all to a collapsed Done section at the end of its checklist (with a faded copy of any unchecked item it was under). Click Done to open it; unchecking an item there moves it back, and the ✕ beside an item deletes it. Its ⋯ menu unchecks or deletes everything in it, as does Delete at the end of the Done line. To turn them on or off for one note alone, use ⋯ in its title bar ▸ Smart Checklists |
+| Make a checklist | Type `-[` and a space, or `;checklist`. The items sit in a box of their own; checking one checks everything under it and moves it to Done, under the list. Click Done to open or close it; unchecking an item there puts it back where it was, and the ✕ beside it deletes it. The box's ⋯ menu dissolves it into ordinary lines, or turns Done off; Done's own unchecks or deletes everything in it |
 | Quote something | Type `>` and a space at the start of a line, or ⌘' (Format ▸ Quote, or the text style button) for the selected lines. Return carries the quote on to the next line; Return on an empty quote line ends it. Tab nests a quote inside the one above it |
 | Start a numbered list | Type a first label and a space at the start of a line (`1. `, `a) `, `(i) `, `A. `…), or `;numlist` and a space (or pick it from the `;` list), or ⇧⌘8 for the selected lines. Return adds the next number, Tab nests a new list that starts from 1, and ⇧Tab (or Return on an empty item) moves it back out to carry on the list there |
 | Start over or continue a numbered list, or change its style | Click one of its numbers |
@@ -142,7 +142,7 @@ Goby ▸ Settings… (⌘,) has four sections. The window can be made taller or 
 - **Auto-hide title bars** (on by default): turned off, every note keeps its title bar showing, with the text starting below it.
 - **Automatically close quotation marks and brackets** (on by default): quotation marks, brackets and backticks close themselves as you type. With Edit ▸ Substitutions ▸ Smart Quotes on, quotation marks pair as curly ones (except in code).
 - **Allow spell checking** (on by default): spelling is checked, and corrected if macOS is set to, as you type.
-- **Smart checklists** (off by default): checking an item checks everything under it and moves it all to a Done section at the end of its checklist.
+- **Automatically create checklist widgets** (on by default): giving lines the checklist style, or pasting a checklist, makes a checklist widget. Off, they're ordinary lines that tick in place.
 
 **Appearance** holds:
 

@@ -467,7 +467,7 @@ fn sums_and_counts_look_in_a_list() {
         w[kind] = options;
         let inputs = vec![WidgetInput { location: 4, json: Json::Object(list.clone()).to_string(), done_folded: folded },
             WidgetInput { location: 6, json: w.to_string(), done_folded: false }];
-        let styles = vec![crate::open_note::ParagraphStyle { location: 8, style: "checklist".into(), level: 0, done: false, numbering: None, ends_lists: false }];
+        let styles = vec![crate::open_note::ParagraphStyle { location: 8, style: "checklist".into(), level: 0, numbering: None, ends_lists: false }];
         OpenNote::new("top\n\u{FFFC}\n\u{FFFC}\n10 more".into(), styles).widgets(inputs, vec![], vec![], vec![])
     };
     let value = |kind: &str, options: Json, folded: bool| shows(kind, options, folded).values[0].text.clone();
@@ -499,19 +499,35 @@ fn a_notes_text_has_its_lists_in_it() {
     assert!(!crate::display::summary(&empty, &cx).is_blank);
 }
 
-/// A note with smart checklists' Done sections, as an older Goby would have saved it.
+/// A note as an older Goby saved it: its lines written as `note`'s, a Done header `{done}`, and a copy of the item with
+/// id `p` `{copy}`, that item's own line ending `{id}`.
 fn old_note(lines: &str) -> crate::note::Note {
-    let (c, _) = note(&format!("{lines}|"));
-    let mut ed = Editor::new(c, Settings { smart_checklists: true, ..Settings::default() });
-    ed.conform(&[]);
-    ed.content.to_note()
+    let mut marks = Vec::new();
+    let (mut text, mut ids) = (Vec::new(), Vec::new());
+    let mut at = 0;
+    for (k, l) in lines.split('\n').enumerate() {
+        let line = l.replace("{id}", "").replace("{done}", "\u{FFFC}").replace("{copy}", "\u{FFFC}");
+        let shown = ["{c}", "{x}", "{q}"].iter().fold(line.clone(), |s, m| s.replace(m, ""));
+        let first = at + shown.chars().take_while(|c| *c == '\t').count();
+        if l.contains("{done}") { marks.push(json!({"location": first, "kind": "done"})); }
+        if l.contains("{copy}") { marks.push(json!({"location": first, "kind": "copy", "id": "1e4c5f8b", "text": "p"})); }
+        if l.contains("{id}") { ids.push(k); }
+        at += shown.encode_utf16().count() + 1;
+        text.push(line);
+    }
+    let mut n = note(&format!("{}|", text.join("\n"))).0.to_note();
+    n.insert("checklist".into(), json!(marks));
+    n.insert("smartChecklists".into(), json!(true));
+    for s in n["styles"].as_array_mut().unwrap() {
+        if ids.contains(&(s["line"].as_u64().unwrap() as usize)) { s["id"] = json!("1e4c5f8b"); }
+    }
+    n
 }
 
 #[test]
 fn old_done_sections_become_widgets() {
     let shows = |lines: &str| {
         let old = old_note(lines);
-        assert!(old.contains_key("checklist"), "it has a Done section");
         let to = converted(&old).expect("it's converted");
         // The changes to the text are the ones that make it.
         let mut text: Vec<u16> = old["text"].as_str().unwrap().encode_utf16().collect();
@@ -521,15 +537,21 @@ fn old_done_sections_become_widgets() {
         let s = Note_ { ed: Editor::new(Content::from_note(to.note), Settings::default()), list: None, sel: Span::new(usize::MAX / 2, 0) };
         s.shown()
     };
-    assert_eq!(shows("top\n{c}a\n{x}b\n{c}c\nend"), "top\n│{c}a\n│{c}c\n│{x}b\nend");
+    assert_eq!(shows("top\n{c}a\n{c}c\n{done}\n{x}b\nend"), "top\n│{c}a\n│{c}c\n│{x}b\nend");
     // What's checked under an unchecked item goes back under it, and copies go.
-    assert_eq!(shows("{c}p\n{x}\tq\n{c}\tr\n\t\tnote\n{x}s\n\nend"), "│{c}p\n│{c}\tr\n│\t\tnote\n│{x}\tq\n│{x}s\n\nend");
+    assert_eq!(shows("{c}p{id}\n{c}\tr\n\t\tnote\n{done}\n{c}{copy}\n{x}\tq\n{x}s\n\nend"), "│{c}p\n│{c}\tr\n│\t\tnote\n│{x}\tq\n│{x}s\n\nend");
     // An indented one's widget is as deep; two in a note, everything checked, and one that ends it.
-    assert_eq!(shows("x\n{c}\ta\n{x}\tb\ny\n{x}c"), "x\n\t│{c}a\n\t│{x}b\ny\n│{x}c\n");
+    assert_eq!(shows("x\n{c}\ta\n\t{done}\n{x}\tb\ny\n{done}\n{x}c\n"), "x\n\t│{c}a\n\t│{x}b\ny\n│{x}c\n");
     // One with something a widget can't hold is ordinary lines.
-    assert_eq!(shows("{c}a\n{q}\tquote\n{x}b\nend"), "{c}a\n{q}\tquote\n{x}b\nend");
+    assert_eq!(shows("{c}a\n{q}\tquote\n{done}\n{x}b\nend"), "{c}a\n{q}\tquote\n{x}b\nend");
     // Without a Done section, a checklist stays as it is.
     assert!(converted(&note("{c}a\n{c}b|").0.to_note()).is_none());
+    // Copied by an older Goby, one pastes as a widget.
+    let mut ed = Editor::new(Content::plain(""), Settings::default());
+    ed.input(Input::PasteNote { note: old_note("{c}a\n{done}\n{x}b") }, &[Span::new(0, 0)]);
+    let s = Note_ { ed, list: None, sel: Span::new(usize::MAX / 2, 0) };
+    assert_eq!(s.shown(), "│{c}a\n│{x}b");
+    assert!(!s.ed.content.to_note().contains_key("checklist"));
 }
 
 #[test]

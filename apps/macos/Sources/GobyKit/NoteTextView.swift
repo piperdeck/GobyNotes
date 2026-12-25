@@ -21,7 +21,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     private var isReplacingContent = false
     /// Settings for an editor until `updateCoreSettings` gives it the app's.
     static let blankSettings = EditSettings(autoPairs: [], smartQuotes: nil, tabTypesTab: false, numberedFormats: [], widgetChar: "",
-                                            widgetAliases: [], smartChecklists: false)
+                                            widgetAliases: [])
     /// The note's editor, which is the core's, and its undo history (`NoteTextView+Editor`). A note window's is the
     /// library's (`bind`), so each edit goes into the note's documents as it's made; others' (cells, checks) are their own.
     private(set) var core = try! NoteEditor(file: "{\"id\":\"00000000-0000-0000-0000-000000000000\",\"formatVersion\":2,\"text\":\"\"}",
@@ -75,11 +75,8 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     public var autoPairOpeners: Set<unichar> = Set(Settings.AutoPair.allCases.map(\.opener))
     /// Whether giving lines the checklist style, and pasting checklists, makes checklist widgets.
     public var autoChecklistWidgets = false
-    /// The note still has an old Done section (only its owner and editors' devices make those widgets), which stays as it is.
-    var hasOldDoneSections = false
-    var checklistTidyScheduled = false
-    /// The Done section under the pointer, whose chevron and menu button show.
-    weak var hoveredDone: DoneBlock?
+    /// The view has made an edit that's still to be settled (`settleNativeEdits`).
+    var settlingScheduled = false
     /// Where the checked item under the pointer starts; its ✕ shows.
     var hoveredDoneItem: Int?
     /// Whether the text carries highlights or answers from widgets, which must be cleared
@@ -355,12 +352,10 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         ownedStorage.endEditing()
         isRestyling = false
         hoveredFold = nil
-        hoveredDone = nil
         hoveredDoneItem = nil
         clearExtraCursors()
         headingCache = nil
         refreshFolds()
-        refreshChecklistDisplay()
         refreshNumlists()
         refreshWidgets()
         readerContents.update()
@@ -415,29 +410,19 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     var proposedTextEdit: ProposedTextEdit?
     /// While the edits waiting to be restyled are one text edit: where, and its line's shape before it.
     private var pendingTextEdit: PendingTextEdit?
-    /// Whether the edit last restyled was a text edit, which can't leave checklists out of order.
+    /// Whether the edit last restyled was a text edit.
     private(set) var lastEditWasText = false
-    /// The Done sections, until an edit that can change them (see `doneSections`).
-    var doneSectionsCache: [SmartChecklists.DoneSection]?
 
     public func textStorage(_ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorageEditActions,
                             range editedRange: NSRange, changeInLength delta: Int) {
         (foldedRangesCache, foldSectionsCache, noteAttachmentsCache) = (nil, nil, nil)
         mirrorEdit(editedMask, range: editedRange, delta: delta)
         if editedMask.contains(.editedCharacters) { textDidChangeUnderCursors(editedRange: editedRange, delta: delta) }
-        guard !isRestyling else {
-            // Restyling changes how text looks, not what's in a Done section; text it changes may.
-            if editedMask.contains(.editedCharacters) { doneSectionsCache = nil }
-            return
-        }
+        guard !isRestyling else { return }
         if !isApplyingCore, composing == nil { noteNativeEdit(editedRange, delta: delta) }
         let textEdit = editedMask.contains(.editedCharacters) ? confirmTextEdit(editedRange: editedRange, delta: delta) : nil
-        // A text edit only moves what's after it; anything else may change Done sections.
-        if textEdit != nil, pendingRestyle == nil {
-            shiftForTextEdit(at: editedRange.location, by: delta)
-        } else {
-            doneSectionsCache = nil
-        }
+        // A text edit only moves what's after it.
+        if textEdit != nil, pendingRestyle == nil { shiftForTextEdit(at: editedRange.location, by: delta) }
         if editedMask.contains(.editedCharacters) {
             pendingCharacterEdit = true
             lastLine = lastLine.moved(by: editedRange, delta: delta)
@@ -484,10 +469,9 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         // An empty last line's look comes from the typing attributes, so they follow a style it was just given.
         if ownedStorage.trailingLineStyle != trailingBefore { typingAttributes = typingAttributes }
         // A text edit restyles its own line, and leaves what follows from the start of each line
-        // (code blocks, folds, numbering, Done sections) alone.
+        // (code blocks, folds, numbering) alone.
         let textEdit = settledTextEdit(pendingTextEdit)
         pendingTextEdit = nil
-        if textEdit == nil { doneSectionsCache = nil }
         lastEditWasText = textEdit != nil
         let start = min(pending.location, ownedStorage.length)
         // One extra character so a paragraph split off by a new newline is restyled too.
@@ -542,8 +526,6 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             }
             signpost("Widgets") { refreshWidgets() }
             if hasTables || hasChecklists { signpost("Tables") { positionTables() } }
-            // An item's copies show its text.
-            if self.paragraph(paragraph, has: .stChecklistID) { signpost("Checklist display") { refreshChecklistDisplay() } }
             return
         }
         // What's collapsible, and what collapsing hides, depends on the lines around the edit.
@@ -556,8 +538,6 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         signpost("Widgets") { refreshWidgets() }
         // Tables move with the text around them.
         signpost("Tables") { positionTables() }
-        // Copies in Done sections show their items as they are now.
-        signpost("Checklist display") { refreshChecklistDisplay() }
     }
 
     // MARK: Scrolling past the end
@@ -692,7 +672,7 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
     static func withoutDerivedKeys(_ attrs: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
         var attrs = attrs
         for key in [NSAttributedString.Key.stLineMarker, .stCodeBlock, .stInlineCode, .stAutoCloser, .attachment,
-                    .stNumberHighlight, .stMathAnswer, .stMathAnswerRoom, .stEllipsisRoom, .stMathTerm, .stCollapsed, .stFolded, .kern, .stChecklistID, .stSelectionMark, .stIndentShift] { attrs[key] = nil }
+                    .stNumberHighlight, .stMathAnswer, .stMathAnswerRoom, .stEllipsisRoom, .stMathTerm, .stCollapsed, .stFolded, .kern, .stIndentShift] { attrs[key] = nil }
         return attrs
     }
 
@@ -1263,10 +1243,6 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         }
         if !event.modifierFlags.contains(.control), handleImageMouseDown(event, at: point) { return }
         if event.modifierFlags.intersection([.shift, .command, .control]).isEmpty, doneOf?.click(at: point) == true { return }
-        if event.modifierFlags.intersection([.shift, .command, .control]).isEmpty, let header = doneHeader(at: point) {
-            toggleFold(atParagraph: header.paragraph.location)
-            return
-        }
         if event.modifierFlags.intersection([.shift, .command, .control]).isEmpty, let section = ellipsis(at: point) {
             // Clicking the ellipsis opens what it stands for.
             toggleFold(atParagraph: section.paragraph.location, recursive: event.modifierFlags.contains(.option))
@@ -1433,7 +1409,6 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         (isEditable && (checkboxParagraph(at: point) != nil || widgetArrow(at: point) != nil || optionsChip(at: point) != nil
                         || stamp(at: point) != nil || numlistLabel(at: point) != nil))
             || chip(at: point) != nil || chevronParagraph(at: point) != nil || stickyChevron(at: point) != nil
-            || doneHeader(at: point) != nil
             || doneOf?.note.isEditable == true && (doneItemDelete(at: point) != nil || checkboxParagraph(at: point) != nil) || ellipsis(at: point) != nil || tocHeading(at: point) != nil
     }
 
@@ -1472,7 +1447,6 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
             setHoveredChip(nil)
             setHoveredSum(nil)
             setHoveredFold(nil)
-            setHoveredDone(nil)
             setHoveredDoneItem(nil)
             if showingHandCursor { NSCursor.arrow.set() }
             showingHandCursor = false
@@ -1484,7 +1458,6 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         setHoveredStamp(hoveredStamp?.attachment)
         setHoveredSum(widgetChip(at: point).flatMap { $0.block.kind == .sum ? $0 : nil })
         setHoveredFold(stickyHeading(at: point)?.paragraph ?? foldableParagraph(at: point))
-        setHoveredDone(hoveredDoneSection(at: point))
         setHoveredDoneItem(doneItem(at: point)?.start)
         let overCheckbox = isOverClickable(point)
         var cursor: NSCursor? = overCheckbox ? .pointingHand : nil
@@ -1506,7 +1479,6 @@ public final class NoteTextView: NSTextView, NSTextStorageDelegate {
         setHoveredStamp(nil)
         setHoveredSum(nil)
         setHoveredFold(nil)
-        setHoveredDone(nil)
         setHoveredDoneItem(nil)
         if showingHandCursor { NSCursor.arrow.set() }
         showingHandCursor = false

@@ -39,7 +39,7 @@ QString ObjectRenderer::label(int position, const QString& list, const QJsonObje
         return QString("Table %1×%2").arg(rows.isEmpty() ? 0 : rows.first().toArray().size()).arg(rows.size());
     }
     if (list == "images") return "Image: " + j.value("file").toString();
-    if (list == "checklist") return j.value("kind").toString() == "done" ? m_widgetText(position) : j.value("text").toString();
+    if (list == "checklist") return j.value("kind").toString() == "done" ? QString("Done") : j.value("text").toString();
     return "?";
 }
 

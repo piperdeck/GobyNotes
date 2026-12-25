@@ -51,25 +51,6 @@ fn keystrokes_in_a_long_note() {
 
 #[test]
 #[ignore]
-fn keystrokes_with_smart_checklists() {
-    let block = "Heading\nsome text with a sum of 12 and 30\nan item\nanother item\n\tone under it\nplain line of body text here\n";
-    let styles: Vec<_> = (0..2400).filter(|k| [2, 3, 4].contains(&(k % 6)))
-        .map(|k| serde_json::json!({"line": k, "style": "checklist", "checked": k % 6 == 4})).collect();
-    let note = serde_json::json!({"text": block.repeat(400), "styles": styles});
-    let mut ed = Editor::new(Content::from_note(note.as_object().unwrap().clone()), Settings { smart_checklists: true, ..Settings::default() });
-    ed.conform(&[]);
-    assert_eq!(ed.done_sections().len(), 400);
-    // An item with a copy, which follows it; then a line of text.
-    for (what, line) in [("an item", ed.done_sections()[200].header - 1), ("text", ed.done_sections()[200].last + 1)] {
-        let mut caret = Span::new(ed.content.end(line), 0);
-        let start = Instant::now();
-        for _ in 0..100 { caret = ed.input(Input::Type { text: "a".into(), kinds: None }, &[caret]).selection[0]; }
-        println!("{} characters, 400 Done sections: {:.3} ms a keystroke in {what}", ed.content.text.len(), start.elapsed().as_secs_f64() * 10.0);
-    }
-}
-
-#[test]
-#[ignore]
 fn keystrokes_in_a_long_math_area() {
     let block = "rate := 12\ntotal := rate * 3 + 4 =\nsome words between the sums\ntotal / 2 =\n";
     let note = serde_json::json!({"text": format!("\u{FFFC}\n{}", block.repeat(600)), "widgets": [{"location": 0, "kind": "math", "direction": "both"}]});

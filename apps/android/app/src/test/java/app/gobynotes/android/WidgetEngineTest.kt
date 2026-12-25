@@ -16,7 +16,7 @@ class WidgetEngineTest {
     @Test fun theCoreWorksOutWhatWidgetsShow() {
         // ":math", "2 + 3 =", a heading "1 + 1 =" (math leaves headings out), ":sum ↑".
         val text = "\uFFFC\n2 + 3 =\n1 + 1 =\n\uFFFC"
-        val core = OpenNote(text, listOf(ParagraphStyle(10u, "heading", 1u, false, null, false)))
+        val core = OpenNote(text, listOf(ParagraphStyle(10u, "heading", 1u, null, false)))
         fun json(s: String) = Json.parseToJsonElement(s).jsonObject
         val results = WidgetEngine.evaluate(core, mapOf(0 to json("""{"kind": "math", "direction": "down"}"""),
             18 to json("""{"kind": "sum", "direction": "up", "sum": {"endOfLine": true}}""")), emptyMap(), emptyList())

@@ -37,8 +37,6 @@ impl Editor {
     }
 
     pub(super) fn change_tags(&mut self, op: TagOp, sels: &[Span]) -> Option<(Vec<Span>, Run)> {
-        // (A Done section's items have tags too.)
-        self.guarded.clear();
         let from = self.pending.len();
         match op {
             TagOp::Add(name) => { if self.has_tag(&name) { return None; } self.add_tag(name); }

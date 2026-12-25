@@ -556,18 +556,16 @@ class NoteEditText(context: Context) : EditText(context) {
         numberedFormats = NumberedLists.coreDefaults,
         widgetChar = widgetChar,
         widgetAliases = aliases.flatMap { (name, list) -> list.map { WidgetAlias(it, name) } }.sortedWith(compareBy({ it.name }, { it.alias })),
-        // An old Done section, in a note this device can't make a widget of, stays as it is.
-        smartChecklists = text?.let { e -> e.getSpans(0, e.length, ObjectSpan::class.java).any { it.obj is Obj.Check } } == true,
         autoChecklistWidgets = autoChecklistWidgets,
     )
 
-    /** Gives the core the settings, if any has changed, making whatever the note needs for them (smart checklists). */
+    /** Gives the core the settings, if any has changed. */
     private fun updateSettings() {
         val ed = editor ?: return
         val settings = coreSettings()
         if (settings == sentSettings) return
         sentSettings = settings
-        apply(ed.setSettings(settings, selection()))
+        ed.setSettings(settings)
     }
 
     /** How long the core's text is: the view's, less the [NoteContent.TRAILER]. */
@@ -1557,12 +1555,6 @@ class NoteEditText(context: Context) : EditText(context) {
             val span = objectAt(event.x, event.y)
             val obj = span?.obj
             if (obj is Obj.Link) { obj.json.str("url")?.let(onLinkTap); return true }
-            // A Done section's label opens or closes it, as its chevron does.
-            if (obj is Obj.Check && obj.json.str("kind") == "done") {
-                text?.let { toggleFold(paragraphRange(it, it.getSpanStart(span)).location) }
-                cancelLongPress()
-                return true
-            }
             if (obj is Obj.Stamp && !readOnly) { onStampTap(span); return true }
             if (obj is Obj.Table && !readOnly) { onTableTap(span); return true }
             if (obj is Obj.Widget && !readOnly && obj.json.str("kind") in listOf("sum", "count", "math", "paste")) { onWidgetTap(span); return true }

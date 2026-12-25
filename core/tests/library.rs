@@ -277,7 +277,7 @@ fn a_mapping_1_document_is_rewritten_at_migration() {
 
 fn settings() -> goby_core::editor::ffi::EditSettings {
     goby_core::editor::ffi::EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
-        widget_char: String::new(), widget_aliases: vec![], smart_checklists: false, auto_checklist_widgets: false }
+        widget_char: String::new(), widget_aliases: vec![], auto_checklist_widgets: false }
 }
 
 fn typed(ed: &goby_core::editor::ffi::NoteEditor, at: u32, text: &str) {

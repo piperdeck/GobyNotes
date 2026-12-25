@@ -148,8 +148,6 @@ public struct Note: Codable, Identifiable, Equatable {
     public var isOpen: Bool
     /// Starred notes come first in All Notes. Only active notes can be starred.
     public var starred: Bool
-    /// Smart checklists turned on or off for this note alone; nil goes by Settings.
-    public var smartChecklists: Bool?
     /// Keys this version doesn't know, written back as they were.
     public var extras = UnknownKeys()
     /// Each styled line's style (format/NoteFormat.md, "Lines"), by its line, in order. A smart checklist item's id is
@@ -162,7 +160,7 @@ public struct Note: Codable, Identifiable, Equatable {
                 images: [NoteImage] = [], widgets: [NoteWidget] = [], tables: [NoteTable] = [], stamps: [NoteStamp] = [], collapsed: [Int] = [], anchors: [NoteAnchor] = [], checklist: [ChecklistMark] = [], fontSize: Double = Note.defaultFontSize, frame: CGRect? = nil, pinned: Bool = false, collapsedToBar: Bool = false,
                 color: NoteColor = .yellow, font: NoteFont = .sans, customTitle: String = "",
                 createdAt: Date = Date(), modifiedAt: Date = Date(), archivedAt: Date? = nil, trashedAt: Date? = nil,
-                isOpen: Bool? = nil, starred: Bool = false, smartChecklists: Bool? = nil) {
+                isOpen: Bool? = nil, starred: Bool = false) {
         self.id = id
         self.text = text
         self.bold = bold
@@ -190,7 +188,6 @@ public struct Note: Codable, Identifiable, Equatable {
         self.trashedAt = trashedAt
         self.isOpen = isOpen ?? (archivedAt == nil && trashedAt == nil)
         self.starred = starred
-        self.smartChecklists = smartChecklists
     }
 
     public init(from decoder: Decoder) throws {
@@ -227,7 +224,6 @@ public struct Note: Codable, Identifiable, Equatable {
         let starred = try c.decodeIfPresent(Bool.self, forKey: .starred) ?? false
         isOpen = archivedAt == nil && trashedAt == nil && !closed
         self.starred = archivedAt == nil && trashedAt == nil && starred
-        smartChecklists = try? c.decodeIfPresent(Bool.self, forKey: .smartChecklists)
         extras = try UnknownKeys(from: decoder, known: CodingKeys.self)
         tagObjects = (try? c.decodeIfPresent([NoteTag].self, forKey: .tagObjects)) ?? []
         // Written before tags were objects, its `#tag` text is its tags.
@@ -256,7 +252,7 @@ public struct Note: Codable, Identifiable, Equatable {
 
     enum CodingKeys: String, CodingKey, CaseIterable {
         case id, text, bold, italic, strikethrough, highlights, links, images, widgets, tables, stamps, collapsed, anchors, checklist, fontSize, frame, pinned, floating, collapsedToBar, color, font, customTitle
-        case createdAt, modifiedAt, archivedAt, trashedAt, closed, starred, smartChecklists, formatVersion, styles
+        case createdAt, modifiedAt, archivedAt, trashedAt, closed, starred, formatVersion, styles
         case tagObjects = "tags"
     }
 
@@ -301,7 +297,6 @@ public struct Note: Codable, Identifiable, Equatable {
         try c.encodeIfPresent(trashedAt, forKey: .trashedAt)
         if state == .active { try c.encode(true, forKey: .closed) }
         if starred { try c.encode(true, forKey: .starred) }
-        try c.encodeIfPresent(smartChecklists, forKey: .smartChecklists)
         try extras.encode(to: encoder)
     }
 

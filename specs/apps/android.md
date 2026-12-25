@@ -41,7 +41,7 @@ Code in `apps/android/`. Build steps and folders in `apps/android/README.md`; us
 - `scripts/build.sh` builds, installs and relaunches. The updated build goes on Piper's phone, as before; only the tests run on the emulator. While the emulator runs, two devices are connected, so install on the phone with `ANDROID_SERIAL=<its serial from adb devices> scripts/build.sh`.
 - `./gradlew :app:testDebugUnitTest`: every fixture loads, saves back byte for byte and exports the Mac's Markdown; that widgets reach the core (whose own tests are the Mac's widget checks); paste; completions; synced settings; `retype`; and `SyncTest`, two libraries syncing through a real server (`core/tests/server.mjs`; skipped without Node and the server's `npm install`).
 - `CoreTest` calls the Rust core.
-- Device tests (`EditorTest`: editing rules, styles, the core agreeing with the Kotlin parsers after every test, scrolling, wrapping, smart checklists, changes from elsewhere; `TypingPerf`; `CoreOnDeviceTest`: the core loads, and Android checks a server's certificate): run on the emulator with `ANDROID_SERIAL=emulator-5554 ./gradlew :app:connectedDebugAndroidTest`, which uninstalls the app and its notes there when it finishes. *Gap: on 2026-12-14 this failed twice with the `rustls-platform-verifier` aar missing from `app/build/rust/maven` (likely `buildRustCore` deleting `app/build/rust` while Gradle reads that repository; not confirmed). Running `core/scripts/build.sh android` first, then the tests with `-x buildRustCore`, got it through.* Test notes can be put in the library with `adb run-as`, then removed.
+- Device tests (`EditorTest`: editing rules, styles, the core agreeing with the Kotlin parsers after every test, scrolling, wrapping, changes from elsewhere; `ChecklistWidgetTest`; `TypingPerf`; `CoreOnDeviceTest`: the core loads, and Android checks a server's certificate): run on the emulator with `ANDROID_SERIAL=emulator-5554 ./gradlew :app:connectedDebugAndroidTest`, which uninstalls the app and its notes there when it finishes. *Gap: on 2026-12-14 this failed twice with the `rustls-platform-verifier` aar missing from `app/build/rust/maven` (likely `buildRustCore` deleting `app/build/rust` while Gradle reads that repository; not confirmed). Running `core/scripts/build.sh android` first, then the tests with `-x buildRustCore`, got it through.* Test notes can be put in the library with `adb run-as`, then removed.
 - **The rename** (2026-12-21): the `applicationId` is `app.gobynotes.android`, so Android treats Goby as a new app next to Stickler (`app.stickler.android`), and nothing carries over on the device. People move by letting Stickler finish syncing, signing in to sync in Goby, then uninstalling Stickler; notes that never synced stay behind. Decided with Piper: two users, both on sync.
 - Version: `versionName` from the newest `android/v*` branch HEAD contains, `versionCode` the commit count.
 
@@ -49,7 +49,7 @@ Code in `apps/android/`. Build steps and folders in `apps/android/README.md`; us
 
 ### Notes ([features/notes.md](../features/notes.md))
 
-**Design.** The editor fills the screen in the note's color. Top app bar: ← (saves), the title (tap to set one), the highlighter, ⋮ (Color, Font, Text size…, Star, Copy link to this note, Export…, Smart checklists (Use setting / On / Off), Archive, Move to trash). A formatting toolbar above the keyboard. Saves 500 ms after the last change, and on leaving or going to the background.
+**Design.** The editor fills the screen in the note's color. Top app bar: ← (saves), the title (tap to set one), the highlighter, ⋮ (Color, Font, Text size…, Star, Copy link to this note, Export…, Make or Dissolve checklist widget, Archive, Move to trash). A formatting toolbar above the keyboard. Saves 500 ms after the last change, and on leaving or going to the background.
 
 **Implementation.** `EditorScreen`, `Library`. The text is written into the note as it's typed: `NoteEditText.library` opens the library's editor, which catches up with changes from elsewhere (`loadFromElsewhere`) and is let go on leaving (`close`); a pause in typing only sets `modifiedAt`, off the main thread (`Library.touch`, the core's `NoteLibrary.touch`), and the note it gives back is taken in as a change. Explicit saves (the menus, leaving) save the whole note, which the core writes without comparing the text again when only keys beside the content changed. The editor's change and selection counts are read only by what needs them (the toolbar, the lists above the keyboard, the save, presence), so a keystroke doesn't compose the screen again. A new note left blank is deleted on leaving.
 
@@ -81,7 +81,7 @@ Not on Android: it's a desktop feature, since a phone's note is never wider than
 
 ### Settings ([features/settings.md](../features/settings.md))
 
-**Design.** `SettingsScreen`: New notes (color, font, text size), Editing (close brackets and quotes, check spelling, sticky headings, smart checklists), Date stamps, Widgets (aliases). No font families (system faces), appearance (follows the system), note size, indenting or code line numbers.
+**Design.** `SettingsScreen`: New notes (color, font, text size), Editing (close brackets and quotes, check spelling, sticky headings, automatically create checklist widgets), Date stamps, Widgets (aliases). No font families (system faces), appearance (follows the system), note size, indenting or code line numbers.
 
 **Implementation.** `Prefs.kt` on DataStore.
 
@@ -295,3 +295,4 @@ A home screen widget (Glance) showing one chosen note, read-only, tapping to ope
 - 2026-12-23 — Settings ▸ Sync remembers the last sign-in's address, username and password, the password encrypted with the Keystore key (`android/sync/changes`).
 - 2026-12-23 — The note screen gives its editor the note's smart checklists setting before opening it (as the Mac does since `cross-platform/rust-core/bugs-2`): opened with them off and then turned on, it took the Done sections apart and put them back, writing both (`android/smart-checklists/bugs`).
 - 2026-12-25 — Checklist widgets, in place of smart checklists. See [features/checklist-widget.md](../features/checklist-widget.md).
+- 2026-12-25 — The smart checklists code is gone. See [features/checklist-widget.md](../features/checklist-widget.md).

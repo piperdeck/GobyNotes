@@ -72,8 +72,6 @@ impl Question {
 pub enum Ask {
     /// The right-click menu, at a place on the screen.
     Menu(i32, i32),
-    /// The menu of the Done section whose header line starts there.
-    Done(usize),
     /// One of the bar's buttons'.
     Bar(Button),
     /// The menu of the checklist widget there, and its Done's.
@@ -82,7 +80,7 @@ pub enum Ask {
 }
 
 #[derive(Clone, PartialEq, Debug)]
-pub enum Command { Table(TableAct), Act(Input), Link, Key(&'static str, String), Resize(i32), Title, New, AllNotes, Star, Pin, Collapse, Archive, Trash, Close, Undo, Redo, Cut, Copy, Paste, SelectAll, MakeChecklist, Checklist(usize, Input), Uncheck(usize), Delete(usize) }
+pub enum Command { Table(TableAct), Act(Input), Link, Key(&'static str, String), Resize(i32), Title, New, AllNotes, Star, Pin, Collapse, Archive, Trash, Close, Undo, Redo, Cut, Copy, Paste, SelectAll, MakeChecklist, Checklist(usize, Input) }
 
 enum Row { Line, Do(String, Command, bool, bool), More(&'static str, Vec<Row>) }
 /// `can` it be done, and is it `ticked`.
@@ -537,7 +535,6 @@ impl NoteWindow {
         let done = |at: usize| vec![row("Uncheck All Items", Command::Checklist(at, Input::Checklist { at, op: ChecklistOp::UncheckDone }), true, false),
             row("Delete Checked Items", Command::Checklist(at, Input::Checklist { at, op: ChecklistOp::DeleteDone }), true, false)];
         match ask {
-            Ask::Done(at) => vec![row("Uncheck All Items", Command::Uncheck(at), true, false), row("Delete Checked Items", Command::Delete(at), true, false)],
             Ask::Checklist(at) => checklist(at),
             Ask::ChecklistDone(at) => done(at),
             Ask::Bar(Button::Style) => styles(),
@@ -611,8 +608,6 @@ impl NoteWindow {
             Command::SelectAll => { self.view.key(VK_A, &Mods { ctrl: true, ..Default::default() })?; }
             Command::MakeChecklist => self.view.act(Input::MakeChecklist)?,
             Command::Checklist(at, input) => self.view.act_on_checklist(at, input)?,
-            Command::Uncheck(at) => self.view.act(Input::UncheckDone { at })?,
-            Command::Delete(at) => self.view.act(Input::DeleteDone { at })?,
         }
         self.redraw();
         Ok(())
@@ -626,7 +621,6 @@ impl NoteWindow {
             Ask::Bar(b) => return self.button_place(b).map_or(POINT::default(), |r| POINT { x: r.left, y: r.bottom + 2 }),
             Ask::Checklist(at) | Ask::ChecklistDone(at) => self.view.checklist_parts(at).map(|p| if ask == Ask::Checklist(at) { p.dots } else { p.header.map_or(p.dots, |h| h.1) })
                 .map_or(POINT::default(), |r| POINT { x: (r.left * self.scale) as i32, y: ((r.bottom + 2.0) * self.scale) as i32 }),
-            Ask::Done(at) => self.view.dots(self.view.ed.content.line_of(at)).map_or(POINT::default(), |r| POINT { x: (r.left * self.scale) as i32, y: ((r.bottom + 2.0) * self.scale) as i32 }),
         };
         unsafe { let _ = ClientToScreen(self.handle, &mut at); }
         at

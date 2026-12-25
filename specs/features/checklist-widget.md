@@ -37,14 +37,15 @@ A checklist as one object on a line of the note: a box with a list of items to e
 
 A widget of kind `checklist` with `content` (`format/NoteFormat.md`, "Checklist widgets"), synced so that people typing in one list at once merge by character (`format/SyncFormat.md`). Only the check is stored; Done is worked out. It needs protocol 4, so the server and every device have to be updated together.
 
-**Notes with old Done sections are converted** once each, by the library of the note's owner or an editor. Sync every device before updating: an edit made offline to an old item, on a device that hasn't converted yet, is lost if another converts first.
+**Notes with old Done sections are converted** once each, by the library of the note's owner or an editor. So is a note with one that's pasted. Sync every device before updating: an edit made offline to an old item, on a device that hasn't converted yet, is lost if another converts first.
 
 ## Known gaps
 
 - `:math` and find in a note don't look inside lists.
 - An image item is an empty item in Markdown.
-- A viewer of a shared note sees its old Done sections until its owner or an editor's device converts it.
+- A viewer of a shared note with an old Done section sees it as ordinary lines, under the word "Done" and always open, until its owner's or an editor's device converts it.
 
 ## Changes
 
-- 2026-12-25 — Checklist widgets on the Mac, Android and Windows (Win32), in place of smart checklists. How they were designed and built: [initiatives/checklist-widgets.md](../initiatives/checklist-widgets.md).
+- 2026-12-25 — Checklist widgets on the Mac, Android and Windows (Win32), in place of smart checklists. How they were designed and built: [old/checklist-widgets.md](../old/checklist-widgets.md).
+- 2026-12-25 — The code for the old Done sections is gone, but for converting them.

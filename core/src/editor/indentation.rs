@@ -81,14 +81,7 @@ impl Editor {
         }
         let from = self.pending.len();
         let mut changed = false;
-        let joins = if delta > 0 { self.joins_done_if_indented() } else { Default::default() };
         for &k in lines.iter().rev() {
-            let mut k = k;
-            if joins.contains(&k) {
-                let data = vec![LineData::default(), self.content.lines[k].clone()];
-                self.change(Change { at: self.content.start(k), removed: 0, text: vec![NEWLINE], marks: Vec::new(), objects: Vec::new(), lines: data });
-                k += 1;
-            }
             changed |= self.indent_line(k, delta);
         }
         if !changed { self.beep(); return Some((sels.to_vec(), Run::Alone)); }
@@ -124,9 +117,6 @@ impl Editor {
                 && !self.would_belong(first, neighbour) { end = hidden_end; }
             ((first, last), (neighbour, end))
         };
-        let (block, neighbour) = if up { ((b1, d), (a, b)) } else { ((a, b), (b1, d)) };
-        let Some((block, neighbour)) = self.checklist_move(block, neighbour, up) else { self.beep(); return Some((sel, Run::Alone)); };
-        let ((a, b), (b1, d)) = if up { (neighbour, block) } else { (block, neighbour) };
         let c = &self.content;
         let mut upper = c.fragment(Span::new(c.start(a), c.next(b) - c.start(a)));
         let mut lower = c.fragment(Span::new(c.start(b1), c.next(d) - c.start(b1)));

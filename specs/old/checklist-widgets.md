@@ -1,5 +1,7 @@
 # Checklist widgets, in place of smart checklists
 
+*Finished 2026-12-25: what the feature does is in [features/checklist-widget.md](../features/checklist-widget.md), and how each app does it in its spec. What's left before a release is at the end of "Changes".*
+
 ## Context
 
 Smart checklists keep Done sections as ordinary lines in the note. After every edit the core works out the checklist groups, moves checked lines, and maintains stored copies of unchecked parents (`core/src/editor/smart_checklists.rs`, 843 lines, plus guards in the input loop). It's slow, and because checking *moves text*, two devices tidying at once have duplicated lines (fixed for opening a note on 2026-12-23, still possible when both check the same item).
@@ -151,6 +153,6 @@ Branch `cross-platform/smart-checklists/changes` in this worktree. Regular commi
 - 2026-12-24 — After Piper tried Windows: ⌫ at the start of a line takes off its indentation, then its style, then joins the line above, in every note; in a widget, its indentation, then the line (above, under Inside). It's in the core, so on every platform. On Windows, the caret is no longer left behind after deletes and outdents: RichEdit doesn't always say where it went, so `View::caret` works it out when what RichEdit last said doesn't fit, in ordinary text and tables too.
 - 2026-12-24 — Since the rebase onto the Windows branch, the Mac (659 checks) and Android (46 device tests, on the emulator) have been built and pass again. Android hadn't compiled: a line of `main`'s in `EditorScreen` set the smart checklists setting, which is gone.
 - 2026-12-25 — Merged into `main`, and into `windows/various/changes-2`. The feature spec is [features/checklist-widget.md](../features/checklist-widget.md). Renaming and deleting a tag everywhere reaches lists on the Mac, the only app that has either.
-  - **Left of step 9:** the old code. In the core, `smart_checklists.rs` apart from the conversion, and what in `paste.rs` renews ids (old Done marks in pasted notes should be converted instead); `SmartChecklists.swift` and `ChecklistMark.swift`; Android's and Windows' drawing of old Done headers.
   - **Before releasing:** the server has to be updated with the apps (protocol 4), after every device has synced.
   - **Not run:** the Windows live checks.
+- 2026-12-25 — The old code is gone, which finishes step 9. Of `smart_checklists.rs`, the conversion is left, as `convert.rs`; a pasted note with a Done section is converted too. The setting, the note's own choice, the inputs and the Done sections' queries are gone from the core's bindings, and `done` from a paragraph's style. The Qt app lost its smart checklists with them (changed, but not built since: Piper skipped it). In a note that isn't converted (someone else's, shared to be read), the header is the word "Done", a copy its text, and the rest ordinary lines, always unfolded. The Mac's `ChecklistMark.swift` stays for that and for reading the format.

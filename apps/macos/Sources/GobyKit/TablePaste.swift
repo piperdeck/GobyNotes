@@ -123,7 +123,7 @@ extension TableView {
     static func pastePieces(from entry: NSAttributedString) -> [CellPastePiece] {
         let images = entry.attachments(ImageAttachment.self).map { CellPastePiece.image(TableImage($0.attachment.block)) }
         if !images.isEmpty { return images }
-        let flat = NoteDocument.flatteningTables(NoteDocument.flatteningWidgets(SmartChecklists.flattening(entry)))
+        let flat = NoteDocument.flatteningTables(NoteDocument.flatteningWidgets(NoteDocument.flatteningChecklistMarks(entry)))
         let s = NSMutableAttributedString(attributedString: flat)
         // Only chips and stamps stay as objects; anything else (a numbered list's marker, say) goes.
         let ns = s.string as NSString

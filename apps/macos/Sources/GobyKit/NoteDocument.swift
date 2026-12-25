@@ -12,7 +12,7 @@ enum NoteDocument {
                                  links: note.links, images: note.images, widgets: note.widgets, tables: note.tables,
                                  stamps: note.stamps, tags: note.tagObjects)
         HeadingLinks.apply(note.anchors, to: s)
-        SmartChecklists.apply(note.checklist, to: s)
+        apply(note.checklist, to: s)
         apply(note.styles, to: s)
         let ns = s.string as NSString
         for start in note.collapsed where start >= 0 && start < ns.length {
@@ -145,7 +145,7 @@ enum NoteDocument {
     /// `s` as other apps should get it: without images, and with widgets, tables and date
     /// stamps spelled out.
     static func forOtherApps(_ s: NSAttributedString) -> NSAttributedString {
-        flatteningStamps(flatteningTables(flatteningWidgets(removingImages(SmartChecklists.flattening(s)))))
+        flatteningStamps(flatteningTables(flatteningWidgets(removingImages(flatteningChecklistMarks(s)))))
     }
 
     /// The link chips in `s`, with their locations.
@@ -224,7 +224,7 @@ enum NoteDocument {
         var note = Note(text: s.string, bold: spans(of: .stBold, in: s), italic: spans(of: .stItalic, in: s),
              strikethrough: spans(of: .stStrikethrough, in: s), highlights: highlights(in: s),
              links: links(in: s), images: images(in: s), widgets: widgets(in: s), tables: tables(in: s), stamps: stamps(in: s),
-             anchors: HeadingLinks.anchors(in: s), checklist: SmartChecklists.marks(in: s))
+             anchors: HeadingLinks.anchors(in: s), checklist: checklistMarks(in: s))
         note.styles = styles(in: s)
         note.tagObjects = tags.map { var tag = NoteTag(location: $0.location, name: $0.attachment.name); tag.extras = $0.attachment.extras; return tag }
         return note
@@ -503,10 +503,7 @@ enum NoteDocument {
     static func read(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> NSMutableAttributedString? {
         if type == noteFragmentType, let data = pboard.data(forType: noteFragmentType),
            let note = try? JSONDecoder().decode(Note.self, from: data) {
-            let s = attributedString(note)
-            // A pasted item and its copy belong to each other, not to the ones they were copied from.
-            SmartChecklists.renewingIDs(s)
-            return s
+            return attributedString(note)
         }
         var source: NSAttributedString?
         if type == .rtf, let data = pboard.data(forType: .rtf) {

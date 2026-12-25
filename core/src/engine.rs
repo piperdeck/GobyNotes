@@ -437,8 +437,8 @@ impl Engine {
             if live.seen.contains_key(id) { return Ok(()); }
             // A note this device doesn't have yet: made from its documents, which is incoming.
             if hold_in { return Ok(()); }
-            let s = shared.with_document(|d: &mut Automerge| d.get_changes(&[]));
-            let p = personal.with_document(|d: &mut Automerge| d.get_changes(&[]));
+            let (s, shared_heads) = shared.with_document(|d: &mut Automerge| (d.get_changes(&[]), d.get_heads()));
+            let (p, personal_heads) = personal.with_document(|d: &mut Automerge| (d.get_changes(&[]), d.get_heads()));
             if s.is_empty() { return Ok(()); } // Still arriving.
             let host = self.0.host.clone();
             lib.take_in(id, s, p, &entry.personal_document, |n| {
@@ -446,9 +446,10 @@ impl Engine {
                 serde_json::from_str(&json).unwrap_or(n)
             })?;
             self.0.documents.lock().unwrap().insert(entry.personal_document.clone(), (id.to_string(), Part::Personal));
-            live.seen.insert(id.to_string(), lib.heads(id).unwrap_or_default());
-            // From before checklist widgets: made to have them, which goes back up.
-            return if lib.convert(id) { self.exchange(live, id) } else { Ok(()) };
+            // What the handles had, not the library's heads: `take_in` tells the app, whose edit may be in the library by
+            // now. That goes up next, with this person's own values if `take_in` wrote them.
+            live.seen.insert(id.to_string(), (shared_heads, personal_heads));
+            return self.exchange(live, id);
         };
         let mut seen = seen;
         // Until it's adopted, the two personal documents have separate histories, and aren't exchanged.
@@ -464,9 +465,9 @@ impl Engine {
                 sync::save_at(&note, &mut throwaway, p, Some(&base), owner, &message, time)?;
                 Ok(p.clone())
             })?;
+            seen.1 = doc.get_heads();
             lib.adopt(id, doc, &entry.personal_document);
             self.0.documents.lock().unwrap().insert(entry.personal_document.clone(), (id.to_string(), Part::Personal));
-            seen.1 = personal.with_document(|p: &mut Automerge| p.get_heads());
         }
         let personal_too = lib.personal_id(id).as_deref() == Some(&entry.personal_document);
         // The library's own changes up (a viewer's shared document has none).

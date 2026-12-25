@@ -77,21 +77,8 @@ extension NoteTextView {
         return paragraph
     }
 
-    /// The note's Done sections, worked out again only after an edit that can change them.
-    var doneSections: [SmartChecklists.DoneSection] {
-        if let cached = doneSectionsCache { return cached }
-        let found = SmartChecklists.doneSections(in: ownedStorage)
-        doneSectionsCache = found
-        return found
-    }
-
     /// After a text edit at `location`, what's after it moves along by `delta`.
     func shiftForTextEdit(at location: Int, by delta: Int) {
-        doneSectionsCache = doneSectionsCache?.map { section in
-            guard section.header >= location else { return section }
-            return SmartChecklists.DoneSection(header: section.header + delta,
-                                               range: NSRange(location: section.range.location + delta, length: section.range.length))
-        }
         headingCache = headingCache?.map { heading in
             var heading = heading
             if heading.location > location { heading.location += delta }
@@ -105,6 +92,49 @@ extension NoteTextView {
             if value != nil { found = true; stop.pointee = true }
         }
         return found
+    }
+
+    public override func shouldChangeText(inRanges affectedRanges: [NSValue], replacementStrings: [String]?) -> Bool {
+        if nativeEdit == nil { selectionBeforeEdit = coreSelection }
+        isAskingAppKit = true
+        defer { isAskingAppKit = false }
+        guard super.shouldChangeText(inRanges: affectedRanges, replacementStrings: replacementStrings) else { return false }
+        proposeTextEdit(affectedRanges.map(\.rangeValue), replacementStrings)
+        keepAnchors(affectedRanges.map(\.rangeValue), replacementStrings)
+        return true
+    }
+
+    public override func shouldChangeText(in affectedCharRange: NSRange, replacementString: String?) -> Bool {
+        if nativeEdit == nil { selectionBeforeEdit = coreSelection }
+        isAskingAppKit = true
+        defer { isAskingAppKit = false }
+        guard super.shouldChangeText(in: affectedCharRange, replacementString: replacementString) else { return false }
+        proposeTextEdit([affectedCharRange], replacementString.map { [$0] })
+        keepAnchors([affectedCharRange], replacementString.map { [$0] })
+        return true
+    }
+
+    public override func moveWordRight(_ sender: Any?) {
+        stoppingAtPunctuation { super.moveWordRight(sender) }
+    }
+
+    public override func moveWordForward(_ sender: Any?) {
+        stoppingAtPunctuation { super.moveWordForward(sender) }
+    }
+
+    /// A move by words from a checklist item with only punctuation left after the caret, that would go on into the next item
+    /// (past its checkbox), stops at the end of the line instead: past what's left of it.
+    private func stoppingAtPunctuation(_ move: () -> Void) {
+        let old = selectedRange()
+        move()
+        guard selectedRanges.count == 1, old.length == 0 else { return }
+        let new = selectedRange().location
+        let line = LineParser.parse(ownedStorage, paragraphContaining: old.location)
+        guard line.contentEnd > old.location, new > line.contentEnd else { return }
+        let rest = ns.substring(with: NSRange(location: old.location, length: line.contentEnd - old.location))
+        let onlyPunctuation = rest.unicodeScalars.allSatisfy { !CharacterSet.alphanumerics.contains($0) }
+        guard onlyPunctuation, line.marker?.isCheckbox == true else { return }
+        setSelectedRange(NSRange(location: line.contentEnd, length: 0))
     }
 }
 

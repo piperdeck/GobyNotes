@@ -84,14 +84,10 @@ public final class NoteWindowController: NSWindowController, NSWindowDelegate, N
         textView.noteID = note.id
         textView.autoChecklistWidgets = Settings.shared.autoChecklistWidgets
         // Saved with an old Done section, the note is the library's now, which has made it a widget (unless it can't be edited).
-        let hasDone = { (note: Note) in note.checklist.contains { $0.kind == .done } }
-        if hasDone(note), let json = store.library.note(id: note.id.uuidString), let kept = try? NoteStore.decoder.decode(Note.self, from: Data(json.utf8)) {
+        if note.checklist.contains(where: { $0.kind == .done }), let json = store.library.note(id: note.id.uuidString), let kept = try? NoteStore.decoder.decode(Note.self, from: Data(json.utf8)) {
             self.note.takeContent(of: kept)
         }
-        textView.hasOldDoneSections = hasDone(self.note)
-        var openSettings = NoteTextView.blankSettings
-        openSettings.smartChecklists = textView.hasOldDoneSections
-        if let editor = try? store.library.open(id: note.id.uuidString, settings: openSettings) {
+        if let editor = try? store.library.open(id: note.id.uuidString, settings: NoteTextView.blankSettings) {
             textView.bind(to: editor)
         }
         textView.setContent(NoteDocument.attributedString(self.note))
@@ -2041,17 +2037,10 @@ extension Note {
         tagObjects = content.tagObjects
         collapsed = content.collapsed
         styles = content.styles
-        // The editor keeps anchors and checklist marks as attributes, without keys it doesn't
-        // know, so those come from the ones saved before: by id, and Done headers in order.
+        // The editor keeps anchors as attributes, without keys it doesn't know, so those come from the ones saved
+        // before, by id.
         let anchorExtras = Dictionary(anchors.map { ($0.id, $0.extras) }, uniquingKeysWith: { a, _ in a })
         anchors = content.anchors.map { var a = $0; a.extras = anchorExtras[a.id] ?? a.extras; return a }
-        let markExtras = Dictionary(checklist.compactMap { m in m.id.map { ("\(m.kind)/\($0)", m.extras) } }, uniquingKeysWith: { a, _ in a })
-        var doneExtras = checklist.filter { $0.kind == .done }.map(\.extras)[...]
-        checklist = content.checklist.map { mark in
-            var mark = mark
-            if mark.kind == .done { mark.extras = doneExtras.popFirst() ?? mark.extras }
-            else if let id = mark.id { mark.extras = markExtras["\(mark.kind)/\(id)"] ?? mark.extras }
-            return mark
-        }
+        checklist = content.checklist
     }
 }

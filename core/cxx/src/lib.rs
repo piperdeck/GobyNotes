@@ -111,11 +111,6 @@ mod ffi {
         /// The selected items, or with `at`, the one on the line holding it (clicked), the selection staying put.
         ToggleChecked,
         ToggleCheckedNested,
-        /// Deletes the checked item on the line holding `at`, in a Done section, with what's under it.
-        DeleteDoneItem,
-        /// Unchecks everything in the Done section holding `at`, or deletes the section.
-        UncheckDone,
-        DeleteDone,
         /// The line holding the selection's start.
         ToggleFold,
         ToggleFoldRecursive,
@@ -291,21 +286,6 @@ mod ffi {
         widget_char: String,
         /// The device's offset from UTC, in minutes east: stamps copied are written in its time.
         utc_offset_minutes: i32,
-        /// Smart checklists, for notes that don't choose themselves.
-        smart_checklists: bool,
-    }
-
-    /// A smart checklist's Done section: everything from its header's line on, and how many checked items it holds.
-    struct DoneSection {
-        range: Span,
-        count: u32,
-    }
-
-    /// A note's own choice about smart checklists.
-    enum SmartChoice {
-        UseSetting,
-        On,
-        Off,
     }
 
     extern "Rust" {
@@ -338,13 +318,7 @@ mod ffi {
         fn receive(self: &mut NoteEditor, file: &str, selection: &[Span], table: u32, cells: &[CellCursor]) -> Result<EditResult>;
         /// For the library's editor: takes in what's come into the note's documents from elsewhere since it last did.
         fn catch_up(self: &mut NoteEditor, selection: &[Span], table: u32, cells: &[CellCursor]) -> Result<EditResult>;
-        /// Gives what changes in the note for the new settings (smart checklists turned on or off).
-        fn set_settings(self: &mut NoteEditor, settings: &EditSettings, selection: &[Span]) -> EditResult;
-        fn smart_choice(self: &NoteEditor) -> SmartChoice;
-        fn set_smart_choice(self: &mut NoteEditor, choice: SmartChoice, selection: &[Span]) -> EditResult;
-        fn done_sections(self: &NoteEditor) -> Vec<DoneSection>;
-        /// Where a caret moved from `from` to `at` goes: one can't sit on a Done section's items.
-        fn off_done_items(self: &NoteEditor, at: u32, from: u32) -> u32;
+        fn set_settings(self: &mut NoteEditor, settings: &EditSettings);
         /// The note as its file, to save.
         fn file(self: &NoteEditor) -> String;
         /// Everything to show, as one change into an empty document.
@@ -455,8 +429,7 @@ pub struct CellCursors(Option<goby_core::editor::CellCursors>);
 
 fn open_editor(file: &str, settings: &EditSettings) -> Result<Box<NoteEditor>, String> {
     let note = goby_core::note::load(file).map_err(|e| e.0)?;
-    let mut editor = Editor::new(Content::from_note(note), settings.into());
-    editor.conform(&[]);
+    let editor = Editor::new(Content::from_note(note), settings.into());
     Ok(Box::new(NoteEditor { editor, bound: None }))
 }
 
@@ -484,23 +457,7 @@ impl NoteEditor {
         let cells = core_cursors(cells);
         Ok(b.catch_up(&mut self.editor, &core_spans(selection), (!cells.is_empty()).then_some((table as usize, &cells[..]))).map_err(|e| e.to_string())?.into())
     }
-    fn set_settings(&mut self, settings: &EditSettings, selection: &[Span]) -> EditResult {
-        self.ed().settings = settings.into();
-        self.ed().conform(&core_spans(selection)).into()
-    }
-    fn smart_choice(&self) -> SmartChoice {
-        match self.editor.content.smart_checklists() { Some(true) => SmartChoice::On, Some(false) => SmartChoice::Off, None => SmartChoice::UseSetting }
-    }
-    fn set_smart_choice(&mut self, choice: SmartChoice, selection: &[Span]) -> EditResult {
-        let choice = match choice { SmartChoice::On => Some(true), SmartChoice::Off => Some(false), _ => None };
-        self.ed().set_smart_checklists(choice, &core_spans(selection)).into()
-    }
-    fn done_sections(&self) -> Vec<DoneSection> {
-        self.editor.done_sections().into_iter().map(|s| DoneSection {
-            range: Span { location: s.range.location as u32, length: s.range.length as u32 }, count: s.count as u32,
-        }).collect()
-    }
-    fn off_done_items(&self, at: u32, from: u32) -> u32 { self.editor.off_done_items(at as usize, from as usize) as u32 }
+    fn set_settings(&mut self, settings: &EditSettings) { self.ed().settings = settings.into(); }
     fn file(&self) -> String { goby_core::note::save(&self.editor.content.to_note()) }
     fn whole(&self) -> Change { whole(&self.editor.content) }
     fn text(&self) -> String { String::from_utf16_lossy(&self.editor.content.text) }
@@ -531,7 +488,7 @@ impl NoteEditor {
             });
             let ends_lists = c.objects.get(&c.content_start(k)).is_some_and(|o| o.list == "widgets" && o.json.get("kind").and_then(|v| v.as_str()) == Some("end"));
             styles.push(ParagraphStyle { location: c.start(k) as u32, style: c.lines[k].name().into(), level: c.lines[k].heading() as u32,
-                done: false, numbering, ends_lists });
+                numbering, ends_lists });
         }
         let text: Vec<u16> = c.text.iter().map(|ch| if *ch == 0x2028 { 0x20 } else { *ch }).collect();
         OpenNote::new(String::from_utf16_lossy(&text), styles)
@@ -766,9 +723,6 @@ fn core_input(i: &Input) -> Option<CoreInput> {
         InputKind::SetTextStyle => CoreInput::SetTextStyle(i.text.clone()),
         InputKind::ToggleChecked => CoreInput::ToggleChecked { nested: false, at },
         InputKind::ToggleCheckedNested => CoreInput::ToggleChecked { nested: true, at },
-        InputKind::DeleteDoneItem => CoreInput::DeleteDoneItem { at: at? },
-        InputKind::UncheckDone => CoreInput::UncheckDone { at: at? },
-        InputKind::DeleteDone => CoreInput::DeleteDone { at: at? },
         InputKind::ToggleFold => CoreInput::ToggleFold { recursive: false },
         InputKind::ToggleFoldRecursive => CoreInput::ToggleFold { recursive: true },
         InputKind::Reveal => CoreInput::Reveal,
@@ -798,7 +752,6 @@ impl From<&EditSettings> for Settings {
             tab_types_tab: s.tab_types_tab,
             widget_char: { let mut c = s.widget_char.encode_utf16(); match (c.next(), c.next()) { (Some(ch), None) => ch, _ => ';' as u16 } },
             utc_offset_minutes: s.utc_offset_minutes,
-            smart_checklists: s.smart_checklists,
             ..Settings::default()
         }
     }
@@ -841,7 +794,7 @@ mod tests {
     #[test]
     fn a_note_is_edited_from_cpp_s_side() {
         let file = r#"{"id": "6F9619FF-8B86-D011-B42D-00C04FC964FF", "formatVersion": 2, "text": "one", "styles": [{"line": 0, "style": "bullet"}]}"#;
-        let settings = EditSettings { auto_pairs: "([".into(), smart_quotes: String::new(), tab_types_tab: false, widget_char: String::new(), utc_offset_minutes: 0, smart_checklists: false };
+        let settings = EditSettings { auto_pairs: "([".into(), smart_quotes: String::new(), tab_types_tab: false, widget_char: String::new(), utc_offset_minutes: 0 };
         let mut ed = open_editor(file, &settings).unwrap();
         let input = Input { kind: InputKind::Return, text: String::new(), kinds: vec![], has_kinds: false, json: String::new(), at: -1 };
         let e = ed.input(&input, &[Span { location: 3, length: 0 }]);
@@ -860,7 +813,7 @@ mod tests {
         let file = r#"{"id": "6F9619FF-8B86-D011-B42D-00C04FC964FF", "formatVersion": 2, "text": "a\u2028more\nb\n\tc\nd",
             "styles": [{"line": 0, "style": "numbered"}, {"line": 1, "style": "numbered"}, {"line": 2, "style": "numbered"},
                        {"line": 3, "style": "numbered"}]}"#;
-        let ed = open_editor(file, &EditSettings { auto_pairs: String::new(), smart_quotes: String::new(), tab_types_tab: false, widget_char: String::new(), utc_offset_minutes: 0, smart_checklists: false }).unwrap();
+        let ed = open_editor(file, &EditSettings { auto_pairs: String::new(), smart_quotes: String::new(), tab_types_tab: false, widget_char: String::new(), utc_offset_minutes: 0 }).unwrap();
         let labels: Vec<(u32, String)> = ed.numbering().into_iter().map(|l| (l.location, l.label)).collect();
         assert_eq!(labels, vec![(0, "1.".into()), (7, "2.".into()), (9, "a.".into()), (12, "3.".into())]);
     }
@@ -869,7 +822,7 @@ mod tests {
     fn widgets_show_what_they_work_out() {
         let file = r#"{"id": "6F9619FF-8B86-D011-B42D-00C04FC964FF", "formatVersion": 2, "text": "3\n4\n\uFFFC",
             "widgets": [{"location": 4, "kind": "sum", "direction": "up"}]}"#;
-        let ed = open_editor(file, &EditSettings { auto_pairs: String::new(), smart_quotes: String::new(), tab_types_tab: false, widget_char: String::new(), utc_offset_minutes: 0, smart_checklists: false }).unwrap();
+        let ed = open_editor(file, &EditSettings { auto_pairs: String::new(), smart_quotes: String::new(), tab_types_tab: false, widget_char: String::new(), utc_offset_minutes: 0 }).unwrap();
         let w = ed.widgets();
         assert_eq!((w[0].kind.as_str(), w[0].value.as_str(), w[0].direction.as_str()), ("sum", "7", "up"));
         assert_eq!(ed.completion(0).kind, "");
@@ -880,7 +833,7 @@ mod tests {
         let file = r#"{"id": "6F9619FF-8B86-D011-B42D-00C04FC964FF", "formatVersion": 2, "text": "\uFFFC\n\uFFFC",
             "tables": [{"location": 0, "cells": [["1", "2"]], "styles": [[{}, {"style": "heading", "level": 1}]]}],
             "widgets": [{"location": 2, "kind": "sum", "direction": "up", "sum": {"ignoreTables": false, "ignoreHeadings": true}}]}"#;
-        let mut ed = open_editor(file, &EditSettings { auto_pairs: String::new(), smart_quotes: String::new(), tab_types_tab: false, widget_char: String::new(), utc_offset_minutes: 0, smart_checklists: false }).unwrap();
+        let mut ed = open_editor(file, &EditSettings { auto_pairs: String::new(), smart_quotes: String::new(), tab_types_tab: false, widget_char: String::new(), utc_offset_minutes: 0 }).unwrap();
         assert_eq!((ed.tables(), ed.table(0).columns, ed.table(0).cells[1].whole.text.as_str()), (vec![0], 2, "2"));
         // A heading cell isn't added up by a sum that ignores headings.
         assert_eq!(ed.widgets()[0].value, "1");
@@ -898,7 +851,7 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         let file = format!(r#"{{"id": "{id}", "formatVersion": 2, "text": "one", "kept": {{"unknown": true}}}}"#);
         std::fs::write(folder.join(format!("{id}.json")), &file).unwrap();
-        let settings = EditSettings { auto_pairs: String::new(), smart_quotes: String::new(), tab_types_tab: false, widget_char: String::new(), utc_offset_minutes: 0, smart_checklists: false };
+        let settings = EditSettings { auto_pairs: String::new(), smart_quotes: String::new(), tab_types_tab: false, widget_char: String::new(), utc_offset_minutes: 0 };
         {
             let library = open_library(folder.to_str().unwrap());
             assert!(library.unreadable().is_empty());

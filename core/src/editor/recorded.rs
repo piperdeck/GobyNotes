@@ -1,12 +1,11 @@
 //! Edits a front end's text view has already made itself: a spelling correction, text dragged in, an image resized, or
 //! whatever else the platform does to a text view. They become the editor's as they are, undone like any other. What
-//! follows from them (checklists put in order, folds opened) comes from `settle`, once the view has put the selection
+//! follows from them (folds opened) comes from `settle`, once the view has put the selection
 //! where it goes.
 
 use super::Journal;
 use super::content::{Change, Content};
 use super::tables::CellCursor;
-use super::smart_checklists::Arrange;
 use super::{Edit, Editor, Run};
 use crate::parse::Span;
 
@@ -67,7 +66,7 @@ impl Editor {
 
     /// What follows from the edits recorded since the last input, as part of their step, with the selection at `after`.
     pub fn settle(&mut self, after: &[Span]) -> Edit {
-        let after = if self.smart_checklists() { super::merged(&self.arrange(after.to_vec(), Arrange::Tidy(&[]), None, false)) } else { after.to_vec() };
+        let after = after.to_vec();
         let made = std::mem::take(&mut self.pending);
         if let Some(last) = self.undo.last_mut() {
             last.changes.extend(made);

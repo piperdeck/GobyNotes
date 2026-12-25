@@ -164,7 +164,6 @@ enum TypingPerf {
             for _ in 0..<3 { all.append(NSAttributedString(string: prose)) }
             for note in notes {
                 let part = NoteDocument.attributedString(note)
-                SmartChecklists.renewingIDs(part)
                 all.append(part)
                 if part.string.last != "\n" { all.append(NSAttributedString(string: "\n")) }
             }

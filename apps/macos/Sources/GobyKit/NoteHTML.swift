@@ -116,7 +116,7 @@ enum NoteHTML {
                                                   links: note.links, images: note.images, widgets: note.widgets,
                                                   tables: note.tables, stamps: note.stamps, tags: note.tagObjects)
             NoteDocument.apply(note.styles, to: s)
-            SmartChecklists.apply(note.checklist, to: s)
+            NoteDocument.apply(note.checklist, to: s)
             let headingList = HeadingLinks.headings(of: note)
             self.s = HeadingLinks.localizingLinks(s, noteID: note.id, headings: headingList)
             core = self.s.coreNote
@@ -189,7 +189,7 @@ enum NoteHTML {
                 case let table as TableAttachment: return .table(table.block.content)
                 case let widget as WidgetAttachment: return .widget(widget.block)
                 case let image as ImageAttachment: return .image(image.block)
-                case is DoneAttachment: return .done
+                case let mark as ChecklistMarkAttachment where mark.block.kind == .done: return .done
                 default: break
                 }
             }
@@ -540,10 +540,6 @@ enum NoteHTML {
                 let iso = ISO8601DateFormatter.string(from: stamp.block.date, timeZone: .current,
                                                       formatOptions: stamp.block.kind.showsTime ? [.withInternetDateTime] : [.withFullDate])
                 return "<time class=\"stamp \(stamp.block.kind.name)\" datetime=\"\(iso)\">\(escape(stamp.block.displayText))</time>"
-            case let copy as CopyAttachment:
-                let source = copy.block.source
-                return InlineRenderer(s: source, answers: [:], detector: detector)
-                    .render(NSRange(location: 0, length: source.length))
             case let image as ImageAttachment:
                 return imageTag(image.block, cls: "inline-image")
             case let widget as WidgetAttachment where widget.block.kind == .paste:
@@ -553,8 +549,6 @@ enum NoteHTML {
                 return "<span class=\"widget \(widget.block.kind.name)\">\(escape(widget.block.shown.value))</span>"
             case let tag as TagAttachment:
                 return "<span class=\"tag\">\(escape(tag.text))</span>"
-            case is DoneAttachment:
-                return "Done"
             default:
                 return escape(attachmentText(value))
             }
@@ -567,7 +561,7 @@ enum NoteHTML {
         switch value {
         case let link as LinkChipAttachment: return LinkChip.displayTitle(title: link.chip.title, url: link.chip.url)
         case let stamp as StampAttachment: return stamp.block.displayText
-        case let copy as CopyAttachment: return copy.block.source.string
+        case let mark as ChecklistMarkAttachment: return mark.text
         case let tag as TagAttachment: return tag.text
         default: return ""
         }

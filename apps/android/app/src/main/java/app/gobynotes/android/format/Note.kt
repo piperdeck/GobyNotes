@@ -111,14 +111,11 @@ class Note private constructor(val json: JsonObject) {
         val lineAt = starts.withIndex().associate { (k, start) -> start to k }
         val byLine = styles.associateBy { it.int("line") }
         val ends = widgets.filter { it.str("kind") == "end" }.mapNotNull { it.int("location") }
-        val done = checklist.filter { it.str("kind") == "done" }.mapNotNull { it.int("location") }.toSet()
         fun style(para: Span): ParagraphStyle {
             val st = lineAt[para.location]?.let { byLine[it] }
-            val p = LineParser.parse(text, para)
             val name = st?.str("style") ?: "body"
-            val isDone = p.contentEnd - p.contentStart == 1 && p.contentStart in done && text[p.contentStart] == '\uFFFC'
             val numbering = if (name == "numbered") NumberingOptions(st?.str("start") ?: "auto", st?.obj("format")?.let(NumberedLists::coreFormat)) else null
-            return ParagraphStyle(para.location.toUInt(), name, (st?.int("level") ?: 0).coerceAtLeast(0).toUInt(), isDone, numbering,
+            return ParagraphStyle(para.location.toUInt(), name, (st?.int("level") ?: 0).coerceAtLeast(0).toUInt(), numbering,
                 ends.any { it >= para.location && it < para.end })
         }
         val all = paragraphs(text).map(::style).toMutableList()

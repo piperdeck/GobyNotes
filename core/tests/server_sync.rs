@@ -19,6 +19,8 @@ struct Disk {
     storage: Mutex<BTreeMap<String, Vec<u8>>>,
     /// Each note the library told the app changed underneath it.
     notices: Mutex<Vec<String>>,
+    /// What the app does, once, as it's told of the next change.
+    on_change: Mutex<Option<Box<dyn FnOnce(String) + Send>>>,
 }
 
 impl LibraryHost for Disk {
@@ -37,7 +39,12 @@ impl LibraryHost for Disk {
     fn read_legacy(&self, _: String) -> Option<String> { None }
     fn backup_legacy(&self, _: String) {}
     /// An app takes a moment to show a change (the Mac redraws the window): changes from elsewhere keep arriving meanwhile.
-    fn changed(&self, id: String, _: Option<String>) { self.notices.lock().unwrap().push(id); std::thread::sleep(Duration::from_millis(3)); }
+    fn changed(&self, id: String, note: Option<String>) {
+        self.notices.lock().unwrap().push(id);
+        let act = self.on_change.lock().unwrap().take();
+        if let (Some(act), Some(note)) = (act, note) { act(note); }
+        std::thread::sleep(Duration::from_millis(3));
+    }
     fn links_changed(&self, _: Vec<String>) {}
 }
 
@@ -358,6 +365,40 @@ async fn a_note_made_signed_out_keeps_its_history() {
     server.wait().unwrap();
 }
 
+/// An edit saved the moment a note first arrives, while the engine is still handing it to the app, goes up like any
+/// other. (No `sync_now` here: catching up again sends what an exchange missed, and would hide it.)
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn an_edit_made_as_a_note_arrives_goes_up() {
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/server.mjs");
+    let mut server = Command::new("node").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("node");
+    let mut line = String::new();
+    BufReader::new(server.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    let info: Json = serde_json::from_str(&line).expect("the server's details");
+    let s = |k: &str| info[k].as_str().unwrap().to_string();
+    let (base, user, password) = (s("base"), s("username"), s("password"));
+
+    let (mac, mac_session) = device(&base, &user, &password, "Mac", json!({})).await;
+    let (phone, phone_session) = device(&base, &user, &password, "Pixel", json!({})).await;
+    for s in [&mac_session, &phone_session] { until("both to connect", async || s.status() == SyncStatus::Connected).await; }
+    let library = phone.library.clone();
+    *phone.disk.on_change.lock().unwrap() = Some(Box::new(move |note| {
+        let mut note: Json = serde_json::from_str(&note).unwrap();
+        note["text"] = "Edited as it arrived.".into();
+        assert!(library.save(note.to_string()));
+    }));
+    let fixture = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../format/fixtures/notes/styles.json")).unwrap();
+    let id = serde_json::from_str::<Json>(&fixture).unwrap()["id"].as_str().unwrap().to_string();
+    mac.save_note(fixture);
+    mac_session.engine().note_changed(&id).await.unwrap();
+    until("the note on the phone, edited", async || phone.text(&id) == "Edited as it arrived.").await;
+    phone_session.engine().note_changed(&id).await.unwrap();
+    until("the phone's edit on the Mac", async || mac.text(&id) == "Edited as it arrived.").await;
+    for s in [mac_session, phone_session] { s.stop().await; }
+    drop(server.stdin.take());
+    server.wait().unwrap();
+}
+
 /// Each direction of a note's sync held back on its own, then let through: what was held back is exchanged, and both
 /// devices end with every edit.
 #[tokio::test(flavor = "multi_thread")]
@@ -432,7 +473,7 @@ async fn typing_goes_up_as_it_happens() {
     until("the note on the phone", async || { phone_session.sync_now().await; phone.note(id.clone()).is_some() }).await;
 
     let settings = EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
-        widget_char: String::new(), widget_aliases: vec![], smart_checklists: false, auto_checklist_widgets: false };
+        widget_char: String::new(), widget_aliases: vec![], auto_checklist_widgets: false };
     let editor = mac.library.clone().open(id.clone(), settings).unwrap();
     for (i, c) in "Typed".chars().enumerate() {
         editor.input(EditInput::Type { text: c.to_string(), kinds: None }, vec![TextSpan { location: i as u32, length: 0 }]);
@@ -466,7 +507,7 @@ async fn typing_after_a_first_sync_is_kept() {
     *mac.settings.lock().unwrap() = "{}".into();
     mac.save_note(fixture);
     let settings = EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
-        widget_char: String::new(), widget_aliases: vec![], smart_checklists: false, auto_checklist_widgets: false };
+        widget_char: String::new(), widget_aliases: vec![], auto_checklist_widgets: false };
     let editor = mac.library.clone().open(id.clone(), settings).unwrap();
     editor.input(EditInput::Type { text: "A".into(), kinds: None }, vec![TextSpan { location: 0, length: 0 }]);
 
@@ -523,7 +564,7 @@ async fn edits_reach_a_device_signed_in_again() {
     mac2.library.load();
     *mac2.settings.lock().unwrap() = "{}".into();
     let settings = EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
-        widget_char: String::new(), widget_aliases: vec![], smart_checklists: false, auto_checklist_widgets: false };
+        widget_char: String::new(), widget_aliases: vec![], auto_checklist_widgets: false };
     let editor = mac2.library.clone().open(id.clone(), settings).unwrap();
     let second = start(&mac2).await;
     editor.input(EditInput::Type { text: "M".into(), kinds: None }, vec![TextSpan { location: 0, length: 0 }]);
@@ -560,7 +601,7 @@ async fn typing_on_two_devices_at_once_reaches_both_libraries() {
     until("the note on the other Mac", async || { other_session.sync_now().await; other.note(id.clone()).is_some() }).await;
 
     let settings = || EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
-        widget_char: String::new(), widget_aliases: vec![], smart_checklists: false, auto_checklist_widgets: false };
+        widget_char: String::new(), widget_aliases: vec![], auto_checklist_widgets: false };
     let editors = [mac.library.clone().open(id.clone(), settings()).unwrap(), other.library.clone().open(id.clone(), settings()).unwrap()];
     // Each types at the start of the note, a key every 8 ms, at the same time as the other.
     for i in 0..150u32 {
@@ -607,7 +648,7 @@ async fn typing_and_saving_tells_the_typing_device_nothing() {
     mac.disk.notices.lock().unwrap().clear();
 
     let settings = EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
-        widget_char: String::new(), widget_aliases: vec![], smart_checklists: false, auto_checklist_widgets: false };
+        widget_char: String::new(), widget_aliases: vec![], auto_checklist_widgets: false };
     let editor = mac.library.clone().open(id.clone(), settings).unwrap();
     for i in 0..60u32 {
         editor.input(EditInput::Type { text: "k".into(), kinds: None }, vec![TextSpan { location: i, length: 0 }]);

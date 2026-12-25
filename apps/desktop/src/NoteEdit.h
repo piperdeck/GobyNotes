@@ -93,14 +93,6 @@ public:
     QString objectLabel(int position) const;
     // The rows of the list under the caret (empty when it's hidden).
     QStringList listRows() const;
-    // Where the Done section after its header's ⋯ opens its menu, for the header line holding `position`.
-    QRectF doneMenuRect(int position) const { return ellipsisRect(document()->findBlock(position)); }
-    // The ✕ beside the checked item (in a Done section) on the line holding `position`.
-    QRectF deleteRect(int position) const { return deleteRect(document()->findBlock(position)); }
-    // Unchecks, or deletes, everything in the Done section whose header line holds `position`.
-    void uncheckDone(int position) { sendAt(goby::InputKind::UncheckDone, position); }
-    void deleteDone(int position) { sendAt(goby::InputKind::DeleteDone, position); }
-    void setSmartChoice(goby::SmartChoice choice);
     // The answer drawn after the character at `position` (empty for none), and where.
     QString answer(int position) const { return m_answers.value(position).text; }
     QRectF answerRect(int position) const;
@@ -124,7 +116,6 @@ protected:
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
-    void leaveEvent(QEvent* event) override;
     void mouseDoubleClickEvent(QMouseEvent* event) override;
     void dropEvent(QDropEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
@@ -136,14 +127,6 @@ private:
     bool send(goby::InputKind kind, const QString& text = {}, const goby::Span* selection = nullptr);
     // Sends an input about the line holding `at`, the selection staying where it is.
     void sendAt(goby::InputKind kind, int at);
-    QRectF deleteRect(const QTextBlock& block) const;
-    // The Done section `position` is in (its index in m_done), or -1; and whether it's on one of its items.
-    int doneSection(int position) const;
-    bool onDoneItem(int position) const;
-    bool isDoneHeader(const QTextBlock& block) const;
-    void setHovered(int line);
-    // Keeps the caret off Done sections' items after the view moved it from `from`.
-    void keepOffDone(int from);
     // Where a line's marker is drawn, in the viewport; empty for a line without one.
     QRectF markerBox(const QTextBlock& block) const;
     // Numbered labels and folds, from the core, after each change.
@@ -219,11 +202,6 @@ private:
     // The lines that can fold, by where they start; and the folded ones, with what they hide.
     QSet<int> m_foldable;
     QVector<QPair<int, goby::Span>> m_folded;
-    // Smart checklists' Done sections, from the core after each change.
-    QVector<goby::DoneSection> m_done;
-    // Where the checked item under the pointer starts (its ✕ shows), or -1; and the caret before a click.
-    int m_hovered = -1;
-    int m_caretBeforeClick = 0;
     QFont m_font;
     ObjectRenderer* m_objects = nullptr;
     QHash<int, QString> m_widgets;
