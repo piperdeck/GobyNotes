@@ -133,6 +133,10 @@ class Note private constructor(val json: JsonObject) {
      * milliseconds). */
     fun modified(at: Instant = Instant.now()) = Note(JsonObject(json + ("modifiedAt" to json(isoDate(at)))))
 
+    /** The note with the change that made `before` into `after` undone, and whatever else has changed since kept. */
+    fun undoing(before: Note, after: Note): Note = with(*(before.json.keys + after.json.keys)
+        .filter { before.json[it] != after.json[it] }.map { it to before.json[it] }.toTypedArray())
+
     /** The note moved between active, archived and trashed. Only active notes stay starred. */
     fun archived(now: Instant = Instant.now()) =
         with("archivedAt" to json(isoDate(now)), "trashedAt" to null, "starred" to null)

@@ -104,6 +104,54 @@ class EditorTest {
         f.delete()
     }
 
+    /** A note can come through sync before its image: the image shows once its file is here, on a line as tall as it. */
+    @Test fun anImageShowsWhenItsFileArrives() {
+        val file = "arrives${System.nanoTime()}.png"
+        Library.init(context)
+        val f = Library.shared.imageFile(file).apply { parentFile?.mkdirs() }
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        lateinit var e: NoteEditText
+        fun layOut() {
+            e.measure(android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY), android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED))
+            e.layout(0, 0, 1080, e.measuredHeight)
+        }
+        var before = 0
+        val image = JsonObject(mapOf("file" to JsonPrimitive(file), "location" to JsonPrimitive(1), "alignment" to JsonPrimitive("left")))
+        instrumentation.runOnMainSync {
+            e = editor(Note.new().with("text" to JsonPrimitive("a\uFFFC\nb"), "images" to JsonArray(listOf(image))))
+            e.layoutParams = android.view.ViewGroup.LayoutParams(1080, android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
+            layOut()
+            before = e.layout.height
+        }
+        f.outputStream().use { android.graphics.Bitmap.createBitmap(400, 400, android.graphics.Bitmap.Config.ARGB_8888).compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        instrumentation.runOnMainSync {
+            e.imageArrived(file)
+            layOut()
+            val width = e.renderer.blockWidth()
+            assertEquals(width.toFloat(), e.renderer.imageRect(image, width).height(), 1f)
+            assertTrue("${e.layout.height} from $before", e.layout.height > before + width / 2)
+        }
+        val until = android.os.SystemClock.uptimeMillis() + 5000
+        var decoded = false
+        while (!decoded && android.os.SystemClock.uptimeMillis() < until) {
+            instrumentation.runOnMainSync { decoded = e.renderer.decoded(file) }
+            Thread.sleep(20)
+        }
+        assertTrue(decoded)
+        f.delete()
+    }
+
+    /** A photo taken on its side is the same way up everywhere: in a note, on a card, in a table and as it's cropped. */
+    @Test fun photosAreUpright() {
+        val f = java.io.File(context.cacheDir, "turned.jpeg")
+        f.outputStream().use { android.graphics.Bitmap.createBitmap(400, 200, android.graphics.Bitmap.Config.ARGB_8888).compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
+        android.media.ExifInterface(f.path).apply { setAttribute(android.media.ExifInterface.TAG_ORIENTATION, "6"); saveAttributes() }
+        assertEquals(200 to 400, Images.size(f))
+        val picture = Images.decode(f, 100)!!
+        assertEquals(100 to 200, picture.width to picture.height)
+        f.delete()
+    }
+
     /** As the Mac's unknownKeysSurviveEditing: typing before everything keeps every unknown key, and moves every object. */
     @Test fun unknownKeysSurviveEditing() {
         val note = fixture("unknown.json")

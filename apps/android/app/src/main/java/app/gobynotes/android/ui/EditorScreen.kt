@@ -18,8 +18,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.ModalBottomSheet
-import androidx.core.content.FileProvider
-import java.io.File
 import android.content.Intent
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -365,14 +363,15 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
             if (url != null) editor.insertObject(Obj.Link(JsonObject(mapOf("url" to json(url), "title" to json(""))))).let { if (it != null) fetch(editor, it, scope) }
             else editor.appendText(text)
         }
-        for (file in shared.images) { editor.moveToEnd(); editor.insertObject(Obj.Image(JsonObject(mapOf("file" to json(file), "alignment" to json("left"))))) }
+        for (file in shared.images) { editor.moveToEnd(); editor.insertObject(Obj.Image(file)) }
     }
+    LaunchedEffect(Unit) { library.imagesArrived.collect(editor::imageArrived) }
     LaunchedEffect(settings.spellCheck) { editor.setSpellCheck(settings.spellCheck); editor.styleChecklists() }
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         val file = library.addImage(context, uri) ?: return@rememberLauncherForActivityResult
-        typing.insertObject(Obj.Image(JsonObject(mapOf("file" to json(file), "alignment" to json("left")))))
+        typing.insertObject(Obj.Image(file))
     }
 
     Column(Modifier.fillMaxSize().background(paper).imePadding()) {
@@ -527,13 +526,7 @@ private fun objectName(o: Obj) = when (o) {
  * `.txt` file, as the Mac exports it.
  */
 private fun share(context: Context, note: Note, markdown: Markdown, ext: String) {
-    val dir = File(context.cacheDir, "exports").apply { deleteRecursively(); mkdirs() }
-    val file = File(dir, Library.shared.label(note.id).ifEmpty { "Note" }.take(60).replace(Regex("[/\\\\:]"), "-") + ".$ext")
-    file.writeText(markdown.export(note))
-    val uri = FileProvider.getUriForFile(context, context.packageName + ".files", file)
-    val send = Intent(Intent.ACTION_SEND).setType(if (ext == "md") "text/markdown" else "text/plain")
-        .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    context.startActivity(Intent.createChooser(send, null))
+    shareFile(context, "${exportName(note.id)}.$ext", if (ext == "md") "text/markdown" else "text/plain") { it.writeText(markdown.export(note)) }
 }
 
 /** Fetches a link's title and icon, and puts them in its chip. */

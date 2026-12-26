@@ -65,6 +65,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.gobynotes.android.AppSettings
+import app.gobynotes.android.Images
 import app.gobynotes.android.Library
 import app.gobynotes.android.editor.NoteEditText
 import app.gobynotes.android.editor.ObjectSpan
@@ -273,7 +274,7 @@ private fun cellText(table: JsonObject, r: Int, c: Int, markdown: Markdown, dark
 /** An image a cell holds instead of text: it fills the cell. */
 @Composable
 private fun CellImage(file: String) {
-    val bitmap = remember(file) { runCatching { android.graphics.BitmapFactory.decodeFile(Library.shared.imageFile(file).path) }.getOrNull() }
+    val bitmap = remember(file) { Images.decode(Library.shared.imageFile(file), 1024) }
     if (bitmap == null) Text(file.substringAfterLast('.').uppercase() + " image", style = MaterialTheme.typography.bodySmall)
     else Image(bitmap.asImageBitmap(), null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().heightIn(max = 160.dp))
 }
@@ -288,5 +289,5 @@ private fun SizeDialog(column: Boolean, current: Double?, dismiss: () -> Unit, s
             Slider(value, { value = it }, valueRange = if (column) 40f..480f else 24f..320f)
         }
     }, confirmButton = { TextButton({ set(value.toInt().toDouble()); dismiss() }) { Text("Set") } },
-        dismissButton = { TextButton({ set(null); dismiss() }) { Text(if (column) "Fit the text" else "Fit the text") } })
+        dismissButton = { TextButton({ set(null); dismiss() }) { Text("Fit the text") } })
 }

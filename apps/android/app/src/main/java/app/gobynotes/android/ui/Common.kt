@@ -3,7 +3,6 @@ package app.gobynotes.android.ui
 import androidx.compose.runtime.collectAsState
 import app.gobynotes.android.sync.Sync
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
@@ -55,11 +54,17 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.gobynotes.android.Images
 import app.gobynotes.android.Library
 import app.gobynotes.android.format.Note
 import app.gobynotes.android.format.str
 import app.gobynotes.android.format.title
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.withContext
 import java.time.Duration
 import java.time.Instant
@@ -145,17 +150,11 @@ private val thumbnails = object : android.util.LruCache<String, Bitmap>(32 * 102
 private fun Thumbnail(file: String) {
     val bitmap by produceState(thumbnails.get(file), file) {
         if (value != null) return@produceState
-        value = withContext(Dispatchers.IO) {
-            runCatching {
-                val f = Library.shared.imageFile(file)
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(f.path, bounds)
-                var sample = 1
-                while (bounds.outWidth / (sample * 2) >= 480) sample *= 2
-                // Uploaded to the GPU here rather than on the frame that first draws it.
-                BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = sample })?.also { it.prepareToDraw(); thumbnails.put(file, it) }
-            }.getOrNull()
-        }
+        val library = Library.shared
+        // Tried again when its file comes, for a note that came before its image.
+        value = library.imagesArrived.onSubscription { emit(file) }.filter { it == file }
+            .map { withContext(Dispatchers.IO) { Images.decode(library.imageFile(file), 720) } }.filterNotNull().first()
+            .also { thumbnails.put(file, it) }
     }
     bitmap?.let {
         Image(it.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().heightIn(max = 160.dp))

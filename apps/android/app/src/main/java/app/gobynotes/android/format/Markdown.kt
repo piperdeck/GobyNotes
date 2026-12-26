@@ -37,7 +37,10 @@ enum class StampFormat(val title: String) {
 sealed class Obj {
     abstract val json: JsonObject
     data class Link(override val json: JsonObject) : Obj()
-    data class Image(override val json: JsonObject) : Obj()
+    data class Image(override val json: JsonObject) : Obj() {
+        /** A new image, of the library's image file `file`. */
+        constructor(file: String) : this(JsonObject(mapOf("file" to json(file), "alignment" to json("left"))))
+    }
     data class Widget(override val json: JsonObject) : Obj()
     data class Table(override val json: JsonObject) : Obj()
     data class Stamp(override val json: JsonObject) : Obj()

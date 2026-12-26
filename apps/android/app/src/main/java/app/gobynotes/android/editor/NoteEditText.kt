@@ -1148,7 +1148,8 @@ class NoteEditText(context: Context) : EditText(context) {
     private fun spanAt(i: Int): ObjectSpan? = text?.getSpans(i, i + 1, ObjectSpan::class.java)?.firstOrNull { text!!.getSpanStart(it) == i }
 
     /** An image's picture is decoded: its spans are set again, which is what makes Android draw their lines again (a
-     * view's invalidate alone redraws the text as it was recorded). Their size is the same, from the file's header. */
+     * view's invalidate alone redraws the text as it was recorded). Their size is the same, from the file's header, unless the file has only
+     * just come ([imageArrived]). */
     private fun imageReady(file: String) {
         val e = text ?: return
         // Not laid out (gone, or not yet shown): it's drawn as it is when it is.
@@ -1161,6 +1162,15 @@ class NoteEditText(context: Context) : EditText(context) {
         }
         applying = false
         invalidate()
+    }
+
+    /** An image's file has come through sync, after the note it's in: it's drawn, here and in the checklist widgets, as
+     * tall as it is. */
+    fun imageArrived(file: String) {
+        for (view in listOf(this) + checklists.values.flatMap { listOf(it.list, it.done) }) {
+            view.renderer.imageArrived(file)
+            view.imageReady(file)
+        }
     }
 
     /** Puts an object at the caret, in place of the selection; images and other blocks go on a line of their own. Gives
@@ -1499,7 +1509,7 @@ class NoteEditText(context: Context) : EditText(context) {
             // Images: each on a line of its own.
             val images = (0 until clip.itemCount).mapNotNull { i -> clip.getItemAt(i).uri?.takeIf { context.contentResolver.getType(it)?.startsWith("image/") == true } }
             if (images.isNotEmpty()) {
-                for (uri in images) Library.shared.addImage(context, uri)?.let { insertObject(Obj.Image(JsonObject(mapOf("file" to json(it), "alignment" to json("left"))))) }
+                for (uri in images) Library.shared.addImage(context, uri)?.let { insertObject(Obj.Image(it)) }
                 return
             }
             val pastedText = Paste.sanitize((0 until clip.itemCount).joinToString("\n") { clip.getItemAt(it).coerceToText(context).toString() })

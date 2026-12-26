@@ -50,7 +50,8 @@ import java.time.Instant
 fun SettingsScreen(back: () -> Unit, openSync: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val s by Prefs.settings(context).collectAsState(AppSettings())
+    val loaded by Prefs.settings(context).collectAsState(null)
+    val s = loaded ?: AppSettings()
     fun update(change: (AppSettings) -> AppSettings) {
         scope.launch { Prefs.update(context, change).let { (old, new) -> Sync.settingsChanged(old, new) } }
     }
@@ -113,7 +114,7 @@ fun SettingsScreen(back: () -> Unit, openSync: () -> Unit) {
             item { Header("Widgets") }
             item { Text("Other names to type a widget by, separated by commas or spaces.", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp)) }
             for (macro in Macro.all) item(key = "alias-" + macro.name) {
-                var value by remember { mutableStateOf(s.widgetAliases[macro.name] ?: "") }
+                var value by remember(loaded == null) { mutableStateOf(s.widgetAliases[macro.name] ?: "") }
                 OutlinedTextField(value, { v -> value = v; update { it.copy(widgetAliases = it.widgetAliases + (macro.name to v)) } },
                     label = { Text(":" + macro.name) }, placeholder = { Text("Aliases") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))

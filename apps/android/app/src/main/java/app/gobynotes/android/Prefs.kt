@@ -50,9 +50,10 @@ object Prefs {
         runCatching { Json.parseToJsonElement(it).jsonObject.mapValues { (_, v) -> v.jsonPrimitive.content } }.getOrNull()
     } ?: emptyMap()
 
-    fun settings(context: Context): Flow<AppSettings> = context.dataStore.data.map { p: Preferences ->
+    /** The settings as they're stored; one that's missing, or that isn't one of its choices, is its default. */
+    private fun read(p: Preferences): AppSettings {
         val d = AppSettings()
-        AppSettings(
+        return AppSettings(
             defaultColor = p[color]?.takeIf { it in Note.NOTE_COLORS } ?: d.defaultColor,
             defaultFont = p[font]?.takeIf { it in Note.FONTS } ?: d.defaultFont,
             defaultFontSize = p[size]?.takeIf { it > 0 } ?: d.defaultFontSize,
@@ -65,18 +66,14 @@ object Prefs {
         )
     }
 
+    fun settings(context: Context): Flow<AppSettings> = context.dataStore.data.map(::read)
+
     /** Changes the settings; returns them before and after. */
     suspend fun update(context: Context, change: (AppSettings) -> AppSettings): Pair<AppSettings, AppSettings> {
         var before = AppSettings()
         var after = AppSettings()
         context.dataStore.edit { p ->
-            val d = AppSettings()
-            val now = AppSettings(
-                p[color] ?: d.defaultColor, p[font] ?: d.defaultFont, p[size] ?: d.defaultFontSize,
-                p[autoPairs] ?: d.autoPairs, p[spellCheck] ?: d.spellCheck, p[stickyHeadings] ?: d.stickyHeadings,
-                p[stampFormat]?.let { runCatching { StampFormat.valueOf(it) }.getOrNull() } ?: d.stampFormat,
-                aliases(p[widgetAliases]), autoChecklistWidgets = p[autoChecklistWidgets] ?: d.autoChecklistWidgets,
-            )
+            val now = read(p)
             val new = change(now)
             before = now
             after = new

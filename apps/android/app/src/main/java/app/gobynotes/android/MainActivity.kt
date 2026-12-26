@@ -14,9 +14,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.core.content.IntentCompat
-import app.gobynotes.android.format.Note
 import app.gobynotes.android.sync.Sync
-import kotlinx.coroutines.flow.first
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -198,10 +196,7 @@ fun App(shared: Shared? = null, done: () -> Unit = {}) {
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                         modifier = Modifier.clickable {
                             scope.launch {
-                                val s = Prefs.settings(context).first()
-                                val note = Note.new(s.defaultColor, s.defaultFont, s.defaultFontSize)
-                                library.save(note)
-                                into(note.id)
+                                into(library.newNote(context).id)
                             }
                         })
                 }

@@ -7,8 +7,10 @@ import app.gobynotes.android.format.TagParser
 import app.gobynotes.android.format.isoDate
 import app.gobynotes.android.format.parseDate
 import app.gobynotes.android.format.stampDisplay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import java.io.File
 import java.security.MessageDigest
 import java.time.Instant
@@ -74,6 +76,12 @@ class Library(private val root: File) {
     /** Told of each note saved or deleted here, but not of those sync saves or deletes ([Sync]). */
     @Volatile var changed: ((String) -> Unit)? = null
 
+    /** Makes a note, empty, in the color, font and size Settings gives new ones. */
+    suspend fun newNote(context: Context): Note {
+        val s = Prefs.settings(context).first()
+        return Note.new(s.defaultColor, s.defaultFont, s.defaultFontSize).also(::save)
+    }
+
     fun save(note: Note, fromSync: Boolean = false) {
         synchronized(this) {
             if (_notes.value[note.id] == note) return
@@ -94,6 +102,7 @@ class Library(private val root: File) {
         synchronized(this) {
             core.delete(id)
             _notes.value = _notes.value - id
+            summaries.remove(id)
         }
         if (!fromSync) changed?.invoke(id)
     }
@@ -159,7 +168,14 @@ class Library(private val root: File) {
         return name
     }
 
-    fun imageFile(name: String) = File(imagesDir, name)
+    /** Whether `name` can be an image's: names come from notes others wrote, and mustn't reach outside the folder. */
+    fun isImageName(name: String) = name.isNotEmpty() && !name.startsWith(".") && '/' !in name
+
+    /** An image's file. One whose name can't be an image's never exists. */
+    fun imageFile(name: String) = File(imagesDir, if (isImageName(name)) name else ".none")
+
+    /** The images whose files come through sync, as they come: a note can arrive before its images. */
+    val imagesArrived = MutableSharedFlow<String>(extraBufferCapacity = Int.MAX_VALUE)
 
     /** Something shared to Goby, on its way into a note, which the note's editor puts in when it opens. */
     data class Incoming(val note: String, val text: String?, val images: List<String>)
@@ -214,8 +230,10 @@ class Library(private val root: File) {
         fun writeAtomically(file: File, bytes: ByteArray) {
             file.parentFile?.mkdirs()
             val tmp = File(file.parentFile, ".${file.name}.tmp")
-            tmp.outputStream().use { it.write(bytes); it.fd.sync() }
-            if (!tmp.renameTo(file)) { tmp.delete(); error("Couldn't save ${file.name}") }
+            try {
+                tmp.outputStream().use { it.write(bytes); it.fd.sync() }
+                if (!tmp.renameTo(file)) error("Couldn't save ${file.name}")
+            } catch (e: Exception) { tmp.delete(); throw e }
         }
     }
 }

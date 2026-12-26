@@ -71,11 +71,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.gobynotes.android.Library
-import app.gobynotes.android.Prefs
 import app.gobynotes.android.format.Note
 import app.gobynotes.android.format.TagParser
 import app.gobynotes.android.format.json
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** All Notes: the open notes as cards, starred ones first, each group most recently changed first. */
@@ -105,9 +103,11 @@ fun HomeScreen(open: (String) -> Unit, openNew: (String) -> Unit, openDrawer: ()
 
     /** Saves a change made from here to each of `notes`, with Undo when there's a message. */
     fun change(notes: List<Note>, message: String?, changed: (Note) -> Note) {
-        notes.forEach { library.save(changed(it)) }
+        val changes = notes.map { it to changed(it) }
+        changes.forEach { (_, after) -> library.save(after) }
         if (message != null) scope.launch {
-            if (snackbar.showSnackbar(message, "Undo", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) notes.forEach(library::save)
+            if (snackbar.showSnackbar(message, "Undo", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed)
+                for ((before, after) in changes) library.note(before.id)?.let { library.save(it.undoing(before, after)) }
         }
     }
 
@@ -150,10 +150,7 @@ fun HomeScreen(open: (String) -> Unit, openNew: (String) -> Unit, openDrawer: ()
                 IconButton({ change(picked, "${plural(picked.size)} moved to the trash") { it.trashed() }; selected = emptySet() }) { Icon(Icons.Outlined.Delete, "Delete") }
             } else MediumFloatingActionButton({
                 scope.launch {
-                    val s = Prefs.settings(context).first()
-                    val note = Note.new(s.defaultColor, s.defaultFont, s.defaultFontSize)
-                    library.save(note)
-                    openNew(note.id)
+                    openNew(library.newNote(context).id)
                 }
             }, Modifier.noteBounds("new")) { Icon(Icons.Filled.Add, "New note", Modifier.size(FloatingActionButtonDefaults.MediumIconSize)) }
         },
@@ -187,7 +184,9 @@ fun HomeScreen(open: (String) -> Unit, openNew: (String) -> Unit, openDrawer: ()
     // Search covers every note that isn't in the trash, archived ones included.
     ExpandedFullScreenSearchBar(search, inputField) {
         val terms = query.text.split(Regex("\\s+")).filter { it.isNotEmpty() }
-        val found = if (terms.isEmpty()) emptyList() else library.sorted(library.search(terms, all.values.filter { !it.isTrashed }))
+        val found = remember(terms, all) {
+            if (terms.isEmpty()) emptyList() else library.sorted(library.search(terms, all.values.filter { !it.isTrashed }))
+        }
         LazyVerticalStaggeredGrid(
             columns = StaggeredGridCells.Adaptive(168.dp),
             contentPadding = PaddingValues(12.dp),

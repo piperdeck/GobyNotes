@@ -77,6 +77,37 @@ class SyncTest {
         dir.deleteRecursively()
     }
 
+    /** Images' names come from notes others wrote: none reaches a file outside the images' folder. */
+    @Test fun anImagesNameStaysInItsFolder() {
+        val dir = Files.createTempDirectory("goby-images").toFile()
+        val library = Library(File(dir, "library"))
+        val host = LibraryHost(library, {}, { "{}" }, {})
+        File(dir, "library/Notes").mkdirs()
+        val secret = File(dir, "library/Notes/secret.json").apply { writeText("secret") }
+        for (name in listOf("../secret.json", "../../out.png", "a/b.png", ".hidden", "..", "")) {
+            assertEquals(name, null, host.readImage(name))
+            host.writeImage(name, byteArrayOf(1))
+        }
+        assertEquals("secret", secret.readText())
+        assertFalse(File(dir, "library/out.png").exists())
+        host.writeImage("ok.png", byteArrayOf(7))
+        assertEquals(listOf("ok.png"), library.imagesDir.list()!!.toList())
+        assertEquals(7.toByte(), host.readImage("ok.png")!!.single())
+        dir.deleteRecursively()
+    }
+
+    /** Undo in the list of notes takes back only what was done there. */
+    @Test fun undoingAChangeKeepsWhatCameSince() {
+        val before = Note.new().with("text" to json("one"), "starred" to json(true))
+        val archived = before.archived()
+        val edited = archived.with("text" to json("one, two"), "future" to json(1))
+        val undone = edited.undoing(before, archived)
+        assertTrue(undone.isActive && undone.starred)
+        assertEquals("one, two", undone.text)
+        assertEquals(json(1), undone.json["future"])
+        assertEquals(before, archived.undoing(before, archived))
+    }
+
     @Test fun aLibraryFromBeforeIsMigrated() {
         val dir = Files.createTempDirectory("goby-migrate").toFile()
         val note = Note.new(color = "dusk").with("text" to json("From before"))
