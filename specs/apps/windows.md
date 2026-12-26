@@ -8,7 +8,7 @@
 
 `CLAUDE.md` there says how to build it. It's installed in the VM as "Goby", on the notes in `%LOCALAPPDATA%\Goby\Notes`. What it has:
 
-- **The note:** every text feature (lists, checklists, headings, folding, quotes, code, formatting, several cursors, copy and paste), tags, stamps, links, widgets with their values, math, and tables, with the shortcuts below; and input methods, screen readers, light and dark, in a frameless window that snaps. Images too, with cropping. Clicking a chip opens its form, its colors or its link, and find, HTML on the clipboard and exporting (but for PDF) work: see [long/2026-12-26-win32-chips-find-html-images.md](../long/2026-12-26-win32-chips-find-html-images.md). **Missing:** code colouring, sticky headings, spelling, dragging, reader layout, break-out.
+- **The note:** every text feature (lists, checklists, headings, folding, quotes, code, formatting, several cursors, copy and paste), tags, stamps, links, widgets with their values, math, and tables, with the shortcuts below; and input methods, screen readers, light and dark, in a frameless window that snaps. Images too, with cropping. Clicking a chip opens its form, its colors or its link, and find, HTML on the clipboard and exporting (but for PDF) work: see [long/2026-12-26-win32-chips-find-html-images.md](../long/2026-12-26-win32-chips-find-html-images.md). Code coloring, sticky headings, reader layout, break-out, spelling, dragging, and following the screen's scale, Windows' text size and contrast themes: see [long/2026-12-26-win32-page-spelling-dragging.md](../long/2026-12-26-win32-page-spelling-dragging.md).
 - **All Notes:** the sidebar with tags, search, sorting, list and grid, choosing several, the right-click menu, dragging onto Archive and Trash, opening and making notes; tags sorted, dragged into an order, renamed and deleted in every note; Add Tag and Color on notes; sorting by date stamp; Empty Trash and the 30-day purge; and its place, layout and orders come back.
 - **The note window's bar and menus:** formatting, text style, font, color, text size, title, star, archive and trash: see [long/2026-12-24-win32-note-bar.md](../long/2026-12-24-win32-note-bar.md).
 - **Pinning, collapsing and window places**, kept on the device: see [long/2026-12-24-win32-pins-and-collapsing.md](../long/2026-12-24-win32-pins-and-collapsing.md).
@@ -22,7 +22,7 @@
 3. ~~The note window's bar and menus~~ (decisions 10–12), **done 2026-12-24.** Pinning, collapsing and window places (decision 15) too, and notes that were open coming back at start. The rest of All Notes too, 2026-12-25, and tag colors with the settings.
 4. ~~Settings~~ (2026-12-25). **Sync**, and what's left of the first tester build (decision 22).
 
-**Still to check:** a real PC (typing speed, Mica, x64). **Known faults:** ⭐, ✅, ⚡ and other emoji below U+3000 are black; in a long note or a big table, some presses take over 8 ms (the median is 3–5); high contrast, Windows' text size and moving between screens of different scales aren't handled.
+**Still to check:** a real PC (typing speed, Mica, x64). **Known faults:** in a long note or a big table, some presses take over 8 ms (the median is 3–5).
 
 **Shortcuts built:** those proposed under Formatting, Highlights (yellow), Headings, Lists, Quotes, Code (inline), Checklists, Indentation (Alt+↑/↓, Ctrl+]/[), Copy and paste, Links (Ctrl+K), Find (Ctrl+F), Export (Ctrl+E), Ctrl+Tab between windows, Editing (Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z, Ctrl+Shift+K, Ctrl+Backspace/Delete for words), plus clicks on checklist circles, fold chevrons and ⋯.
 
@@ -140,7 +140,7 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 
 ### Reader layout ([features/reader-layout.md](../features/reader-layout.md))
 
-**Design.** As on the Mac: Settings ▸ Appearance ▸ Reader Layout, a maximum line length, and the contents list in the margin. Not in the first build (decision 22).
+**Design.** As on the Mac: Settings ▸ Appearance ▸ Reader Layout, a maximum line length, and the contents list in the margin. **Built** 2026-12-26: `reader.rs` ([long/2026-12-26-win32-page-spelling-dragging.md](../long/2026-12-26-win32-page-spelling-dragging.md)).
 
 ### Settings ([features/settings.md](../features/settings.md))
 
@@ -218,7 +218,7 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 
 ### Break out to a new note ([features/break-out.md](../features/break-out.md))
 
-**Design.** At the top of the right-click menu when there's a selection; no shortcut. The new note opens beside the one it came from. Not in the first build (decision 22).
+**Design.** At the top of the right-click menu when there's a selection; no shortcut. **Built** 2026-12-26 ([long/2026-12-26-win32-page-spelling-dragging.md](../long/2026-12-26-win32-page-spelling-dragging.md)); the new note opens as any new one does.
 
 ### Tags ([features/tags.md](../features/tags.md))
 
@@ -350,3 +350,4 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 - 2026-12-25 — The Qt app and its bridge (`apps/desktop/`, `core/cxx/`) deleted from the repository (Piper). `files.rs` and `setup-windows.ps1` (without Qt, CMake, Ninja and Python) moved to `apps/windows/`, whose `build.cmd` now runs the core's tests too. The installed app, its tasks and `C:\Qt` are gone from the VM.
 - 2026-12-25 — The Windows app is installed as `Goby`, on the real library (Piper); "Goby-test" and its copy of the notes are gone.
 - 2026-12-26 — Settings, clicking chips, links to notes and headings, tag colors, find, Ctrl+Tab, highlight colors, HTML on the clipboard, exporting, and images with cropping. See [long/2026-12-26-win32-chips-find-html-images.md](../long/2026-12-26-win32-chips-find-html-images.md).
+- 2026-12-26 — Code coloring, sticky headings, reader layout, break-out, spelling, dragging, screens' scales, Windows' text size and contrast themes, with the choices made: see [long/2026-12-26-win32-page-spelling-dragging.md](../long/2026-12-26-win32-page-spelling-dragging.md). Installing and updates aren't built.

@@ -12,3 +12,4 @@ Moving part of a note into a note of its own, leaving a link to it behind.
 ## Changes
 
 - 2026-12-04 — Break Out to New Note, on the Mac (`cross-platform/various/changes`). Android is to follow.
+- 2026-12-26 — On Windows, through the core (`Input::BreakOut`), which the other apps can use too (`windows/various/changes-2`).
