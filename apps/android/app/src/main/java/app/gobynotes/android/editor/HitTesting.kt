@@ -2,7 +2,6 @@ package app.gobynotes.android.editor
 
 import app.gobynotes.android.format.LineParser
 import app.gobynotes.android.format.paragraphRange
-import app.gobynotes.android.format.with
 
 // What in the note is under a point (view coordinates).
 

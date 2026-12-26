@@ -7,6 +7,8 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.os.Handler
+import android.os.Looper
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
@@ -19,6 +21,7 @@ import app.gobynotes.android.format.Links
 import app.gobynotes.android.format.Markdown
 import app.gobynotes.android.format.Note
 import app.gobynotes.android.format.Obj
+import app.gobynotes.android.format.Span
 import app.gobynotes.android.format.TableModel
 import app.gobynotes.android.format.WidgetEngine
 import app.gobynotes.android.format.array
@@ -29,12 +32,13 @@ import app.gobynotes.android.format.objects
 import app.gobynotes.android.format.parseDate
 import app.gobynotes.android.format.stampDisplay
 import app.gobynotes.android.format.str
+import java.time.Instant
+import java.util.concurrent.Executors
+import kotlin.math.max
+import kotlin.math.min
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
-import java.time.Instant
-import kotlin.math.max
-import kotlin.math.min
 
 /** An object on a U+FFFC: its saved JSON (so unknown keys survive), drawn by the editor's renderer. */
 class ObjectSpan(var obj: Obj) : ReplacementSpan() {
@@ -61,8 +65,8 @@ data class EditorColors(
 /** Draws the objects in one editor. Sizes are Material's, in dp; a point is a dp. */
 class ObjectRenderer(private val density: Float, private val viewWidth: () -> Int) {
     companion object {
-        private val decoder = java.util.concurrent.Executors.newSingleThreadExecutor()
-        private val main = android.os.Handler(android.os.Looper.getMainLooper())
+        private val decoder = Executors.newSingleThreadExecutor()
+        private val main = Handler(Looper.getMainLooper())
     }
 
     var colors = EditorColors(0xFF000000.toInt(), 0xFF555555.toInt(), 0xFF888888.toInt(), 0x22000000, 0xFF6750A4.toInt(), 0x14000000, 0x61000000, 0x1F000000)
@@ -79,10 +83,10 @@ class ObjectRenderer(private val density: Float, private val viewWidth: () -> In
     var results = WidgetEngine.Results()
     /** Where paragraphs that can be collapsed start, and the text collapsed sections hide. */
     var foldable: Set<Int> = emptySet()
-    var folded: List<app.gobynotes.android.format.Span> = emptyList()
+    var folded: List<Span> = emptyList()
     var collapsed: Set<Int> = emptySet()
     /** The code blocks, and the text's length, as of the last restyle: what it compares with next time. */
-    var blocks: List<app.gobynotes.android.format.Span> = emptyList()
+    var blocks: List<Span> = emptyList()
     var styledLength = -1
     /** The display spans the Styler set for the whole note last time ([Display.whole]). */
     var wholeSpans: List<Display> = emptyList()

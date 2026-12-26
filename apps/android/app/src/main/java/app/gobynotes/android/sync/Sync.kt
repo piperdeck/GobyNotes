@@ -8,6 +8,11 @@ import androidx.work.WorkManager
 import app.gobynotes.android.AppSettings
 import app.gobynotes.android.Library
 import app.gobynotes.android.Prefs
+import java.io.File
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -27,24 +32,19 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
-import uniffi.goby_core.SyncEvent
 import uniffi.goby_core.FoundServer
 import uniffi.goby_core.Me
 import uniffi.goby_core.NoteEntry
 import uniffi.goby_core.Peer
 import uniffi.goby_core.Plan
 import uniffi.goby_core.Profile
-import uniffi.goby_core.TextRange
 import uniffi.goby_core.Server
-import uniffi.goby_core.SyncStatus
 import uniffi.goby_core.SyncClient
+import uniffi.goby_core.SyncEvent
 import uniffi.goby_core.SyncFailure
+import uniffi.goby_core.SyncStatus
+import uniffi.goby_core.TextRange
 import uniffi.goby_core.startSync
-import java.io.File
-import java.time.Instant
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * This device's account on a Goby Server and its sync (specs/features/sync.md), on the Rust core's

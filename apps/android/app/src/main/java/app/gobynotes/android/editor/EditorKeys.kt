@@ -3,7 +3,6 @@ package app.gobynotes.android.editor
 import android.view.KeyEvent
 import app.gobynotes.android.format.Marker
 import app.gobynotes.android.format.Obj
-import app.gobynotes.android.format.obj
 import uniffi.goby_core.EditInput
 
 // A hardware keyboard's keys.

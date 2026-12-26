@@ -1,87 +1,48 @@
 package app.gobynotes.android.ui
 
-import android.content.ActivityNotFoundException
 import android.app.Activity
-import android.content.ClipData
+import android.content.ActivityNotFoundException
 import android.content.ClipboardManager
 import android.content.Context
-import android.os.Build
-import android.widget.Toast
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material.icons.automirrored.filled.ArrowRight
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FlexibleBottomAppBar
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ModalBottomSheet
 import android.content.Intent
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
 import android.graphics.Typeface
 import android.net.Uri
 import android.util.TypedValue
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.material.icons.Icons
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.distinctUntilChanged
-import androidx.compose.material.icons.outlined.PauseCircle
-import androidx.compose.material.icons.outlined.CloudSync
-import androidx.compose.material.icons.outlined.CloudOff
-import androidx.compose.material.icons.outlined.CloudDone
-import uniffi.goby_core.SyncStatus
-import app.gobynotes.android.sync.Sync
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
-import androidx.compose.material.icons.automirrored.filled.FormatIndentDecrease
-import androidx.compose.material.icons.automirrored.filled.FormatIndentIncrease
-import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
-import androidx.compose.material.icons.filled.BorderColor
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Checklist
-import androidx.compose.material.icons.filled.Code
-import androidx.compose.material.icons.filled.FormatBold
-import androidx.compose.material.icons.filled.FormatItalic
-import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Title
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconToggleButton
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -89,28 +50,27 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.IntState
-import androidx.compose.runtime.snapshotFlow
-import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import app.gobynotes.android.AppSettings
@@ -126,22 +86,24 @@ import app.gobynotes.android.editor.ObjectSpan
 import app.gobynotes.android.editor.RemoteCursor
 import app.gobynotes.android.editor.checkClipboard
 import app.gobynotes.android.format.Macro
-import app.gobynotes.android.format.keptOffset
 import app.gobynotes.android.format.Markdown
-import app.gobynotes.android.format.Marker
 import app.gobynotes.android.format.Note
 import app.gobynotes.android.format.NoteLinkTarget
 import app.gobynotes.android.format.Obj
 import app.gobynotes.android.format.Paste
-import app.gobynotes.android.format.TagParser
 import app.gobynotes.android.format.json
+import app.gobynotes.android.format.keptOffset
 import app.gobynotes.android.format.str
 import app.gobynotes.android.format.title
 import app.gobynotes.android.format.with
+import app.gobynotes.android.sync.Sync
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
-import uniffi.goby_core.EditInput
 
 /** A note, full screen in its color. Archived and trashed notes open read-only, with Restore. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -171,7 +133,6 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
     val selection = remember { mutableIntStateOf(0) }
     var received by remember { mutableIntStateOf(0) }
     var history by remember { mutableIntStateOf(0) }
-    var menu by remember { mutableStateOf(false) }
     var dialog by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<ObjectSpan?>(null) }
     var widgetOptions by remember { mutableStateOf<ObjectSpan?>(null) }
@@ -298,7 +259,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
             (context as? Activity)?.window?.let { WindowCompat.getInsetsController(it, it.decorView).hide(WindowInsetsCompat.Type.ime()) }
         }
     }
-    androidx.activity.compose.BackHandler { leave() }
+    BackHandler { leave() }
 
     editor.apply {
         this.readOnly = readOnly
@@ -385,71 +346,12 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = !readOnly) { dialog = "title" }.wrapContentHeight(Alignment.CenterVertically))
             },
             actions = {
-                // The sync indicator: who else is here, or a faint icon; choosing it pauses or resumes the note here.
-                if (account != null && (role != null || paused)) {
-                    IconButton({ Sync.setPaused(id, !paused) }) {
-                        if (peers.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy((-8).dp)) { for (p in peers.take(3)) Avatar(p.user, 24) }
-                        else {
-                            val (icon, words) = when {
-                                paused -> Icons.Outlined.PauseCircle to "Paused"
-                                syncStatus is SyncStatus.Connected -> Icons.Outlined.CloudDone to "Connected"
-                                syncStatus is SyncStatus.Connecting -> Icons.Outlined.CloudSync to "Syncing"
-                                else -> Icons.Outlined.CloudOff to "Disconnected"
-                            }
-                            Icon(icon, "$words. Choose to ${if (paused) "resume" else "pause"} syncing this note.", tint = ink.copy(alpha = 0.45f))
-                        }
-                    }
-                }
+                if (account != null && (role != null || paused)) SyncIndicator(id, paused, peers, syncStatus, ink)
                 if (!readOnly) {
                     IconButton(editor::undo, enabled = history >= 0 && editor.canUndo) { Icon(Icons.AutoMirrored.Filled.Undo, "Undo") }
                     IconButton(editor::redo, enabled = history >= 0 && editor.canRedo) { Icon(Icons.AutoMirrored.Filled.Redo, "Redo") }
                 }
-                Box {
-                    IconButton({ menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
-                    DropdownMenu(menu, { menu = false }) {
-                        @Composable fun item(label: String, enabled: Boolean = true, trailing: (@Composable () -> Unit)? = null, action: () -> Unit) =
-                            DropdownMenuItem(text = { Text(label) }, onClick = { menu = false; action() }, enabled = enabled, trailingIcon = trailing)
-                        @Composable fun label(text: String) = Text(text, style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 4.dp))
-                        if (viewer && current.isActive) {
-                            item("Share…") { dialog = "share" }
-                            item("Export…") { dialog = "export" }
-                        } else if (readOnly) {
-                            item("Restore") { save { it.restored() }; back() }
-                            item("Delete permanently") { dialog = "deleteForever" }
-                            HorizontalDivider()
-                            item("Export…") { save(); dialog = "export" }
-                        } else {
-                            item("Set title") { dialog = "title" }
-                            item(if (current.starred) "Unstar" else "Star") { save { it.with("starred" to json(!it.starred)) } }
-                            HorizontalDivider()
-                            label("Font")
-                            for ((key, name) in listOf("sans" to "Sans serif", "serif" to "Serif", "mono" to "Mono")) {
-                                DropdownMenuItem(text = { Text(name) }, onClick = { save { it.with("font" to json(key)) } },
-                                    trailingIcon = if (current.font == key) { { Icon(Icons.Filled.Check, "Current") } } else null)
-                            }
-                            item("Text size…") { dialog = "size" }
-                            HorizontalDivider()
-                            label("Color")
-                            Box(Modifier.padding(horizontal = 8.dp).widthIn(max = 264.dp)) { ColorPicker(current.color) { c -> save { it.with("color" to json(c)) } } }
-                            HorizontalDivider(Modifier.padding(top = 8.dp))
-                            item("Copy link to this note") {
-                                val clipboard = context.getSystemService(ClipboardManager::class.java)
-                                clipboard.setPrimaryClip(ClipData.newPlainText("Note link", "goby://note/${current.id}"))
-                                // Android 13 and later confirm a copy themselves.
-                                if (Build.VERSION.SDK_INT < 33) Toast.makeText(context, "Link copied", Toast.LENGTH_SHORT).show()
-                            }
-                            item("Export…") { save(); dialog = "export" }
-                            if (account != null) item("Share…") { save(); dialog = "share" }
-                            val list = typing.checklist
-                            if (list != null) item("Dissolve checklist widget") { list.dissolve() }
-                            else item("Make checklist widget", enabled = editor.isInChecklist) { editor.perform(EditInput.MakeChecklist) }
-                            HorizontalDivider()
-                            item("Archive") { save { it.archived() }; back() }
-                            item("Move to trash") { save { it.trashed() }; back() }
-                        }
-                    }
-                }
+                NoteMenu(current, editor, typing, readOnly, viewer, canShare = account != null, save = ::save, back = back) { dialog = it }
             },
         )
         // Compose doesn't clip a view to its bounds: without this the note would show over the app bar as it scrolls.
@@ -509,15 +411,6 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
     }
 }
 
-/** A sheet of things to do. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun Actions(title: String, dismiss: () -> Unit, vararg actions: Pair<String, () -> Unit>) = ModalBottomSheet(dismiss) {
-    Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
-    for ((name, action) in actions) SheetItem(name) { dismiss(); action() }
-    Box(Modifier.padding(bottom = 24.dp))
-}
-
 private fun objectName(o: Obj) = when (o) {
     is Obj.Image -> "Image"; is Obj.Table -> "Table"; is Obj.Stamp -> "Date stamp"; is Obj.Widget -> "Widget"; is Obj.Check -> "Checklist"; is Obj.Link -> "Link"; is Obj.Tag -> "Tag"
 }
@@ -531,7 +424,7 @@ private fun share(context: Context, note: Note, markdown: Markdown, ext: String)
 }
 
 /** Fetches a link's title and icon, and puts them in its chip. */
-private fun fetch(editor: NoteEditText, span: ObjectSpan, scope: kotlinx.coroutines.CoroutineScope) {
+private fun fetch(editor: NoteEditText, span: ObjectSpan, scope: CoroutineScope) {
     val url = span.obj.json.str("url") ?: return
     scope.launch {
         val page = LinkFetcher.fetch(url)
@@ -541,99 +434,4 @@ private fun fetch(editor: NoteEditText, span: ObjectSpan, scope: kotlinx.corouti
             "title" to (if ((json.str("title") ?: "").isBlank() && page.title != null) json(page.title) else json["title"]),
             "icon" to (page.icon?.let { json(it) } ?: json["icon"])), step = false)
     }
-}
-
-/** The formatting toolbar, docked above the keyboard. */
-@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-internal fun Toolbar(editor: NoteEditText, selection: IntState, linkDialog: () -> Unit, image: () -> Unit) {
-    // Compose only recomposes for what's read: `selection` counts changes to the editor's selection.
-    if (selection.intValue < 0) return
-    var colors by remember { mutableStateOf(false) }
-    val dark = isSystemInDarkTheme()
-    FlexibleBottomAppBar(horizontalArrangement = Arrangement.Start, contentPadding = PaddingValues(horizontal = 4.dp)) {
-        Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-            IconButton({ editor.indent(1) }) { Icon(Icons.AutoMirrored.Filled.FormatIndentIncrease, "Indent") }
-            IconButton({ editor.indent(-1) }) { Icon(Icons.AutoMirrored.Filled.FormatIndentDecrease, "Outdent") }
-            // In a code block, formatting isn't available.
-            val canFormat = editor.canFormat()
-            IconToggleButton(editor.isOn("bold"), { editor.toggle("bold") }, enabled = canFormat) { Icon(Icons.Filled.FormatBold, "Bold") }
-            IconToggleButton(editor.isOn("italic"), { editor.toggle("italic") }, enabled = canFormat) { Icon(Icons.Filled.FormatItalic, "Italic") }
-            Box {
-                Box(Modifier.size(48.dp).clip(CircleShape).combinedClickable(enabled = canFormat, onClick = { editor.toggle("highlight") }, onLongClick = { colors = true },
-                    onClickLabel = "Highlight", onLongClickLabel = "Highlight color"), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.BorderColor, "Highlight (long-press for its color)", tint = Color(Palette.highlight(editor.highlight, dark)).copy(alpha = if (canFormat) 1f else 0.38f))
-                }
-                DropdownMenu(colors, { colors = false }) {
-                    for (c in Note.HIGHLIGHT_COLORS) DropdownMenuItem(
-                        text = { Text(c.replaceFirstChar(Char::uppercase)) },
-                        leadingIcon = { Box(Modifier.size(20.dp).clip(CircleShape).background(Color(Palette.highlight(c, dark)))) },
-                        onClick = { editor.highlight = c; colors = false; editor.toggle("highlight") })
-                }
-            }
-            // A checklist widget holds items, bullets and body text only.
-            val inList = editor.checklist != null
-            IconButton(editor::toggleCode, enabled = !inList) { Icon(Icons.Filled.Code, "Code") }
-            IconButton(editor::cycleHeading, enabled = !inList) { Icon(Icons.Filled.Title, "Heading") }
-            IconButton({ editor.toggleMarker(Marker.BULLET) }) { Icon(Icons.AutoMirrored.Filled.FormatListBulleted, "Bulleted list") }
-            IconButton({ editor.toggleMarker(Marker.UNCHECKED) }) { Icon(Icons.Filled.Checklist, "Checklist") }
-            IconButton({ editor.toggleMarker(Marker.QUOTE) }, enabled = !inList) { Icon(Icons.Filled.FormatQuote, "Quote") }
-            IconButton(linkDialog) { Icon(Icons.Filled.Link, "Link") }
-            IconButton(image) { Icon(Icons.Outlined.Image, "Image") }
-        }
-    }
-}
-
-/**
- * The tags used in any note, offered while a `#tag` is typed, with `Create` first for a new one (specs/features/tags.md):
- * choosing one makes the tag. Put away without choosing, what was typed stays text.
- */
-@Composable
-private fun TagSuggestions(editor: NoteEditText, selection: IntState) {
-    if (selection.intValue < 0) return
-    val text = editor.text ?: return
-    val caret = editor.selectionStart
-    if (caret < 1 || caret != editor.selectionEnd) return
-    var start = caret
-    while (start > 0 && TagParser.isNameCharacter(text[start - 1])) start--
-    if (start < 1 || text[start - 1] != '#') return
-    val hash = start - 1
-    val afterTag = hash > 0 && text.getSpans(hash - 1, hash, ObjectSpan::class.java).any { it.obj is Obj.Tag }
-    if (!(hash == 0 || text[hash - 1].isWhitespace() || text[hash - 1] in "([{\"'“‘«" || afterTag)) return
-    val typed = text.substring(start, caret)
-    val known = Library.shared.tagCounts().map { it.first }.filter { TagParser.key(it).startsWith(TagParser.key(typed)) }.take(12)
-    val create = typed.takeIf { t -> t.any { it.isLetter() } && known.none { TagParser.key(it) == TagParser.key(t) } }
-    if (known.isEmpty() && create == null) return
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
-        create?.let { name -> AssistChip(onClick = { editor.insertTag(hash, caret, name) }, label = { Text("Create \"$name\"") }, modifier = Modifier.padding(end = 8.dp)) }
-        for (tag in known) AssistChip(onClick = { editor.insertTag(hash, caret, tag) }, label = { Text("#$tag") }, modifier = Modifier.padding(end = 8.dp))
-    }
-}
-
-@Composable
-private fun TextDialog(title: String, initial: String, hint: String, dismiss: () -> Unit, done: (String) -> Unit) {
-    var value by remember { mutableStateOf(initial) }
-    AlertDialog(dismiss, title = { Text(title) }, text = { OutlinedTextField(value, { value = it }, placeholder = { Text(hint) }, singleLine = true) },
-        confirmButton = { TextButton({ done(value); dismiss() }) { Text("Save") } }, dismissButton = { TextButton(dismiss) { Text("Cancel") } })
-}
-
-/** Adds a link, or edits one: its address and title. */
-@Composable
-private fun LinkDialog(link: JsonObject?, dismiss: () -> Unit, remove: (() -> Unit)? = null, done: (String, String) -> Unit) {
-    var url by remember { mutableStateOf(link?.str("url") ?: "") }
-    var title by remember { mutableStateOf(link?.str("title") ?: "") }
-    AlertDialog(dismiss, title = { Text(if (link == null) "Add link" else "Edit link") }, text = {
-        Column {
-            OutlinedTextField(url, { url = it }, label = { Text("Address") }, singleLine = true)
-            OutlinedTextField(title, { title = it }, label = { Text("Title") }, placeholder = { Text("From the page") }, singleLine = true,
-                modifier = Modifier.padding(top = 8.dp))
-        }
-    }, confirmButton = {
-        TextButton({ if (url.isNotBlank()) done(if (url.contains("://")) url.trim() else "https://" + url.trim(), title); dismiss() }) { Text("Save") }
-    }, dismissButton = {
-        Row {
-            if (remove != null) TextButton({ remove(); dismiss() }) { Text("Remove") }
-            TextButton(dismiss) { Text("Cancel") }
-        }
-    })
 }

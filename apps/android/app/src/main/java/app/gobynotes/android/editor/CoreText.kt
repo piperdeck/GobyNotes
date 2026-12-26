@@ -4,7 +4,6 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import app.gobynotes.android.format.Obj
 import app.gobynotes.android.format.Span
-import app.gobynotes.android.format.json
 import app.gobynotes.android.format.obj
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject

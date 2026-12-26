@@ -1,8 +1,7 @@
 package app.gobynotes.android.ui
 
-import androidx.compose.runtime.collectAsState
-import app.gobynotes.android.sync.Sync
 import android.graphics.Bitmap
+import android.util.LruCache
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
@@ -43,10 +42,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,6 +62,9 @@ import app.gobynotes.android.Library
 import app.gobynotes.android.format.Note
 import app.gobynotes.android.format.str
 import app.gobynotes.android.format.title
+import app.gobynotes.android.sync.Sync
+import java.time.Duration
+import java.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
@@ -69,8 +72,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.withContext
-import java.time.Duration
-import java.time.Instant
 
 /** The screen transition the note cards and the editor take part in, set by `App`; null where there's none. */
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -145,7 +146,7 @@ fun NoteCard(note: Note, selected: Boolean = false, onClick: () -> Unit, onLongC
 
 /** Cards' images, decoded once: a card scrolled back into view shows its image at once, so the grid doesn't move
  * under the finger as it arrives. */
-private val thumbnails = object : android.util.LruCache<String, Bitmap>(32 * 1024 * 1024) {
+private val thumbnails = object : LruCache<String, Bitmap>(32 * 1024 * 1024) {
     override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
 }
 

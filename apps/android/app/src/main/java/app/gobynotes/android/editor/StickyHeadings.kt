@@ -4,7 +4,6 @@ import app.gobynotes.android.format.HeadingParser
 import app.gobynotes.android.format.LineParser
 import app.gobynotes.android.format.Span
 import app.gobynotes.android.format.paragraphRange
-import app.gobynotes.android.format.with
 
 /** A heading stuck to the top: where its lines start, where they're laid out and how tall they are, and where they're drawn instead (content coordinates). */
 class StickyHeading(val start: Int, val natural: Float, val height: Float, val top: Float) { val offset get() = top - natural }

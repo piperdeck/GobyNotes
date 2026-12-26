@@ -1,6 +1,7 @@
 package app.gobynotes.android.editor
 
 import android.content.Context
+import android.graphics.Rect
 import android.view.ViewGroup
 import android.widget.ScrollView
 
@@ -32,7 +33,7 @@ class NoteScroller(context: Context, val editor: NoteEditText) : ScrollView(cont
         val l = typing.layout ?: return
         val at = typing.selectionEnd
         if (h >= oldh || at < 0) return
-        val caret = android.graphics.Rect(0, 0, 1, l.getLineBottom(l.getLineForOffset(at)) + typing.totalPaddingTop)
+        val caret = Rect(0, 0, 1, l.getLineBottom(l.getLineForOffset(at)) + typing.totalPaddingTop)
         page.offsetDescendantRectToMyCoords(typing, caret)
         if (caret.bottom in (scrollY + h + 1)..(scrollY + oldh)) typing.bringPointIntoView(at)
     }

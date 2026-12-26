@@ -12,7 +12,6 @@ import app.gobynotes.android.format.str
 import uniffi.goby_core.DoneInfo
 import uniffi.goby_core.DoneRow
 import uniffi.goby_core.EditInput
-import uniffi.goby_core.EditResult
 import uniffi.goby_core.LineInfo
 import uniffi.goby_core.ListEdit
 import uniffi.goby_core.NoteEditor

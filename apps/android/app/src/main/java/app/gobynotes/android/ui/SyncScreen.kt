@@ -2,6 +2,7 @@ package app.gobynotes.android.ui
 
 import android.graphics.BitmapFactory
 import android.text.format.DateUtils
+import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -57,8 +58,8 @@ import kotlinx.coroutines.launch
 import uniffi.goby_core.Device
 import uniffi.goby_core.FoundServer
 import uniffi.goby_core.Profile
-import uniffi.goby_core.SyncStatus
 import uniffi.goby_core.SyncFailure
+import uniffi.goby_core.SyncStatus
 
 /** Settings ▸ Sync (specs/features/sync.md, "Connecting" and "While connected"). */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -251,8 +252,8 @@ private fun Connected() {
         }
         me?.let { m ->
             item {
-                val used = android.text.format.Formatter.formatShortFileSize(context, m.used.toLong())
-                val text = m.quota?.let { "$used of " + android.text.format.Formatter.formatShortFileSize(context, it.toLong()) } ?: used
+                val used = Formatter.formatShortFileSize(context, m.used.toLong())
+                val text = m.quota?.let { "$used of " + Formatter.formatShortFileSize(context, it.toLong()) } ?: used
                 ListItem(headlineContent = { Text("Storage") }, supportingContent = { Text("$text used") })
             }
         }

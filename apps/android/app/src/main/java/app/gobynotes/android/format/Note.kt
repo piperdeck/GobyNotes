@@ -1,5 +1,8 @@
 package app.gobynotes.android.format
 
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+import java.util.UUID
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -15,9 +18,6 @@ import uniffi.goby_core.ParagraphStyle
 import uniffi.goby_core.normalizeNote
 import uniffi.goby_core.readNoteFile
 import uniffi.goby_core.writeNoteFile
-import java.time.Instant
-import java.time.temporal.ChronoUnit
-import java.util.UUID
 
 // Small helpers for reading and building JSON values.
 fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content

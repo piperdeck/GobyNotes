@@ -1,20 +1,22 @@
 package app.gobynotes.android
 
 import android.content.Context
+import android.net.Uri
 import android.util.Log
 import app.gobynotes.android.format.Note
 import app.gobynotes.android.format.TagParser
 import app.gobynotes.android.format.isoDate
 import app.gobynotes.android.format.parseDate
 import app.gobynotes.android.format.stampDisplay
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.first
 import java.io.File
 import java.security.MessageDigest
 import java.time.Instant
 import java.time.temporal.ChronoUnit
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import uniffi.goby_core.LibraryHost as CoreHost
 import uniffi.goby_core.NoteLibrary as CoreLibrary
 import uniffi.goby_core.NoteSummary
@@ -58,7 +60,7 @@ class Library(private val root: File) {
         summaries[id]?.let { (of, summary) -> if (of === note) return summary }
         return core.summary(id)?.also { if (note != null) summaries[id] = note to it }
     }
-    private val summaries = java.util.concurrent.ConcurrentHashMap<String, Pair<Note, NoteSummary>>()
+    private val summaries = ConcurrentHashMap<String, Pair<Note, NoteSummary>>()
 
     /** A note's title where it needs some name (a note link, an exported file): its title, else its first line. */
     fun label(id: String): String = summary(id)?.title.orEmpty()
@@ -182,7 +184,7 @@ class Library(private val root: File) {
     val incoming = MutableStateFlow<Incoming?>(null)
 
     /** Copies an image from another app into the library; null when it can't be read. */
-    fun addImage(context: Context, uri: android.net.Uri): String? {
+    fun addImage(context: Context, uri: Uri): String? {
         val type = context.contentResolver.getType(uri) ?: "image/png"
         val bytes = runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull() ?: return null
         val ext = when {

@@ -4,7 +4,6 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.text.Layout
-import app.gobynotes.android.format.with
 
 /** What the editor draws over its text: others' cursors, the chevrons of what folds (Material's expand_more or
  * chevron_right, in the left margin), a Done's ✕s, stuck headings and an image's resize handle. */

@@ -8,9 +8,9 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import uniffi.goby_core.Stored
 import uniffi.goby_core.SyncEvent
 import uniffi.goby_core.SyncHost
-import uniffi.goby_core.Stored
 
 /**
  * The app's side of the core's sync (core/src/engine.rs, `SyncHost`): the images, and the core's state under

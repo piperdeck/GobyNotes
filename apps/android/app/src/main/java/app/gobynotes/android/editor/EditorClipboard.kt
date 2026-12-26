@@ -21,13 +21,11 @@ import app.gobynotes.android.format.Styled
 import app.gobynotes.android.format.json
 import app.gobynotes.android.format.obj
 import app.gobynotes.android.format.paragraphRange
-import app.gobynotes.android.format.paragraphs
 import app.gobynotes.android.format.str
 import app.gobynotes.android.format.with
 import kotlinx.serialization.json.JsonObject
 import uniffi.goby_core.EditInput
 import uniffi.goby_core.FirstLine
-import uniffi.goby_core.OpenNote
 import uniffi.goby_core.PastePiece
 import uniffi.goby_core.WidgetInput
 

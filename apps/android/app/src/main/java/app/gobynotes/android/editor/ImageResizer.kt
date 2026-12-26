@@ -9,7 +9,6 @@ import android.os.Build
 import android.view.MotionEvent
 import app.gobynotes.android.format.Obj
 import app.gobynotes.android.format.json
-import app.gobynotes.android.format.obj
 import app.gobynotes.android.format.str
 import app.gobynotes.android.format.with
 

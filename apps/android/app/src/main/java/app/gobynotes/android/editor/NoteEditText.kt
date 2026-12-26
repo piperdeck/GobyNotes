@@ -12,7 +12,6 @@ import android.text.Editable
 import android.text.InputType
 import android.text.Selection
 import android.text.Spannable
-import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextUtils
 import android.text.TextWatcher
@@ -35,14 +34,12 @@ import app.gobynotes.android.format.Marker
 import app.gobynotes.android.format.Note
 import app.gobynotes.android.format.NumberedLists
 import app.gobynotes.android.format.Obj
-import app.gobynotes.android.format.Paste
 import app.gobynotes.android.format.Retype
 import app.gobynotes.android.format.Span
 import app.gobynotes.android.format.StampFormat
 import app.gobynotes.android.format.StyledLines
 import app.gobynotes.android.format.commonEnds
 import app.gobynotes.android.format.json
-import app.gobynotes.android.format.obj
 import app.gobynotes.android.format.outside
 import app.gobynotes.android.format.paragraphRange
 import app.gobynotes.android.format.paragraphs
