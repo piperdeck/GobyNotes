@@ -13,13 +13,14 @@
 - **The note window's bar and menus:** formatting, text style, font, color, text size, title, star, archive and trash: see [long/2026-12-24-win32-note-bar.md](../long/2026-12-24-win32-note-bar.md).
 - **Pinning, collapsing and window places**, kept on the device: see [long/2026-12-24-win32-pins-and-collapsing.md](../long/2026-12-24-win32-pins-and-collapsing.md).
 - **The program:** one running copy, the icon, and a tray icon that keeps it running: see [long/2026-12-23-win32-app-itself.md](../long/2026-12-23-win32-app-itself.md).
+- **Sync, sharing and live editing**, `:paste` writing copies down, starting with Windows, PDFs, and chips and cells for screen readers: see [long/2026-12-26-windows-sync-and-sharing.md](../long/2026-12-26-windows-sync-and-sharing.md).
 
 **Next, in this order** (*Claude's suggestion*):
 
 1. ~~What the Qt editor did and this didn't.~~ **Done 2026-12-23:** see [long/2026-12-23-win32-editor-matches-qt.md](../long/2026-12-23-win32-editor-matches-qt.md).
 2. **The app itself:** **done:** built 2026-12-23; the real library and the name `Goby` since 2026-12-25. The notes in the VM are only scratch ones, for testing (Piper, 2026-12-25).
 3. ~~The note window's bar and menus~~ (decisions 10–12), **done 2026-12-24.** Pinning, collapsing and window places (decision 15) too, and notes that were open coming back at start. The rest of All Notes too, 2026-12-25, but for tag colors, which wait for the settings (they're a synced one).
-4. **Settings, sync**, and what's left of the first tester build (decision 22).
+4. ~~Settings, sync~~ (**done 2026-12-26**), and what's left of the first tester build (decision 22).
 
 **Still to check:** a real PC (typing speed, Mica, x64). **Known faults:** ⭐, ✅, ⚡ and other emoji below U+3000 are black; in a long note or a big table, some presses take over 8 ms (the median is 3–5); high contrast, Windows' text size and moving between screens of different scales aren't handled.
 
@@ -60,7 +61,7 @@ Grouped by when they're needed, and numbered so the sections below can refer to 
 
 ### Pieces the Mac gets from macOS
 
-16. **PDF and HTML export.** The Mac prints HTML with its stylesheet through WebKit. The options: WebView2 (Windows' own Edge engine, next to nothing to ship), or drawing the PDF ourselves (export stylesheets wouldn't work). *Recommended: WebView2*.
+16. **PDF and HTML export.** The Mac prints HTML with its stylesheet through WebKit. The options: WebView2 (Windows' own Edge engine, next to nothing to ship), or drawing the PDF ourselves (export stylesheets wouldn't work). *Recommended: WebView2*. **Built 2026-12-26 with Microsoft Edge itself**, run in the background to print the HTML: nothing to ship, and the stylesheets work. Piper still has to confirm it.
 17. **Code colouring.** The Mac runs highlight.js in JavaScriptCore. *Open again without Qt's `QJSEngine`:* highlight.js in a small JavaScript engine (its colours would match the Mac's), or a Rust highlighter (which wouldn't, unless the Mac moved to it too).
 18. **Link chips' titles and icons.** The Mac uses LinkPresentation, Android its own `LinkFetcher`. *Recommended: fetch them in the core*, so Windows, Linux and iOS share it and Android can move to it.
 19. **Spelling and smart quotes.** *Recommended: Windows' own spell checker (`ISpellChecker`)*, underlining as Windows' apps do, with suggestions at the top of the right-click menu. Windows has no system-wide smart quotes, so *recommended:* a Goby setting under Settings ▸ General, off to start with; auto-pairing pairs curly quotes when it's on, as on the Mac.
@@ -281,7 +282,7 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 
 **Design.** Options: Insert Lines, Overwrite Lines, and in cells Back and Forth. While any `:paste` is watching, the tray icon shows it, as the Mac's menu bar icon does.
 
-**Implementation.** Where a copy goes is the core's (`paste_edit`, `cell_paste_step`); the clipboard is watched with `AddClipboardFormatListener`.
+**Implementation.** What a copy writes, and where, is the core's (`Editor::write_copied`); `app.rs` watches the clipboard with `AddClipboardFormatListener`. *Not there: pictures.*
 
 ### Table of contents ([features/table-of-contents.md](../features/table-of-contents.md))
 
@@ -289,21 +290,27 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 
 ### Export ([features/export.md](../features/export.md))
 
-**Design.** Ctrl+E or ⋯ ▸ Export…: Windows' save dialog, with Markdown and Plain Text as its types, and PDF and HTML once decision 16 is built. ⋯ ▸ Show in File Explorer selects the note's file.
+**Design.** Ctrl+E or ⋯ ▸ Export…: Windows' save dialog, with Markdown, Plain Text, PDF and HTML as its types. ⋯ ▸ Show in File Explorer selects the note's file.
+
+**Implementation.** `export.rs`. A PDF is the HTML, printed by Microsoft Edge in the background. *Not there: images.*
 
 ### Sync ([features/sync.md](../features/sync.md))
 
 **Design.** Settings ▸ Sync, holding what the Mac's does: address, sign in or invite code, the first-sync question, profile, this PC's name, state, storage, Devices…, Change Password…, Sync Now, Sign Out. The indicator: a faint icon at the bottom right of the front note; click pauses or resumes.
 
-**Implementation.** The core's (`SyncHost` over the library, `SyncClient`), with the token in Credential Manager.
+**Implementation.** `sync.rs` and `sync_form.rs`, on the core's `SyncHost` and `SyncClient`, with the token in Credential Manager. Devices and Change Password open in place. See [long/2026-12-26-windows-sync-and-sharing.md](../long/2026-12-26-windows-sync-and-sharing.md).
 
 ### Sharing ([features/sharing.md](../features/sharing.md))
 
 **Design.** Share… in the ⋯ menu and All Notes' right-click menu. A viewer's notes are read-only.
 
+**Implementation.** `share.rs`, and `View::read_only`.
+
 ### Live editing ([features/live-editing.md](../features/live-editing.md))
 
 **Design.** Others' carets and selections in their colours with name flags; their badges in the sync indicator; click it for who's there and Pause Syncing for This Note.
+
+**Implementation.** `peers.rs`.
 
 ## Changes
 
@@ -346,3 +353,4 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 - 2026-12-25 — The feature sections' implementation notes describe the Win32 app; the last ones that named Qt classes are rewritten.
 - 2026-12-25 — The Qt app and its bridge (`apps/desktop/`, `core/cxx/`) deleted from the repository (Piper). `files.rs` and `setup-windows.ps1` (without Qt, CMake, Ninja and Python) moved to `apps/windows/`, whose `build.cmd` now runs the core's tests too. The installed app, its tasks and `C:\Qt` are gone from the VM.
 - 2026-12-25 — The Windows app is installed as `Goby`, on the real library (Piper); "Goby-test" and its copy of the notes are gone.
+- 2026-12-26 — Sync, sharing, live editing, `:paste` writing copies down, starting with Windows, PDF export through Microsoft Edge, and chips and tables' cells for screen readers. See [long/2026-12-26-windows-sync-and-sharing.md](../long/2026-12-26-windows-sync-and-sharing.md).

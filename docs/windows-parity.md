@@ -22,13 +22,13 @@ Two sessions share this list. **The first half (1–9)** is the Windows work ses
 
 | | Feature | What's missing | State |
 |---|---|---|---|
-| 10 | Sync ([spec](../specs/features/sync.md)) | Signing in and out, the first sync, reconnecting at start, notes changing under open windows, synced settings, Settings ▸ Sync | |
-| 11 | The sync indicator ([spec](../specs/features/sync.md)) | The indicator, and pausing a note | |
-| 12 | Sharing ([spec](../specs/features/sharing.md)) | Share…, "Shared by" in All Notes, view-only notes | |
-| 13 | Live editing ([spec](../specs/features/live-editing.md)) | Others' cursors and selections, their badges, sending this device's | |
-| 14 | The paste widget ([spec](../specs/features/paste-widget.md)) | Writing down copies, in text and in tables, and the tray icon saying so | |
-| 15 | Start at sign-in | The setting | |
-| 16 | Text size and contents for screen readers | Chips and tables' cells have no elements of their own | |
-| 17 | PDF export ([spec](../specs/features/export.md)) | All of it (decision 16: WebView2 is recommended, not decided) | |
+| 10 | Sync ([spec](../specs/features/sync.md)) | Signing in and out, the first sync, reconnecting at start, notes changing under open windows, synced settings, Settings ▸ Sync | Built, checked against a test server |
+| 11 | The sync indicator ([spec](../specs/features/sync.md)) | The indicator, and pausing a note | Built, checked |
+| 12 | Sharing ([spec](../specs/features/sharing.md)) | Share…, "Shared by" in All Notes, view-only notes | Built, checked |
+| 13 | Live editing ([spec](../specs/features/live-editing.md)) | Others' cursors and selections, their badges, sending this device's | Built, checked |
+| 14 | The paste widget ([spec](../specs/features/paste-widget.md)) | Writing down copies, in text and in tables, and the tray icon saying so | Built, checked; pictures aren't written yet |
+| 15 | Start at sign-in | The setting | Built, checked (not by signing in to Windows) |
+| 16 | Text size and contents for screen readers | Chips and tables' cells have no elements of their own | Chips and cells built, checked; not tried with Narrator. Text size is in 9 |
+| 17 | PDF export ([spec](../specs/features/export.md)) | All of it (decision 16: WebView2 is recommended, not decided) | Built with Microsoft Edge, checked; images wait for 1 |
 
 Not on the list because no app has them yet: finding servers on the local network, trusting a self-signed certificate in the app, and notifications of shared notes.
