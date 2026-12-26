@@ -109,8 +109,6 @@ impl Server {
         data
     }
 
-    pub fn is_running(&mut self) -> bool { self.process.try_wait().unwrap().is_none() }
-
     pub fn socket_url(&self, path: &str) -> String { format!("{}{path}", self.base.replace("http://", "ws://")) }
 
     pub fn request(&self, method: &str, path: &str) -> reqwest::RequestBuilder {
