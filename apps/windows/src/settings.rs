@@ -44,11 +44,12 @@ struct Settings { gfx: Rc<Gfx>, families: Vec<String>, fixed: Vec<String> }
 
 impl Settings {
     fn general(&self) -> Vec<Row> {
-        let mut out = vec![
+        let mut out: Vec<Row> = crate::places::starts_with_windows().map(|on| Row::new("Start Goby when you sign in to Windows").help("The notes you left open come back, without All Notes.").switch("startUp", on)).into_iter().collect();
+        out.extend([
             Row::new("Auto-hide title bars").help("Show a note's title bar only when the pointer reaches its top edge.").switch("autoHideBars", prefs::on("autoHideBars")),
             Row::heading("Typing"),
             Row::new("Automatically close quotation marks and brackets").help("Quotation marks, brackets and backticks close themselves as you type.").switch("autoPairs", prefs::on("autoPairs")),
-        ];
+        ]);
         if prefs::on("autoPairs") {
             let off = prefs::get("autoPairsOff");
             for (key, pair, name) in prefs::PAIRS { out.push(Row::new(&format!("{pair}   {name}")).inner().switch(&format!("pair {key}"), !off.as_array().is_some_and(|all| all.iter().any(|o| o == key)))); }
@@ -148,6 +149,7 @@ impl Source for Settings {
         if let Some(id) = id.strip_prefix("sync ") { crate::sync_form::act(id, value, window, &self.gfx); return Next::Stay; }
         let (what, name) = id.split_once(' ').unwrap_or((id, ""));
         match (what, value) {
+            ("startUp", Value::On(on)) => crate::places::start_with_windows(on),
             ("pair", Value::On(on)) => {
                 let mut off: Vec<Json> = prefs::get("autoPairsOff").as_array().cloned().unwrap_or_default();
                 off.retain(|o| o != name);

@@ -1,6 +1,6 @@
-//! Notes as files other apps read (specs/features/export.md): Markdown, plain text and HTML, one with a save dialog or
-//! several into a folder. And the HTML a copy gives other apps, which is made the same way.
-//! shortcut: no PDF yet; it needs a browser to set the HTML out in pages (WebView2, decision 16).
+//! Notes as files other apps read (specs/features/export.md): Markdown, plain text, PDF and HTML, one with a save dialog or
+//! several into a folder. And the HTML a copy gives other apps, which is made the same way. A PDF is the HTML, set out in
+//! pages by Microsoft Edge, which every Windows 11 has.
 use crate::draw::paper;
 use crate::{links, prefs, stamps};
 use goby_core::editor::content::{Content, Placed};
@@ -19,11 +19,12 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Format { Markdown, Text, Html }
+pub enum Format { Markdown, Text, Pdf, Html }
 impl Format {
-    pub const ALL: [Format; 3] = [Format::Markdown, Format::Text, Format::Html];
-    pub fn ending(self) -> &'static str { match self { Format::Markdown => "md", Format::Text => "txt", Format::Html => "html" } }
-    fn name(self) -> &'static str { match self { Format::Markdown => "Markdown", Format::Text => "Plain Text", Format::Html => "HTML" } }
+    pub const ALL: [Format; 4] = [Format::Markdown, Format::Text, Format::Pdf, Format::Html];
+    fn is_styled(self) -> bool { matches!(self, Format::Pdf | Format::Html) }
+    pub fn ending(self) -> &'static str { match self { Format::Markdown => "md", Format::Text => "txt", Format::Pdf => "pdf", Format::Html => "html" } }
+    fn name(self) -> &'static str { match self { Format::Markdown => "Markdown", Format::Text => "Plain Text", Format::Pdf => "PDF", Format::Html => "HTML" } }
 }
 
 fn shown(o: &Placed) -> String {
@@ -35,11 +36,11 @@ pub fn copied_html(note: &Note) -> String {
     html::fragment(&Content::from_note(note.clone()), &prefs::editor(), &HtmlOptions { note_id: String::new(), shown: &shown, picture: &|_| None, bare: true })
 }
 
-/// A note as a file's text. None: there's no such note.
+/// A note as a file's text (a PDF's: the HTML it's made of). None: there's no such note.
 pub fn written(library: &NoteLibrary, id: &str, format: Format, styles: &[String]) -> Option<String> {
     let serde_json::Value::Object(note) = serde_json::from_str(&library.note(id.into())?).ok()? else { return None };
     let content = Content::from_note(note.clone());
-    if format != Format::Html {
+    if !format.is_styled() {
         let titled = |id: &str| library.summary(id.into()).map(|s| s.title);
         let mark = prefs::text("widgetCharacter").chars().next().unwrap_or(';');
         return Some(markdown::export(&content, &MarkdownOptions { note_id: id.into(), widget_char: mark, stamp_text: &stamps::written, note_title: &titled }));
@@ -102,20 +103,68 @@ pub fn names(all: &[(String, String)], ending: &str, there: &[String]) -> Vec<St
         name
     }).collect()
 }
-/// Writes notes into a folder. What was already there stays.
-pub fn write_all(library: &NoteLibrary, ids: &[String], format: Format, folder: &Path) -> std::io::Result<Vec<PathBuf>> {
+/// Writes notes into a folder. What was already there stays. PDFs are only named, and come when they're `printed`.
+pub fn write_all(library: &NoteLibrary, ids: &[String], format: Format, folder: &Path) -> std::io::Result<Vec<(PathBuf, String)>> {
     let there: Vec<String> = std::fs::read_dir(folder)?.flatten().map(|f| f.file_name().to_string_lossy().into()).collect();
     let titled: Vec<(String, String)> = ids.iter().map(|id| (library.summary(id.clone()).map(|s| s.title).unwrap_or_default(), id.clone())).collect();
-    let styles = if format == Format::Html { styles() } else { vec![] };
+    let styles = if format.is_styled() { styles() } else { vec![] };
     let mut out = vec![];
     for (name, id) in names(&titled, format.ending(), &there).into_iter().zip(ids) {
         let Some(text) = written(library, id, format, &styles) else { continue };
         let path = folder.join(name);
+        if format == Format::Pdf { out.push((path, text)); continue; }
         // (Never over a file that's come since.)
         std::io::Write::write_all(&mut std::fs::File::options().write(true).create_new(true).open(&path)?, text.as_bytes())?;
-        out.push(path);
+        out.push((path, text));
     }
     Ok(out)
+}
+
+// MARK: PDFs
+
+type Done = std::result::Result<(), Box<dyn std::error::Error>>;
+/// Microsoft Edge, where Windows says it is.
+fn edge() -> Option<PathBuf> {
+    use windows::Win32::System::Registry::*;
+    let key = w!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe");
+    let said = [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].into_iter().filter_map(|root| unsafe {
+        let (mut text, mut size) = ([0u16; 1024], 2048u32);
+        (RegGetValueW(root, key, None, RRF_RT_REG_SZ, None, Some(text.as_mut_ptr() as _), Some(&mut size)) == ERROR_SUCCESS).then(|| PathBuf::from(String::from_utf16_lossy(&text[..size as usize / 2]).trim_end_matches('\0')))
+    });
+    said.chain(std::env::var_os("ProgramFiles(x86)").map(|p| PathBuf::from(p).join(r"Microsoft\Edge\Application\msedge.exe"))).find(|p| p.is_file())
+}
+/// Sets HTML out in pages. It takes Edge a few seconds. `over`: whatever's there already.
+pub fn print(html: &str, to: &Path, over: bool) -> Done {
+    let edge = edge().ok_or("Making a PDF needs Microsoft Edge, which isn't installed.")?;
+    let folder = std::env::temp_dir().join(format!("goby-pdf-{:?}", GUID::new()?));
+    std::fs::create_dir_all(&folder)?;
+    let done = (|| -> Done {
+        let (page, made) = (folder.join("note.html"), folder.join("note.pdf"));
+        std::fs::write(&page, html)?;
+        // (An Edge of its own, whatever's open; nothing in a note may run.)
+        let mut run = std::process::Command::new(edge)
+            .args(["--headless", "--disable-gpu", "--no-first-run", "--disable-extensions", "--disable-sync", "--no-pdf-header-footer", "--blink-settings=scriptEnabled=false"])
+            .arg(format!("--user-data-dir={}", folder.join("edge").display())).arg(format!("--print-to-pdf={}", made.display()))
+            .arg(format!("file:///{}", page.display().to_string().replace('\\', "/").replace('%', "%25").replace('#', "%23").replace(' ', "%20")))
+            .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn()?;
+        let start = std::time::Instant::now();
+        while run.try_wait()?.is_none() {
+            if start.elapsed().as_secs() > 60 { let _ = run.kill(); let _ = run.wait(); return Err("Microsoft Edge took too long to make the PDF.".into()); }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let pdf = std::fs::read(&made).ok().filter(|b| b.starts_with(b"%PDF")).ok_or("Microsoft Edge didn't make the PDF.")?;
+        let mut how = std::fs::File::options();
+        if over { how.create(true).truncate(true) } else { how.create_new(true) };
+        Ok(std::io::Write::write_all(&mut how.write(true).open(to)?, &pdf)?)
+    })();
+    // (Edge's last programs can hold its folder a moment longer.)
+    for _ in 0..20 { if std::fs::remove_dir_all(&folder).is_ok() { break; } std::thread::sleep(std::time::Duration::from_millis(100)); }
+    done
+}
+/// `print`, for each, while Goby goes on.
+// shortcut: quitting Goby in those few seconds leaves the rest unmade; have it wait if anyone runs into that.
+fn print_all(all: Vec<(PathBuf, String)>, over: bool) {
+    std::thread::spawn(move || for (path, html) in all { if let Err(e) = print(&html, &path, over) { return crate::app::tell(&format!("{} couldn't be exported.\n\n{e}", path.display())); } });
 }
 
 // MARK: Asking where
@@ -126,7 +175,6 @@ pub fn ask(window: HWND, library: &NoteLibrary, ids: &[String]) {
     let done = match ids { [] => return, [id] => one(window, library, id), _ => several(window, library, ids) };
     if let Err(e) = done { unsafe { MessageBoxW(Some(window), &HSTRING::from(format!("That couldn't be exported.\n\n{e}")), w!("Goby"), MB_OK | MB_ICONWARNING); } }
 }
-type Done = std::result::Result<(), Box<dyn std::error::Error>>;
 fn one(window: HWND, library: &NoteLibrary, id: &str) -> Done {
     let title = library.summary(id.into()).map(|s| s.title).unwrap_or_default();
     let texts: Vec<(HSTRING, HSTRING)> = Format::ALL.iter().map(|f| (f.name().into(), format!("*.{}", f.ending()).into())).collect();
@@ -138,10 +186,11 @@ fn one(window: HWND, library: &NoteLibrary, id: &str) -> Done {
         ask.SetDefaultExtension(w!("md"))?;
         ask.SetFileName(&HSTRING::from(base_name(&title, id)))?;
         if ask.Show(Some(window)).is_err() { return Ok(()); }
-        (chosen(&ask.GetResult()?)?, Format::ALL[(ask.GetFileTypeIndex()? as usize - 1).min(2)])
+        (chosen(&ask.GetResult()?)?, Format::ALL[(ask.GetFileTypeIndex()? as usize).clamp(1, Format::ALL.len()) - 1])
     };
-    let styles = if format == Format::Html { styles() } else { vec![] };
-    std::fs::write(path, written(library, id, format, &styles).ok_or("The note is gone.")?)?;
+    let styles = if format.is_styled() { styles() } else { vec![] };
+    let text = written(library, id, format, &styles).ok_or("The note is gone.")?;
+    if format == Format::Pdf { print_all(vec![(path, text)], true); } else { std::fs::write(path, text)?; }
     Ok(())
 }
 fn several(window: HWND, library: &NoteLibrary, ids: &[String]) -> Done {
@@ -157,9 +206,10 @@ fn several(window: HWND, library: &NoteLibrary, ids: &[String]) -> Done {
         more.SetSelectedControlItem(FORMAT, 0)?;
         more.EndVisualGroup()?;
         if ask.Show(Some(window)).is_err() { return Ok(()); }
-        (chosen(&ask.GetResult()?)?, Format::ALL[(more.GetSelectedControlItem(FORMAT)? as usize).min(2)])
+        (chosen(&ask.GetResult()?)?, Format::ALL[(more.GetSelectedControlItem(FORMAT)? as usize).min(Format::ALL.len() - 1)])
     };
-    write_all(library, ids, format, &folder)?;
+    let all = write_all(library, ids, format, &folder)?;
+    if format == Format::Pdf { print_all(all, false); }
     Ok(())
 }
 pub(crate) fn chosen(item: &IShellItem) -> Result<PathBuf> {

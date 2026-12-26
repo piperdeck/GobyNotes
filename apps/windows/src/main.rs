@@ -14,6 +14,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let theme = args.iter().find_map(|a| match a.as_str() { "dark" => Some(true), "light" => Some(false), _ => None });
     let mut what = args.iter().find(|a| !matches!(a.as_str(), "dark" | "light")).cloned().unwrap_or_default();
+    // (Windows starts it so, when the person signs in.)
+    let quiet = what == "start";
+    if quiet { what.clear(); }
     let trial = |name: &str| std::env::var_os("GOBY_NOTES_DIR").map_or_else(|| std::env::temp_dir().join(name), Into::into);
     let samples = what == "samples";
     let folder = if samples { what.clear(); trial("goby-home-trial") }
@@ -22,7 +25,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir_all(&folder)?;
     if !samples && std::env::var_os("GOBY_NOTES_DIR").is_none() { let _ = places::KEY.set("Goby"); }
     let name = app::name(&folder)?;
-    if !app::first(&name, &what)? { return Ok(()); }
+    if !app::first(&name, if quiet { "start" } else { &what })? { return Ok(()); }
 
     let files = Arc::new(Files::new(folder));
     let library = NoteLibrary::new(files.clone());
@@ -33,7 +36,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let home = Home::hidden(library.clone(), window::start()?, theme, (980.0, 680.0))?;
     let app = App::start(&name, library.clone(), files, home)?;
     // (The samples are all open, as far as they say.)
-    app.begin(&what, !samples);
+    app.begin(if quiet { "start" } else { &what }, !samples);
     if !unreadable.is_empty() { app::tell(&format!("{} of your notes can't be read. They've been left as they are.", unreadable.len())); }
     window::run();
     library.ids(); // Everything's written.

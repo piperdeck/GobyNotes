@@ -61,6 +61,8 @@ impl View {
         self.ask = Some(ask);
         Ok(())
     }
+    /// Clicks a chip for someone who can't.
+    pub(crate) fn press_thing(&mut self, at: usize) -> Result<()> { match self.chip_place(at) { Some(r) => self.clicked(Clicked::Chip(at), (r.left + 1.0, r.top + 5.0)), None => Ok(()) } }
     fn turn(&mut self, at: usize) -> Result<()> {
         let now = Json::Object(self.ed.content.objects[&at].json.clone()).to_string();
         match serde_json::from_str(&widget_turned(now, self.is_cell && !self.is_list)) { Ok(Json::Object(json)) => self.act(Input::SetObject { at, json }), _ => Ok(()) }

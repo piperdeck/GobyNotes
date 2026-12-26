@@ -96,6 +96,16 @@ fn every_section_has_room(g: &Rc<Gfx>) -> Done {
     Ok(())
 }
 
+fn goby_starts_with_windows(g: &Rc<Gfx>) -> Done {
+    let f = form(g, settings::source(g)?, (760.0, 620.0), false)?;
+    same!(places::starts_with_windows(), Some(false), "to start with");
+    for on in [true, false] {
+        f.borrow_mut().invoke(&part("startUp"));
+        settle(&f);
+        same!(places::starts_with_windows(), Some(on), "switched");
+    }
+    Ok(())
+}
 fn the_controls_change_the_settings(g: &Rc<Gfx>) -> Done {
     let f = form(g, settings::source(g)?, (760.0, 620.0), false)?;
     let does = |what: &dyn Fn(&mut Form)| { what(&mut f.borrow_mut()); settle(&f); };
@@ -196,7 +206,7 @@ fn main() -> Done {
     if let [what, dir] = &args[..] && what == "shots" { return shots(&g, dir); }
     let checks: &[(&str, fn(&Rc<Gfx>) -> Done)] = &[
         ("settings_are_kept", settings_are_kept), ("aliases_are_read_as_on_the_mac", aliases_are_read_as_on_the_mac), ("stamps_are_written_in_every_format", stamps_are_written_in_every_format),
-        ("every_section_has_room", every_section_has_room), ("the_controls_change_the_settings", the_controls_change_the_settings), ("small_forms_answer", small_forms_answer), ("open_notes_follow", open_notes_follow),
+        ("every_section_has_room", every_section_has_room), ("the_controls_change_the_settings", the_controls_change_the_settings), ("goby_starts_with_windows", goby_starts_with_windows), ("small_forms_answer", small_forms_answer), ("open_notes_follow", open_notes_follow),
     ];
     checks_kit::run(&g, "Goby-checks-forms", checks);
     Ok(())

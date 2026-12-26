@@ -13,6 +13,7 @@ use crate::pointer::{Ends, Press, span};
 use crate::cells::{Cell, Chosen};
 use crate::checklist::{Checklist, is_checklist};
 use crate::table::{Drawn, Hit};
+use goby_core::editor::paste_widget::CopiedItem;
 use goby_core::editor::content::{Change, LINE_BREAK, NEWLINE, Placed};
 use goby_core::editor::ffi::{Bound, structure};
 use goby_core::open_note::{NumberedItem, TocEntry, WidgetDisplay, WidgetHighlight, WidgetTableHighlight};
@@ -568,6 +569,35 @@ impl View {
     pub fn catch_up(&mut self) -> Result<bool> {
         self.take_in(|ed, bound, at, table| bound.map_or(Ok(Edit::default()), |b| b.catch_up(ed, at, table).map_err(|e| Error::new(E_FAIL, e.to_string()))))
     }
+    /// Writes something copied into every `:paste` there is, showing where if `show`. None: it can't be just now, while a
+    /// word's being composed; false: there was nothing to write, or nowhere.
+    pub fn write_copied(&mut self, item: CopiedItem, show: bool) -> Result<Option<bool>> {
+        if self.read_only { return Ok(Some(false)); }
+        let mut wrote = false;
+        let took = self.take_in(|ed, _, at, table| {
+            let written = ed.write_copied(item, at);
+            wrote = !written.is_empty();
+            let mut out = Edit { selection: at.to_vec(), ..Default::default() };
+            // The cell being edited keeps its place in its table, as rows and columns go in.
+            let (mut place, mut cells) = (table.map(|t| t.0), table.map_or(vec![], |t| t.1.to_vec()));
+            for w in written {
+                if let Some((at, step)) = &w.table && Some(*at) == place { for c in &mut cells { (c.row, c.column) = step.map((c.row, c.column)); } }
+                if w.table.is_none() { place = w.edit.selection.first().filter(|_| place.is_some()).map(|s| s.location); }
+                out.changes.extend(w.edit.changes);
+                out.selection = w.edit.selection;
+            }
+            out.cells = cells;
+            Ok(out)
+        })?;
+        if !took { return Ok(None); }
+        if wrote && show && let Some(at) = self.ed.paste_place() { unsafe { let _ = self.range(at, at + 1)?.ScrollIntoView(tomStart.0); } }
+        Ok(Some(wrote))
+    }
+    pub fn delete_paste_widgets(&mut self) -> Result<bool> {
+        if self.read_only { return Ok(true); }
+        self.leave_table()?;
+        self.take_in(|ed, _, at, _| Ok(ed.delete_paste_widgets(at)))
+    }
     fn take_in(&mut self, how: impl FnOnce(&mut Editor, Option<&Bound>, &[Span], Option<(usize, &[CellCursor])>) -> Result<Edit>) -> Result<bool> {
         if self.composing || self.inner().is_some_and(|v| v.composing) { return Ok(false); }
         let (spots, selection) = (self.spots(), self.spans());
@@ -786,6 +816,34 @@ impl View {
         Ok(how.then_some(out))
     }
 
+    // MARK: Screen readers (`access.rs`)
+
+    /// Where each chip and table is, but for those folded away. (A checklist's a list of its own.)
+    pub(crate) fn things(&self) -> Vec<usize> {
+        self.ed.content.objects.keys().copied().filter(|at| !self.checklists.contains_key(at) && !self.folds.iter().any(|f| *at >= f.0 && *at < f.1)).collect()
+    }
+    pub(crate) fn grid(&self, at: usize) -> Option<(usize, usize)> { self.tables.get(&at).map(|d| (d.table.rows(), d.table.columns())) }
+    pub(crate) fn is_link_at(&self, at: usize) -> bool { self.ed.content.objects.get(&at).is_some_and(|o| o.list == "links") }
+    pub(crate) fn focused_cell(&self) -> Option<(usize, (usize, usize))> { self.cell.as_ref().map(|c| (c.at, (c.row, c.column))) }
+    pub(crate) fn thing_name(&self, at: usize, cell: Option<(usize, usize)>) -> String {
+        let Some(d) = self.tables.get(&at) else { return self.label(at) };
+        let Some((row, column)) = cell else { return format!("Table, {} rows, {} columns", d.table.rows(), d.table.columns()) };
+        let Some(c) = d.table.cells.get(row).and_then(|r| r.get(column)) else { return String::new() };
+        if c.image.is_some() { return "Image".into(); }
+        let mut out = String::new();
+        for (n, u) in char::decode_utf16(c.text.text.iter().copied()).scan(0, |at, u| { let u = u.unwrap_or('\u{FFFD}'); let was = *at; *at += u.len_utf16(); Some((was, u)) }) {
+            match c.text.objects.iter().find(|o| o.0 == n) { Some((_, o)) => out += &crate::table::chip_text(o), None => out.push(if u == '\u{2028}' { ' ' } else { u }) }
+        }
+        out
+    }
+    /// Where it is, in points.
+    pub(crate) fn thing_box(&self, at: usize, cell: Option<(usize, usize)>) -> Option<D2D_RECT_F> {
+        if let Some((row, column)) = cell { return self.cell_of(at, row, column); }
+        if self.tables.contains_key(&at) { let ((x, y), (w, h)) = (self.table_place(at)?, *self.sizes.get(&at)?); return Some(rect(x, y, x + w as f32, y + h as f32)); }
+        if !self.ed.content.objects.contains_key(&at) { return None; }
+        let ((x, y), (_, w, h, ascent)) = (self.point(at)?, self.chip(at).ok()?);
+        Some(rect(x, y - ascent, x + w, y - ascent + h))
+    }
     pub fn automation(&self) -> Result<IRawElementProviderSimple> { crate::access::root(self.shared.window.get(), &self.services, true) }
 
     /// Text RichEdit put in itself is the core's to put in: taken out, then typed.
@@ -1091,6 +1149,7 @@ impl View {
                     if self.is_contents(*at) { self.draw_contents(&pen, *at, (x, y - ascent, w, h), &t); continue; }
                     pen.pill(rect(x + 1.0, y - ascent + 0.5, x + w - 1.0, y - ascent + h - 0.5), self.look.chip_of(o));
                     links::draw(&self.gfx, &pen, o, &t, (x + 7.0, y - ascent), self.look, ink);
+                    if !self.read_only { pulse(&pen, o, x + w - 4.0, y - ascent + 4.0); }
                 }
             }
         }

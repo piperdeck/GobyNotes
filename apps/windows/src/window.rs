@@ -50,6 +50,8 @@ const GLIDE: usize = 0x60B2;
 const REST: usize = 0x60B3;
 /// While someone else's name shows by their cursor.
 const NAMES: usize = 0x60B4;
+/// While a `:paste`'s dot comes and goes.
+const PULSE: usize = 0x60B5;
 /// How long the pointer rests on a strip before it opens, and is off it before it shuts, in ms.
 const OPENS: u32 = 150;
 const SHUTS: u32 = 350;
@@ -178,6 +180,8 @@ pub struct NoteWindow { pub view: View, pub handle: HWND, pub(crate) gfx: Rc<Gfx
     front: bool, over_sync: bool, sync_pressed: bool,
     /// Where others were last told this device's cursors are, and in which session.
     presented: Option<(u64, Vec<goby_core::session::TextRange>)>,
+    /// How many `:paste`s it has, watching what's copied.
+    pub pastes: usize,
     /// Done as it closes.
     pub closing: Option<Box<dyn FnOnce()>> }
 
@@ -204,7 +208,7 @@ impl NoteWindow {
             let look = look_of(&keys, dark.unwrap_or_else(theme::is_dark));
             let view = View::new(ed, bound, gfx.clone(), look, scale, handle, text_area(460, 640, scale))?;
             // shortcut: never freed; the window lives as long as the app, or a check.
-            let it: &'static RefCell<NoteWindow> = Box::leak(Box::new(RefCell::new(NoteWindow { view, handle, gfx, scale, target: None, high: None, access: None, link: None, question: Question::Title, double: None, fixed_theme: dark.is_some(), name: String::new(), kept, peeking: false, held: false, shut_under: false, inside: false, moving: false, menu: false, asking: false, front: false, over_sync: false, sync_pressed: false, presented: None, open_height: (kept.size.1 * scale) as i32, strip_top: None, wanted: None, glide: None, library: None, keys, over_bar: false, hover: None, pressed: None, bar_focus: None, closing: None })));
+            let it: &'static RefCell<NoteWindow> = Box::leak(Box::new(RefCell::new(NoteWindow { view, handle, gfx, scale, target: None, high: None, access: None, link: None, question: Question::Title, double: None, fixed_theme: dark.is_some(), name: String::new(), kept, peeking: false, held: false, shut_under: false, inside: false, moving: false, menu: false, asking: false, front: false, over_sync: false, sync_pressed: false, presented: None, pastes: 0, open_height: (kept.size.1 * scale) as i32, strip_top: None, wanted: None, glide: None, library: None, keys, over_bar: false, hover: None, pressed: None, bar_focus: None, closing: None })));
             SetWindowLongPtrW(handle, GWLP_USERDATA, it as *const _ as isize);
             it.borrow().frame();
             // Its place, if there's still a screen there.
@@ -292,6 +296,18 @@ impl NoteWindow {
     fn buttons(&self) -> Vec<(Button, D2D_RECT_F)> { bar::places(self.width()).into_iter().filter(|p| !(self.strip() && p.0.is_for_text())).collect() }
     fn button_at(&self, x: f32, y: f32) -> Option<Button> { self.buttons().into_iter().find(|(_, r)| x >= r.left && x < r.right && y >= r.top && y < r.bottom).map(|p| p.0) }
     /// Where a button is on the screen, if there's room for it.
+    /// Where a chip, a table or a cell is on the screen.
+    pub fn thing_place(&self, at: usize, cell: Option<(usize, usize)>) -> Option<RECT> {
+        let r = self.view.thing_box(at, cell)?;
+        let mut to = POINT::default();
+        unsafe { let _ = ClientToScreen(self.handle, &mut to); }
+        let p = |v: f32| (v * self.scale).round() as i32;
+        Some(RECT { left: to.x + p(r.left), top: to.y + p(r.top), right: to.x + p(r.right), bottom: to.y + p(r.bottom) })
+    }
+    pub fn thing_shows(&self, at: usize, cell: Option<(usize, usize)>) -> bool {
+        let b = self.view.bounds();
+        self.view.thing_box(at, cell).is_some_and(|r| r.bottom > b.top && r.top < b.bottom && r.right > b.left && r.left < b.right)
+    }
     pub fn button_place(&self, b: Button) -> Option<RECT> {
         let r = self.buttons().into_iter().find(|p| p.0 == b)?.1;
         let mut at = POINT::default();
@@ -471,6 +487,13 @@ impl NoteWindow {
         self.presented = now;
         sync::present(id, self.presented.as_ref().unwrap().1.clone());
     }
+    /// Counts its `:paste`s, which the app's told of.
+    fn count_pastes(&mut self) {
+        let now = if self.view.read_only || self.library.is_none() { 0 } else { self.view.ed.paste_widgets() };
+        if std::mem::replace(&mut self.pastes, now) == now { return; }
+        unsafe { if now > 0 && moves() { SetTimer(Some(self.handle), PULSE, 100, None); } else { let _ = KillTimer(Some(self.handle), PULSE); } }
+        crate::app::please("pastes");
+    }
     fn sync_shown(&self) -> Option<peers::Shown> { let id = self.id().filter(|_| self.front && !self.strip())?; sync::with(|s| peers::shown(s, id)) }
     /// Whether a point's on the sync indicator.
     fn on_sync(&self, x: f32, y: f32) -> bool {
@@ -594,9 +617,7 @@ impl NoteWindow {
 
     fn paste(&mut self, plain: bool) -> Result<()> {
         let held = clip::get(self.handle);
-        // (A web address on its own is just that, whatever it was a link in.)
-        let is_address = held.text.as_ref().is_some_and(|t| crate::links::is_web(t.trim()) && !t.trim().contains(char::is_whitespace));
-        if !plain && held.note.is_none() && !is_address && let Some(rich) = held.html.as_deref().and_then(goby_core::editor::html_in::read) { return self.view.paste_rich(rich, held.text); }
+        if !plain && held.note.is_none() && let Some(rich) = held.rich() { return self.view.paste_rich(rich, held.text); }
         self.view.paste(held.note.as_deref(), held.text, plain)
     }
     /// False: nothing's selected.
@@ -854,6 +875,7 @@ impl NoteWindow {
             }
             WM_TIMER if w.0 == REST => { self.rested(); DONE }
             WM_TIMER if w.0 == NAMES => { if !peers::named(&self.view.others) { unsafe { let _ = KillTimer(Some(self.handle), NAMES); } } self.redraw(); DONE }
+            WM_TIMER if w.0 == PULSE => { if unsafe { IsWindowVisible(self.handle).as_bool() && !IsIconic(self.handle).as_bool() } { self.redraw(); } DONE }
             sync::CHANGED => { self.hear_sync()?; DONE }
             WM_KEYDOWN | WM_SYSKEYDOWN => {
                 let m = mods();
@@ -980,6 +1002,7 @@ impl NoteWindow {
                 None
             }
             WM_NCLBUTTONDBLCLK if w.0 == HTCAPTION as usize => { self.command(Command::Title)?; DONE }
+            PRESS if w.0 == usize::MAX => { self.view.press_thing(l.0 as usize)?; DONE }
             PRESS => { if let Some(b) = Button::ALL.get(w.0) { self.press(*b)?; } DONE }
             WM_ACTIVATE => {
                 self.front = w.0 & 0xFFFF != 0;
@@ -1296,7 +1319,7 @@ extern "system" fn procedure(handle: HWND, message: u32, w: WPARAM, l: LPARAM) -
                 Ok(out) => done = out,
                 Err(e) => eprintln!("Goby: message {message:#x}: {e}"),
             }
-            if !matches!(message, WM_PAINT | WM_ERASEBKGND | WM_NCHITTEST | WM_SETCURSOR | WM_GETOBJECT | WM_NCMOUSEMOVE | WM_DESTROY | WM_NCDESTROY | WM_CLOSE) { it.present(); }
+            if !matches!(message, WM_PAINT | WM_ERASEBKGND | WM_NCHITTEST | WM_SETCURSOR | WM_GETOBJECT | WM_NCMOUSEMOVE | WM_DESTROY | WM_NCDESTROY | WM_CLOSE) { it.present(); it.count_pastes(); }
             let v = &mut it.view;
             let inner = v.editing().map(|c| (c.ask.take(), c.say.take())).unwrap_or_default();
             ask = v.ask.take().or(inner.0);

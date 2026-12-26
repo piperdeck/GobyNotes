@@ -195,6 +195,20 @@ impl<'a> Pen<'a> {
 /// The colors behind numbered lists' labels, in the format's order.
 pub const WIDGET_COLORS: [Rgb; 6] = [0xFF9400, 0x1A85FF, 0x33BD52, 0xB85CEB, 0xFF426B, 0x1FB3C2];
 
+/// The dot on a `:paste`, which comes and goes while it watches what's copied (or stays, for those who don't want things to move).
+pub fn pulse(pen: &Pen, o: &Placed, x: f32, y: f32) {
+    if o.list != "widgets" || o.json.get("kind").and_then(Json::as_str) != Some("paste") { return; }
+    let much = if moves() { 0.65 - 0.35 * ((unsafe { windows::Win32::System::SystemInformation::GetTickCount64() } % 1600) as f32 * std::f32::consts::TAU / 1600.0).cos() } else { 1.0 };
+    pen.round(rect(x - 3.0, y - 3.0, x + 3.0, y + 3.0), 3.0, (0x0A84FF, much));
+}
+/// Whether Windows is set to show animations.
+pub fn moves() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    let mut on = BOOL::from(true);
+    unsafe { let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut on as *mut _ as _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)); }
+    on.as_bool()
+}
+
 /// A checklist item's circle.
 pub fn circle(pen: &Pen, x: f32, y: f32, done: bool, look: Look) {
     if done { pen.dot(x, y, 6.5, look.faint(), true); }
