@@ -144,16 +144,18 @@ pub fn take(synced: Keys) {
     tell();
 }
 
-fn tell() {
-    unsafe extern "system" fn each(window: HWND, _: LPARAM) -> BOOL {
+fn tell() { tell_windows(unsafe { GetCurrentThreadId() }, CHANGED); }
+/// Sends Goby's windows, which are on this thread, a message about nothing in particular.
+pub fn tell_windows(thread: u32, message: u32) {
+    unsafe extern "system" fn each(window: HWND, message: LPARAM) -> BOOL {
         let mut class = [0; 16];
         unsafe {
             let n = GetClassNameW(window, &mut class) as usize;
-            if String::from_utf16_lossy(&class[..n]).starts_with("Goby") { let _ = PostMessageW(Some(window), CHANGED, WPARAM(0), LPARAM(0)); }
+            if String::from_utf16_lossy(&class[..n]).starts_with("Goby") { let _ = PostMessageW(Some(window), message.0 as u32, WPARAM(0), LPARAM(0)); }
         }
         true.into()
     }
-    unsafe { let _ = EnumThreadWindows(GetCurrentThreadId(), Some(each), LPARAM(0)); }
+    unsafe { let _ = EnumThreadWindows(thread, Some(each), LPARAM(message as isize)); }
 }
 
 // MARK: What they come to

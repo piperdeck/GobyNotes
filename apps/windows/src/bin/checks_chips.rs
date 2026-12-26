@@ -5,10 +5,13 @@ use goby_core::editor::Editor;
 use goby_core::editor::content::Content;
 use goby_win32::chips::Clicked;
 use goby_win32::form::{self, Form, Spot, settle};
-use goby_win32::{draw::*, options, prefs, stamps, view::Mods, window::{self, NoteWindow}};
+use goby_core::editor::ffi::Bound;
+use goby_core::library::NoteLibrary;
+use goby_win32::{draw::*, files::Files, link_form, links, options, prefs, stamps, view::Mods, window::{self, NoteWindow}};
 use serde_json::{Value as Json, json};
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 use windows::Win32::Foundation::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -174,7 +177,7 @@ fn a_table_of_contents(g: &Rc<Gfx>) -> Done {
     yes!(r.bottom - r.top > size * 3.5, "it isn't as high as its headings: {r:?}");
     click(w, (middle(r).0, middle(r).1));
     let (at, top) = { let w = w.borrow(); (w.view.ends().1, w.view.point(n("Second")).ok_or("out of sight")?.1) };
-    yes!(at == n("Second") && top < 120.0, "it went to {at}, at {top}");
+    yes!(at == n("Second") + 8 && top < 120.0, "it went to {at}, at {top}");
     done(w);
     Ok(())
 }
@@ -186,7 +189,7 @@ fn other_ways_to_a_chip(g: &Rc<Gfx>) -> Done {
     let text = w.borrow().view.ed.content.text.clone();
     same!(text[21], 0xFFFC, "where the table is");
     let r = w.borrow().view.chip_place(3).ok_or("no chip")?;
-    send(w, WM_LBUTTONDOWN, (r.left + 2.0, middle(r).1)); send(w, WM_MOUSEMOVE, (r.right + 40.0, middle(r).1)); send(w, WM_LBUTTONUP, (r.right + 40.0, middle(r).1));
+    send(w, WM_LBUTTONDOWN, (r.left + 2.0, middle(r).1)); for by in [10.0, 40.0, 41.0] { send(w, WM_MOUSEMOVE, (r.right + by, middle(r).1)); } send(w, WM_LBUTTONUP, (r.right + 40.0, middle(r).1));
     yes!(shown().is_none() && w.borrow().view.selected().length > 1, "dragging from it selected {:?}", w.borrow().view.selected());
     w.borrow_mut().view.right_down(r.right + 80.0, middle(r).1)?;
     w.borrow_mut().view.right_down(middle(r).0, middle(r).1)?;
@@ -205,6 +208,160 @@ fn other_ways_to_a_chip(g: &Rc<Gfx>) -> Done {
     done(w);
     Ok(())
 }
+
+// MARK: Links
+
+const A: &str = "11111111-1111-4111-8111-111111111111";
+const B: &str = "22222222-2222-4222-8222-222222222222";
+struct Folder { path: std::path::PathBuf, library: Arc<NoteLibrary> }
+impl Folder {
+    fn new(name: &str, notes: &[Json]) -> Folder {
+        let path = std::env::temp_dir().join(format!("goby-checks-links-{name}"));
+        let _ = std::fs::remove_dir_all(&path);
+        let library = NoteLibrary::new(Arc::new(Files::new(path.clone())));
+        library.load();
+        for n in notes { library.save(n.to_string()); }
+        links::know(&library);
+        Folder { path, library }
+    }
+    fn open(&self, g: &Rc<Gfx>, id: &str, dark: bool) -> std::result::Result<Window, Box<dyn std::error::Error>> {
+        let (ed, bound) = Bound::open(&self.library, id.into(), prefs::editor()).map_err(|e| e.to_string())?;
+        let w = NoteWindow::hidden(ed, Some(bound), g.clone(), Some(dark), (460.0, 640.0))?;
+        w.borrow_mut().belongs_to(self.library.clone(), id.into())?;
+        Ok(w)
+    }
+}
+impl Drop for Folder { fn drop(&mut self) { self.library.ids(); let _ = std::fs::remove_dir_all(&self.path); } }
+fn full(id: &str, mut n: Json) -> Json { n["id"] = json!(id); n["formatVersion"] = json!(2); n }
+fn said(w: Window, at: usize) -> String { w.borrow().view.label(at) }
+fn new_link(w: Window) -> std::result::Result<Rc<RefCell<Form>>, Box<dyn std::error::Error>> {
+    let h = w.borrow().handle;
+    w.borrow_mut().command(window::Command::Link)?;
+    // (Asked for once the window's done with a message.)
+    unsafe { SendMessageW(h, WM_NULL, None, None); }
+    Ok(shown().ok_or("no form")?)
+}
+
+fn links_are_made_and_changed(g: &Rc<Gfx>) -> Done {
+    let w = note(json!({"text": "see this page now"}), g, false)?;
+    goby_win32::clip::put(w.borrow().handle, None, " https://a.example/x ")?;
+    w.borrow_mut().view.set_cursors(&[(4, 13)])?;
+    let f = new_link(w)?;
+    same!((f.borrow().typed("title"), f.borrow().typed("address")), (Some("this page".into()), Some("https://a.example/x".into())), "to start with");
+    f.borrow_mut().fill("address", "b.example/y");
+    f.borrow_mut().key(VK_RETURN, &NONE);
+    settle(&f);
+    same!((json_of(w, 4)["url"].clone(), said(w, 4), shown().is_none()), (json!("https://b.example/y"), "this page".into(), true), "made with Enter");
+    // Changed, by the menu's way in; then left with Esc.
+    w.borrow_mut().view.set_cursors(&[(4, 5)])?;
+    w.borrow_mut().command(window::Command::Chip(window::ChipAct::Options))?;
+    unsafe { SendMessageW(w.borrow().handle, WM_NULL, None, None); }
+    let f = shown().ok_or("no form to change it")?;
+    f.borrow_mut().fill("title", "");
+    settle(&f);
+    close(f, true);
+    same!(said(w, 4), "b.example".to_string(), "with no title, its site");
+    w.borrow_mut().view.ask_about(Some(4));
+    let f = link_form::open(w)?;
+    f.borrow_mut().fill("address", "c.example");
+    settle(&f);
+    close(f, false);
+    same!(json_of(w, 4)["url"], json!("https://b.example/y"), "left with Esc");
+    // Nothing's made with no address.
+    goby_win32::clip::put(w.borrow().handle, None, "just words")?;
+    let was = w.borrow().view.ed.content.to_note();
+    let f = new_link(w)?;
+    same!(f.borrow().typed("address"), Some(String::new()), "words aren't an address");
+    close(f, true);
+    yes!(w.borrow().view.ed.content.to_note() == was, "an empty link was made");
+    done(w);
+    Ok(())
+}
+
+fn links_to_notes_and_headings(g: &Rc<Gfx>) -> Done {
+    let body = "body\n".repeat(60);
+    let heading = |line: usize, level: u32| json!({"line": line, "style": "heading", "level": level});
+    let f = Folder::new("notes", &[full(A, json!({"text": "Start\n", "styles": [heading(0, 1)]})), full(B, json!({"text": format!("Trip plans\n{body}Packing list\nsocks"), "styles": [heading(0, 1), heading(61, 2)], "collapsed": [61]}))]);
+    let (a, b) = (f.open(g, A, false)?, f.open(g, B, false)?);
+    // Typing lists what matches; Enter takes the first, and Down goes on to the next.
+    a.borrow_mut().view.set_cursors(&[(6, 6)])?;
+    goby_win32::clip::put(a.borrow().handle, None, "")?;
+    let form = new_link(a)?;
+    form.borrow_mut().fill("address", "pack");
+    settle(&form);
+    let listed = |f: &Rc<RefCell<Form>>| f.borrow().rows.iter().flat_map(|r| &r.parts).filter(|p| p.id.starts_with("to ")).map(|p| p.name.clone()).collect::<Vec<_>>();
+    same!(listed(&form), ["Trip plans", "Packing list"], "what matches");
+    { let mut f = form.borrow_mut(); f.focus_on(Some(part("address"))); f.key(VK_DOWN, &NONE); f.key(VK_DOWN, &NONE); f.key(VK_RETURN, &NONE); }
+    settle(&form);
+    let address = form.borrow().typed("address").unwrap_or_default();
+    yes!(address.starts_with(&format!("goby://note/{B}#h")) && listed(&form).is_empty(), "the heading's address: {address}");
+    close(form, true);
+    same!(said(a, 6), "Trip plans # Packing list".to_string(), "what the chip says");
+    // It follows what it goes to.
+    f.library.ids();
+    let kept: Json = serde_json::from_str(&f.library.note(B.into()).ok_or("B is gone")?)?;
+    yes!(address.ends_with(kept["anchors"][0]["id"].as_str().unwrap_or("none")), "the anchor's in its note: {}", kept["anchors"]);
+    window::settle();
+    { let mut b = b.borrow_mut(); let at = b.view.own_headings()[1].location; b.view.set_cursors(&[(at, at + 7)])?; b.view.typed("Shopping")?; }
+    f.library.ids();
+    window::settle();
+    same!(said(a, 6), "Trip plans # Shopping list".to_string(), "once the heading's changed");
+    // Followed: its section opens, and it's near the top.
+    let heading = address.split('#').nth(1).unwrap().to_string();
+    b.borrow_mut().go_to_heading(&heading);
+    { let b = b.borrow(); let h = b.view.own_headings()[1].clone(); same!((b.view.ends().1, b.view.ed.content.lines[61].folded), (h.location + 13, false), "followed"); yes!(b.view.point(h.location).is_some_and(|p| p.1 < 150.0), "it's far from the top"); }
+    // In the trash, it's missing; put back, it isn't.
+    let trash = |on: bool| { goby_win32::home::change_note(&f.library, B, |n| { if on { n.insert("trashedAt".into(), "2026-12-25T10:00:00Z".into()); } else { n.remove("trashedAt"); } }); f.library.ids(); window::settle(); };
+    trash(true);
+    same!(said(a, 6), "Missing Heading".to_string(), "in the trash");
+    trash(false);
+    same!(said(a, 6), "Trip plans # Shopping list".to_string(), "put back");
+    // Copied from the note's menu, and pasted: a chip.
+    b.borrow_mut().command(window::Command::CopyLink { heading: false })?;
+    let copied = goby_win32::clip::get(a.borrow().handle).1.unwrap_or_default();
+    same!(copied, format!("goby://note/{B}"), "a note's link");
+    { let mut a = a.borrow_mut(); let end = a.view.ed.content.text.len(); a.view.set_cursors(&[(end, end)])?; a.view.paste(None, Some(copied), false)?; }
+    same!(said(a, 7), "Trip plans".to_string(), "pasted");
+    done(a); done(b);
+    Ok(())
+}
+
+fn pages_are_looked_up(g: &Rc<Gfx>) -> Done {
+    use std::io::{Read, Write};
+    let icon = { let (made, _) = picture(g, 100.0, 50.0, 1.0, |t| unsafe { t.BeginDraw(); t.Clear(Some(&color(0xFF0000, 1.0))); t.EndDraw(None, None) })?; let path = std::env::temp_dir().join("goby-checks-icon.png"); save(g, &made, &path.to_string_lossy())?; std::fs::read(path)? };
+    let server = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let at = format!("http://{}/page", server.local_addr()?);
+    std::thread::spawn(move || for mut s in server.incoming().flatten() {
+        let mut asked = [0; 2048];
+        let n = s.read(&mut asked).unwrap_or(0);
+        let body = if asked[..n].starts_with(b"GET /page ") { b"<title>A page</title>".to_vec() } else { icon.clone() };
+        let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).and_then(|_| s.write_all(&body));
+    });
+    let w = note(json!({"text": "\u{FFFC}\n", "tables": [{"location": 0, "cells": [["", "b"]]}]}), g, false)?;
+    w.borrow_mut().view.set_cursors(&[(2, 2)])?;
+    w.borrow_mut().view.paste(None, Some(at.clone()), false)?;
+    // The same page, in a cell that's still being edited.
+    w.borrow_mut().view.edit_cell(0, 0, 0)?;
+    w.borrow_mut().view.paste(None, Some(at.clone()), false)?;
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while json_of(w, 2)["icon"].is_null() && std::time::Instant::now() < until { window::settle(); std::thread::sleep(std::time::Duration::from_millis(10)); }
+    same!((said(w, 2), json_of(w, 2)["url"].clone()), ("A page".to_string(), json!(at)), "its title");
+    let kept = w.borrow().view.ed.content.to_note();
+    same!((&kept["tables"][0]["links"][0]["title"], kept["tables"][0]["links"][0]["icon"].is_string()), (&json!("A page"), true), "in a cell");
+    let png = goby_core::note::from_base64(json_of(w, 2)["icon"].as_str().unwrap_or("")).ok_or("no icon")?;
+    same!((u32::from_be_bytes(png[16..20].try_into()?), u32::from_be_bytes(png[20..24].try_into()?)), (64, 64), "its icon's size");
+    // The icon shows in the chip.
+    w.borrow_mut().view.leave_table()?;
+    let r = w.borrow().view.chip_place(2).ok_or("no chip")?;
+    let (_, seen) = { let mut w = w.borrow_mut(); picture(g, 460.0, 640.0, 1.0, |t| window::draw(&mut w.view, t))? };
+    let at = |x: f32, y: f32| { let n = (y as usize * 460 + x as usize) * 4; (seen[n], seen[n + 1], seen[n + 2]) };
+    let (x, y) = (r.left + 13.0, middle(r).1);
+    yes!(at(x, y).2 > 200 && at(x, y).1 < 60, "its icon's drawn: {:?}", at(x, y));
+    same!(icon_from_nothing(g), true, "what isn't a picture");
+    done(w);
+    Ok(())
+}
+fn icon_from_nothing(g: &Rc<Gfx>) -> bool { links::icon_from(&g.wic, b"not a picture").is_err() && links::icon_from(&g.wic, b"").is_err() }
 
 fn shots(g: &Rc<Gfx>, dir: &str) -> Done {
     std::fs::create_dir_all(dir)?;
@@ -233,13 +390,34 @@ fn shots(g: &Rc<Gfx>, dir: &str) -> Done {
     Ok(())
 }
 
+fn link_shots(g: &Rc<Gfx>, dir: &str) -> Done {
+    let f = Folder::new("shots", &[full(B, json!({"text": "Trip plans\nPacking list", "styles": [{"line": 0, "style": "heading", "level": 1}, {"line": 1, "style": "heading", "level": 2}]})),
+        full(A, json!({"text": "\u{FFFC} \u{FFFC}\n\u{FFFC} \u{FFFC}\n\u{FFFC}", "links": [{"location": 0, "url": format!("goby://note/{B}#packing-list"), "title": ""}, {"location": 2, "url": format!("goby://note/{A}#x"), "title": ""}, {"location": 4, "url": "https://www.goby.example/a", "title": ""}, {"location": 6, "url": format!("goby://note/{B}"), "title": "My own title"}],
+            "tables": [{"location": 8, "cells": [["\u{FFFC}", "two"]], "links": [{"row": 0, "column": 0, "location": 0, "url": format!("goby://note/{B}"), "title": ""}]}]}))]);
+    for dark in [false, true] {
+        let shade = if dark { "dark" } else { "light" };
+        let w = f.open(g, A, dark)?;
+        save(g, &w.borrow_mut().picture()?, &format!(r"{dir}\links-{shade}.png"))?;
+        w.borrow_mut().view.ask_about(Some(4));
+        let form = link_form::open(w)?;
+        form.borrow_mut().fill("address", "pl");
+        settle(&form);
+        let scale = form.borrow().scale;
+        let high = form.borrow().high;
+        save(g, &picture(g, 380.0, high, scale, |to| form.borrow().draw(to, true))?.0, &format!(r"{dir}\link-form-{shade}.png"))?;
+        close(form, false);
+        done(w);
+    }
+    Ok(())
+}
+
 fn main() -> Done {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let g = window::start()?;
-    if let [what, dir] = &args[..] && what == "shots" { return shots(&g, dir); }
+    if let [what, dir] = &args[..] && what == "shots" { shots(&g, dir)?; return link_shots(&g, dir); }
     checks_kit::run(&g, "Goby-checks-chips", &[
         ("a_sums_options_and_arrow", a_sums_options_and_arrow), ("a_counts_pattern_waits", a_counts_pattern_waits), ("a_stamp_is_changed", a_stamp_is_changed), ("calendars_and_times", calendars_and_times),
-        ("a_numbered_lists_look", a_numbered_lists_look), ("a_table_of_contents", a_table_of_contents), ("other_ways_to_a_chip", other_ways_to_a_chip),
+        ("a_numbered_lists_look", a_numbered_lists_look), ("a_table_of_contents", a_table_of_contents), ("other_ways_to_a_chip", other_ways_to_a_chip), ("links_are_made_and_changed", links_are_made_and_changed), ("links_to_notes_and_headings", links_to_notes_and_headings), ("pages_are_looked_up", pages_are_looked_up),
     ]);
     Ok(())
 }

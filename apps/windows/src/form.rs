@@ -115,7 +115,8 @@ pub enum Spot { Section(usize), /** A heading or a paragraph, by its row. */ Wor
 /// Where a row is, before scrolling.
 struct Laid { place: D2D_RECT_F, label: Option<(IDWriteTextLayout, f32, f32)>, help: Option<(IDWriteTextLayout, f32, f32)>, parts: Vec<D2D_RECT_F> }
 /// A text control's box.
-struct TextBox { field: Field, element: Option<IRawElementProviderFragment> }
+/// `given`: what the source last said is in it.
+struct TextBox { field: Field, given: String, element: Option<IRawElementProviderFragment> }
 
 enum Doing { Act(String, Value), Menu(String), Close(bool) }
 
@@ -189,12 +190,13 @@ impl Form {
         for p in self.rows.iter().flat_map(|r| &r.parts) {
             let Control::Text(t) = &p.control else { continue };
             let kept = match boxes.remove(&p.id) {
-                Some(b) => { if self.focus != Some(Spot::Part(p.id.clone())) && b.field.text() != t.text { b.field.set(&t.text); } b }
+                // (While it's typed in, only for something new: what's half typed may not be anything to the source yet.)
+                Some(mut b) => { if (self.focus != Some(Spot::Part(p.id.clone())) || b.given != t.text) && b.field.text() != t.text { b.field.set(&t.text); } b.given = t.text.clone(); b }
                 None => {
                     let field = Field::new(self.handle, RECT::default(), 14.0, self.theme.ink, mix(self.theme.solid(), self.theme.accent, 110), self.scale)?;
                     if t.secret { field.hide(); }
                     field.set(&t.text);
-                    TextBox { field, element: None }
+                    TextBox { field, given: t.text.clone(), element: None }
                 }
             };
             self.boxes.insert(p.id.clone(), kept);

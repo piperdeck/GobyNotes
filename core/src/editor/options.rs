@@ -29,7 +29,10 @@ mod tests {
     use crate::parse::Span;
     use serde_json::json;
 
-    fn editor(note: serde_json::Value) -> Editor { Editor::new(Content::from_note(note.as_object().cloned().unwrap()), Default::default()) }
+    fn editor(mut note: serde_json::Value) -> Editor {
+        for key in ["createdAt", "modifiedAt"] { note[key] = json!("2026-12-25T12:00:00Z"); }
+        Editor::new(Content::from_note(note.as_object().cloned().unwrap()), Default::default())
+    }
 
     #[test]
     fn an_objects_options_change_and_undo() {

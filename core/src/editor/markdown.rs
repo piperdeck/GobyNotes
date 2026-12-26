@@ -2,6 +2,7 @@
 //! export"): what copying gives other apps, and the Markdown export. A port of the Mac's `NoteDocument.markdown` by way
 //! of Android's `Markdown.kt`, checked against every shared fixture's `.expected.md`.
 
+use super::headings::{headings, resolve};
 use super::content::{Content, OBJECT, Placed};
 use crate::note::Note;
 use crate::parse::{Span, code_parser};
@@ -94,9 +95,7 @@ pub fn display_title(link: &Note, note_title: &dyn Fn(&str) -> Option<String>) -
     if url.is_empty() { "New Link".into() } else { url.into() }
 }
 
-struct Heading { text: String, anchor: Option<String>, slug: String }
-
-fn slug(text: &str) -> String {
+pub(super) fn slug(text: &str) -> String {
     text.to_lowercase().chars().filter_map(|c| if c == ' ' { Some('-') } else if c.is_alphanumeric() || c == '-' || c == '_' { Some(c) } else { None }).collect()
 }
 
@@ -135,7 +134,7 @@ fn emphasize(units: &[Unit]) -> Vec<(usize, String)> {
 fn is_space(c: u16) -> bool { matches!(c, 0x20 | 0x09 | 0xA0 | 0x2028) }
 
 /// The character at `k` as text: a surrogate pair's whole character at its first half, nothing at its second.
-fn char_text(text: &[u16], k: usize) -> String {
+pub(super) fn char_text(text: &[u16], k: usize) -> String {
     let ch = text[k];
     if (0xD800..0xDC00).contains(&ch) && text.get(k + 1).is_some_and(|n| (0xDC00..0xE000).contains(n)) {
         return String::from_utf16_lossy(&text[k..k + 2]);
@@ -251,35 +250,11 @@ pub fn export(c: &Content, o: &MarkdownOptions) -> String {
         k = e + 1;
     }
     // The note's headings, for links to them.
-    let headings: Vec<Heading> = {
-        let mut out: Vec<Heading> = Vec::new();
-        for k in (0..count).filter(|&k| !code[k] && c.lines[k].heading() > 0) {
-            let mut text = String::new();
-            for at in c.content_start(k)..c.end(k) {
-                match c.objects.get(&at) {
-                    Some(x) if x.list == "links" => text.push_str(&if note_link(s(&x.json, "url")).is_none() { display_title(&x.json, o.note_title) } else { s(&x.json, "title").to_string() }),
-                    Some(x) if x.list == "stamps" => text.push_str(&(o.stamp_text)(&x.json)),
-                    Some(_) => {}
-                    None => text.push_str(&char_text(&c.text, at)),
-                }
-            }
-            let text = text.trim_matches(|ch| ch == ' ' || ch == '\t').to_string();
-            if text.is_empty() { continue; }
-            let anchor = c.lines[k].anchor.as_ref().and_then(|a| a.get("id")).and_then(Json::as_str).map(String::from);
-            out.push(Heading { slug: String::new(), text, anchor });
-        }
-        let mut seen: HashMap<String, usize> = HashMap::new();
-        for h in &mut out {
-            let base = slug(&h.text);
-            let n = seen.entry(base.clone()).or_insert(0);
-            h.slug = if *n == 0 { base } else { format!("{base}-{n}") };
-            *n += 1;
-        }
-        out
-    };
-    let resolve = |fragment: &str| headings.iter().find(|h| h.anchor.as_deref() == Some(fragment))
-        .or_else(|| headings.iter().find(|h| h.slug == fragment.to_lowercase()))
-        .or_else(|| headings.iter().find(|h| h.text.to_lowercase() == fragment.to_lowercase()));
+    let headings = headings(c, &|x| match x.list.as_str() {
+        "links" => Some(if note_link(s(&x.json, "url")).is_none() { display_title(&x.json, o.note_title) } else { s(&x.json, "title").to_string() }),
+        "stamps" => Some((o.stamp_text)(&x.json)),
+        _ => None,
+    });
     let links = c.objects.values().filter(|x| x.list == "links").count();
     let lone = links == 1 && c.text.len() == 1;
     let object_text = |x: &Placed| -> Option<String> {
@@ -288,7 +263,7 @@ pub fn export(c: &Content, o: &MarkdownOptions) -> String {
             "tags" => format!("#{}", s(j, "name")),
             "links" => {
                 let url = s(j, "url");
-                if let Some((id, Some(fragment))) = note_link(url) && id == o.note_id.to_uppercase() && let Some(h) = resolve(&fragment) {
+                if let Some((id, Some(fragment))) = note_link(url) && id == o.note_id.to_uppercase() && let Some(h) = resolve(&headings, &fragment) {
                     let title = if s(j, "title").trim().is_empty() { h.text.clone() } else { s(j, "title").to_string() };
                     return Some(format!("[{title}](#{})", h.slug));
                 }

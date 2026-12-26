@@ -62,7 +62,7 @@ impl Place {
 pub enum Part { Place(Place), TagSort, Tag(String), Search, Sort, Layout, New, List, Note(String), Settings, /** What a tag's called, while that's asked. */ Name, Yes, No }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Command { Open, Star, Tag, Color(&'static str), Archive, Unarchive, Trash, PutBack, Delete, Empty }
+pub enum Command { Open, CopyLink, Star, Tag, Color(&'static str), Archive, Unarchive, Trash, PutBack, Delete, Empty }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Sort { Changed, Made, Stamp }
@@ -378,8 +378,8 @@ impl Home {
         let mut all = match self.place {
             Place::Trash if self.chosen.is_empty() => vec![],
             _ if self.chosen.is_empty() => return vec![],
-            Place::Active => vec![(Command::Open, "Open\tEnter"), (Command::Star, if starred { "Unstar\tCtrl+Shift+S" } else { "Star\tCtrl+Shift+S" }), (Command::Archive, "Archive\tCtrl+Shift+A"), (Command::Trash, "Move to Trash\tDelete")],
-            Place::Archive => vec![(Command::Open, "Open\tEnter"), (Command::Unarchive, "Unarchive\tCtrl+Shift+A"), (Command::Trash, "Move to Trash\tDelete")],
+            Place::Active => vec![(Command::Open, "Open\tEnter"), (Command::CopyLink, "Copy Link"), (Command::Star, if starred { "Unstar\tCtrl+Shift+S" } else { "Star\tCtrl+Shift+S" }), (Command::Archive, "Archive\tCtrl+Shift+A"), (Command::Trash, "Move to Trash\tDelete")],
+            Place::Archive => vec![(Command::Open, "Open\tEnter"), (Command::CopyLink, "Copy Link"), (Command::Unarchive, "Unarchive\tCtrl+Shift+A"), (Command::Trash, "Move to Trash\tDelete")],
             Place::Trash => vec![(Command::Open, "Put Back and Open\tEnter"), (Command::PutBack, "Put Back"), (Command::Delete, "Delete Forever…\tDelete")],
         };
         if self.place == Place::Trash { if self.count(Place::Trash) > 0 { all.push((Command::Empty, "Empty Trash…")); } } else { let last = all.len() - 2; all.splice(last..last, look()); }
@@ -394,6 +394,7 @@ impl Home {
                 self.ask = Some(Ask::Open(ids));
             }
             Command::Star => { let on = !ids.iter().all(|id| self.items[id].starred); self.change(&ids, |n| { if on { n.insert("starred".into(), true.into()); } else { n.remove("starred"); } }) }
+            Command::CopyLink => { let all: Vec<String> = ids.iter().map(|id| goby_core::link_targets::address(id, None)).collect(); if let Err(e) = crate::clip::put(self.handle, None, &all.join("\n")) { eprintln!("Goby: a note's link wasn't copied: {e}"); } }
             Command::Archive => self.move_to(&ids, Place::Archive),
             Command::Unarchive => self.move_to(&ids, Place::Active),
             Command::Trash => self.move_to(&ids, Place::Trash),
@@ -972,7 +973,7 @@ impl Home {
         bring(it);
         Ok(it)
     }
-    fn window_of(&self, id: &str) -> Option<HWND> { self.opened.get(id).copied().filter(|h| unsafe { IsWindow(Some(*h)).as_bool() }) }
+    pub fn window_of(&self, id: &str) -> Option<HWND> { self.opened.get(id).copied().filter(|h| unsafe { IsWindow(Some(*h)).as_bool() }) }
     /// The windows of the notes that are open.
     pub fn open_notes(&self) -> Vec<HWND> { self.opened.values().copied().filter(|h| unsafe { IsWindow(Some(*h)).as_bool() }).collect() }
     pub fn hidden(library: Arc<NoteLibrary>, gfx: Rc<Gfx>, dark: Option<bool>, size: (f32, f32)) -> Result<&'static RefCell<Home>> {
@@ -1040,6 +1041,13 @@ pub fn open_note(home: &'static RefCell<Home>, id: String) {
     // (It may have come from a file.)
     home.borrow_mut().reload(&[id.clone()]);
     answer(home, Ask::Open(vec![id]));
+}
+/// Follows a link to a note, from anywhere: it's opened, at the heading if the link's to one.
+pub fn follow(home: &'static RefCell<Home>, to: &goby_core::display::LinkTarget) {
+    if home.borrow().library.summary(to.note.clone()).is_none() { return crate::app::tell("The note that link goes to isn't here."); }
+    open_note(home, to.note.clone());
+    let Some(w) = home.borrow().window_of(&to.note).and_then(window::of) else { return };
+    if let Some(heading) = &to.anchor { w.borrow_mut().go_to_heading(heading); }
 }
 pub fn settings(home: &'static RefCell<Home>) { answer(home, Ask::Settings); }
 pub fn new_note(home: &'static RefCell<Home>) {

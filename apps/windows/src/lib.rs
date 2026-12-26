@@ -15,6 +15,8 @@ pub mod form;
 mod form_access;
 pub mod home;
 pub mod host;
+pub mod link_form;
+pub mod links;
 pub mod list;
 pub mod options;
 pub mod places;

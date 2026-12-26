@@ -35,7 +35,8 @@ pub(crate) fn small(window: Window, source: Rc<dyn Source>, width: f32) -> Resul
         let mut w = window.borrow_mut();
         // (A collapsed note stays open meanwhile.)
         w.asking = true;
-        let r = w.view.asked_place().unwrap_or_default();
+        // (A new link's below the caret.)
+        let r = w.view.asked_place().unwrap_or_else(|| { let (x, y, h) = w.view.inner().unwrap_or(&w.view).caret(); let s = w.scale; crate::draw::rect(x as f32 / s, y as f32 / s, x as f32 / s, (y + h) as f32 / s) });
         let mut at = POINT { x: (r.left * w.scale) as i32, y: ((r.bottom + 4.0) * w.scale) as i32 };
         unsafe { let _ = ClientToScreen(w.handle, &mut at); }
         (w.gfx.clone(), w.handle, at, w.view.look.dark)
@@ -46,7 +47,7 @@ pub(crate) fn small(window: Window, source: Rc<dyn Source>, width: f32) -> Resul
 pub(crate) fn put_away(window: Window) { if let Ok(mut w) = window.try_borrow_mut() { w.asking = false; w.view.ask_about(None); } }
 
 fn asked(window: Window) -> Note { window.borrow().view.asked_object().map(|(_, o)| o.json.clone()).unwrap_or_default() }
-fn set(window: Window, json: Note) {
+pub(crate) fn set(window: Window, json: Note) {
     let mut w = window.borrow_mut();
     let Some((at, _)) = w.view.asked_object() else { return };
     if let Err(e) = w.view.act(Input::SetObject { at, json }) { eprintln!("Goby: an option: {e}"); }

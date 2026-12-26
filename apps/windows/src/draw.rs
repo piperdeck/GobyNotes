@@ -111,7 +111,7 @@ impl Gfx {
     }
 }
 
-fn write_png(wic: &IWICImagingFactory, stream: &IStream, picture: &IWICBitmap) -> Result<()> {
+pub(crate) fn write_png(wic: &IWICImagingFactory, stream: &IStream, picture: &IWICBitmap) -> Result<()> {
     unsafe {
         let png = wic.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
         png.Initialize(stream, WICBitmapEncoderNoCache)?;
@@ -183,6 +183,10 @@ impl<'a> Pen<'a> {
             unsafe { self.to.DrawLine(Vector2 { X: p[0].0, Y: p[0].1 }, Vector2 { X: p[1].0, Y: p[1].1 }, self.ink(c, 1.0), width, None) }
         }
     }
+    /// Part of some text in a color of its own, wherever it's drawn from here on.
+    pub fn tint(&self, t: &IDWriteTextLayout, from: usize, length: usize, c: Rgb) {
+        unsafe { if let Ok(brush) = self.to.CreateSolidColorBrush(&color(c, 1.0), None) { let _ = t.SetDrawingEffect(&brush, DWRITE_TEXT_RANGE { startPosition: from as u32, length: length as u32 }); } }
+    }
     pub fn text(&self, t: &IDWriteTextLayout, x: f32, y: f32, c: Rgb) {
         unsafe { self.to.DrawTextLayout(Vector2 { X: x, Y: y }, t, self.ink(c, 1.0), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT) }
     }
@@ -203,7 +207,7 @@ pub fn label(o: &Placed, widget: Option<&WidgetDisplay>) -> String {
     match o.list.as_str() {
         "tags" => format!("#{}", get("name")),
         "stamps" => stamp(get("date"), get("kind") == "today").unwrap_or_else(|| get("date").into()),
-        "links" => (if get("title").is_empty() { get("url") } else { get("title") }).into(),
+        "links" => crate::links::text(o),
         // (An old Done section's marks, in a note that can only be read.)
         "checklist" => (if get("kind") == "done" { "Done" } else { get("text") }).into(),
         "images" => format!("Image: {}", get("file")),

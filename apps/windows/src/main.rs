@@ -1,4 +1,4 @@
-//! All Notes, or one note in a window: `Goby [new | quit | note id | note file | samples] [light|dark]`.
+//! All Notes, or one note in a window: `Goby [new | quit | note id | goby://note/… | note file | samples] [light|dark]`.
 //! `samples` and a note file have a library of their own each, never the real one.
 #![windows_subsystem = "windows"]
 use goby_core::library::NoteLibrary;
@@ -26,6 +26,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let files = Arc::new(Files::new(folder));
     let library = NoteLibrary::new(files.clone());
+    goby_win32::links::know(&library);
     let unreadable = library.load();
     if !files.unread().is_empty() { return Err("Another program is using some of your notes, so they can't be read. Nothing was changed. Try again in a moment.".into()); }
     if samples && library.ids().is_empty() { for n in samples::notes(60) { library.save(n); } }

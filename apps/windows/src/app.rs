@@ -2,6 +2,7 @@
 use crate::files::Files;
 use crate::home::{self, Home};
 use crate::{places, window};
+use goby_core::display::LinkTarget;
 use goby_core::library::NoteLibrary;
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -76,6 +77,9 @@ pub fn first(name: &str, what: &str) -> Result<bool> {
 /// Asks the running app for something, as another copy would (`App::ask`).
 pub fn please(what: &str) { if let Some(app) = APP.get() { app.ask(what); } }
 
+/// The window the note `id` is open in.
+pub fn window_of(id: &str) -> Option<HWND> { APP.get()?.home.try_borrow().ok()?.window_of(id) }
+
 thread_local! { static APP: Cell<Option<&'static App>> = const { Cell::new(None) }; }
 
 impl App {
@@ -114,7 +118,7 @@ impl App {
         home::reopen(self.home, were);
         if !what.is_empty() { self.ask(what); }
     }
-    /// Opens what's asked for: a note by its ID, a note file, `new`, `settings`, `quit`, or nothing for All Notes.
+    /// Opens what's asked for: a note by its ID, or a link to one (`goby://note/…`), a note file, `new`, `settings`, `quit`, or nothing for All Notes.
     pub fn ask(&self, what: &str) {
         self.asked.borrow_mut().push(what.into());
         unsafe { let _ = PostMessageW(Some(self.handle), ASKED, WPARAM(0), LPARAM(0)); }
@@ -131,6 +135,7 @@ impl App {
                 if self.library.note(id.clone()).is_none() && !self.library.save(note) { return tell(&format!("{file} isn't a note.")); }
                 home::open_note(self.home, id);
             }
+            link if LinkTarget::parse(link).is_some() => home::follow(self.home, &LinkTarget::parse(link).unwrap()),
             id if self.library.note(id.into()).is_some() => home::open_note(self.home, id.to_uppercase()),
             _ => home::bring(self.home),
         }

@@ -6,6 +6,7 @@
 //! (a U+FFFC of its own) for an object, clear and the size of what Goby draws there.
 use crate::draw::*;
 use crate::host::{Shared, services};
+use crate::links;
 use crate::list::List;
 use crate::stamps;
 use crate::pointer::{Ends, Press, span};
@@ -196,7 +197,10 @@ impl View {
         done
     }
 
-    fn apply(&mut self, edit: Edit) -> Result<()> { self.apply_and(edit, true) }
+    fn apply(&mut self, edit: Edit) -> Result<()> {
+        for (_, o) in edit.changes.iter().flat_map(|c| &c.objects) { if o.list == "links" { links::look_up(&o.json, self.shared.window.get()); } }
+        self.apply_and(edit, true)
+    }
     pub(crate) fn apply_and(&mut self, edit: Edit, scroll: bool) -> Result<()> {
         if let Some(b) = &self.bound { b.write(&mut self.ed); }
         if !edit.effects.is_empty() { unsafe { let _ = MessageBeep(MB_OK); } }
@@ -291,7 +295,7 @@ impl View {
         for at in c.objects.keys().copied().collect::<Vec<_>>() {
             let (w, h, ascent) = match self.ed.table(at) {
                 Some(t) => {
-                    if self.tables.get(&at).is_none_or(|d| d.table != t || d.look != self.look) { let d = Drawn::new(&self.gfx, self.look, t, self.tables.get(&at))?; self.tables.insert(at, d); }
+                    if self.tables.get(&at).is_none_or(|d| d.table != t || d.look != self.look || d.stale) { let d = Drawn::new(&self.gfx, self.look, t, self.tables.get(&at))?; self.tables.insert(at, d); }
                     // (A little under, so it always fits on its line.)
                     let most = (self.bounds().right - self.bounds().left - 8.0).max(60.0);
                     let (w, h) = self.tables.get_mut(&at).unwrap().fit(most);
@@ -439,6 +443,27 @@ impl View {
         self.ed.settings = settings.clone();
         if let Some(c) = &mut self.cell { c.view.obey(settings); }
         for l in self.checklists.values_mut() { l.list.obey(settings); if let Some(d) = &mut l.done { d.obey(settings); } }
+    }
+    /// What its links to notes show is something else now.
+    pub fn relabel(&mut self) -> Result<()> {
+        if let Some(c) = &mut self.cell { c.view.relabel()?; }
+        for l in self.checklists.values_mut() { l.list.relabel()?; if let Some(d) = &mut l.done { d.relabel()?; } }
+        for d in self.tables.values_mut() { d.stale = true; }
+        let objects = &self.ed.content.objects;
+        if objects.is_empty() { return Ok(()); }
+        self.sizes.retain(|at, _| objects.get(at).is_some_and(|o| o.list != "links"));
+        let (from, to) = self.ends();
+        self.changing(&[])?;
+        self.select(from, to)
+    }
+    /// What a page is called, and its icon, for the links to it: in what's being edited, then everywhere else.
+    pub fn take_page(&mut self, input: Input) -> Result<()> {
+        // shortcut: dropped while an input method is composing, and looked up again when the link's next changed.
+        if self.composing || self.inner().is_some_and(|v| v.composing) { return Ok(()); }
+        if self.cell.is_some() { self.in_cell(|v| { let edit = v.ed.input(input.clone(), &v.spans()); v.apply_and(edit, false) })?; }
+        if let Some(at) = self.inside { return self.act_in_checklist(at, input); }
+        let edit = self.ed.input(input, &self.spans());
+        self.apply_and(edit, false)
     }
     pub fn paint_with(&mut self, look: Look) -> Result<()> {
         let was = std::mem::replace(&mut self.look, look);
@@ -752,6 +777,8 @@ impl View {
     }
 
     /// What Copy puts on the clipboard: the selections, one a line, or the selected answer. (An answer has no note.)
+    /// The text that's selected, without what isn't text in it.
+    pub fn selected_text(&self) -> String { let s = self.selected(); String::from_utf16_lossy(&self.ed.content.text[s.location..s.location + s.length]).replace('\u{FFFC}', "").replace(['\n', '\u{2028}'], " ") }
     pub fn copied(&self) -> Option<Copied> {
         if self.chosen.is_some() || self.several() { return self.copied_cells(); }
         if let Some(v) = self.inner() { return v.copied(); }
@@ -888,7 +915,7 @@ impl View {
         let line = (self.bounds().right - self.bounds().left - 20.0).max(40.0);
         let o = &self.ed.content.objects[&at];
         // shortcut: a copy's text is one line, cut short where it doesn't fit; wrap it when long items need it.
-        let (room, pad) = if is_faded(o) { ((line - 40.0).max(40.0), 2.0) } else { (line, 14.0) };
+        let (room, pad) = if is_faded(o) { ((line - 40.0).max(40.0), 2.0) } else { (line - links::room(o, self.look), 14.0 + links::room(o, self.look)) };
         if o.json.get("kind").and_then(|k| k.as_str()) == Some("toc") && o.list == "widgets" { return self.contents(at, line); }
         let t = self.gfx.text(&self.label(at).encode_utf16().collect::<Vec<_>>(), self.look.face, self.look.size, false, 1e6)?;
         let (w, h, ascent) = measure(&t);
@@ -1022,7 +1049,7 @@ impl View {
                     if is_faded(o) { pen.text(&t, x, y - ascent, faint); continue; }
                     if self.is_contents(*at) { self.draw_contents(&pen, *at, (x, y - ascent, w, h), &t); continue; }
                     pen.pill(rect(x + 1.0, y - ascent + 0.5, x + w - 1.0, y - ascent + h - 0.5), self.look.chip_of(o));
-                    pen.text(&t, x + 7.0, y - ascent, ink);
+                    links::draw(&self.gfx, &pen, o, &t, (x + 7.0, y - ascent), self.look, ink);
                 }
             }
         }

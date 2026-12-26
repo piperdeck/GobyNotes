@@ -12,6 +12,12 @@ powershell -NoProfile -Command "for ($i = 0; $i -lt 40; $i++) { if (-not (Get-Pr
 copy /y "%~dp0..\build\release\Goby.exe" "%APP%\" >nul || exit /b 1
 rem A Start menu shortcut, so Search finds it.
 powershell -NoProfile -Command "$s = (New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Programs') + '\%NAME%.lnk'); $s.TargetPath = '%APP%\Goby.exe'; $s.WorkingDirectory = '%APP%'; $s.Save()" || exit /b 1
+rem Links to notes open in it, from other programs too; `stickler:` is what they started with before the rename.
+for %%S in (goby stickler) do (
+  reg add "HKCU\Software\Classes\%%S" /ve /d "URL:Goby note" /f >nul || exit /b 1
+  reg add "HKCU\Software\Classes\%%S" /v "URL Protocol" /d "" /f >nul || exit /b 1
+  reg add "HKCU\Software\Classes\%%S\shell\open\command" /ve /d "\"%APP%\Goby.exe\" \"%%%%1\"" /f >nul || exit /b 1
+)
 call :task || exit /b 1
 echo Installed in %APP% and started.
 exit /b 0

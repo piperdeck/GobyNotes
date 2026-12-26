@@ -1,11 +1,14 @@
 //! The chips in a note: what clicking one does, tables of contents, numbered items' numbers, and the numbers a sum adds up.
 //! What's asked in a form about one is in `options.rs`.
 use crate::draw::*;
+use crate::pointer::span;
 use crate::prefs;
 use crate::view::View;
 use crate::window::Ask;
 use goby_core::editor::Input;
 use goby_core::editor::content::Placed;
+use goby_core::editor::headings::{Heading, headings, resolve};
+use goby_core::link_targets::new_anchor;
 use goby_core::widgets::widget_turned;
 use serde_json::Value as Json;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
@@ -55,8 +58,9 @@ impl View {
         // Its arrow, at its end, turns it round.
         let points = o.list == "widgets" && self.widgets.get(&at).and_then(|w| w.direction.as_deref()).is_some_and(|d| d != "both");
         if points && x >= r.right - 7.0 - self.look.size { return self.turn(at); }
+        let ask = if o.list == "links" { Ask::Follow } else { Ask::Chip };
         self.asked = Some(at);
-        self.ask = Some(Ask::Chip);
+        self.ask = Some(ask);
         Ok(())
     }
     fn turn(&mut self, at: usize) -> Result<()> {
@@ -82,22 +86,42 @@ impl View {
         if v.ed.content.objects.contains_key(&at) { v.chip_place(at) } else { v.number_place(v.ed.content.line_of(at)) }
     }
 
-    /// Shows a place, near the top, with the caret there.
+    /// Goes to a heading, by where its line starts: shown near the top with its section open, and the caret at its end.
     pub fn go_to(&mut self, at: usize) -> Result<()> {
         self.leave_table()?;
         self.leave_checklist()?;
-        let at = at.min(self.ed.content.text.len());
-        self.act_at(Input::Reveal, vec![crate::pointer::span((at, at))])?;
-        self.select(at, at)?;
-        self.set_cursors(&[(at, at)])?;
-        let Some(top) = self.top(at) else { return Ok(()) };
+        let line = self.ed.content.line_of(at.min(self.ed.content.text.len()));
+        let (start, end) = (self.ed.content.start(line), self.ed.content.end(line));
+        self.act_at(Input::Reveal, vec![span((start, start))])?;
+        if self.ed.content.lines[line].folded { self.act_at(Input::ToggleFold { recursive: false }, vec![span((end, end))])?; }
+        self.select(end, end)?;
+        self.set_cursors(&[(end, end)])?;
+        let Some(top) = self.top(start) else { return Ok(()) };
         let mut to = POINT::default();
         self.send(EM_GETSCROLLPOS, 0, &mut to as *mut _ as isize);
         to.y = (to.y + ((top - self.bounds().top - 12.0) * self.scale).round() as i32).max(0);
         self.send(EM_SETSCROLLPOS, 0, &to as *const _ as isize);
-        let line = self.ed.content.line_of(at);
-        self.say = Some(String::from_utf16_lossy(&self.ed.content.text[self.ed.content.content_start(line)..self.ed.content.end(line)]));
+        self.say = Some(String::from_utf16_lossy(&self.ed.content.text[self.ed.content.content_start(line)..end]));
         Ok(())
+    }
+    pub fn own_headings(&self) -> Vec<Heading> { headings(&self.ed.content, &|o| matches!(o.list.as_str(), "links" | "stamps").then(|| label(o, None))) }
+    /// Goes to the heading a link's `#…` names. False: there's none.
+    pub fn follow(&mut self, fragment: &str) -> Result<bool> {
+        let Some(at) = resolve(&self.own_headings(), fragment).map(|h| h.location) else { return Ok(false) };
+        self.go_to(at).map(|_| true)
+    }
+    /// The anchor of the heading whose line `at` is in, given one if it has none yet. None: it isn't a heading.
+    pub fn anchor(&mut self, at: usize) -> Result<Option<String>> {
+        let line = self.ed.content.line_of(at.min(self.ed.content.text.len()));
+        let edit = self.ed.input(Input::SetAnchor { at, id: new_anchor() }, &self.spans());
+        self.apply_and(edit, false)?;
+        Ok(self.ed.content.lines[line].anchor.as_ref().and_then(|a| a.get("id")?.as_str().map(String::from)))
+    }
+    /// The heading the caret's in, when the note itself is what's edited.
+    pub fn heading_here(&self) -> Option<usize> {
+        if self.inner().is_some() { return None; }
+        let start = self.ed.content.start(self.ed.content.line_of(self.ends().1));
+        self.own_headings().iter().find(|h| h.location == start).map(|h| h.location)
     }
 
     // MARK: Sums

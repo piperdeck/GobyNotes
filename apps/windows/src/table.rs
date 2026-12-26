@@ -1,6 +1,7 @@
 //! A table, drawn in the room RichEdit keeps for its one character: its cells, the handles beside its rows and columns, and
 //! what's where in it. Places are in points, from the corner of that room. What's done to one is in `cells.rs`.
 use crate::draw::*;
+use crate::links;
 use crate::pointer::span;
 use goby_core::editor::content::Placed;
 use goby_core::editor::{Cell as Held, CellRange, Table};
@@ -84,6 +85,8 @@ pub struct Drawn {
     room: f32,
     /// How far down the frozen rows are, to stay in sight as the table scrolls up past the note's top.
     pub sticky: Cell<f32>,
+    /// What its links go to is called something else now, so its cells are measured again.
+    pub stale: bool,
 }
 
 fn chip_text(o: &Placed) -> String { if o.list == "widgets" { "Paste".into() } else { label(o, None) } }
@@ -115,7 +118,8 @@ impl Text {
                 }
             }
             for (at, o) in &content.objects {
-                let (w, h, ascent) = measure(&gfx.line(&chip_text(o), w!("Segoe UI"), look.size, 400, width - 14.0)?);
+                let (w, h, ascent) = measure(&gfx.line(&chip_text(o), w!("Segoe UI"), look.size, 400, width - 14.0 - links::room(o, look))?);
+                let w = w + links::room(o, look);
                 let room: IDWriteInlineObject = Room { width: w.min(width - 14.0).ceil() + 14.0, height: h.ceil(), baseline: ascent.ceil() }.into();
                 unsafe { layout.SetInlineObject(&room, DWRITE_TEXT_RANGE { startPosition: *at as u32, length: 1 })?; }
                 chips.push((*at, o.clone()));
@@ -140,7 +144,7 @@ impl Drawn {
             let most = limit(&table.widths, c).unwrap_or((look.size * 16.0).round()).max(least);
             let mut widest = least;
             for (r, row) in table.cells.iter().enumerate() {
-                let same = was.and_then(|w| (w.table.cells.get(r)?.get(c)? == &row[c]).then(|| &w.cells[r][c])).filter(|t| t.most == most);
+                let same = was.filter(|w| !w.stale).and_then(|w| (w.table.cells.get(r)?.get(c)? == &row[c]).then(|| &w.cells[r][c])).filter(|t| t.most == most);
                 let text = match same { Some(t) => t.clone(), None => Text::new(gfx, look, &row[c], most)? };
                 // (A little over, so rounding never wraps the editor's copy of it.)
                 widest = widest.max(text.size.0 + 2.0 * PAD.0 + 2.0);
@@ -153,7 +157,7 @@ impl Drawn {
             let tall = row.iter().map(|t| t.size.1).fold(line, f32::max) + 2.0 * PAD.1;
             ys.push(ys[r] + limit(&table.heights, r).map_or(tall, |most| tall.min(most.max(line + 2.0 * PAD.1))).ceil());
         }
-        Ok(Drawn { table, look, xs, ys, cells, scroll: was.map_or(0.0, |w| w.scroll), room: 0.0, sticky: Cell::new(0.0) })
+        Ok(Drawn { table, look, xs, ys, cells, scroll: was.map_or(0.0, |w| w.scroll), room: 0.0, sticky: Cell::new(0.0), stale: false })
     }
 
     // MARK: Places
@@ -320,10 +324,10 @@ impl Drawn {
             let base = measure(&t.layout).2;
             for (at, o) in &t.chips {
                 for b in self.boxes(row, column, *at, 1) {
-                    let text = gfx.line(&chip_text(o), w!("Segoe UI"), self.look.size, 400, b.right - b.left - 13.0)?;
+                    let text = gfx.line(&chip_text(o), w!("Segoe UI"), self.look.size, 400, b.right - b.left - 13.0 - links::room(o, self.look))?;
                     let top = b.bottom - measure(&text).1;
                     pen.pill(rect(b.left + 1.0, top + 0.5, b.right - 1.0, b.bottom - 0.5), self.look.chip_of(o));
-                    pen.text(&text, b.left + 7.0, top, if t.done { faint } else { ink });
+                    links::draw(gfx, pen, o, &text, (b.left + 7.0, top), self.look, if t.done { faint } else { ink });
                 }
             }
             if t.indent > 0.0 {

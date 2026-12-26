@@ -1365,7 +1365,7 @@ fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
         let front = unsafe { GetForegroundWindow() };
         let mut class = [0; 64];
         let n = unsafe { GetClassNameW(front, &mut class) } as usize;
-        yes!(front == handle, "the check's window isn't in front: {} is", String::from_utf16_lossy(&class[..n]));
+        yes!(front == handle || String::from_utf16_lossy(&class[..n]) == "GobyForm", "the check's window isn't in front: {} is", String::from_utf16_lossy(&class[..n]));
         yes!(unsafe { SendInput(all, size_of::<INPUT>() as i32) } == all.len() as u32, "Windows took no keys");
         wait(40);
         Ok(())
@@ -1469,8 +1469,9 @@ fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
                 is("in cells", cells(&w.borrow().view), &format!("a{whole}|{whole}"));
                 agree(&w.borrow().view)?;
                 chord(&[VK_ESCAPE])?; chord(&[VK_DELETE])?;
-                clear()?; chord(&[VK_CONTROL, VK_K])?; keys(typed)?; choose()?; key(VK_RETURN)?;
-                is("in a link's address", w.borrow().view.ed.content.objects.values().map(|o| o.json["url"].to_string()).collect(), &format!("\"{whole}\""));
+                clear()?; w.borrow_mut().command(window::Command::Title)?; keys(typed)?; choose()?; key(VK_RETURN)?;
+                is("in the title's box", w.borrow().title().unwrap_or("").to_string(), &whole.to_string());
+                w.borrow_mut().keys.remove("customTitle");
                 // Interrupted halfway: what's there is kept, once, and what comes next goes where it should.
                 let half = if name == "Pinyin" { "nihao" } else { reading };
                 let halves = |t: String| t.replace('\'', "");
@@ -1492,9 +1493,9 @@ fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
                 unsafe { let _ = SetFocus(Some(handle)); } wait(300);
                 agree(&w.borrow().view)?;
                 for _ in 0..4 { key(VK_ESCAPE)?; }
-                clear()?; chord(&[VK_CONTROL, VK_K])?; keys(typed)?;
+                clear()?; w.borrow_mut().command(window::Command::Title)?; keys(typed)?;
                 click(x, y + 200.0, &both)?; wait(300);
-                is("a link's address left by a click", now(), "");
+                is("the title's box left by a click", now(), "");
                 clear()?;
                 agree(&w.borrow().view)
             }, wait)?;
@@ -1547,8 +1548,10 @@ fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
         for k in [&[S, VK_6][..], &[VK_SPACE], quote, &[VK_E]] { chord(k)?; }
         check("accents at two cursors", now(), "a^é b^é");
         clear()?;
-        for k in [&[VK_CONTROL, VK_K][..], quote, &[VK_E], &[VK_OEM_3], &[VK_BACK], &[S, VK_6], &[VK_RETURN]] { chord(k)?; }
-        check("accents in a link's address", w.borrow().view.ed.content.objects.values().map(|o| o.json["url"].to_string()).collect(), "\"é^\"");
+        w.borrow_mut().command(window::Command::Title)?;
+        for k in [quote, &[VK_E], &[VK_OEM_3], &[VK_BACK], &[S, VK_6], &[VK_RETURN]] { chord(k)?; }
+        check("accents in the title's box", w.borrow().title().unwrap_or("").to_string(), "é^");
+        w.borrow_mut().keys.remove("customTitle");
         clear()?; unicode(";table a")?;
         for k in [&[S, VK_6][..], &[VK_SPACE], quote, &[VK_E], &[S, VK_6], &[VK_TAB]] { chord(k)?; }
         check("accents in a cell", cells(&w.borrow().view), "a^é^|");
@@ -1591,7 +1594,7 @@ fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
     let (x, y) = at(0, 1)?;
     click(x, y, &both)?;
     chord(&[VK_CONTROL, VK_K])?; unicode("goby.example")?; chord(&[VK_RETURN])?;
-    check("Ctrl+K puts a link in", format!("{:?}", w.borrow().view.ed.table(0).unwrap().cells[0][1].text.objects.first().map(|o| o.1.json["url"].to_string())), r#"Some("\"goby.example\"")"#);
+    check("Ctrl+K puts a link in", format!("{:?}", w.borrow().view.ed.table(0).unwrap().cells[0][1].text.objects.first().map(|o| o.1.json["url"].to_string())), r#"Some("\"https://goby.example\"")"#);
     agree(&w.borrow().view)?;
     chord(&[VK_ESCAPE])?; chord(&[VK_DELETE])?;
 

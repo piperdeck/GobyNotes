@@ -27,6 +27,7 @@ pub mod markdown;
 mod math;
 pub use math::operations;
 mod objects;
+pub mod headings;
 mod options;
 pub use objects::{Completion, CompletionKind, MACROS};
 mod pairing;
@@ -159,6 +160,10 @@ pub enum Input {
     SetObject { at: usize, json: Note },
     /// Gives lines these styles, each by where its line starts (a numbered list's look), leaving the selection.
     SetStyles(Vec<(usize, Note)>),
+    /// Lets links go to the heading at `at` by this ID, unless it has one already. Undo leaves it.
+    SetAnchor { at: usize, id: String },
+    /// Fills in what a page is called and its icon (base64 PNG), in the links to it that lack them. Undo leaves it.
+    SetLinkPage { url: String, title: Option<String>, icon: Option<String> },
     /// Pastes text: Markdown made structure, or with `plain`, exactly as it is (Plain Paste).
     Paste { text: String, plain: bool },
     /// Pastes Goby's own format, a note holding what was copied (`Editor::copy`): everything kept.
@@ -237,6 +242,8 @@ pub struct Editor {
     closers: BTreeSet<usize>,
     /// Where bullets made by typing `- ` left their carets: `[` typed there makes one a checklist item.
     dash_bullets: Vec<usize>,
+    /// The IDs of the anchors made here (`Input::SetAnchor`), which undo and redo leave.
+    anchored: Vec<String>,
     /// The formatting what's typed at a caret gets, when it's been set there (Ctrl+B with nothing selected).
     typing: Option<(usize, Vec<String>)>,
     undo: Vec<Step>,
@@ -317,7 +324,7 @@ impl Editor {
 impl Editor {
     pub fn new(content: Content, settings: Settings) -> Editor {
         Editor {
-            content, settings, is_cell: false, is_checklist: false, worked_out: Default::default(), lists: Default::default(), closers: BTreeSet::new(), dash_bullets: Vec::new(), typing: None, undo: Vec::new(), redo: Vec::new(),
+            content, settings, is_cell: false, is_checklist: false, worked_out: Default::default(), lists: Default::default(), closers: BTreeSet::new(), dash_bullets: Vec::new(), anchored: Vec::new(), typing: None, undo: Vec::new(), redo: Vec::new(),
             run_broken: false, output: Vec::new(), pending: Vec::new(), step_before: Vec::new(), effects: Vec::new(),
             several: false, held: None, trigger_changes: 0, cell_cursors: None, entering: Vec::new(),
             journal: Journal::default(), receiving: false,
@@ -375,6 +382,8 @@ impl Editor {
             Input::Tags(op) => self.change_tags(op, &selection),
             Input::SetObject { at, json } => self.set_object(at, json).then(|| (selection.clone(), Run::Alone)),
             Input::SetStyles(styles) => self.set_styles(styles).then(|| (selection.clone(), Run::Alone)),
+            Input::SetAnchor { at, id } => { self.set_anchor(at, id); Some((selection.clone(), Run::Alone)) }
+            Input::SetLinkPage { url, title, icon } => { self.set_link_page(&url, title.as_deref(), icon.as_deref()); Some((selection.clone(), Run::Alone)) }
             Input::Reveal => { self.reveal(&selection.iter().flat_map(|s| [s.location, s.end()]).collect::<Vec<_>>()); Some((selection.clone(), Run::Alone)) }
             input => self.at_cursors(input, selection.clone(), typing, &dashes),
         };
@@ -460,7 +469,7 @@ impl Editor {
     /// Takes back the last step, putting the selection back as it was before it.
     pub fn undo(&mut self) -> Edit {
         let Some(step) = self.undo.pop() else { return Edit::default() };
-        for made in step.changes.iter().rev() { self.apply(&made.inverse); }
+        self.keeping_anchors(|ed| for made in step.changes.iter().rev() { ed.apply(&made.inverse); });
         self.run_broken = true;
         let selection = step.before.clone();
         self.reveal_changes(&selection);
@@ -471,7 +480,7 @@ impl Editor {
 
     pub fn redo(&mut self) -> Edit {
         let Some(step) = self.redo.pop() else { return Edit::default() };
-        for made in &step.changes { self.apply(&made.change); }
+        self.keeping_anchors(|ed| for made in &step.changes { ed.apply(&made.change); });
         self.run_broken = true;
         let selection = step.after.clone();
         self.reveal_changes(&selection);

@@ -10,6 +10,7 @@ pub mod display;
 pub mod editor;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod library;
+pub mod link_targets;
 pub mod links;
 pub mod note;
 #[cfg(not(target_arch = "wasm32"))]
@@ -28,6 +29,8 @@ pub mod connection;
 pub mod engine;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod live;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod page;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod session;
 #[cfg(not(target_arch = "wasm32"))]

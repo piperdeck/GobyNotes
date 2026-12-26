@@ -144,5 +144,5 @@ impl LibraryHost for Files {
     // shortcut: Windows has no sync and one window, so nothing changes a note underneath it; tell the app once it syncs.
     fn changed(&self, _id: String, _note: Option<String>) {}
     // shortcut: Windows has no link chips to other notes yet; redraw them here once it does.
-    fn links_changed(&self, _ids: Vec<String>) {}
+    fn links_changed(&self, _ids: Vec<String>) { crate::links::changed(); }
 }
