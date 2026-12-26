@@ -7,7 +7,7 @@
 | | **Part A: the server as one Rust program** | | |
 | 1 | **Tests from outside:** the server's tests, in Rust, driving any `goby-server` over HTTP and WebSockets | They pass against the Node server | **Done** |
 | 2 | **The Rust server:** same protocol, database, settings and commands | Step 1's tests pass against it too | **Done** |
-| 3 | **Switch over:** try it on a copy of real data, change the Docker image, publish the program by itself, delete the Node server | A deployment updates by pulling the image, and no device notices | Started: the image is the Rust server's. Left: a copy of real data, publishing, deleting the Node server |
+| 3 | **Switch over:** try it on a copy of real data, change the Docker image, publish the program by itself, delete the Node server | A deployment updates by pulling the image, and no device notices | Started: the image is the Rust server's, for both kinds of processor, and `scripts/package.sh` makes the program by itself. Left: a copy of real data, publishing both, deleting the Node server |
 | | **Part B: end-to-end encryption** | | |
 | 4 | **Decide the design:** Keyhive or our own keys, the open questions below, and the format written down | `format/SyncFormat.md` has a reviewed draft of protocol 5 | Not started |
 | 5 | **Keys in the core:** account and note keys, the recovery key, adding a device, codes to compare | Core tests cover them; no app uses them yet | Not started |
@@ -21,7 +21,7 @@ Part A ships by itself and is worth having without Part B. Steps 5–8 land on `
 
 **State (2026-12-25):** the Rust server is written and tested, on `server/rust-server/changes`; nothing is deployed ([long/2026-12-25-rust-server.md](../long/2026-12-25-rust-server.md)).
 
-**On hold until Piper decides the encryption design** (`encrypted-sync-design.md`, on `cross-platform/encrypted-sync/design`): anything more on what it replaces, which is syncing with Automerge (`SyncServer`, `sync.rs`), how notes are stored and read (`documents.rs`, titles, images' notes, `export`), and trying the server on a copy of real data. **Going on:** accounts, devices, sign-in, the admin panel, and the program itself (settings, starting, packaging).
+**Piper settled the encryption design on 2026-12-25** (`encrypted-sync-design.md`, on `cross-platform/encrypted-sync/design`). The server's store of encrypted entries starts once the formats are in `format/SyncFormat.md`. Nothing more goes into what it replaces: syncing with Automerge (`SyncServer`, `sync.rs`), how notes are stored and read (`documents.rs`, titles, images' notes, `export`).
 
 ## Goal
 
@@ -228,3 +228,4 @@ Read 2026-12-25: [Keyhive](https://github.com/inkandswitch/keyhive) and its [des
 - 2026-12-25 — Storage rules: devices compact by size and at quiet moments, only one old snapshot is kept beside the latest, and entries may later cover a range.
 - 2026-12-25 — Steps 1 and 2 done, and step 3 started.
 - 2026-12-25 — Work on the parts the encryption design replaces is on hold until it's decided.
+- 2026-12-26 — The amd64 image and the program by itself build and run; neither is published. The encryption design is settled, so the entry store waits only for the formats.

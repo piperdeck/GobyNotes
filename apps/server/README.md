@@ -19,6 +19,16 @@ Everything the server keeps is in the `/data` volume: an SQLite database (accoun
 
 On first start, the server prints a one-time setup link to its log (`docker logs goby-server`). Open it to make the first account, which is an admin. Everyone else joins with an invite code from the admin panel (`/admin`), or the admin makes their account for them.
 
+### Without Docker
+
+The server is one program that needs nothing else installed, for 64-bit Linux on ARM (a Raspberry Pi 4) and Intel or AMD. Unpack the one for your machine, and say where to keep its data:
+
+```sh
+GOBY_DATA=/srv/goby ./goby-server
+```
+
+It makes the folder if it isn't there. Settings, `backup` and `export` work as below, with `GOBY_DATA` set and without the `docker exec goby-server` in front. It still needs HTTPS in front of it.
+
 ### HTTPS
 
 Goby only talks to the server over HTTPS, which comes from a reverse proxy in front of it. With [Caddy](https://caddyserver.com), which gets certificates by itself, this `docker-compose.yml` is all it takes:

@@ -7,7 +7,7 @@ Goby Server (called Stickler Server until 2026-12-21) shares its version line wi
 ### Changes
 
 - Sync protocol 4, for checklist widgets. Goby 0.9 and earlier can't sync with this server and are told to update: sync every device first, then update the server and every device together.
-- The server is one small program, written in Rust, instead of running on Node. Nothing about using it changes: the same image name, settings, commands, admin panel and `/data` volume.
+- The server is one small program, written in Rust, instead of running on Node. Nothing about using it changes: the same image name, settings, commands, admin panel and `/data` volume. It can also run without Docker, on 64-bit Linux.
 
 ### Bugs
 

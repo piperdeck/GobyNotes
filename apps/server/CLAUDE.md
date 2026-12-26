@@ -6,6 +6,7 @@ Goby Server (`specs/apps/server.md`). Run everything from this folder (apps/serv
 - Run it locally: `GOBY_DATA=.data GOBY_ALLOW_HTTP=true GOBY_ADVERTISE=false PORT=8080 cargo run`, then open the setup link it prints.
 - `scripts/test-server.sh` starts one for the apps' own tests, with accounts in it (`examples/test_server.rs`): `../../core/tests/server_sync.rs` (three devices on the core; run it after changing `src/sync.rs`), the Mac's `swift run GobyChecks server-sync` and Android's `SyncTest`.
 - The container, built from the repository's root (`Dockerfile.dockerignore` keeps the context small): `docker build -f apps/server/Dockerfile -t goby-server:dev ../..` from here, then `docker run --rm -p 8080:8080 -v goby-dev:/data -e GOBY_ALLOW_HTTP=true goby-server:dev`. Both architectures: `docker buildx build --platform linux/amd64,linux/arm64 -f apps/server/Dockerfile ../..`
+- `scripts/package.sh` makes the program by itself for Linux, arm64 and amd64, in `dist/` (from the Dockerfile's `program` stage; publishes nothing). The amd64 one is built under emulation on an Apple silicon Mac, so it's slow.
 - Rules the code relies on:
   - One lock is around everything (`App::server`). It's never held while waiting for the network or hashing a password (requests don't compile if they do), so what was checked before such a wait is checked again after it.
   - A change is stored before anyone is sent it, and a document that can't be stored, or makes Automerge panic, is read again from storage (`src/sync.rs`).

@@ -8,6 +8,10 @@ COPY core ./core
 COPY apps/server ./apps/server
 RUN cd apps/server && cargo build --release --locked --bin goby-server && cp target/release/goby-server /goby-server
 
+# The program by itself, which runs on any Linux (scripts/package.sh).
+FROM scratch AS program
+COPY --from=build /goby-server /goby-server
+
 FROM alpine:3
 ENV GOBY_DATA=/data PORT=8080
 COPY --from=build /goby-server /usr/local/bin/goby-server

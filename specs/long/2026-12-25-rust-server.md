@@ -21,7 +21,10 @@ Same protocol (4), API, admin panel, settings, commands, volume and database ver
 | Starting again on that folder | 0.20 s | 0.01 s |
 | Docker image, on disk | not measured | 26 MB (8 MB to download) |
 
-**Not checked:** a copy of real data, an amd64 image, and speed under load (the test client was the slow part).
+- **The amd64 image** (2026-12-26, under emulation): the first account, signing in, the health check, `backup` and a clean stop.
+- **The program by itself**, for arm64 and amd64 (`apps/server/scripts/package.sh`, about 4 MB each to download): each starts in an image with nothing else in it, though only as far as printing its version. Making both took 20 minutes on two processors.
+
+**Not checked:** a copy of real data, a real Intel or AMD machine, and speed under load (the test client was the slow part).
 
 ## Choices made on the way
 
