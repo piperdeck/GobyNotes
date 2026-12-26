@@ -512,7 +512,7 @@ impl Form {
         pen.points(true);
         unsafe { to.PopAxisAlignedClip(); }
         done?;
-        if self.high > self.size.1 {
+        if self.high > self.size.1 + 1.0 {
             let long = (self.size.1 * self.size.1 / self.high).max(28.0);
             let y = (self.size.1 - long) * self.scroll / (self.high - self.size.1);
             pen.round(rect(self.size.0 - 6.0, y, self.size.0 - 3.0, y + long), 1.5, (t.faint, 0.7));

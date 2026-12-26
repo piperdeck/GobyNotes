@@ -126,6 +126,8 @@ pub enum Input {
     /// Turns a formatting kind on for the selection, or off if all of its text outside code has it; with nothing
     /// selected, for what's typed next. A highlight of any colour counts as `highlight-<color>` being on.
     ToggleFormat(String),
+    /// Highlights the selection, or what's typed next, in this color, whatever color it has; none, takes highlights off.
+    SetHighlight(Option<String>),
     /// Takes bold, italic, strikethrough and highlights off the selection, or off what's typed next.
     ClearFormatting,
     /// Makes the selection inline code, or code text again; across lines, a code block.
@@ -369,7 +371,8 @@ impl Editor {
             Input::Tab | Input::Backtab if self.settings.tab_types_tab => self.at_cursors(input, selection.clone(), typing, &dashes),
             Input::Tab | Input::Indent => { self.unfold_at(&input, &selection); self.shift_indent(&selection, 1) }
             Input::Backtab | Input::Outdent => { self.unfold_at(&input, &selection); self.shift_indent(&selection, -1) }
-            Input::ToggleFormat(ref kind) => { self.unfold_at(&input, &selection); self.toggle_format(kind, &selection, typing) }
+            Input::ToggleFormat(ref kind) => { self.unfold_at(&input, &selection); self.toggle_format(kind, None, &selection, typing) }
+            Input::SetHighlight(ref color) => { self.unfold_at(&input, &selection); self.toggle_format(&format!("highlight-{}", color.as_deref().unwrap_or("yellow")), Some(color.is_some()), &selection, typing) }
             Input::ClearFormatting => { self.unfold_at(&input, &selection); self.clear_formatting(&selection, typing) }
             Input::SetHeading(level) => { self.unfold_at(&input, &selection); self.set_heading(level.min(6), &selection) }
             Input::ToggleList(ref kind) => { self.unfold_at(&input, &selection); self.toggle_list(kind, &selection) }

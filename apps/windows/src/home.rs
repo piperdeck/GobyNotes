@@ -445,6 +445,7 @@ impl Home {
         if key == VK_ESCAPE && matches!(self.press, Some(Press::Tag { .. })) { self.press = None; self.redraw(); return true; }
         let was_by_keyboard = std::mem::replace(&mut self.by_keyboard, true);
         match (key, m.ctrl, m.shift, m.alt) {
+            (VK_TAB, true, back, false) => stack::next(back),
             (VK_TAB, false, back, false) => {
                 let at = stops.iter().position(|p| *p == self.focus).unwrap_or(0);
                 self.focus_on(stops[(at + if back { stops.len() - 1 } else { 1 }) % stops.len()].clone());

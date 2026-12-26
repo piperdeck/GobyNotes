@@ -626,6 +626,15 @@ fn mac_formatting() {
 fn mac_bold_and_code() {
     // boldTurnsInlineCodeBackIntoText
     let mut ed = editor(Content::plain("a `code` b"));
+    // A color chosen is put on whatever has another, and none takes them all off.
+    let pick = |ed: &mut Editor, c: Option<&str>, a, n| { ed.input(Input::SetHighlight(c.map(String::from)), &[Span::new(a, n)]); ed.content.marks.iter().filter(|(k, v)| k.starts_with("highlight") && !v.is_empty()).map(|(k, v)| format!("{k}{:?}", v.iter().map(|s| (s.location, s.length)).collect::<Vec<_>>())).collect::<Vec<_>>() };
+    let mut other = Editor::new(Content::plain("some text"), Default::default());
+    assert_eq!(pick(&mut other, Some("green"), 0, 4), ["highlight-green[(0, 4)]"]);
+    assert_eq!(pick(&mut other, Some("pink"), 2, 4), ["highlight-green[(0, 2)]", "highlight-pink[(2, 4)]"]);
+    assert_eq!(pick(&mut other, None, 0, 9), [""; 0]);
+    pick(&mut other, Some("blue"), 9, 0);
+    other.input(Input::Type { text: "x".into(), kinds: None }, &[Span::new(9, 0)]);
+    assert_eq!(pick(&mut other, Some("blue"), 9, 1), ["highlight-blue[(9, 1)]"]);
     let e = ed.input(Input::ToggleFormat("bold".into()), &[Span::new(0, 10)]);
     assert_eq!(text(&ed.content), "a code b");
     assert_eq!(spans(&ed.content, "bold"), vec![(0, 8)]);

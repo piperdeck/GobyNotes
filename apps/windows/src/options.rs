@@ -131,7 +131,7 @@ impl Source for Options {
                 let what = if in_cell { ["Insert cells", "Overwrite cells", "Back and forth"] } else { ["Insert lines", "Overwrite lines", ""] };
                 let at = if back.is_some() { 2 } else { over as usize };
                 let mut out = vec![Row::new("Copies").choice("paste", "", what[..if in_cell { 3 } else { 2 }].iter().map(|s| s.to_string()).collect(), at), Row::new("Goes").choice("way", "", names(ways), place(ways, &way))];
-                if let Some(n) = back { out.push(Row::new("Cells in a row").number("backAndForth", "", n as f32, (1.0, 999.0, 1.0))); out.push(Row::new("").button("reset", "Reset Position").only_if(options.contains_key("crossed"))); }
+                if let Some(n) = back { out.push(Row::new("Cells in a row").number("backAndForth", "", n as f32, (1.0, 99.0, 1.0))); out.push(Row::new("").button("reset", "Reset Position").only_if(options.contains_key("crossed"))); }
                 let mark = crate::prefs::text("widgetCharacter");
                 out.push(Row::words(&match (in_cell, at) {
                     (true, 2) => "Each thing you copy replaces the next cell along the row. After so many cells it goes back to the column it started in, a row down. At the table's edge it adds a row or column.".into(),
@@ -154,11 +154,11 @@ impl Source for Options {
             ("mode", Value::At(n)) => self.put("count.mode", MODES[n].0.into()),
             ("way", Value::At(n)) => self.put("direction", PASTE_WAYS[if options.contains_key("backAndForth") { n + 2 } else { n }].0.into()),
             ("paste", Value::At(n)) => {
-                if n == 2 { self.put("direction", "right".into()); self.put("paste.backAndForth", 2.into()); return Next::Stay; }
+                if n == 2 { self.put("direction", "right".into()); self.put("paste.backAndForth", 3.into()); return Next::Stay; }
                 if options.contains_key("backAndForth") { self.put("paste.backAndForth", Json::Null); }
                 self.put("paste.overwrite", (n == 1).into());
             }
-            ("backAndForth", Value::Text(t)) => if let Some(n) = t.trim().parse::<u64>().ok().filter(|n| (1..=999).contains(n)) { self.put("paste.backAndForth", n.into()); },
+            ("backAndForth", Value::Text(t)) => if let Some(n) = t.trim().parse::<u64>().ok().filter(|n| (1..=99).contains(n)) { self.put("paste.backAndForth", n.into()); },
             ("reset", _) => self.put("paste.crossed", 0.into()),
             (_, Value::On(on)) => self.put(&format!("{kind}.{id}"), on.into()),
             _ => {}

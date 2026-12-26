@@ -534,7 +534,7 @@ impl Editor {
                 }
             }
             input @ (Input::Paste { .. } | Input::LineBreak | Input::Backspace | Input::Delete | Input::DeleteSelection | Input::DeleteWordBackward
-                | Input::DeleteWordForward | Input::ToggleFormat(_) | Input::ClearFormatting | Input::ToggleCode | Input::SetHeading(_)
+                | Input::DeleteWordForward | Input::ToggleFormat(_) | Input::SetHighlight(_) | Input::ClearFormatting | Input::ToggleCode | Input::SetHeading(_)
                 | Input::SetTextStyle(_) | Input::ToggleList(_) | Input::ToggleChecked { .. } | Input::Complete { .. } | Input::PasteRich { .. } | Input::SetObject { .. }) => input,
             _ => return None,
         })
@@ -639,7 +639,7 @@ impl Editor {
             ((r, c), ed, all)
         }).collect();
         // A cell that's all code keeps it, beside others formatting can go on.
-        if matches!(input, Input::ToggleFormat(_)) && open.iter().any(|(_, ed, all)| !ed.outside_code(*all).is_empty()) {
+        if matches!(input, Input::ToggleFormat(_) | Input::SetHighlight(_)) && open.iter().any(|(_, ed, all)| !ed.outside_code(*all).is_empty()) {
             open.retain(|(_, ed, all)| !ed.outside_code(*all).is_empty());
         }
         // Whether a cell already has what the input gives, which only comes off when they all do.

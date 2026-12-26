@@ -87,6 +87,8 @@ impl View {
     pub(crate) fn inner_mut(&mut self) -> Option<&mut View> {
         match &mut self.cell { Some(c) => Some(&mut c.view), None => Some(&mut self.checklists.get_mut(&self.inside?)?.list) }
     }
+    /// Selects in the cell or the list the keyboard's in.
+    pub fn select_inside(&mut self, from: usize, to: usize) -> Result<()> { match self.inner_mut() { Some(v) => v.set_cursors(&[(from, to)]), None => Ok(()) } }
     /// The widget whose list the keyboard's in.
     pub fn inside(&self) -> Option<usize> { self.inside }
     /// A checklist's list, and its Done where that's open.

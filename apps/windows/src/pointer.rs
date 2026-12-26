@@ -180,10 +180,10 @@ impl View {
             Press::Chip { from, .. } => {
                 if (x - from.0).abs() + (y - from.1).abs() < 5.0 { return Ok(()); }
                 (self.extra, self.goals) = (vec![], vec![]);
-                self.press = Press::Text { before: self.ends(), term: None };
-                self.mouse(WM_LBUTTONDOWN, from.0, from.1, true, m);
-                self.mouse(WM_MOUSEMOVE, x, y, true, m);
-                return Ok(());
+                // (RichEdit would take hold of the chip itself.)
+                let at = self.character(from.0, from.1);
+                self.press = Press::Adding { from: Some(at), before: vec![], dragged: true };
+                return self.moved(x, y, m);
             }
             Press::Text { .. } => { self.mouse(WM_MOUSEMOVE, x, y, true, m); self.lit = true; }
             _ => {}

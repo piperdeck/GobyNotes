@@ -88,7 +88,7 @@ impl Editor {
         self.change(Change { at: range.location, removed: range.length, text: frag.text, marks: frag.marks, objects: frag.objects, lines });
     }
 
-    pub(super) fn toggle_format(&mut self, kind: &str, sels: &[Span], typing: Option<Vec<String>>) -> Option<(Vec<Span>, Run)> {
+    pub(super) fn toggle_format(&mut self, kind: &str, want: Option<bool>, sels: &[Span], typing: Option<Vec<String>>) -> Option<(Vec<Span>, Run)> {
         if sels.iter().all(|s| s.length == 0) {
             let sel = sels[0];
             let line = self.content.line_of(sel.location);
@@ -100,9 +100,9 @@ impl Editor {
                 sel = Span::new(if sel.location <= span.location + n { span.location } else { span.end() }, 0);
             }
             let mut kinds = typing.unwrap_or_else(|| self.kinds_before(sel.location));
-            let on = kinds.iter().any(|k| same_kind(k, kind));
+            let on = want.unwrap_or_else(|| !kinds.iter().any(|k| same_kind(k, kind)));
             kinds.retain(|k| !same_kind(k, kind));
-            if !on { kinds.push(kind.to_string()); }
+            if on { kinds.push(kind.to_string()); }
             self.typing = Some((sel.location, kinds));
             let mut sels = sels.to_vec();
             sels[0] = sel;
@@ -111,7 +111,7 @@ impl Editor {
         // Turning formatting on turns inline code off: the code the selection touches loses its backticks.
         let mut sels = sels.to_vec();
         let outside = self.all_outside_code(&sels);
-        if outside.is_empty() || !self.is_applied(kind, &outside) {
+        if want.unwrap_or_else(|| outside.is_empty() || !self.is_applied(kind, &outside)) {
             for k in 0..sels.len() {
                 if sels[k].length == 0 { continue; }
                 let from = self.pending.len();
@@ -135,7 +135,7 @@ impl Editor {
             }).collect();
         }
         if ranges.is_empty() { self.beep(); return Some((sels, Run::Alone)); }
-        let on = !self.is_applied(kind, &ranges);
+        let on = want.unwrap_or_else(|| !self.is_applied(kind, &ranges));
         for r in ranges.into_iter().rev() {
             self.restyle(r, |marks| {
                 marks.retain(|(k, _)| !same_kind(k, kind));

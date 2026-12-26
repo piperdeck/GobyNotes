@@ -13,8 +13,6 @@ use goby_core::widgets::widget_turned;
 use serde_json::Value as Json;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::DirectWrite::*;
-use windows::Win32::UI::Controls::RichEdit::{EM_GETSCROLLPOS, EM_SETSCROLLPOS};
-use windows::Win32::Foundation::POINT;
 use windows::core::Result;
 
 /// What can be clicked in the text: an object, or the number of the item on a line.
@@ -97,10 +95,7 @@ impl View {
         self.select(end, end)?;
         self.set_cursors(&[(end, end)])?;
         let Some(top) = self.top(start) else { return Ok(()) };
-        let mut to = POINT::default();
-        self.send(EM_GETSCROLLPOS, 0, &mut to as *mut _ as isize);
-        to.y = (to.y + ((top - self.bounds().top - 12.0) * self.scale).round() as i32).max(0);
-        self.send(EM_SETSCROLLPOS, 0, &to as *const _ as isize);
+        self.scroll_by(top - self.bounds().top - 12.0);
         self.say = Some(String::from_utf16_lossy(&self.ed.content.text[self.ed.content.content_start(line)..end]));
         Ok(())
     }

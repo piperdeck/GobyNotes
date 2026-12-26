@@ -100,6 +100,7 @@ pub struct View {
     pub numbers: HashMap<usize, NumberedItem>,
     pub headings: Vec<TocEntry>,
     /// The numbers sums add up, and the sum the pointer's on.
+    pub found: crate::find::Found,
     pub(crate) summed: Vec<WidgetHighlight>, pub(crate) summed_inside: Vec<WidgetTableHighlight>, pub(crate) over_sum: Option<usize>,
     /// The chip or line a form was opened about.
     pub asked: Option<usize>,
@@ -129,6 +130,9 @@ fn px(v: f32, scale: f32) -> i32 { (v * scale).round() as i32 }
 fn pt(v: f32) -> f32 { v * 0.75 }
 fn himetric(v: i32) -> i32 { (v as f32 * 2540.0 / 96.0).round() as i32 }
 
+/// The kind of highlight the highlighter makes: the color picked last.
+pub fn highlighter() -> String { format!("highlight-{}", crate::prefs::text("highlightColor")) }
+
 impl View {
     pub fn new(ed: Editor, bound: Option<Bound>, gfx: Rc<Gfx>, look: Look, scale: f32, window: HWND, area: RECT) -> Result<View> { View::make(ed, bound, gfx, look, scale, window, area, false) }
 
@@ -145,7 +149,7 @@ impl View {
         let mut v = View {
             services, _host: host, shared, doc, selection, ed, bound, gfx, look, scale, zoom: 1.0, is_cell, is_list: false, wanted: vec![], rows: vec![], within: None, focused: false, lit: true, composing: false, by_emoji: false,
             faces: HashMap::new(), places: HashMap::new(), sizes: BTreeMap::new(), folds: vec![], foldable: BTreeSet::new(),
-            numbers: HashMap::new(), headings: vec![], summed: vec![], summed_inside: vec![], over_sum: None, asked: None, widgets: HashMap::new(), tables: BTreeMap::new(), chosen: None, menu_for: None, cell: None, checklists: BTreeMap::new(), inside: None, held: None,
+            numbers: HashMap::new(), found: Default::default(), headings: vec![], summed: vec![], summed_inside: vec![], over_sum: None, asked: None, widgets: HashMap::new(), tables: BTreeMap::new(), chosen: None, menu_for: None, cell: None, checklists: BTreeMap::new(), inside: None, held: None,
             extra: vec![], goals: vec![], press: Press::None, hovered: None, answers: BTreeMap::new(), terms: vec![], answer_chosen: None, list: List::default(), ask: None, say: None,
         };
         v.send(EM_SETUNDOLIMIT, 0, 0);
@@ -218,6 +222,7 @@ impl View {
             match was { Some(was) => self.scroll_to(was), None => if scroll { self.send(EM_SCROLLCARET, 0, 0); } }
             self.settle_beside()?;
         }
+        if !edit.changes.is_empty() { self.find_again(); }
         self.goals.clear();
         self.list.picking = None;
         self.update_list();
@@ -638,7 +643,7 @@ impl View {
             (VK_B, true, false, false) => format("bold"),
             (VK_I, true, false, false) => format("italic"),
             (VK_X, true, true, false) => format("strikethrough"),
-            (VK_H, true, true, false) => format("highlight-yellow"),
+            (VK_H, true, true, false) => format(&highlighter()),
             (VK_E, true, true, false) => Input::ToggleCode,
             (VK_OEM_5, true, false, false) => Input::ClearFormatting,
             (VIRTUAL_KEY(n @ 0x31..=0x36), true, false, false) => Input::SetHeading((n - 0x30) as usize),
@@ -975,6 +980,7 @@ impl View {
         for c in &self.extra { let s = span(*c); if s.length > 0 { for r in self.boxes(s.location, s.location + s.length) { pen.fill(r, self.look.selected()); } } }
         pen.points(false);
         self.draw_summed(&pen);
+        self.draw_found(&pen);
         // Of a selection from one item to another, what RichEdit doesn't show of the lines it takes whole.
         if self.is_list && self.focused {
             let (own, all) = (self.ends(), self.whole(self.ends()));

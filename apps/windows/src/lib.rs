@@ -11,6 +11,7 @@ pub mod clip;
 pub mod draw;
 mod elements;
 pub mod field;
+pub mod find;
 pub mod form;
 mod form_access;
 pub mod home;

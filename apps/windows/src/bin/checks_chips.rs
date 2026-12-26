@@ -255,7 +255,8 @@ fn links_are_made_and_changed(g: &Rc<Gfx>) -> Done {
     // Changed, by the menu's way in; then left with Esc.
     w.borrow_mut().view.set_cursors(&[(4, 5)])?;
     w.borrow_mut().command(window::Command::Chip(window::ChipAct::Options))?;
-    unsafe { SendMessageW(w.borrow().handle, WM_NULL, None, None); }
+    let h = w.borrow().handle;
+    unsafe { SendMessageW(h, WM_NULL, None, None); }
     let f = shown().ok_or("no form to change it")?;
     f.borrow_mut().fill("title", "");
     settle(&f);
@@ -363,6 +364,71 @@ fn pages_are_looked_up(g: &Rc<Gfx>) -> Done {
 }
 fn icon_from_nothing(g: &Rc<Gfx>) -> bool { links::icon_from(&g.wic, b"not a picture").is_err() && links::icon_from(&g.wic, b"").is_err() }
 
+fn text_is_found(g: &Rc<Gfx>) -> Done {
+    let long = "filler\n".repeat(80);
+    let w = note(json!({"text": format!("Straße one\nONE more\n{long}Head\nhidden One here\n"), "styles": [{"line": 82, "style": "heading", "level": 1}], "collapsed": [82]}), g, false)?;
+    same!(goby_win32::find::matches(&"aaaa İx é😀É".encode_utf16().collect::<Vec<_>>(), "aa").iter().map(|s| s.location).collect::<Vec<_>>(), [0, 2], "none overlap");
+    same!(goby_win32::find::matches(&"é😀É".encode_utf16().collect::<Vec<_>>(), "É").iter().map(|s| s.location).collect::<Vec<_>>(), [0, 3], "whatever the capitals");
+    let key = |k: VIRTUAL_KEY| { let h = w.borrow().handle; unsafe { SendMessageW(h, WM_KEYDOWN, Some(WPARAM(k.0 as usize)), Some(LPARAM(1))); } };
+    let place = || w.borrow().view.selected();
+    w.borrow_mut().view.set_cursors(&[(0, 0)])?;
+    w.borrow_mut().command(window::Command::Find)?;
+    let h = w.borrow().handle;
+    for c in "one".encode_utf16() { unsafe { SendMessageW(h, WM_CHAR, Some(WPARAM(c as usize)), Some(LPARAM(1))); } }
+    same!((place().location, place().length, w.borrow().view.found_count()), (7, 3, "1 of 3".to_string()), "as it's typed");
+    key(VK_RETURN);
+    same!(place().location, 11, "Enter goes to the next");
+    key(VK_RETURN);
+    let hidden = String::from_utf16_lossy(&w.borrow().view.ed.content.text).find("One here").unwrap() - 1;
+    same!((place().location, w.borrow().view.ed.content.lines[82].folded), (hidden, false), "one that was folded away");
+    { let w = w.borrow(); let y = w.view.point(hidden).ok_or("off the note")?.1; yes!(y > 60.0 && y < 640.0, "it's at {y}"); }
+    key(VK_RETURN);
+    same!(place().location, 7, "round to the first");
+    let (_, lit) = { let mut w = w.borrow_mut(); picture(g, 460.0, 640.0, 1.0, |t| window::draw(&mut w.view, t))? };
+    key(VK_ESCAPE);
+    let (_, unlit) = { let mut w = w.borrow_mut(); picture(g, 460.0, 640.0, 1.0, |t| window::draw(&mut w.view, t))? };
+    yes!(lit != unlit, "matches aren't lit");
+    // Closed, F3 goes on, after a change too.
+    w.borrow_mut().view.set_cursors(&[(0, 0)])?;
+    w.borrow_mut().view.typed("one ")?;
+    key(VK_F3);
+    same!(place().location, 11, "F3");
+    w.borrow_mut().command(window::Command::FindNext { back: true })?;
+    same!(place().location, 0, "and back");
+    // With words selected, those are looked for.
+    w.borrow_mut().view.set_cursors(&[(15, 19)])?;
+    w.borrow_mut().command(window::Command::Find)?;
+    same!((w.borrow().view.found.text.clone(), w.borrow().view.found_count()), ("ONE ".into(), "2 of 2".to_string()), "what's selected");
+    done(w);
+    Ok(())
+}
+fn highlights_take_colors(g: &Rc<Gfx>) -> Done {
+    prefs::set("highlightColor", json!("yellow"));
+    let w = note(json!({"text": "one two three\n\u{FFFC}\n", "tables": [{"location": 14, "cells": [["a cell", "b"]]}]}), g, false)?;
+    let marks = || w.borrow().view.ed.content.to_note()["highlights"].clone();
+    w.borrow_mut().view.set_cursors(&[(4, 7)])?;
+    w.borrow_mut().command(window::Command::Highlight(Some("pink")))?;
+    same!((marks(), prefs::text("highlightColor")), (json!([[4, 3, "pink"]]), "pink".to_string()), "a color picked");
+    w.borrow_mut().view.set_cursors(&[(8, 13)])?;
+    w.borrow_mut().view.key(VK_H, &Mods { ctrl: true, shift: true, ..NONE })?;
+    same!(marks(), json!([[4, 3, "pink"], [8, 5, "pink"]]), "it's the highlighter's next time");
+    w.borrow_mut().view.set_cursors(&[(5, 5)])?;
+    w.borrow_mut().command(window::Command::Rehighlight(4, Some("blue")))?;
+    same!((marks(), w.borrow().view.ends()), (json!([[4, 3, "blue"], [8, 5, "pink"]]), (5, 5)), "all of one, from inside it");
+    w.borrow_mut().command(window::Command::Rehighlight(4, None))?;
+    same!(marks(), json!([[8, 5, "pink"]]), "taken off");
+    w.borrow_mut().view.edit_cell(14, 0, 0)?;
+    w.borrow_mut().view.select_inside(2, 6)?;
+    w.borrow_mut().command(window::Command::Highlight(Some("green")))?;
+    w.borrow_mut().view.select_inside(3, 3)?;
+    same!(w.borrow().view.highlight_here().map(|h| (h.0.location, h.0.length, h.1)), Some((2, 4, "green".to_string())), "in a cell");
+    w.borrow_mut().command(window::Command::Rehighlight(2, None))?;
+    same!((w.borrow().view.highlight_here().is_none(), w.borrow().view.selected().location), (true, 3), "and off in a cell");
+    prefs::set("highlightColor", json!(null));
+    done(w);
+    Ok(())
+}
+
 fn shots(g: &Rc<Gfx>, dir: &str) -> Done {
     std::fs::create_dir_all(dir)?;
     let date = stamps::made((2026, 12, 17), (14, 30)).unwrap();
@@ -417,7 +483,7 @@ fn main() -> Done {
     if let [what, dir] = &args[..] && what == "shots" { shots(&g, dir)?; return link_shots(&g, dir); }
     checks_kit::run(&g, "Goby-checks-chips", &[
         ("a_sums_options_and_arrow", a_sums_options_and_arrow), ("a_counts_pattern_waits", a_counts_pattern_waits), ("a_stamp_is_changed", a_stamp_is_changed), ("calendars_and_times", calendars_and_times),
-        ("a_numbered_lists_look", a_numbered_lists_look), ("a_table_of_contents", a_table_of_contents), ("other_ways_to_a_chip", other_ways_to_a_chip), ("links_are_made_and_changed", links_are_made_and_changed), ("links_to_notes_and_headings", links_to_notes_and_headings), ("pages_are_looked_up", pages_are_looked_up),
+        ("a_numbered_lists_look", a_numbered_lists_look), ("a_table_of_contents", a_table_of_contents), ("other_ways_to_a_chip", other_ways_to_a_chip), ("links_are_made_and_changed", links_are_made_and_changed), ("links_to_notes_and_headings", links_to_notes_and_headings), ("pages_are_looked_up", pages_are_looked_up), ("text_is_found", text_is_found), ("highlights_take_colors", highlights_take_colors),
     ]);
     Ok(())
 }

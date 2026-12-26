@@ -245,7 +245,7 @@ impl View {
         let range = c.range();
         match input {
             Input::DeleteSelection | Input::Backspace | Input::Delete | Input::DeleteWordBackward | Input::DeleteWordForward => self.table_op(c.at, TableOp::Clear { range }),
-            Input::ToggleFormat(_) | Input::ClearFormatting | Input::ToggleCode | Input::SetHeading(_) | Input::SetTextStyle(_) | Input::ToggleList(_) | Input::ToggleChecked { .. } =>
+            Input::ToggleFormat(_) | Input::SetHighlight(_) | Input::ClearFormatting | Input::ToggleCode | Input::SetHeading(_) | Input::SetTextStyle(_) | Input::ToggleList(_) | Input::ToggleChecked { .. } =>
                 self.table_op(c.at, TableOp::Format { range, input: Box::new(input) }),
             // Typing replaces the first cell's text.
             Input::Type { .. } | Input::InsertObject { .. } | Input::Paste { .. } | Input::PasteNote { .. } => { self.enter_first()?; self.act(input) }

@@ -51,13 +51,15 @@ const REST: usize = 0x60B3;
 const OPENS: u32 = 150;
 const SHUTS: u32 = 350;
 
+const HIGHLIGHTS: [(&str, &str); 5] = [("yellow", "Yellow"), ("green", "Green"), ("blue", "Blue"), ("pink", "Pink"), ("purple", "Purple")];
 /// What the box at the top of the note asks for.
 #[derive(Clone, Copy, PartialEq)]
-enum Question { Title, Size { columns: bool, first: usize, last: usize } }
+enum Question { Title, Find, Size { columns: bool, first: usize, last: usize } }
 impl Question {
     fn text(&self) -> &'static str {
         match self {
             Question::Title => "Title (Enter to set, Esc to cancel)",
+            Question::Find => "Find in this note (Enter for the next, Shift+Enter for the last one, Esc to close)",
             Question::Size { columns: true, .. } => "Maximum width (Enter to set, Esc to cancel)",
             Question::Size { .. } => "Maximum height (Enter to set, Esc to cancel)",
         }
@@ -83,12 +85,13 @@ pub enum Ask {
 }
 
 #[derive(Clone, PartialEq, Debug)]
-pub enum Command { Table(TableAct), Chip(ChipAct), Act(Input), Link, CopyLink { heading: bool }, Key(&'static str, String), Resize(i32), Title, New, AllNotes, Star, Pin, Collapse, Archive, Trash, Close, Undo, Redo, Cut, Copy, Paste, SelectAll, MakeChecklist, Checklist(usize, Input) }
+pub enum Command { Table(TableAct), Chip(ChipAct), Act(Input), Highlight(Option<&'static str>), Rehighlight(usize, Option<&'static str>), Find, FindNext { back: bool }, Link, CopyLink { heading: bool }, Key(&'static str, String), Resize(i32), Title, New, AllNotes, Star, Pin, Collapse, Archive, Trash, Close, Undo, Redo, Cut, Copy, Paste, SelectAll, MakeChecklist, Checklist(usize, Input) }
 
 /// Something a menu does with the chip there.
 #[derive(Clone, PartialEq, Debug)]
 pub enum ChipAct { Options, Numbers, TagColor(Option<&'static str>), Open, CopyText(String) }
 
+#[derive(Clone)]
 enum Row { Line, /** With a dot of a color. */ Dot(String, Command, bool, Option<Rgb>), Do(String, Command, bool, bool), More(&'static str, Vec<Row>) }
 /// `can` it be done, and is it `ticked`.
 fn row(name: &str, command: Command, can: bool, ticked: bool) -> Row { Row::Do(name.into(), command, can, ticked) }
@@ -339,7 +342,7 @@ impl NoteWindow {
     fn press(&mut self, b: Button) -> Result<()> {
         let command = match b {
             Button::Bold => Command::Act(Input::ToggleFormat("bold".into())), Button::Italic => Command::Act(Input::ToggleFormat("italic".into())), Button::Strike => Command::Act(Input::ToggleFormat("strikethrough".into())),
-            Button::Code => Command::Act(Input::ToggleCode), Button::Highlight => Command::Act(Input::ToggleFormat("highlight-yellow".into())),
+            Button::Code => Command::Act(Input::ToggleCode), Button::Highlight => Command::Act(Input::ToggleFormat(crate::view::highlighter())),
             Button::Archive => Command::Archive, Button::Close => Command::Close, Button::Pin => Command::Pin, Button::Collapse => Command::Collapse,
             Button::Style | Button::Font | Button::Color | Button::More => { self.view.ask = Some(Ask::Bar(b)); return Ok(()); }
         };
@@ -457,7 +460,14 @@ impl NoteWindow {
         pen.points(true);
         pen.round(r, 7.0, (mix(l.paper, if l.dark { 0 } else { 0xFFFFFF }, 130), 1.0));
         pen.ring(r, 7.0, (l.answer(), 1.0), 1.5);
-        pen.text(&self.gfx.line(self.question.text(), w!("Segoe UI"), 11.5, 400, r.right - r.left - 20.0)?, r.left + 10.0, r.top + 6.0, l.ink());
+        let mut room = r.right - r.left - 20.0;
+        if self.question == Question::Find {
+            let count = self.gfx.line(&self.view.found_count(), w!("Segoe UI"), 11.5, 400, room)?;
+            let wide = measure(&count).0;
+            pen.text(&count, r.right - 10.0 - wide, r.top + 6.0, l.ink());
+            room -= wide + 10.0;
+        }
+        pen.text(&self.gfx.line(self.question.text(), w!("Segoe UI"), 11.5, 400, room.max(0.0))?, r.left + 10.0, r.top + 6.0, l.ink());
         pen.points(false);
         let done = link.draw(to);
         if let Some((x, y, h)) = link.caret() { pen.fill(rect(x as f32, y as f32, x as f32 + self.scale, (y + h) as f32), l.ink()); }
@@ -484,8 +494,16 @@ impl NoteWindow {
         self.view.say = Some(question.text().into());
         Ok(())
     }
+    /// Looks for what's in the find box, once it's something else.
+    fn typed_to_find(&mut self) -> Result<()> {
+        let Some(link) = self.link.as_ref().filter(|_| self.question == Question::Find) else { return Ok(()) };
+        let text = link.text();
+        if text != self.view.found.text { self.view.find(&text)?; }
+        Ok(())
+    }
     fn end_link(&mut self, insert: bool) -> Result<()> {
         let Some(mut field) = self.link.take() else { return Ok(()) };
+        if self.question == Question::Find { self.view.stop_finding(); }
         let url = field.text().trim().to_string();
         field.focus(false);
         self.view.focus_all(true)?;
@@ -524,9 +542,15 @@ impl NoteWindow {
         let v = &self.view;
         let format = |name: &str, kind: &str| row(name, Command::Act(Input::ToggleFormat(kind.into())), true, v.has(kind.split('-').next().unwrap()));
         let styles = || { let now = v.line_style(); bar::STYLES.iter().map(|(s, name, key)| row(&format!("{name}{key}"), Command::Act(Input::SetTextStyle(s.to_string())), true, *s == now)).collect::<Vec<_>>() };
+        let inks = || {
+            let now = prefs::text("highlightColor");
+            let mut rows = HIGHLIGHTS.map(|(c, name)| Row::Dot(if c == now { format!("{name}\tCtrl+Shift+H") } else { name.into() }, Command::Highlight(Some(c)), c == now, v.look.highlight(&format!("highlight-{c}")))).to_vec();
+            rows.extend([Row::Line, row("No Highlight", Command::Highlight(None), v.has("highlight"), false)]);
+            rows
+        };
         let formats = || vec![
             format("Bold\tCtrl+B", "bold"), format("Italic\tCtrl+I", "italic"), format("Strikethrough\tCtrl+Shift+X", "strikethrough"), row("Code\tCtrl+Shift+E", Command::Act(Input::ToggleCode), true, v.has("code")),
-            Row::More("Highlight", [("Yellow\tCtrl+Shift+H", "yellow"), ("Green", "green"), ("Blue", "blue"), ("Pink", "pink"), ("Purple", "purple")].map(|(name, c)| row(name, Command::Act(Input::ToggleFormat(format!("highlight-{c}"))), true, false)).into()),
+            Row::More("Highlight", inks()),
             Row::Line, row("Clear Formatting\tCtrl+\\", Command::Act(Input::ClearFormatting), true, false),
         ];
         let key = |k: &str, or: &'static str| self.keys.get(k).and_then(|v| v.as_str()).unwrap_or(or).to_string();
@@ -544,6 +568,7 @@ impl NoteWindow {
             Ask::ChecklistDone(at) => done(at),
             Ask::Chip | Ask::Numbers | Ask::Follow | Ask::NewLink => v.asked_object().map_or(vec![], |(_, o)| chip_rows(o, true)),
             Ask::Bar(Button::Style) => styles(),
+            Ask::Bar(Button::Highlight) => inks(),
             Ask::Bar(Button::Font) => fonts(),
             Ask::Bar(Button::Color) => colors(),
             Ask::Bar(_) => {
@@ -566,12 +591,17 @@ impl NoteWindow {
                 let numbered = v.inside().is_none() && v.active().is_none() && v.numbers.contains_key(&v.ed.content.line_of(v.ends().1));
                 if numbered { rows.push(row("Numbered List…", Command::Chip(ChipAct::Numbers), true, false)); }
                 if self.id().is_some() && v.heading_here().is_some() { rows.push(row("Copy Link to This Heading", Command::CopyLink { heading: true }, true, false)); }
+                if let Some((span, now)) = v.highlight_here() {
+                    let mut inks: Vec<Row> = HIGHLIGHTS.iter().map(|(c, name)| Row::Dot(name.to_string(), Command::Rehighlight(span.location, Some(c)), *c == now, v.look.highlight(&format!("highlight-{c}")))).collect();
+                    inks.extend([Row::Line, row("Remove Highlight", Command::Rehighlight(span.location, None), true, false)]);
+                    rows.push(Row::More("This Highlight", inks));
+                }
                 if !rows.is_empty() { rows.push(Row::Line); }
                 rows.extend([
                     row("Undo\tCtrl+Z", Command::Undo, v.ed.can_undo(), false), row("Redo\tCtrl+Y", Command::Redo, v.ed.can_redo(), false), Row::Line,
                     row("Cut\tCtrl+X", Command::Cut, selected && v.answer_chosen.is_none(), false), row("Copy\tCtrl+C", Command::Copy, selected, false), row("Paste\tCtrl+V", Command::Paste, clip::has(), false), Row::Line,
                     Row::More("Text Style", styles()), Row::More("Format", formats()), row("Insert Link…\tCtrl+K", Command::Link, true, false), Row::Line,
-                    row("Select All\tCtrl+A", Command::SelectAll, true, false),
+                    row("Select All\tCtrl+A", Command::SelectAll, true, false), row("Find…\tCtrl+F", Command::Find, true, false),
                 ]);
                 // (The keyboard's way to a checklist's buttons.)
                 rows.push(Row::Line);
@@ -590,6 +620,23 @@ impl NoteWindow {
             Command::Pin => { self.kept.pinned = !self.kept.pinned; stack::pin(self.handle, self.kept.pinned); self.keep(); }
             Command::Collapse => self.collapse(!self.kept.collapsed)?,
             Command::Link => { self.peek(true); self.view.close_list(); self.view.ask_about(None); self.view.ask = Some(Ask::NewLink); }
+            Command::Find => {
+                let chosen = self.view.selected_text();
+                let text = if chosen.is_empty() || chosen.len() > 200 { self.view.found.text.clone() } else { chosen };
+                self.view.found.text.clear();
+                self.ask(Question::Find, &text)?;
+                self.typed_to_find()?;
+            }
+            Command::FindNext { back } => {
+                if self.view.found.text.is_empty() { return self.command(Command::Find); }
+                // (F3 goes on once the box is closed.)
+                let shut = self.link.is_none();
+                if shut { let text = self.view.found.text.clone(); self.view.found.all = crate::find::matches(&self.view.ed.content.text, &text); }
+                if !self.view.find_next(back)? { unsafe { let _ = MessageBeep(MB_OK); } }
+                if shut { self.view.stop_finding(); }
+            }
+            Command::Highlight(color) => { if let Some(c) = color { prefs::set("highlightColor", c.into()); } self.peek(true); self.view.act(Input::SetHighlight(color.map(String::from)))? }
+            Command::Rehighlight(at, color) => self.view.rehighlight(at, color)?,
             Command::CopyLink { heading } => self.copy_link(heading)?,
             Command::Title => { let now = self.title().unwrap_or("").to_string(); self.ask(Question::Title, &now)? }
             Command::Key(key, value) => self.change(|n| { n.insert(key.into(), value.as_str().into()); })?,
@@ -733,7 +780,9 @@ impl NoteWindow {
                     match &self.link { Some(link) => { link.send(WM_CHAR, accent as usize, 0); } None => self.view.typed(&String::from_utf16_lossy(&[accent]))? }
                 }
                 if let Some(link) = &self.link {
-                    match key { VK_RETURN => self.end_link(true)?, VK_ESCAPE => self.end_link(false)?, _ if m.alt => return Ok(None), _ => { link.send(message, w.0, l.0); } }
+                    let finding = self.question == Question::Find;
+                    match key { VK_RETURN | VK_F3 if finding => self.command(Command::FindNext { back: m.shift })?, VK_F if finding && m.ctrl => link.send(windows::Win32::UI::Controls::EM_SETSEL, 0, -1).0.then_some(()).unwrap_or(()), VK_RETURN => self.end_link(true)?, VK_ESCAPE => self.end_link(false)?, _ if m.alt => return Ok(None), _ => { link.send(message, w.0, l.0); } }
+                    self.typed_to_find()?;
                     self.redraw();
                     return Ok(DONE);
                 }
@@ -744,6 +793,9 @@ impl NoteWindow {
                     (VK_S, true, true, false) => self.command(Command::Star)?,
                     // (Once, however long they're held.)
                     (VK_P | VK_M, true, true, false) => if l.0 >> 30 & 1 == 0 { self.command(if key == VK_P { Command::Pin } else { Command::Collapse })? }
+                    (VK_F, true, false, false) => self.command(Command::Find)?,
+                    (VK_F3, false, back, false) => self.command(Command::FindNext { back })?,
+                    (VK_TAB, true, back, false) => stack::next(back),
                     (VK_F2, false, false, false) => self.command(Command::Title)?,
                     (VK_F10, false, false, false) => self.focus_bar(Some(self.buttons()[0].0))?,
                     (VK_OEM_PLUS | VK_ADD, true, _, false) => self.command(Command::Resize(1))?,
@@ -761,7 +813,7 @@ impl NoteWindow {
             WM_CHAR => {
                 let c = w.0 as u16;
                 if self.bar_focus.is_some() { return Ok(DONE); }
-                if let Some(link) = &self.link { if !matches!(c, 13 | 27) { link.send(message, w.0, l.0); self.redraw(); } return Ok(DONE); }
+                if let Some(link) = &self.link { if !matches!(c, 13 | 27) { link.send(message, w.0, l.0); self.typed_to_find()?; self.redraw(); } return Ok(DONE); }
                 let text = match (c, self.high.take()) {
                     (0xD800..=0xDBFF, _) => { self.high = Some(c); return Ok(DONE); }
                     (0xDC00..=0xDFFF, Some(high)) => String::from_utf16_lossy(&[high, c]),
@@ -774,6 +826,7 @@ impl NoteWindow {
             }
             WM_IME_STARTCOMPOSITION..=WM_IME_KEYLAST | WM_IME_SETCONTEXT..=WM_IME_KEYUP if self.link.is_some() => {
                 let (how, out) = self.link.as_ref().unwrap().send(message, w.0, l.0);
+                self.typed_to_find()?;
                 self.redraw();
                 how.then_some(out)
             }
@@ -850,6 +903,7 @@ impl NoteWindow {
                 let (x, y) = at();
                 self.held |= self.peeking;
                 let (x, y) = (x as f32 / self.scale, y as f32 / self.scale);
+                if y < BAR && self.button_at(x, y) == Some(Button::Highlight) { self.view.ask = Some(Ask::Bar(Button::Highlight)); }
                 if y >= BAR && self.link.is_none() { self.view.right_down(x, y)?; self.redraw(); }
                 DONE
             }
@@ -1001,7 +1055,8 @@ fn answer(it: &'static RefCell<NoteWindow>, ask: Ask) -> Result<()> {
         Ask::Chip | Ask::Numbers => {
             if crate::options::open(it, ask == Ask::Numbers)?.is_some() { return Ok(()); }
             // (A tag has a menu.)
-            match it.borrow().view.asked_object().map(|(_, o)| o.list.clone()).as_deref() { Some("links") => return crate::link_form::open(it).map(|_| ()), Some("tags") => {} _ => return Ok(()) }
+            let list = it.borrow().view.asked_object().map(|(_, o)| o.list.clone());
+            match list.as_deref() { Some("links") => return crate::link_form::open(it).map(|_| ()), Some("tags") => {} _ => return Ok(()) }
         }
         _ => {}
     }
