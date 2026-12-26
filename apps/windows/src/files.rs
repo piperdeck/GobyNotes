@@ -98,9 +98,39 @@ impl Files {
         out.into_iter().collect()
     }
 
+    fn image(&self, name: &str) -> PathBuf { self.root.join("Images").join(name) }
+    /// An image by its name, which the caller's seen is only a name.
+    pub fn load_image(&self, name: &str) -> Option<Vec<u8>> { fs::read(self.image(name)).ok() }
+    pub fn save_image(&self, name: &str, data: &[u8]) -> io::Result<()> { self.write(&format!("Images/{name}"), data) }
+
+    /// Copies everything to a new folder in `Backups`, beside the notes. An error: there's no whole copy.
+    pub fn back_up(&self) -> io::Result<PathBuf> {
+        self.retry();
+        if self.unsaved() { return Err(io::Error::other("some of them aren't saved yet")); }
+        let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+        let name = format!("Notes {:04}-{:02}-{:02} {:02}.{:02}.{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+        let all = self.root.parent().unwrap_or(&self.root).join("Backups");
+        fs::create_dir_all(&all)?;
+        // (Never into one that's there: two in a second are two.)
+        let to = (1..100).map(|n| all.join(if n == 1 { name.clone() } else { format!("{name} ({n})") })).find(|p| !p.exists()).ok_or(ErrorKind::AlreadyExists)?;
+        if let Err(e) = copy(&self.root, &to) { let _ = fs::remove_dir_all(&to); return Err(e); }
+        Ok(to)
+    }
+
     fn legacy(&self, id: &str) -> PathBuf { self.root.join(format!("{id}.json")) }
 }
 
+/// A folder and everything in it, to one that isn't there yet; but for what's half written (`Files::write`).
+fn copy(from: &Path, to: &Path) -> io::Result<()> {
+    fs::create_dir(to)?;
+    for e in fs::read_dir(from)? {
+        let e = e?;
+        if e.file_name().to_string_lossy().starts_with('.') { continue; }
+        let into = to.join(e.file_name());
+        if e.file_type()?.is_dir() { copy(&e.path(), &into)?; } else { patiently(6, || fs::copy(e.path(), &into))?; }
+    }
+    Ok(())
+}
 fn walk(dir: &Path, f: &mut dyn FnMut(&Path)) {
     let Ok(entries) = fs::read_dir(dir) else { return };
     for e in entries.flatten() {
@@ -143,8 +173,6 @@ impl LibraryHost for Files {
         if let Err(e) = fs::rename(self.legacy(&id), &backup) { eprintln!("Goby: couldn't back up {id}.json: {e}"); }
     }
 
-    // shortcut: Windows has no sync and one window, so nothing changes a note underneath it; tell the app once it syncs.
-    fn changed(&self, _id: String, _note: Option<String>) {}
-    // shortcut: Windows has no link chips to other notes yet; redraw them here once it does.
+    fn changed(&self, id: String, _note: Option<String>) { crate::sync::arrived(id); }
     fn links_changed(&self, _ids: Vec<String>) { crate::links::changed(); }
 }

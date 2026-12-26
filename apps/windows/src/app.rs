@@ -1,7 +1,7 @@
 //! Goby as a program: one running copy for each notes folder, its icon by the clock, and what outlives its windows.
 use crate::files::Files;
 use crate::home::{self, Home};
-use crate::{places, window};
+use crate::{places, sync, window};
 use goby_core::display::LinkTarget;
 use goby_core::library::NoteLibrary;
 use std::cell::{Cell, RefCell};
@@ -93,6 +93,8 @@ impl App {
             { let mut h = home.borrow_mut(); h.stays = true; h.purge(); }
             let app: &'static App = Box::leak(Box::new(App { handle, library, files, home, asked: RefCell::default(), asking: Cell::new(false), told: Cell::new(false), taskbar_made: RegisterWindowMessageW(w!("TaskbarCreated")) }));
             APP.set(Some(app));
+            sync::know(app.files.clone(), app.library.clone(), handle);
+            sync::resume();
             app.show_icon();
             SetTimer(Some(handle), KEEP, 2000, None);
             SetTimer(Some(handle), PURGE, 3_600_000, None);
@@ -128,6 +130,7 @@ impl App {
             "" => home::bring(self.home),
             "new" => home::new_note(self.home),
             "settings" => home::settings(self.home),
+            share if share.starts_with("share ") => home::share(self.home, &share[6..]),
             "quit" => self.quit(),
             file if Path::new(file).is_file() => {
                 let read = std::fs::read_to_string(file).ok().and_then(|n| Some((serde_json::from_str::<serde_json::Value>(&n).ok()?["id"].as_str()?.to_uppercase(), n)));
@@ -198,13 +201,16 @@ extern "system" fn procedure(handle: HWND, message: u32, w: WPARAM, l: LPARAM) -
                 app.ask(&String::from_utf16_lossy(&bytes.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect::<Vec<_>>()));
                 return LRESULT(1);
             }
+            sync::ARRIVED => home::arrived(app.home),
+            // Back from sleep.
+            WM_POWERBROADCAST if w.0 as u32 == PBT_APMRESUMEAUTOMATIC => sync::sync_now(),
             ASKED => { let all = app.asked.take(); for what in all { app.open(&what); } }
             TRAY => match l.0 as u32 & 0xFFFF {
                 NIN_SELECT | NIN_KEYSELECT => app.open(""),
                 WM_CONTEXTMENU => if let Err(e) = app.menu(w.0 as i16 as i32, (w.0 >> 16) as i16 as i32) { eprintln!("Goby: the menu: {e}"); },
                 _ => {}
             },
-            WM_TIMER if w.0 == KEEP => app.keep(),
+            WM_TIMER if w.0 == KEEP => { app.keep(); home::arrived(app.home); }
             WM_TIMER if w.0 == PURGE => app.home.borrow_mut().purge(),
             WM_CLOSE => app.quit(),
             // Windows ends the program once this returns.

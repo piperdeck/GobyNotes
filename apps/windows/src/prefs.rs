@@ -6,6 +6,7 @@ use crate::places;
 use goby_core::editor::{MACROS, Settings, SmartQuotes};
 use serde_json::{Map, Value as Json, json};
 use std::cell::RefCell;
+use std::sync::Mutex;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
@@ -85,27 +86,25 @@ pub fn is_widget_character(text: &str) -> bool {
     c.len_utf16() == 1 && !c.is_alphanumeric() && !c.is_whitespace() && !c.is_control() && !"#-*>[]`(){}<\"'“”‘’".contains(c)
 }
 
-#[derive(Default)]
 struct Prefs { synced: Keys, device: Keys }
 
 const SYNCED: &str = "Settings";
 const DEVICE: &str = "DeviceSettings";
 
-thread_local! { static ALL: RefCell<Option<Prefs>> = const { RefCell::new(None) }; }
+/// (Not only for the windows' thread: sync asks for them from its own.)
+static ALL: Mutex<Option<Prefs>> = Mutex::new(None);
 
 /// Whether they're kept: the checks have settings of their own, which go with them.
 fn are_kept() -> bool { places::KEY.get().is_some() }
 fn with<T>(f: impl FnOnce(&mut Prefs) -> T) -> T {
-    ALL.with_borrow_mut(|all| {
-        f(all.get_or_insert_with(|| {
-            let read = |name| if are_kept() { places::text(name).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default() } else { Keys::new() };
-            Prefs { synced: read(SYNCED), device: read(DEVICE) }
-        }))
-    })
+    f(ALL.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(|| {
+        let read = |name| if are_kept() { places::text(name).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default() } else { Keys::new() };
+        Prefs { synced: read(SYNCED), device: read(DEVICE) }
+    }))
 }
 
 /// Forgets what's been read, so the next one asked for is read again (the checks).
-pub fn read_again() { ALL.set(None); }
+pub fn read_again() { *ALL.lock().unwrap_or_else(|e| e.into_inner()) = None; }
 
 /// A setting, or its default.
 pub fn get(key: &str) -> Json {
@@ -121,6 +120,7 @@ pub fn text(key: &str) -> String { get(key).as_str().unwrap_or("").into() }
 pub fn set(key: &str, value: Json) {
     if value == get(key) { return; }
     let device = device_default(key).is_some();
+    if !device { crate::sync::setting(key, &value); }
     with(|p| {
         let keys = if device { &mut p.device } else { &mut p.synced };
         if value.is_null() { keys.remove(key); } else { keys.insert(key.into(), value); }

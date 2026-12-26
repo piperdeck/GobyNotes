@@ -112,6 +112,10 @@ pub struct View {
     /// The cursors but for RichEdit's own, which is the main one; and the column each keeps to, going up and down.
     pub(crate) extra: Vec<Ends>,
     pub(crate) goals: Vec<f32>,
+    /// Someone else's note that this person can only look at (specs/features/sharing.md, "Receiving one").
+    pub read_only: bool,
+    /// Who else is in the note, and where (`peers.rs`).
+    pub others: Vec<crate::peers::Other>,
     pub(crate) press: Press,
     /// The line under the pointer whose ✕ shows (in a checklist widget's Done).
     pub(crate) hovered: Option<usize>,
@@ -150,7 +154,7 @@ impl View {
             services, _host: host, shared, doc, selection, ed, bound, gfx, look, scale, zoom: 1.0, is_cell, is_list: false, wanted: vec![], rows: vec![], within: None, focused: false, lit: true, composing: false, by_emoji: false,
             faces: HashMap::new(), places: HashMap::new(), sizes: BTreeMap::new(), folds: vec![], foldable: BTreeSet::new(),
             numbers: HashMap::new(), found: Default::default(), headings: vec![], summed: vec![], summed_inside: vec![], over_sum: None, asked: None, widgets: HashMap::new(), tables: BTreeMap::new(), chosen: None, menu_for: None, cell: None, checklists: BTreeMap::new(), inside: None, held: None,
-            extra: vec![], goals: vec![], press: Press::None, hovered: None, answers: BTreeMap::new(), terms: vec![], answer_chosen: None, list: List::default(), ask: None, say: None,
+            extra: vec![], goals: vec![], read_only: false, others: vec![], press: Press::None, hovered: None, answers: BTreeMap::new(), terms: vec![], answer_chosen: None, list: List::default(), ask: None, say: None,
         };
         v.send(EM_SETUNDOLIMIT, 0, 0);
         v.send(EM_SETTYPOGRAPHYOPTIONS, TO_DISPLAYFONTCOLOR, TO_DISPLAYFONTCOLOR as isize);
@@ -211,6 +215,7 @@ impl View {
         if !edit.changes.is_empty() {
             self.changing(&edit.changes)?;
             self.extra = self.extra.iter().map(|c| edit.changes.iter().fold(*c, |c, e| (e.map(c.0), e.map(c.1)))).collect();
+            for r in self.others.iter_mut().flat_map(|o| &mut o.ranges) { *r = edit.changes.iter().fold(*r, |c, e| (e.map(c.0), e.map(c.1))); }
         }
         if !edit.selection.is_empty() {
             let all: Vec<Ends> = edit.selection.iter().map(|s| (s.location, s.location + s.length)).collect();
@@ -464,7 +469,7 @@ impl View {
     /// What a page is called, and its icon, for the links to it: in what's being edited, then everywhere else.
     pub fn take_page(&mut self, input: Input) -> Result<()> {
         // shortcut: dropped while an input method is composing, and looked up again when the link's next changed.
-        if self.composing || self.inner().is_some_and(|v| v.composing) { return Ok(()); }
+        if self.read_only || self.composing || self.inner().is_some_and(|v| v.composing) { return Ok(()); }
         if self.cell.is_some() { self.in_cell(|v| { let edit = v.ed.input(input.clone(), &v.spans()); v.apply_and(edit, false) })?; }
         if let Some(at) = self.inside { return self.act_in_checklist(at, input); }
         let edit = self.ed.input(input, &self.spans());
@@ -490,6 +495,11 @@ impl View {
 
     // MARK: Input
 
+    /// Where this device's cursors are, for others in the note: in a table or a checklist, that's what's selected.
+    pub fn present(&self) -> Vec<goby_core::session::TextRange> {
+        let one = |s: Span| goby_core::session::TextRange { location: s.location as u32, length: s.length as u32 };
+        match self.cell.as_ref().map(|c| c.at).or(self.chosen.map(|c| c.at)).or(self.inside) { Some(at) => vec![one(Span::new(at, 1))], None => self.spans().into_iter().map(one).collect() }
+    }
     /// The selection, start first.
     pub fn selected(&self) -> Span {
         let (a, b) = unsafe { (self.selection.GetStart().unwrap_or(0) as usize, self.selection.GetEnd().unwrap_or(0) as usize) };
@@ -507,6 +517,7 @@ impl View {
     pub fn act(&mut self, input: Input) -> Result<()> { self.answer_chosen = None; self.act_at(input, self.spans()) }
     pub(crate) fn act_at(&mut self, input: Input, at: Vec<Span>) -> Result<()> {
         if self.is_list { self.wanted.push(input); return Ok(()); }
+        if self.refuses(&input) { unsafe { let _ = MessageBeep(MB_OK); } return Ok(()); }
         // (Its editor is only what's looked at.)
         if !self.rows.is_empty() { return Ok(()); }
         if let Some(at) = self.inside { return self.act_in_checklist(at, input); }
@@ -517,7 +528,7 @@ impl View {
             return self.put_cell();
         }
         let makes = matches!(input, Input::Type { .. } | Input::Complete { .. });
-        let edit = self.ed.input(input, &at);
+        let edit = self.does(input, &at);
         // A table just made is gone into.
         let table = if makes { edit.changes.iter().flat_map(|c| c.objects.iter().filter(|(_, o)| o.list == "tables").map(|(at, _)| c.at + at)).next() } else { None };
         let list = edit.selection.first().map(|s| s.location).filter(|_| !edit.cells.is_empty());
@@ -528,31 +539,45 @@ impl View {
         if let Some(at) = table && self.ed.table(at).is_some() { self.edit_cell(at, 0, 0)?; }
         Ok(())
     }
+    /// Whether the note's only to look at, and `input` would change it. (Folds are each person's own.)
+    pub(crate) fn refuses(&self, input: &Input) -> bool { self.read_only && !matches!(input, Input::ToggleFold { .. } | Input::Reveal) }
+    /// What an input does to the note.
+    pub(crate) fn does(&mut self, input: Input, at: &[Span]) -> Edit {
+        if self.refuses(&input) { Edit { effects: vec![goby_core::editor::Effect::Beep], ..Default::default() } } else { self.ed.input(input, at) }
+    }
     /// A tag added, renamed or deleted everywhere in the note, which stays where it was.
     pub fn edit_tags(&mut self, op: goby_core::editor::TagOp) -> Result<()> {
         self.leave_checklist()?;
         self.leave_table()?;
         let (was, at) = (self.scroll_at(), self.spans());
-        let edit = self.ed.input(Input::Tags(op), &at);
+        let edit = self.does(Input::Tags(op), &at);
         self.apply_and(edit, false)?;
         self.scroll_to(was);
         self.place_checklists()
     }
-    pub fn undo(&mut self) -> Result<()> { self.break_run(); let e = self.ed.undo(); self.stepped(e) }
-    pub fn redo(&mut self) -> Result<()> { self.break_run(); let e = self.ed.redo(); self.stepped(e) }
+    pub fn undo(&mut self) -> Result<()> { if self.read_only { return Ok(()); } self.break_run(); let e = self.ed.undo(); self.stepped(e) }
+    pub fn redo(&mut self) -> Result<()> { if self.read_only { return Ok(()); } self.break_run(); let e = self.ed.redo(); self.stepped(e) }
     fn break_run(&mut self) { self.ed.break_run(); }
     /// The note as it now is, with changes from elsewhere in it: the cursors and the scrolling stay. False, with nothing
     /// done, while an input method is composing: try again once it's finished.
     pub fn receive(&mut self, file: &str) -> Result<bool> {
-        if self.composing || self.inner().is_some_and(|v| v.composing) { return Ok(false); }
         let note = goby_core::note::load(file).map_err(|e| Error::new(E_INVALIDARG, e.0))?;
+        self.take_in(|ed, _, at, table| Ok(ed.receive(note, at, table)))
+    }
+    /// `receive`, from the library the note's in.
+    pub fn catch_up(&mut self) -> Result<bool> {
+        self.take_in(|ed, bound, at, table| bound.map_or(Ok(Edit::default()), |b| b.catch_up(ed, at, table).map_err(|e| Error::new(E_FAIL, e.to_string()))))
+    }
+    fn take_in(&mut self, how: impl FnOnce(&mut Editor, Option<&Bound>, &[Span], Option<(usize, &[CellCursor])>) -> Result<Edit>) -> Result<bool> {
+        if self.composing || self.inner().is_some_and(|v| v.composing) { return Ok(false); }
         let (spots, selection) = (self.spots(), self.spans());
         let listed = self.inside.and(self.inner()).map(|v| v.cursors());
         let at: Vec<CellCursor> = match &listed {
             Some(all) => all.iter().map(|e| CellCursor { row: 0, column: 0, span: span(*e) }).collect(),
             None => spots.iter().map(|s| CellCursor { row: s.0, column: s.1, span: span(s.2) }).collect(),
         };
-        let edit = self.ed.receive(note, &selection, self.cell.as_ref().map(|c| c.at).or(self.inside).map(|t| (t, &at[..])));
+        let table = self.cell.as_ref().map(|c| c.at).or(self.inside).map(|t| (t, &at[..]));
+        let edit = how(&mut self.ed, self.bound.as_ref(), &selection, table)?;
         if edit.changes.is_empty() { return Ok(true); }
         // (What's being dragged may be somewhere else now.)
         if matches!(self.press, Press::Table { .. } | Press::Spots { .. }) { self.press = Press::None; }
@@ -735,6 +760,8 @@ impl View {
     }
 
     pub fn message(&mut self, message: u32, w: WPARAM, l: LPARAM) -> Result<Option<LRESULT>> {
+        // (Windows composes the word in a box of its own, and it's refused as it's typed.)
+        if self.read_only && matches!(message, WM_IME_STARTCOMPOSITION..=WM_IME_KEYLAST | WM_IME_SETCONTEXT..=WM_IME_KEYUP) { return Ok(None); }
         if let Some(c) = &mut self.cell && matches!(message, WM_IME_STARTCOMPOSITION..=WM_IME_KEYLAST | WM_IME_SETCONTEXT..=WM_IME_KEYUP) {
             let out = c.view.composed(message, w, l)?;
             if let Some(input) = c.view.stray()? { self.act(input)?; }

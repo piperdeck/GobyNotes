@@ -10,6 +10,7 @@ use crate::host::FOCUS_ME;
 use crate::places::{self, Kept};
 use crate::prefs;
 use crate::stack;
+use crate::{peers, sync};
 use crate::theme;
 use crate::view::{MARGIN, Mods, View};
 use goby_core::display::LinkTarget;
@@ -47,6 +48,8 @@ const BLINK: usize = 0x60B1;
 /// The next step of a note opening or shutting; and whether the pointer still rests on a collapsed note, or is still off it.
 const GLIDE: usize = 0x60B2;
 const REST: usize = 0x60B3;
+/// While someone else's name shows by their cursor.
+const NAMES: usize = 0x60B4;
 /// How long the pointer rests on a strip before it opens, and is off it before it shuts, in ms.
 const OPENS: u32 = 150;
 const SHUTS: u32 = 350;
@@ -83,10 +86,12 @@ pub enum Ask {
     Follow,
     NewLink,
     Export,
+    /// Who's in the note, and pausing it.
+    Sync,
 }
 
 #[derive(Clone, PartialEq, Debug)]
-pub enum Command { Table(TableAct), Chip(ChipAct), Act(Input), Export, Reveal, Highlight(Option<&'static str>), Rehighlight(usize, Option<&'static str>), Find, FindNext { back: bool }, Link, CopyLink { heading: bool }, Key(&'static str, String), Resize(i32), Title, New, AllNotes, Star, Pin, Collapse, Archive, Trash, Close, Undo, Redo, Cut, Copy, Paste, SelectAll, MakeChecklist, Checklist(usize, Input) }
+pub enum Command { Share, Pause, Nothing, Table(TableAct), Chip(ChipAct), Act(Input), Export, Reveal, Highlight(Option<&'static str>), Rehighlight(usize, Option<&'static str>), Find, FindNext { back: bool }, Link, CopyLink { heading: bool }, Key(&'static str, String), Resize(i32), Title, New, AllNotes, Star, Pin, Collapse, Archive, Trash, Close, Undo, Redo, Cut, Copy, Paste, SelectAll, MakeChecklist, Checklist(usize, Input) }
 
 /// Something a menu does with the chip there.
 #[derive(Clone, PartialEq, Debug)]
@@ -169,6 +174,10 @@ pub struct NoteWindow { pub view: View, pub handle: HWND, pub(crate) gfx: Rc<Gfx
     pub keys: Keys,
     /// The pointer's in the bar; the button it's on, and the one pressed; and the one the keyboard's on.
     over_bar: bool, hover: Option<Button>, pressed: Option<Button>, pub bar_focus: Option<Button>,
+    /// It's the window in front, where the sync indicator shows; and the pointer's on that.
+    front: bool, over_sync: bool, sync_pressed: bool,
+    /// Where others were last told this device's cursors are, and in which session.
+    presented: Option<(u64, Vec<goby_core::session::TextRange>)>,
     /// Done as it closes.
     pub closing: Option<Box<dyn FnOnce()>> }
 
@@ -195,7 +204,7 @@ impl NoteWindow {
             let look = look_of(&keys, dark.unwrap_or_else(theme::is_dark));
             let view = View::new(ed, bound, gfx.clone(), look, scale, handle, text_area(460, 640, scale))?;
             // shortcut: never freed; the window lives as long as the app, or a check.
-            let it: &'static RefCell<NoteWindow> = Box::leak(Box::new(RefCell::new(NoteWindow { view, handle, gfx, scale, target: None, high: None, access: None, link: None, question: Question::Title, double: None, fixed_theme: dark.is_some(), name: String::new(), kept, peeking: false, held: false, shut_under: false, inside: false, moving: false, menu: false, asking: false, open_height: (kept.size.1 * scale) as i32, strip_top: None, wanted: None, glide: None, library: None, keys, over_bar: false, hover: None, pressed: None, bar_focus: None, closing: None })));
+            let it: &'static RefCell<NoteWindow> = Box::leak(Box::new(RefCell::new(NoteWindow { view, handle, gfx, scale, target: None, high: None, access: None, link: None, question: Question::Title, double: None, fixed_theme: dark.is_some(), name: String::new(), kept, peeking: false, held: false, shut_under: false, inside: false, moving: false, menu: false, asking: false, front: false, over_sync: false, sync_pressed: false, presented: None, open_height: (kept.size.1 * scale) as i32, strip_top: None, wanted: None, glide: None, library: None, keys, over_bar: false, hover: None, pressed: None, bar_focus: None, closing: None })));
             SetWindowLongPtrW(handle, GWLP_USERDATA, it as *const _ as isize);
             it.borrow().frame();
             // Its place, if there's still a screen there.
@@ -421,7 +430,53 @@ impl NoteWindow {
     // MARK: The note's own keys
 
     /// The note's in a library: what it is but for its text is kept there.
-    pub fn belongs_to(&mut self, library: Arc<NoteLibrary>, id: String) -> Result<()> { self.library = Some((library, id)); self.refresh() }
+    pub fn belongs_to(&mut self, library: Arc<NoteLibrary>, id: String) -> Result<()> { self.library = Some((library, id)); self.refresh()?; self.hear_sync() }
+    /// The note may have changed or gone, elsewhere. False: it can't be shown just now (a word's being composed).
+    pub fn arrived(&mut self) -> Result<bool> {
+        let Some((library, id)) = self.library.clone() else { return Ok(true) };
+        let now: Option<Keys> = library.note(id.clone()).and_then(|n| serde_json::from_str(&n).ok());
+        let state = |k: &Keys| ["archivedAt", "trashedAt", "closed"].map(|s| k.get(s).is_some_and(|v| v != false));
+        // Closed, archived or trashed on another device, it's closed here too; one opened from the archive stays while it's there.
+        if now.as_ref().is_none_or(|n| state(n) != [false; 3] && state(n) != state(&self.keys)) {
+            // (With nothing written: it's all in the library, or gone.)
+            self.keep();
+            if now.is_none() { places::forget(&id); }
+            (self.library, self.closing) = (None, None);
+            sync::leave(&id);
+            self.close()?;
+            return Ok(true);
+        }
+        if !self.view.catch_up()? { return Ok(false); }
+        self.refresh()?;
+        Ok(true)
+    }
+    /// What the account says of the note: whether it can be changed, and who else is in it.
+    fn hear_sync(&mut self) -> Result<()> {
+        let Some(id) = self.id().map(String::from) else { return Ok(()) };
+        // (Where others are is in the note as it is now.)
+        self.view.catch_up()?;
+        let peers = sync::with(|s| { self.view.read_only = s.role(&id) == Some("viewer"); s.peers.get(&id).cloned().unwrap_or_default() });
+        peers::take(&mut self.view.others, &peers);
+        if peers::named(&self.view.others) { unsafe { SetTimer(Some(self.handle), NAMES, 100, None); } }
+        self.redraw();
+        Ok(())
+    }
+    /// Tells others in the note where this device's cursors are, if that's changed.
+    fn present(&mut self) {
+        let Some((_, id)) = &self.library else { return };
+        let number = sync::number();
+        if number == 0 { return; }
+        let now = Some((number, self.view.present()));
+        if now == self.presented { return; }
+        self.presented = now;
+        sync::present(id, self.presented.as_ref().unwrap().1.clone());
+    }
+    fn sync_shown(&self) -> Option<peers::Shown> { let id = self.id().filter(|_| self.front && !self.strip())?; sync::with(|s| peers::shown(s, id)) }
+    /// Whether a point's on the sync indicator.
+    fn on_sync(&self, x: f32, y: f32) -> bool {
+        let (w, h) = self.size();
+        self.sync_shown().is_some_and(|s| { let r = peers::place(&s, (w as f32 / self.scale, h as f32 / self.scale)); x >= r.left && x < r.right && y >= r.top && y < r.bottom })
+    }
     /// Shows the note's colour, font, size and title as they are now.
     pub fn refresh(&mut self) -> Result<()> {
         let mut name = self.title().map(String::from);
@@ -451,7 +506,7 @@ impl NoteWindow {
     fn show(&mut self, to: &ID2D1RenderTarget, w: i32) -> Result<()> {
         draw(&mut self.view, to)?;
         unsafe { to.BeginDraw(); }
-        let done = self.show_bar(to, w);
+        let done = peers::draw(&self.view, &self.gfx, to).and_then(|_| self.show_sync(to)).and_then(|_| self.show_bar(to, w));
         unsafe { to.EndDraw(None, None)?; }
         done?;
         let Some(link) = &self.link else { return Ok(()) };
@@ -473,6 +528,14 @@ impl NoteWindow {
         let done = link.draw(to);
         if let Some((x, y, h)) = link.caret() { pen.fill(rect(x as f32, y as f32, x as f32 + self.scale, (y + h) as f32), l.ink()); }
         unsafe { to.EndDraw(None, None)?; }
+        done
+    }
+    fn show_sync(&self, to: &ID2D1RenderTarget) -> Result<()> {
+        let Some(s) = self.sync_shown() else { return Ok(()) };
+        let (pen, (w, h)) = (Pen::new(to, self.scale)?, self.size());
+        pen.points(true);
+        let done = peers::draw_indicator(&self.gfx, &pen, &s, (w as f32 / self.scale, h as f32 / self.scale), self.view.look, self.over_sync);
+        pen.points(false);
         done
     }
     fn link_box(&self) -> D2D_RECT_F { rect(10.0, BAR, self.size().0 as f32 / self.scale - 10.0, BAR + 54.0) }
@@ -571,7 +634,14 @@ impl NoteWindow {
         };
         let done = |at: usize| vec![row("Uncheck All Items", Command::Checklist(at, Input::Checklist { at, op: ChecklistOp::UncheckDone }), true, false),
             row("Delete Checked Items", Command::Checklist(at, Input::Checklist { at, op: ChecklistOp::DeleteDone }), true, false)];
+        let syncing = || {
+            let Some(s) = self.id().and_then(|id| sync::with(|s| peers::shown(s, id))) else { return vec![] };
+            let mut rows: Vec<Row> = s.words.split("; ").map(|w| row(w, Command::Nothing, false, false)).collect();
+            rows.extend([Row::Line, row("Pause Syncing for This Note", Command::Pause, true, s.paused)]);
+            rows
+        };
         match ask {
+            Ask::Sync => syncing(),
             Ask::Checklist(at) => checklist(at),
             Ask::ChecklistDone(at) => done(at),
             Ask::Chip | Ask::Numbers | Ask::Follow | Ask::NewLink | Ask::Export => v.asked_object().map_or(vec![], |(_, o)| chip_rows(o, true)),
@@ -581,14 +651,20 @@ impl NoteWindow {
             Ask::Bar(Button::Color) => colors(),
             Ask::Bar(_) => {
                 let archived = self.has_key("archivedAt");
-                vec![
+                let sync = syncing();
+                let mut rows = vec![
                     row("New Note\tCtrl+N", Command::New, true, false), row("All Notes", Command::AllNotes, true, false), Row::Line,
-                    row("Set Title…\tF2", Command::Title, true, false), Row::More("Text Style", styles()), Row::More("Format", formats()), Row::More("Font", fonts()),
+                    row("Set Title…\tF2", Command::Title, !v.read_only, false), Row::More("Text Style", styles()), Row::More("Format", formats()), Row::More("Font", fonts()),
                     Row::More("Text Size", vec![row("Bigger\tCtrl+=", Command::Resize(1), true, false), row("Smaller\tCtrl+-", Command::Resize(-1), true, false), row("Reset\tCtrl+0", Command::Resize(0), true, false)]),
                     Row::More("Color", colors()), Row::Line,
                     row("Copy Link to This Note", Command::CopyLink { heading: false }, self.library.is_some(), false), row("Export…\tCtrl+E", Command::Export, self.library.is_some(), false), row("Show in File Explorer", Command::Reveal, self.library.is_some(), false), row("Star\tCtrl+Shift+S", Command::Star, !archived, self.has_key("starred")), row("Pin\tCtrl+Shift+P", Command::Pin, true, self.kept.pinned), row("Collapse\tCtrl+Shift+M", Command::Collapse, true, self.kept.collapsed), row("Archive\tCtrl+Shift+A", Command::Archive, true, archived), row("Move to Trash", Command::Trash, true, false), Row::Line,
                     row("Close\tCtrl+W", Command::Close, true, false),
-                ]
+                ];
+                if !sync.is_empty() {
+                    let at = rows.iter().position(|r| matches!(r, Row::Do(_, Command::CopyLink { .. }, ..))).unwrap_or(rows.len());
+                    rows.splice(at..at, [row("Share…", Command::Share, true, false), Row::More("Sync", sync)]);
+                }
+                rows
             }
             Ask::Menu(..) => {
                 let (table, only) = v.table_menu();
@@ -653,6 +729,9 @@ impl NoteWindow {
                 let to = match by { 0 => 14.0, 1 => SIZES.into_iter().find(|s| *s > now + 0.01).unwrap_or(now), _ => SIZES.into_iter().rev().find(|s| *s < now - 0.01).unwrap_or(now) };
                 if to == now { unsafe { let _ = MessageBeep(MB_OK); } } else { self.change(|n| { n.insert("fontSize".into(), to.into()); })? }
             }
+            Command::Share => if let Some(id) = self.id() { crate::app::please(&format!("share {id}")); },
+            Command::Pause => if let Some(id) = self.id() { sync::pause(id, sync::with(|s| !s.paused.contains(id))); },
+            Command::Nothing => {}
             Command::New => crate::app::please("new"),
             Command::Export => self.view.ask = Some(Ask::Export),
             Command::Reveal => if let Some(id) = self.id() { crate::app::please(&format!("show {id}")); },
@@ -733,6 +812,7 @@ impl NoteWindow {
     fn menu_place(&self, ask: Ask) -> POINT {
         let mut at = match ask {
             Ask::Menu(x, y) if (x, y) != (-1, -1) => return POINT { x, y },
+            Ask::Sync => { let (w, h) = self.size(); POINT { x: w - (150.0 * self.scale) as i32, y: h - (30.0 * self.scale) as i32 } }
             // From the keyboard: under the caret.
             Ask::Menu(..) => { let (x, y, h) = self.view.caret_place(); POINT { x, y: y + h } }
             Ask::Bar(b) => return self.button_place(b).map_or(POINT::default(), |r| POINT { x: r.left, y: r.bottom + 2 }),
@@ -773,6 +853,8 @@ impl NoteWindow {
                 Some(LRESULT(1))
             }
             WM_TIMER if w.0 == REST => { self.rested(); DONE }
+            WM_TIMER if w.0 == NAMES => { if !peers::named(&self.view.others) { unsafe { let _ = KillTimer(Some(self.handle), NAMES); } } self.redraw(); DONE }
+            sync::CHANGED => { self.hear_sync()?; DONE }
             WM_KEYDOWN | WM_SYSKEYDOWN => {
                 let m = mods();
                 let key = VIRTUAL_KEY(w.0 as u16);
@@ -860,6 +942,7 @@ impl NoteWindow {
                     self.end_link(false)?;
                 }
                 self.focus_bar(None)?;
+                if self.on_sync(x, y) { self.sync_pressed = true; unsafe { SetCapture(self.handle); } return Ok(DONE); }
                 if y < BAR { self.pressed = self.button_at(x, y); if self.pressed.is_some() { unsafe { SetCapture(self.handle); } } return Ok(DONE); }
                 let now = unsafe { GetMessageTime() } as u32;
                 let near = |(when, a, b): (u32, i32, i32)| unsafe { now.wrapping_sub(when) < GetDoubleClickTime() && (a - px).abs() <= GetSystemMetrics(SM_CXDOUBLECLK) && (b - py).abs() <= GetSystemMetrics(SM_CYDOUBLECLK) };
@@ -872,6 +955,13 @@ impl NoteWindow {
             }
             WM_LBUTTONUP => {
                 let (x, y) = at();
+                if std::mem::take(&mut self.sync_pressed) {
+                    unsafe { let _ = ReleaseCapture(); }
+                    if self.on_sync(x as f32 / self.scale, y as f32 / self.scale) {
+                        if self.sync_shown().is_some_and(|s| !s.people.is_empty()) { self.view.ask = Some(Ask::Sync); } else { self.command(Command::Pause)?; }
+                    }
+                    return Ok(DONE);
+                }
                 if let Some(b) = self.pressed.take() {
                     unsafe { let _ = ReleaseCapture(); }
                     if self.button_at(x as f32 / self.scale, y as f32 / self.scale) == Some(b) { self.press(b)?; }
@@ -884,6 +974,7 @@ impl NoteWindow {
                 DONE
             }
             WM_NCMOUSEMOVE | WM_NCMOUSELEAVE | WM_MOUSELEAVE => {
+                self.over_sync = false;
                 self.look_for_pointer();
                 if message == WM_NCMOUSEMOVE { self.tell_when_gone(TME_LEAVE | TME_NONCLIENT); }
                 None
@@ -891,6 +982,8 @@ impl NoteWindow {
             WM_NCLBUTTONDBLCLK if w.0 == HTCAPTION as usize => { self.command(Command::Title)?; DONE }
             PRESS => { if let Some(b) = Button::ALL.get(w.0) { self.press(*b)?; } DONE }
             WM_ACTIVATE => {
+                self.front = w.0 & 0xFFFF != 0;
+                self.redraw();
                 match w.0 as u32 & 0xFFFF {
                     0 => (self.held, self.shut_under) = (false, false),
                     // Come to without a click (Alt+Tab, the taskbar, All Notes), a strip opens.
@@ -904,7 +997,9 @@ impl NoteWindow {
                 let (x, y) = at();
                 self.look_for_pointer();
                 self.tell_when_gone(TME_LEAVE);
-                if self.pressed.is_some() { return Ok(DONE); }
+                if self.pressed.is_some() || self.sync_pressed { return Ok(DONE); }
+                let over = self.on_sync(x as f32 / self.scale, y as f32 / self.scale);
+                if over != self.over_sync { self.over_sync = over; self.redraw(); }
                 match &self.link { Some(link) => { link.send(message, w.0, l.0); } None => self.view.moved(x as f32 / self.scale, y as f32 / self.scale, &mods())? }
                 self.redraw();
                 DONE
@@ -945,7 +1040,7 @@ impl NoteWindow {
                     GetCursorPos(&mut p)?;
                     let _ = ScreenToClient(self.handle, &mut p);
                     let (x, y) = (p.x as f32 / self.scale, p.y as f32 / self.scale);
-                    SetCursor(LoadCursorW(None, if y < BAR { IDC_ARROW } else if self.view.is_link(x, y) { IDC_HAND } else { self.view.table_cursor(x, y).unwrap_or(if self.view.is_text(x, y) { IDC_IBEAM } else { IDC_ARROW }) }).ok());
+                    SetCursor(LoadCursorW(None, if y < BAR { IDC_ARROW } else if self.on_sync(x, y) { IDC_HAND } else if self.view.is_link(x, y) { IDC_HAND } else { self.view.table_cursor(x, y).unwrap_or(if self.view.is_text(x, y) { IDC_IBEAM } else { IDC_ARROW }) }).ok());
                 }
                 Some(LRESULT(1))
             }
@@ -987,7 +1082,7 @@ impl NoteWindow {
                 if self.access.is_none() { self.access = Some(self.view.automation()?); }
                 Some(unsafe { UiaReturnRawElementProvider(self.handle, w, l, self.access.as_ref()) })
             }
-            WM_DESTROY => { self.keep(); if let Some(f) = self.closing.take() { f(); } self.view.let_go(); DONE }
+            WM_DESTROY => { if let Some(id) = self.id() { sync::leave(id); } self.keep(); if let Some(f) = self.closing.take() { f(); } self.view.let_go(); DONE }
             _ => None,
         })
     }
@@ -1201,6 +1296,7 @@ extern "system" fn procedure(handle: HWND, message: u32, w: WPARAM, l: LPARAM) -
                 Ok(out) => done = out,
                 Err(e) => eprintln!("Goby: message {message:#x}: {e}"),
             }
+            if !matches!(message, WM_PAINT | WM_ERASEBKGND | WM_NCHITTEST | WM_SETCURSOR | WM_GETOBJECT | WM_NCMOUSEMOVE | WM_DESTROY | WM_NCDESTROY | WM_CLOSE) { it.present(); }
             let v = &mut it.view;
             let inner = v.editing().map(|c| (c.ask.take(), c.say.take())).unwrap_or_default();
             ask = v.ask.take().or(inner.0);

@@ -20,7 +20,8 @@ use windows::Win32::Graphics::DirectWrite::IDWriteTextLayout;
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Threading::GetCurrentThreadId;
-use windows::Win32::UI::Shell::SHCreateMemStream;
+use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, SHCreateMemStream, SIGDN_FILESYSPATH};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
@@ -112,6 +113,23 @@ pub fn picture(gfx: &Gfx, pen: &Pen, icon: &str, r: D2D_RECT_F) -> bool {
     true
 }
 
+/// Someone's photo, by its path on the server, in a circle. False: it isn't a picture.
+pub fn round_picture(gfx: &Gfx, pen: &Pen, (path, bytes): (&str, &[u8]), (x, y): (f32, f32), radius: f32) -> bool {
+    let key = std::hash::BuildHasherDefault::<std::hash::DefaultHasher>::default().hash_one(path);
+    let Some(known) = KNOWN.with_borrow_mut(|k| k.icons.entry(key).or_insert_with(|| decoded(&gfx.wic, bytes).ok()).clone()) else { return false };
+    let draw = || -> Result<()> { unsafe {
+        let drawn = pen.to.CreateBitmapFromWicBitmap(&known, None)?;
+        let size = drawn.GetSize();
+        let by = radius * 2.0 / size.width.min(size.height).max(1.0);
+        let how = D2D1_BITMAP_BRUSH_PROPERTIES { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR };
+        let place = D2D1_BRUSH_PROPERTIES { opacity: 1.0, transform: windows_numerics::Matrix3x2 { M11: by, M12: 0.0, M21: 0.0, M22: by, M31: x - size.width * by / 2.0, M32: y - size.height * by / 2.0 } };
+        let brush = pen.to.CreateBitmapBrush(&drawn, Some(&how), Some(&place))?;
+        pen.to.FillEllipse(&D2D1_ELLIPSE { point: windows_numerics::Vector2 { X: x, Y: y }, radiusX: radius, radiusY: radius }, &brush);
+        Ok(())
+    } };
+    draw().is_ok()
+}
+
 /// A picture's biggest size (an `.ico` has several), as Direct2D takes it.
 fn decoded(wic: &IWICImagingFactory, bytes: &[u8]) -> Result<IWICFormatConverter> {
     unsafe {
@@ -124,22 +142,44 @@ fn decoded(wic: &IWICImagingFactory, bytes: &[u8]) -> Result<IWICFormatConverter
         Ok(out)
     }
 }
+/// A picture someone picks, whatever's in it; none, if they don't.
+pub fn pick(over: HWND, title: PCWSTR) -> Result<Option<Vec<u8>>> {
+    unsafe {
+        let ask: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+        ask.SetTitle(title)?;
+        ask.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Pictures"), pszSpec: w!("*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.ico;*.webp;*.heic;*.tif;*.tiff") }])?;
+        // (Put away with Cancel or Esc.)
+        if ask.Show(Some(over)).is_err() { return Ok(None); }
+        let name = ask.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+        let path = name.to_string();
+        CoTaskMemFree(Some(name.0 as *const _));
+        Ok(Some(std::fs::read(path.map_err(|_| E_FAIL)?).map_err(|_| E_FAIL)?))
+    }
+}
 /// Any picture Windows can read as an icon: a PNG, at most 64 pixels a side, on a clear square.
-pub fn icon_from(wic: &IWICImagingFactory, bytes: &[u8]) -> Result<Vec<u8>> {
+pub fn icon_from(wic: &IWICImagingFactory, bytes: &[u8]) -> Result<Vec<u8>> { square(wic, bytes, SIDE, false) }
+/// A picture as a square PNG, `side` pixels at most: all of it on a clear one, or (`fill`) as much of its middle as fills one.
+// shortcut: a camera's note of which way up it was isn't looked at, so some phones' photos are on their side; use IWICBitmapFlipRotator if they come up.
+pub fn square(wic: &IWICImagingFactory, bytes: &[u8], side: u32, fill: bool) -> Result<Vec<u8>> {
     unsafe {
         let whole = decoded(wic, bytes)?;
         let (mut w, mut h) = (0, 0);
         whole.GetSize(&mut w, &mut h)?;
         // (A picture this big isn't an icon, and would take a lot of memory.)
         if w == 0 || h == 0 || w > 8192 || h > 8192 { return Err(E_FAIL.into()); }
-        let by = (SIDE as f32 / w.max(h) as f32).min(1.0);
+        let by = (side as f32 / if fill { w.min(h) } else { w.max(h) } as f32).min(1.0);
         let (sw, sh) = (((w as f32 * by).round() as u32).max(1), ((h as f32 * by).round() as u32).max(1));
         let small = wic.CreateBitmapScaler()?;
         small.Initialize(&whole, sw, sh, WICBitmapInterpolationModeFant)?;
-        let side = sw.max(sh) as usize;
+        let side = if fill { sw.min(sh) } else { sw.max(sh) } as usize;
         let mut pixels = vec![0u8; side * side * 4];
-        let from = ((side - sh as usize) / 2 * side + (side - sw as usize) / 2) * 4;
-        small.CopyPixels(std::ptr::null(), side as u32 * 4, &mut pixels[from..])?;
+        if fill {
+            let middle = WICRect { X: (sw as usize - side) as i32 / 2, Y: (sh as usize - side) as i32 / 2, Width: side as i32, Height: side as i32 };
+            small.CopyPixels(&middle, side as u32 * 4, &mut pixels)?;
+        } else {
+            let from = ((side - sh as usize) / 2 * side + (side - sw as usize) / 2) * 4;
+            small.CopyPixels(std::ptr::null(), side as u32 * 4, &mut pixels[from..])?;
+        }
         // (PNGs hold colors that aren't multiplied by how solid they are.)
         for p in pixels.chunks_exact_mut(4) { let a = p[3] as u32; if a > 0 { for c in &mut p[..3] { *c = (*c as u32 * 255 / a).min(255) as u8; } } }
         let made = wic.CreateBitmapFromMemory(side as u32, side as u32, &GUID_WICPixelFormat32bppBGRA, side as u32 * 4, &pixels)?;

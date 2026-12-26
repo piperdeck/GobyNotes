@@ -11,7 +11,8 @@ use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
-const SECTIONS: [&str; 5] = ["General", "Appearance", "Widgets", "Lists and Dates", "Export"];
+const SECTIONS: [&str; 6] = ["General", "Appearance", "Widgets", "Lists and Dates", "Sync", "Export"];
+const SYNC: usize = 4;
 /// The keys whose controls are a menu of names, by what each name stands for.
 const THEMES: [(&str, &str); 3] = [("system", "Match Windows"), ("light", "Light"), ("dark", "Dark")];
 pub(crate) const STYLES: [(&str, &str); 5] = [("numbers", "1, 2, 3"), ("upperRoman", "I, II, III"), ("lowerRoman", "i, ii, iii"), ("upperLetters", "A, B, C"), ("lowerLetters", "a, b, c")];
@@ -39,7 +40,7 @@ pub(crate) fn backgrounds(at: usize) -> Control {
     Control::Choice { all: BACKGROUNDS.iter().enumerate().map(|(n, name)| (name.to_string(), Some(n.checked_sub(1).map_or(0x8E8E93, |n| WIDGET_COLORS[n])))).collect(), at }
 }
 
-struct Settings { families: Vec<String>, fixed: Vec<String> }
+struct Settings { gfx: Rc<Gfx>, families: Vec<String>, fixed: Vec<String> }
 
 impl Settings {
     fn general(&self) -> Vec<Row> {
@@ -141,8 +142,10 @@ fn choose_styles(window: HWND) -> Result<Option<String>> {
 impl Source for Settings {
     fn title(&self, _: usize) -> String { "Goby Settings".into() }
     fn sections(&self) -> Vec<&'static str> { SECTIONS.into() }
-    fn rows(&self, section: usize) -> Vec<Row> { match section { 0 => self.general(), 1 => self.appearance(), 2 => self.widgets(), 3 => self.lists(), _ => self.export() } }
+    fn rows(&self, section: usize) -> Vec<Row> { match section { 0 => self.general(), 1 => self.appearance(), 2 => self.widgets(), 3 => self.lists(), SYNC => crate::sync_form::rows(), _ => self.export() } }
+    fn closed(&self, _: bool) { crate::sync_form::closed(); }
     fn act(&self, id: &str, value: Value, window: HWND) -> Next {
+        if let Some(id) = id.strip_prefix("sync ") { crate::sync_form::act(id, value, window, &self.gfx); return Next::Stay; }
         let (what, name) = id.split_once(' ').unwrap_or((id, ""));
         match (what, value) {
             ("pair", Value::On(on)) => {
@@ -216,7 +219,7 @@ fn families(gfx: &Gfx) -> Result<(Vec<String>, Vec<String>)> {
     }
 }
 
-pub fn source(gfx: &Gfx) -> Result<Rc<dyn Source>> { let (families, fixed) = families(gfx)?; Ok(Rc::new(Settings { families, fixed })) }
+pub fn source(gfx: &Rc<Gfx>) -> Result<Rc<dyn Source>> { let (families, fixed) = families(gfx)?; Ok(Rc::new(Settings { gfx: gfx.clone(), families, fixed })) }
 
 /// The one window, in front.
 pub fn open(gfx: Rc<Gfx>, dark: Option<bool>) -> Result<Rc<RefCell<Form>>> {
