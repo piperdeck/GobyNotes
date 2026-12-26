@@ -8,7 +8,6 @@ import android.widget.Toast
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -21,8 +20,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SegmentedButton
@@ -79,9 +76,7 @@ fun ImageSheet(editor: NoteEditText, span: ObjectSpan, dismiss: () -> Unit) {
     ModalBottomSheet(dismiss) {
         Column(Modifier.padding(bottom = 24.dp)) {
             Text("Image", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
-            @Composable fun item(label: String, action: () -> Unit) = ListItem(headlineContent = { Text(label) },
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent), modifier = Modifier.clickable(onClick = action))
-            if (image.double("maxWidth") != null) item("Fill width") { change(image.with("maxWidth" to null)) }
+            if (image.double("maxWidth") != null) SheetItem("Fill width") { change(image.with("maxWidth" to null)) }
             Text("Alignment", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 24.dp, top = 8.dp, bottom = 8.dp))
             val alignments = listOf("left" to "Left", "center" to "Center", "right" to "Right")
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
@@ -98,11 +93,11 @@ fun ImageSheet(editor: NoteEditText, span: ObjectSpan, dismiss: () -> Unit) {
                 }
             }
             HorizontalDivider(Modifier.padding(top = 8.dp))
-            item("Crop…") { cropping = true }
-            if (image.obj("crop") != null) item("Remove crop") { change(image.with("crop" to null)) }
-            item("Share") { shareFile(context, file, mime(file)) { Library.shared.imageFile(file).copyTo(it) }; dismiss() }
-            item("Save to device") { saveImage(context, file); dismiss() }
-            item("Delete") { editor.remove(span); dismiss() }
+            SheetItem("Crop…") { cropping = true }
+            if (image.obj("crop") != null) SheetItem("Remove crop") { change(image.with("crop" to null)) }
+            SheetItem("Share") { shareFile(context, file, mime(file)) { Library.shared.imageFile(file).copyTo(it) }; dismiss() }
+            SheetItem("Save to device") { saveImage(context, file); dismiss() }
+            SheetItem("Delete") { editor.remove(span); dismiss() }
         }
     }
 }

@@ -149,10 +149,7 @@ object CodeParser {
 object HeadingParser {
     const val MAX_LEVEL = 6
 
-    /** The heading level (1…6) of a paragraph, or 0. List items are never headings. */
-    @Suppress("UNUSED_PARAMETER")
-    fun level(s: CharSequence, prefix: LinePrefix): Int = prefix.heading
-
+    /** The heading level (1…6) that the marks at the start of `start until end` spell, or 0. */
     fun level(s: CharSequence, start: Int, end: Int): Int {
         var i = start
         while (i < end && s[i] == '#') i++

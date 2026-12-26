@@ -78,6 +78,7 @@ import app.gobynotes.android.format.Span
 import app.gobynotes.android.format.Styled
 import app.gobynotes.android.format.TableModel
 import app.gobynotes.android.format.double
+import app.gobynotes.android.format.int
 import app.gobynotes.android.format.json
 import app.gobynotes.android.format.str
 import kotlinx.serialization.json.JsonArray
@@ -186,8 +187,8 @@ fun TableEditor(note: NoteEditText, span: ObjectSpan, settings: AppSettings, don
                         item("Move column left", column > 0) { change(TableEdit.MoveColumn(column.toUInt(), (column - 1).toUInt()), c = column - 1) }
                         item("Move column right", column < columns - 1) { change(TableEdit.MoveColumn(column.toUInt(), (column + 1).toUInt()), c = column + 1) }
                         HorizontalDivider()
-                        val frozenRows = (table["frozenRows"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
-                        val frozenColumns = (table["frozenColumns"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
+                        val frozenRows = table.int("frozenRows") ?: 0
+                        val frozenColumns = table.int("frozenColumns") ?: 0
                         if (frozenRows > 0) item("Unfreeze rows") { change(TableEdit.FreezeRows(0u)) }
                         if (row < 3 && row < rows - 1) item("Freeze rows up to this one") { change(TableEdit.FreezeRows((row + 1).toUInt())) }
                         if (frozenColumns > 0) item("Unfreeze columns") { change(TableEdit.FreezeColumns(0u)) }
@@ -210,8 +211,8 @@ fun TableEditor(note: NoteEditText, span: ObjectSpan, settings: AppSettings, don
                 val cells = TableModel.cells(table)
                 val widths = table["columnWidths"] as? JsonArray
                 val heights = table["rowHeights"] as? JsonArray
-                val frozenRows = (table["frozenRows"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
-                val frozenColumns = (table["frozenColumns"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
+                val frozenRows = table.int("frozenRows") ?: 0
+                val frozenColumns = table.int("frozenColumns") ?: 0
                 Column(Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
                     cells.forEachIndexed { r, cellsInRow ->
                         // Every cell in a row as tall as the tallest.

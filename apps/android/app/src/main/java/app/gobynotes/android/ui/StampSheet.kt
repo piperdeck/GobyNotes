@@ -2,7 +2,6 @@ package app.gobynotes.android.ui
 
 import android.content.ClipData
 import android.content.ClipboardManager
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
@@ -10,9 +9,6 @@ import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
-import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -60,13 +56,12 @@ fun StampSheet(editor: NoteEditText, span: ObjectSpan, format: StampFormat, dism
 
     if (picker == null) ModalBottomSheet(dismiss) {
         Text(stampDisplay(date, kind), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
-        @Composable fun item(label: String, action: () -> Unit) = ListItem(headlineContent = { Text(label) }, colors = ListItemDefaults.colors(containerColor = Color.Transparent), modifier = Modifier.clickable(onClick = action))
-        item("Change date…") { picker = "date" }
-        if (kind == "now") item("Change time…") { picker = "time" }
-        item(if (kind == "now") "Set to now" else "Set to today") { set(date = Instant.now()); dismiss() }
+        SheetItem("Change date…") { picker = "date" }
+        if (kind == "now") SheetItem("Change time…") { picker = "time" }
+        SheetItem(if (kind == "now") "Set to now" else "Set to today") { set(date = Instant.now()); dismiss() }
         HorizontalDivider()
-        item(if (kind == "now") "Change to :today (date only)" else "Change to :now (date and time)") { set(kind = if (kind == "now") "today" else "now"); dismiss() }
-        item("Copy as text") {
+        SheetItem(if (kind == "now") "Change to :today (date only)" else "Change to :now (date and time)") { set(kind = if (kind == "now") "today" else "now"); dismiss() }
+        SheetItem("Copy as text") {
             context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Date", "[" + format.string(date, kind) + "]"))
             dismiss()
         }

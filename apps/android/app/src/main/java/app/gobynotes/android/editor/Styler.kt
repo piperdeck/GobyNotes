@@ -15,6 +15,8 @@ import android.text.style.StyleSpan
 import android.text.style.TabStopSpan
 import android.text.style.TypefaceSpan
 import android.graphics.Typeface
+import app.gobynotes.android.format.NumberedLists
+import app.gobynotes.android.format.TableModel
 import app.gobynotes.android.format.CodeParser
 import app.gobynotes.android.format.HeadingParser
 import app.gobynotes.android.format.LineParser
@@ -24,7 +26,6 @@ import app.gobynotes.android.format.Obj
 import app.gobynotes.android.format.WidgetEngine
 import uniffi.goby_core.OpenNote
 import uniffi.goby_core.TextSpan
-import app.gobynotes.android.format.array
 import app.gobynotes.android.format.obj
 import app.gobynotes.android.format.paragraphs
 import app.gobynotes.android.format.paragraphRange
@@ -206,11 +207,11 @@ object Styler {
         val paras = paragraphs(text.toString())
         val objects = s.getSpans(0, s.length, ObjectSpan::class.java)
         objects.forEach { it.renderer = renderer }
-        val labels = core.numbering(NoteContent.numberDefaults, emptyList()).associate { (it.location + it.indent).toInt() to it.label }
+        val labels = core.numbering(NumberedLists.coreDefaults, emptyList()).associate { (it.location + it.indent).toInt() to it.label }
 
         // What the widgets show, and math's answers.
         val widgets = objects.mapNotNull { o -> (o.obj as? Obj.Widget)?.json?.let { s.getSpanStart(o) to it } }.toMap()
-        val tables = objects.mapNotNull { o -> (o.obj as? Obj.Table)?.json?.let { s.getSpanStart(o) to cells(it) } }.toMap()
+        val tables = objects.mapNotNull { o -> (o.obj as? Obj.Table)?.json?.let { s.getSpanStart(o) to TableModel.cells(it) } }.toMap()
         // A checklist widget's line folds only its Done, which its view shows.
         val checklists = objects.filter { it.obj.isChecklist }.map { NoteContent.lineStart(s, s.getSpanStart(it)) }.toSet()
         val foldedLines = s.getSpans(0, s.length, PlaceMark::class.java).filter { it.key == "collapsed" }.map { s.getSpanStart(it) }.toSet()
@@ -405,8 +406,4 @@ object Styler {
         }
         return out
     }
-
-    /** A table's cells' text, row by row. */
-    fun cells(table: kotlinx.serialization.json.JsonObject): List<List<String>> =
-        table.array("cells")?.map { row -> (row as? kotlinx.serialization.json.JsonArray)?.map { (it as? kotlinx.serialization.json.JsonPrimitive)?.content ?: "" } ?: emptyList() } ?: emptyList()
 }

@@ -5,6 +5,7 @@ import app.gobynotes.android.format.json
 import app.gobynotes.android.format.LineParser
 import app.gobynotes.android.format.Marker
 import app.gobynotes.android.format.Markdown
+import app.gobynotes.android.format.commonEnds
 import app.gobynotes.android.format.keptOffset
 import app.gobynotes.android.format.retype
 import app.gobynotes.android.sync.LibraryHost
@@ -52,6 +53,15 @@ class SyncTest {
         assertEquals(5, keptOffset(old, "Hello there, world", 5))
         assertEquals(15, keptOffset(old, "Hello, my world", 11))
         assertEquals(5, keptOffset(old, "Hello", 8))
+    }
+
+    @Test fun whatChangedIsNeverHalfACharacter() {
+        assertEquals(5 to 6, commonEnds("Hello world", "Hello, my world"))
+        // All of what's shared is the start's; the end has only what's left.
+        assertEquals(2 to 0, commonEnds("aa", "aaa"))
+        // Two emoji that share half of their pair: the whole of each is what changed.
+        assertEquals(1 to 1, commonEnds("a\uD83D\uDE00b", "a\uD83D\uDE01b"))
+        assertEquals(1 to 1, commonEnds("a\uD83D\uDE00b", "a\uD83C\uDE00b"))
     }
 
     @Test fun aNoteInMemoryIsItsFilesText() {

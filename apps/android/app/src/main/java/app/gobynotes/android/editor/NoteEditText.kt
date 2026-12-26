@@ -17,8 +17,8 @@ import uniffi.goby_core.TextSpan
 import uniffi.goby_core.WidgetAlias
 import uniffi.goby_core.WidgetInput
 import app.gobynotes.android.format.Retype
+import app.gobynotes.android.format.commonEnds
 import app.gobynotes.android.format.shiftedOffset
-
 import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -485,7 +485,7 @@ class NoteEditText(context: Context) : EditText(context) {
         core.setStyles(NoteContent.paragraphStyles(e, changed))
     }
 
-    private val debuggable get() = context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+    private val debuggable = context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
     private fun miss(what: String) { coreMismatches += what; android.util.Log.w("Goby", "core mismatch: $what") }
 
     /**
@@ -543,7 +543,7 @@ class NoteEditText(context: Context) : EditText(context) {
         val folded = renderer.folded
         paragraphs(s).mapNotNull { p ->
             if (p.length <= 0 || code(p.location) || folded.any { p.location >= it.location && p.location < it.end }) return@mapNotNull null
-            HeadingParser.level(s, LineParser.parse(s, p)).takeIf { it > 0 }?.let { p.location to it }
+            LineParser.parse(s, p).heading.takeIf { it > 0 }?.let { p.location to it }
         }
     }.also { headings = it }
 
@@ -622,7 +622,7 @@ class NoteEditText(context: Context) : EditText(context) {
 
     /** Makes one of the core's changes to the text. */
     private fun make(e: Editable, c: TextChange) {
-        if (tracing) trace("core: at ${c.location} ${c.length} → ${c.text.replace("\n", "⏎")} lines ${c.lines.map { "${it.style}${if (it.folded) " folded" else ""}" }}")
+        if (debuggable) trace("core: at ${c.location} ${c.length} → ${c.text.replace("\n", "⏎")} lines ${c.lines.map { "${it.style}${if (it.folded) " folded" else ""}" }}")
         val at = c.location.toInt()
         if (takeChecklist(e, at, c)) return
         if (c.length > 0u || c.text.isNotEmpty()) e.replace(at, at + c.length.toInt(), c.text)
@@ -721,17 +721,21 @@ class NoteEditText(context: Context) : EditText(context) {
     /** The view's text from `a` to `b` as a note, for the core: its characters, formatting and objects. */
     private fun fragment(e: Spanned, a: Int, b: Int): String = NoteContent.fragment(if (a == 0 && b == coreLength(e)) e else SpannableStringBuilder(e, a, b))
 
+    /** A copy of a character's own span, its formatting or its object; null for any other. */
+    private fun copied(span: Any): Any? = when (span) {
+        is ObjectSpan -> objectSpan(span.obj)
+        is BoldMark -> BoldMark()
+        is ItalicMark -> ItalicMark()
+        is StrikeMark -> StrikeMark()
+        is HighlightMark -> HighlightMark(span.color, highlightColor(span.color))
+        else -> null
+    }
+
     /** The note's own spans from `a` to `b` (formatting, objects, lines' styles and marks), copied, over its text. */
     private fun noteSpans(s: Spanned, a: Int, b: Int): SpannableStringBuilder {
         val copy = SpannableStringBuilder(s.subSequence(a, b).toString())
         for (span in s.getSpans(a, b, Any::class.java)) {
-            val kept: Any = when (span) {
-                is ObjectSpan -> objectSpan(span.obj)
-                is BoldMark -> BoldMark(); is ItalicMark -> ItalicMark(); is StrikeMark -> StrikeMark()
-                is HighlightMark -> HighlightMark(span.color, highlightColor(span.color))
-                is LineStyleMark, is PlaceMark -> span
-                else -> continue
-            }
+            val kept = if (span is LineStyleMark || span is PlaceMark) span else copied(span) ?: continue
             val x = maxOf(s.getSpanStart(span), a) - a
             val y = minOf(s.getSpanEnd(span), b) - a
             if (span is PlaceMark) { if (x < b - a) copy.setSpan(kept, x, x, Spanned.SPAN_MARK_MARK); continue }
@@ -765,10 +769,7 @@ class NoteEditText(context: Context) : EditText(context) {
         applying = true
         try { change(); NoteContent.tidyTrailer(e) } finally { applying = false }
         val now = e.substring(0, coreLength(e))
-        var a = 0
-        while (a < was.length && a < now.length && was[a] == now[a]) a++
-        var z = 0
-        while (z < was.length - a && z < now.length - a && was[was.length - 1 - z] == now[now.length - 1 - z]) z++
+        val (a, z) = commonEnds(was, now)
         var start = a; var end = now.length - z
         for (i in also().filter { it in 0 until now.length }) { start = minOf(start, i); end = maxOf(end, i + 1) }
         recordEdit(start, end - start + (was.length - now.length), end - start, before)
@@ -796,13 +797,7 @@ class NoteEditText(context: Context) : EditText(context) {
         val ed = editor ?: return
         val new = e.substring(start, start + count)
         val old = k.old
-        var a = 0
-        while (a < old.length && a < new.length && old[a] == new[a]) a++
-        var z = 0
-        while (z < old.length - a && z < new.length - a && old[old.length - 1 - z] == new[new.length - 1 - z]) z++
-        // Never half a surrogate pair.
-        if (a > 0 && Character.isHighSurrogate(old[a - 1])) a--
-        if (z > 0 && Character.isLowSurrogate(old[old.length - z])) z--
+        val (a, z) = commonEnds(old, new)
         val r = Span(start + a, old.length - a - z)
         val t = new.substring(a, new.length - z)
         val now = android.os.SystemClock.uptimeMillis()
@@ -867,14 +862,9 @@ class NoteEditText(context: Context) : EditText(context) {
         for (o in e.getSpans(to, to + n, ObjectSpan::class.java)) if (e.getSpanStart(o) in to until to + n) e.removeSpan(o)
         val s = k.spans
         for (span in s.getSpans(from, from + n, Any::class.java)) {
-            if (span is LineStyleMark || span is PlaceMark) continue
             val x = maxOf(s.getSpanStart(span), from); val y = minOf(s.getSpanEnd(span), from + n)
             if (y <= x) continue
-            val copy: Any = when (span) {
-                is ObjectSpan -> objectSpan(span.obj); is BoldMark -> BoldMark(); is ItalicMark -> ItalicMark(); is StrikeMark -> StrikeMark()
-                is HighlightMark -> HighlightMark(span.color, highlightColor(span.color)); else -> continue
-            }
-            e.setSpan(copy, to + x - from, to + y - from, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            e.setSpan(copied(span) ?: continue, to + x - from, to + y - from, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
     }
 
@@ -1018,7 +1008,7 @@ class NoteEditText(context: Context) : EditText(context) {
             val sorted = spans.sortedBy { e.getSpanStart(it) }
             return sorted.zipWithNext().none { (a, b) -> e.getSpanStart(b) <= e.getSpanEnd(a) && (same(a, b) || e.getSpanStart(b) < e.getSpanEnd(a)) }
         }
-        for (kind in kotlin.collections.listOf(BoldMark::class.java, ItalicMark::class.java, StrikeMark::class.java)) {
+        for (kind in listOf(BoldMark::class.java, ItalicMark::class.java, StrikeMark::class.java)) {
             val spans = e.getSpans(0, e.length, kind)
             if (spans.size < 2 || separate(spans)) continue
             val on = BooleanArray(e.length)
@@ -1029,15 +1019,7 @@ class NoteEditText(context: Context) : EditText(context) {
         if (highlights.size > 1 && !separate(highlights) { a, b -> (a as HighlightMark).color == (b as HighlightMark).color }) {
             val colors = arrayOfNulls<String>(e.length)
             for (h in highlights) { for (i in e.getSpanStart(h) until e.getSpanEnd(h)) colors[i] = h.color; e.removeSpan(h) }
-            var i = 0
-            while (i < colors.size) {
-                val c = colors[i]
-                if (c == null) { i++; continue }
-                var j = i
-                while (j < colors.size && colors[j] == c) j++
-                e.setSpan(HighlightMark(c, highlightColor(c)), i, j, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                i = j
-            }
+            for ((a, b, color) in NoteContent.valueRuns(colors.size) { colors[it] }) e.setSpan(HighlightMark(color, highlightColor(color)), a, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
     }
 
@@ -1047,9 +1029,8 @@ class NoteEditText(context: Context) : EditText(context) {
             val a = e.getSpanStart(s); val b = e.getSpanEnd(s)
             if (b <= start || a >= end) continue
             e.removeSpan(s)
-            val make = { if (s is HighlightMark) HighlightMark(s.color, highlightColor(s.color)) else s.javaClass.getDeclaredConstructor().newInstance() }
-            if (a < start) e.setSpan(make(), a, start, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            if (b > end) e.setSpan(make(), end, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (a < start) e.setSpan(copied(s), a, start, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (b > end) e.setSpan(copied(s), end, b, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
     }
 
@@ -1312,6 +1293,8 @@ class NoteEditText(context: Context) : EditText(context) {
     /** When the newest clip this note has seen was made, so only newer copies are written. */
     private var lastClip = -1L
 
+    private fun pasteWidgets(): List<ObjectSpan> = text?.let { e -> e.getSpans(0, e.length, ObjectSpan::class.java).filter { (it.obj as? Obj.Widget)?.json?.str("kind") == "paste" } }.orEmpty()
+
     /** Notes the clip on the clipboard now as seen: what was copied before the note opened isn't written. */
     fun markClipboardSeen() {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -1324,8 +1307,7 @@ class NoteEditText(context: Context) : EditText(context) {
      */
     fun checkClipboard() {
         if (readOnly) return
-        val e = text ?: return
-        val pasteWidgets = e.getSpans(0, e.length, ObjectSpan::class.java).filter { (it.obj as? Obj.Widget)?.json?.str("kind") == "paste" }
+        val pasteWidgets = pasteWidgets()
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val description = runCatching { cm.primaryClipDescription }.getOrNull() ?: return
         if (description.timestamp <= lastClip) return
@@ -1338,8 +1320,7 @@ class NoteEditText(context: Context) : EditText(context) {
     }
 
     /** Writes `raw`, copied, into each of `pasteWidgets`. One undoable step. */
-    internal fun writeCopied(raw: String, pasteWidgets: List<ObjectSpan> = text!!.let { e ->
-        e.getSpans(0, e.length, ObjectSpan::class.java).filter { (it.obj as? Obj.Widget)?.json?.str("kind") == "paste" } }) {
+    internal fun writeCopied(raw: String, pasteWidgets: List<ObjectSpan> = pasteWidgets()) {
         val e = text!!
         val links = ArrayList<Obj.Link>()
         viewEdit(also = { pasteWidgets.map { e.getSpanStart(it) } }) {
@@ -1418,7 +1399,7 @@ class NoteEditText(context: Context) : EditText(context) {
             keyCode == android.view.KeyEvent.KEYCODE_C && alt -> toggleCode()
             keyCode == android.view.KeyEvent.KEYCODE_BACKSLASH -> clearFormatting()
             keyCode == android.view.KeyEvent.KEYCODE_K -> onLinkShortcut()
-            alt && keyCode in kotlin.collections.listOf(android.view.KeyEvent.KEYCODE_0, android.view.KeyEvent.KEYCODE_1, android.view.KeyEvent.KEYCODE_2, android.view.KeyEvent.KEYCODE_3) ->
+            alt && keyCode in listOf(android.view.KeyEvent.KEYCODE_0, android.view.KeyEvent.KEYCODE_1, android.view.KeyEvent.KEYCODE_2, android.view.KeyEvent.KEYCODE_3) ->
                 setHeading(keyCode - android.view.KeyEvent.KEYCODE_0)
             shift && keyCode == android.view.KeyEvent.KEYCODE_7 -> toggleMarker(Marker.BULLET)
             shift && keyCode == android.view.KeyEvent.KEYCODE_L -> toggleMarker(Marker.UNCHECKED)
@@ -1488,13 +1469,12 @@ class NoteEditText(context: Context) : EditText(context) {
      */
     private fun copy(start: Int, end: Int) {
         val e = text ?: return
+        val piece = SpannableStringBuilder(e, start, end)
         // The first line keeps its style when it's copied from the start of its text.
-        val from = start
-        val piece = SpannableStringBuilder(e, from, end)
-        if (from > LineParser.parse(e, paragraphRange(e, from)).contentStart) NoteContent.setStyle(piece, 0, null)
+        if (start > LineParser.parse(e, paragraphRange(e, start)).contentStart) NoteContent.setStyle(piece, 0, null)
         val fragment = NoteContent.note(Note.new(), piece)
         var markdown = Markdown(stampFormat).export(fragment)
-        if (markdown.endsWith("\n") && !e.substring(from, end).endsWith("\n")) markdown = markdown.dropLast(1)
+        if (markdown.endsWith("\n") && !e.substring(start, end).endsWith("\n")) markdown = markdown.dropLast(1)
         val clip = ClipData.newHtmlText("Note", markdown, NoteHtml.of(fragment, Markdown(stampFormat)))
         clip.description.extras = android.os.PersistableBundle().apply { putString(FRAGMENT, fragment.encode()) }
         (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(clip)
@@ -1581,8 +1561,6 @@ class NoteEditText(context: Context) : EditText(context) {
         return super.onTouchEvent(event)
     }
 
-    private fun offsetAt(x: Float, y: Float): Int = getOffsetForPosition(x, y)
-
     /** Material's expand_more (open) or chevron_right (collapsed), in the left margin beside each paragraph with lines under it. */
     override fun onDraw(canvas: android.graphics.Canvas) {
         super.onDraw(canvas)
@@ -1660,10 +1638,9 @@ class NoteEditText(context: Context) : EditText(context) {
 
     // MARK: Tracing
 
-    /** Debug builds: each edit, change from elsewhere and save, in the log (`adb logcat -s StickEdit`), for finding what
+    /** Debug builds: each edit, change from elsewhere and save, in the log (`adb logcat -s GobyEdit`), for finding what
      * goes wrong while typing in a note open elsewhere too. */
-    private val tracing = context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
-    fun trace(what: String) { if (tracing) android.util.Log.d("StickEdit", what) }
+    fun trace(what: String) { if (debuggable) android.util.Log.d("GobyEdit", what) }
     private fun composing(s: CharSequence): String {
         val t = s as? android.text.Spannable ?: return "-"
         val a = android.view.inputmethod.BaseInputConnection.getComposingSpanStart(t)
@@ -1773,7 +1750,7 @@ class NoteEditText(context: Context) : EditText(context) {
         val s = lines()
         val code = codeTest()
         val folded = renderer.folded
-        fun level(p: Span) = if (p.length <= 0 || code(p.location)) 0 else HeadingParser.level(s, LineParser.parse(s, p))
+        fun level(p: Span) = if (p.length <= 0 || code(p.location)) 0 else LineParser.parse(s, p).heading
         val pad = totalPaddingTop.toFloat()
         val top = shownTop.toFloat()
         fun lineTop(i: Int) = l.getLineTop(l.getLineForOffset(i)) + pad
@@ -1916,7 +1893,7 @@ class NoteEditText(context: Context) : EditText(context) {
     private fun objectAt(x: Float, y: Float): ObjectSpan? {
         val e = text ?: return null
         val l = layout ?: return null
-        val off = offsetAt(x, y)
+        val off = getOffsetForPosition(x, y)
         for (i in listOf(off, off - 1)) {
             if (i < 0 || i >= e.length || e[i] != '\uFFFC') continue
             val span = e.getSpans(i, i + 1, ObjectSpan::class.java).firstOrNull() ?: continue
@@ -1948,8 +1925,5 @@ class NoteEditText(context: Context) : EditText(context) {
 
         /** The key of a copied note fragment in a clip's extras. */
         const val FRAGMENT = "app.gobynotes.fragment"
-
-        /** The address if `text` is nothing but one web address. */
-        fun webURL(text: String): String? = text.trim().takeIf { Regex("""(?i)https?://\S+""").matches(it) }
     }
 }

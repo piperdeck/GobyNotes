@@ -6,6 +6,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.gobynotes.android.editor.NoteContent
 import app.gobynotes.android.editor.NoteEditText
 import app.gobynotes.android.format.Note
+import app.gobynotes.android.format.NumberedLists
 import app.gobynotes.android.format.int
 import app.gobynotes.android.format.bool
 import app.gobynotes.android.format.str
@@ -362,7 +363,7 @@ class EditorTest {
             type(e, "1. one\ntwo\n\n```\ncode\n```\n> said\n# Head\nbody")
             assertEquals(e.text.toString(), e.core.text())
             assertEquals(1, e.core.fencedBlocks().size)
-            assertEquals(listOf("1.", "2."), e.core.numbering(NoteContent.numberDefaults, emptyList()).map { it.label })
+            assertEquals(listOf("1.", "2."), e.core.numbering(NumberedLists.coreDefaults, emptyList()).map { it.label })
             assertEquals(1, e.core.quoteRuns(0u, e.text!!.length.toUInt()).size)
             e.undo(); e.undo()
             assertEquals(e.text.toString(), e.core.text())

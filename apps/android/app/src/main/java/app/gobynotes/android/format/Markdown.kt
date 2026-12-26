@@ -245,8 +245,6 @@ class Markdown(
         return ":$kind" + if (hasDirection && direction != default) " " + arrow(direction) else ""
     }
 
-    private fun arrow(d: String) = when (d) { "up" -> "↑"; "left" -> "←"; "right" -> "→"; "both" -> "↕"; else -> "↓" }
-
     private fun linkTitle(link: JsonObject) = Links.displayTitle(link.str("title") ?: "", link.str("url") ?: "", noteTitle)
 
     /** The note as a Markdown text file (specs/features/export.md), as the core writes it for every app. Links to other
@@ -307,8 +305,7 @@ class Markdown(
 
     /** A table as a Markdown table (TableContent.markdown). */
     fun table(t: JsonObject): String {
-        val cells = t.array("cells")?.map { r -> (r as? JsonArray)?.map { (it as? JsonPrimitive)?.content ?: "" } ?: emptyList() }
-            ?.takeIf { it.isNotEmpty() && it[0].isNotEmpty() } ?: listOf(listOf(""))
+        val cells = TableModel.cells(t)
         val columns = cells[0].size
         val formatting = t.array("formatting")
         fun objectsIn(key: String, r: Int, c: Int) = t.objects(key).filter { it.int("row") == r && it.int("column") == c }
@@ -353,5 +350,10 @@ class Markdown(
         } + " |"
         val lines = listOf(line(0), "|" + " --- |".repeat(columns)) + (1 until cells.size).map(::line)
         return lines.joinToString("\n")
+    }
+
+    companion object {
+        /** The arrow for a widget's direction. */
+        fun arrow(direction: String) = when (direction) { "up" -> "↑"; "left" -> "←"; "right" -> "→"; "both" -> "↕"; else -> "↓" }
     }
 }

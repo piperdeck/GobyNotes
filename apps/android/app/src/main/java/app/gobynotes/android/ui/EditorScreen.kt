@@ -16,7 +16,6 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FlexibleBottomAppBar
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.ModalBottomSheet
 import android.content.Intent
 import androidx.core.view.WindowCompat
@@ -131,6 +130,7 @@ import app.gobynotes.android.format.Marker
 import app.gobynotes.android.format.Note
 import app.gobynotes.android.format.NoteLinkTarget
 import app.gobynotes.android.format.Obj
+import app.gobynotes.android.format.Paste
 import app.gobynotes.android.format.TagParser
 import app.gobynotes.android.format.json
 import app.gobynotes.android.format.str
@@ -358,7 +358,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
         val shared = incoming?.takeIf { it.note == id && !readOnly } ?: return@LaunchedEffect
         library.incoming.value = null
         shared.text?.takeIf { it.isNotBlank() }?.let { text ->
-            val url = NoteEditText.webURL(text)
+            val url = Paste.webURL(text)
             editor.moveToEnd()
             if (url != null) editor.insertObject(Obj.Link(JsonObject(mapOf("url" to json(url), "title" to json(""))))).let { if (it != null) fetch(editor, it, scope) }
             else editor.appendText(text)
@@ -512,8 +512,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
 @Composable
 private fun Actions(title: String, dismiss: () -> Unit, vararg actions: Pair<String, () -> Unit>) = ModalBottomSheet(dismiss) {
     Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
-    for ((name, action) in actions) ListItem(headlineContent = { Text(name) },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent), modifier = Modifier.clickable { dismiss(); action() })
+    for ((name, action) in actions) SheetItem(name) { dismiss(); action() }
     Box(Modifier.padding(bottom = 24.dp))
 }
 

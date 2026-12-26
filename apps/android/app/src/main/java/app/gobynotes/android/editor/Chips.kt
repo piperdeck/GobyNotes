@@ -19,6 +19,7 @@ import app.gobynotes.android.format.Links
 import app.gobynotes.android.format.Markdown
 import app.gobynotes.android.format.Note
 import app.gobynotes.android.format.Obj
+import app.gobynotes.android.format.TableModel
 import app.gobynotes.android.format.WidgetEngine
 import app.gobynotes.android.format.array
 import app.gobynotes.android.format.double
@@ -28,7 +29,6 @@ import app.gobynotes.android.format.objects
 import app.gobynotes.android.format.parseDate
 import app.gobynotes.android.format.stampDisplay
 import app.gobynotes.android.format.str
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
@@ -110,8 +110,7 @@ class ObjectRenderer(private val density: Float, private val viewWidth: () -> In
         val kind = d?.kind ?: w.str("kind") ?: "?"
         if (d?.known == false || kind !in Note.WIDGET_KINDS) return "Unknown Widget: $kind" to ""
         val direction = d?.direction
-        val arrow = if (direction == null || direction == (if (kind == "paste") "down" else "both")) "" else
-            when (direction) { "up" -> "↑"; "left" -> "←"; "right" -> "→"; "both" -> "↕"; else -> "↓" }
+        val arrow = if (direction == null || direction == (if (kind == "paste") "down" else "both")) "" else Markdown.arrow(direction)
         val detail = d?.detail ?: ""
         val value = if (kind == "paste") detail else d?.value ?: ""
         return when (kind) {
@@ -347,8 +346,7 @@ class ObjectRenderer(private val density: Float, private val viewWidth: () -> In
     private fun table(t: JsonObject, paint: Paint): TableLayout {
         val key = TableKey(t, blockWidth(), paint.textSize, paint.typeface)
         tables.get(key)?.let { return it }
-        val cells = t.array("cells")?.map { row -> (row as? JsonArray)?.map { (it as? JsonPrimitive)?.content ?: "" } ?: emptyList() }
-            ?.takeIf { it.isNotEmpty() && it[0].isNotEmpty() } ?: listOf(listOf(""))
+        val cells = TableModel.cells(t)
         val p = TextPaint(paint).apply { textSize = paint.textSize * 0.95f }
         val pad = dp(12f)
         val columnWidths = t.array("columnWidths")

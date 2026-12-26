@@ -250,14 +250,6 @@ object NoteContent {
 
     // MARK: The core's open note (core/src/open_note.rs)
 
-    /** The default format of each of the first three indents' numbered items. */
-    val numberDefaults get() = NumberedLists.coreDefaults
-
-    /**
-     * The paragraph `para` as the core keeps it: its style (one this version doesn't know goes as it is, and is body
-     * text there too), whether it's a Done header, a numbered item's options, and whether it holds an `:end` widget.
-     * Text without styles of its own (formatVersion 1's form) has the style its marker or heading marks spell.
-     */
     /** The styles of the paragraphs `range` touches, and of the one starting just past it (which a line break at a
      * paragraph's end splits off). Each paragraph's style is as the core keeps it: its style (one this version doesn't
      * know goes as it is, and is body text there too), whether it's a Done header, a numbered item's options, and
@@ -280,7 +272,7 @@ object NoteContent {
             val (name, level) = when {
                 mark != null -> (mark.style ?: "body") to (mark.json.int("level") ?: 0)
                 s is LineSource -> "body" to 0
-                else -> (styleFor(p.marker, p.heading)?.str("style") ?: "body") to p.heading
+                else -> (Note.styleFor(p.marker, p.heading)?.str("style") ?: "body") to p.heading
             }
             while (next < objects.size && objects[next].first < para.location) next++
             var k = next
@@ -315,9 +307,6 @@ object NoteContent {
         for (m in s.getSpans(0, s.length, LineStyleMark::class.java)) styles.putIfAbsent(s.getSpanStart(m), m.stored)
         return StyledLines(plain, styles)
     }
-
-    /** A line style's entry for a marker, or a heading's level ([Note.styleFor]). */
-    fun styleFor(marker: Marker?, heading: Int = 0): JsonObject? = Note.styleFor(marker, heading)
 
     /** Puts the [TRAILER] at the end where the last line is empty and has a style, and takes it away where it isn't. */
     fun tidyTrailer(s: Editable) {
@@ -377,16 +366,7 @@ object NoteContent {
         }
         val colors = arrayOfNulls<String>(text.length)
         for (h in s.getSpans(0, s.length, HighlightMark::class.java)) for (i in s.getSpanStart(h) until minOf(s.getSpanEnd(h), text.length)) colors[i] = h.color
-        val highlights = ArrayList<JsonElement>()
-        var i = 0
-        while (i < colors.size) {
-            val c = colors[i]
-            if (c == null) { i++; continue }
-            var j = i
-            while (j < colors.size && colors[j] == c) j++
-            highlights.add(JsonArray(listOf(json(i), json(j - i), json(c))))
-            i = j
-        }
+        val highlights = valueRuns(colors.size) { colors[it] }.map { (a, b, color) -> JsonArray(listOf(json(a), json(b - a), json(color))) }
         val objects = s.getSpans(0, s.length, ObjectSpan::class.java)
             .filter { s.getSpanEnd(it) - s.getSpanStart(it) == 1 && s.getSpanStart(it) < text.length && text[s.getSpanStart(it)] == '\uFFFC' }
             .sortedBy { s.getSpanStart(it) }
@@ -428,29 +408,25 @@ object NoteContent {
         for ((a, b) in runsOf(styled.length) { styled.attrs[it].bold }) s.setSpan(BoldMark(), a, b, flags)
         for ((a, b) in runsOf(styled.length) { styled.attrs[it].italic }) s.setSpan(ItalicMark(), a, b, flags)
         for ((a, b) in runsOf(styled.length) { styled.attrs[it].strike }) s.setSpan(StrikeMark(), a, b, flags)
-        var i = 0
-        while (i < styled.length) {
-            val c = styled.attrs[i].highlight
-            if (c == null) { i++; continue }
-            var j = i
-            while (j < styled.length && styled.attrs[j].highlight == c) j++
-            s.setSpan(HighlightMark(c, highlightColor(c)), i, j, flags)
-            i = j
-        }
+        for ((a, b, color) in valueRuns(styled.length) { styled.attrs[it].highlight }) s.setSpan(HighlightMark(color, highlightColor(color)), a, b, flags)
         for ((loc, obj) in styled.objects()) s.setSpan(ObjectSpan(obj), loc, loc + 1, flags)
         for (start in Note.lineStarts(s)) styled.lineStyle(start)?.let { setStyle(s, start, it) }
         return s
     }
 
     /** The runs of indexes where `on` holds, as [start, end) pairs. */
-    fun runsOf(count: Int, on: (Int) -> Boolean): List<Pair<Int, Int>> {
-        val out = ArrayList<Pair<Int, Int>>()
+    fun runsOf(count: Int, on: (Int) -> Boolean): List<Pair<Int, Int>> = valueRuns(count) { if (on(it)) true else null }.map { (a, b) -> a to b }
+
+    /** The runs of indexes with the same value, as [start, end) and the value; those with none are left out. */
+    fun <T : Any> valueRuns(count: Int, value: (Int) -> T?): List<Triple<Int, Int, T>> {
+        val out = ArrayList<Triple<Int, Int, T>>()
         var i = 0
         while (i < count) {
-            if (!on(i)) { i++; continue }
-            var j = i
-            while (j < count && on(j)) j++
-            out += i to j
+            val v = value(i)
+            if (v == null) { i++; continue }
+            var j = i + 1
+            while (j < count && value(j) == v) j++
+            out += Triple(i, j, v)
             i = j
         }
         return out
