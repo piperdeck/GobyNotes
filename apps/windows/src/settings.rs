@@ -55,6 +55,7 @@ impl Settings {
         out.extend([
             Row::new("Smart quotes").help("Straight quotation marks become curly ones as you type.").switch("smartQuotes", prefs::on("smartQuotes")),
             Row::new("Automatically create checklist widgets").help("Making a line a checklist, or pasting one, makes a checklist widget, which puts checked items away under Done.").switch("autoChecklistWidgets", prefs::on("autoChecklistWidgets")),
+            Row::new("Number the lines of code blocks").switch("codeLineNumbers", prefs::on("codeLineNumbers")),
             Row::new("Tab key").choice("tabTypesTab", "", vec!["Tab and Shift+Tab indent and outdent".into(), "Tab types a tab".into()], prefs::on("tabTypesTab") as usize),
         ]);
         out

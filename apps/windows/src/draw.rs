@@ -1,6 +1,7 @@
 //! Fonts, colours and Direct2D: what a note and its tables' cells share.
 pub use crate::stamps::{days, now, stamp};
 use crate::prefs;
+use crate::syntax::{self, Kind};
 use goby_core::editor::content::Placed;
 use goby_core::open_note::WidgetDisplay;
 use serde_json::Value as Json;
@@ -48,13 +49,16 @@ pub const SIZES: [f32; 20] = [9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 18.
 pub const FONTS: [(&str, &str); 3] = [("sans", "Sans"), ("serif", "Serif"), ("mono", "Mono")];
 
 #[derive(Clone, Copy, PartialEq)]
-pub struct Look { pub size: f32, pub dark: bool, pub paper: Rgb, pub face: &'static str }
+pub struct Look { pub size: f32, pub dark: bool, pub paper: Rgb, pub face: &'static str, /** Code's font, and whether its lines are numbered. */ pub code: &'static str, pub numbered: bool }
 
 impl Look {
-    pub fn new(name: &str, size: f32, dark: bool) -> Look { Look { size, dark, paper: paper(name, dark), face: prefs::face("sans") } }
+    pub fn new(name: &str, size: f32, dark: bool) -> Look { Look { size, dark, paper: paper(name, dark), face: prefs::face("sans"), code: prefs::face("code"), numbered: prefs::on("codeLineNumbers") } }
     fn against(&self) -> Rgb { if self.dark { 0xFFFFFF } else { 0 } }
     pub fn ink(&self) -> Rgb { mix(self.paper, self.against(), if self.dark { 235 } else { 225 }) }
     pub fn faint(&self) -> Rgb { mix(self.paper, self.against(), if self.dark { 120 } else { 115 }) }
+    /// Behind inline code.
+    pub fn behind_code(&self) -> Rgb { mix(self.paper, self.against(), if self.dark { 30 } else { 18 }) }
+    pub fn code(&self, kind: Kind) -> Rgb { syntax::color(kind, self.dark).unwrap_or_else(|much| mix(self.paper, self.against(), much)) }
     /// What math comes to: Windows' blue, dark or light enough to read on the paper.
     pub fn answer(&self) -> Rgb { if self.dark { 0x7CC4FF } else { 0x004E8C } }
     pub fn selected(&self) -> Rgb { mix(self.paper, 0x3D7DD8, 90) }

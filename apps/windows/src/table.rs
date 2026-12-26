@@ -5,6 +5,7 @@ use crate::images;
 use crate::links;
 use crate::pointer::span;
 use goby_core::crop;
+use goby_core::parse::{Span, code_parser::inline_spans};
 use goby_core::editor::content::Placed;
 use goby_core::editor::{Cell as Held, CellRange, Table};
 use serde_json::Value as Json;
@@ -107,6 +108,11 @@ impl Text {
         let layout = gfx.text(&text, look.face, size, line.heading() > 0, width)?;
         let (mut inks, mut chips) = (vec![], vec![]);
         if image.is_none() {
+            for s in inline_spans(&text, Span::new(0, text.len())) {
+                let range = DWRITE_TEXT_RANGE { startPosition: s.location as u32, length: s.length as u32 };
+                unsafe { layout.SetFontFamilyName(&HSTRING::from(look.code), range)?; }
+                inks.push((range, look.behind_code()));
+            }
             for (kind, spans) in &content.marks {
                 for s in spans {
                     let range = DWRITE_TEXT_RANGE { startPosition: s.location as u32, length: s.length as u32 };

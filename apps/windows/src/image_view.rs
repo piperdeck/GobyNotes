@@ -88,7 +88,7 @@ impl View {
         let c = &self.ed.content;
         let line = c.line_of(at);
         let b = self.bounds();
-        (b.right - b.left - 8.0 - crate::view::left((c.indent(line), c.lines[line].has_marker(), false))).max(LEAST + 2.0 * PAD.0)
+        (b.right - b.left - 8.0 - self.left(self.place_of(line))).max(LEAST + 2.0 * PAD.0)
     }
     /// An image's own size on the note, as wide as it's being made or cropped.
     fn image_size(&self, at: usize) -> (f32, f32) {

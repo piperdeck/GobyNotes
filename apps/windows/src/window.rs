@@ -12,6 +12,7 @@ use crate::images::{self, BACKGROUNDS};
 use crate::places::{self, Kept};
 use crate::prefs;
 use crate::stack;
+use crate::syntax;
 use crate::theme;
 use crate::view::{MARGIN, Mods, View};
 use goby_core::display::LinkTarget;
@@ -812,6 +813,7 @@ impl NoteWindow {
             }
             WM_TIMER if w.0 == REST => { self.rested(); DONE }
             WM_TIMER if w.0 == PLAY => { unsafe { let _ = KillTimer(Some(self.handle), PLAY); } self.redraw(); DONE }
+            syntax::READY => { self.view.recolor()?; self.redraw(); Some(LRESULT(0)) }
             images::READY => { self.redraw(); Some(LRESULT(0)) }
             WM_KEYDOWN | WM_SYSKEYDOWN => {
                 let m = mods();

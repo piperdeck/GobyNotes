@@ -4,6 +4,8 @@
 //!
 //! RichEdit's text is the core's, character for character: `\r` for `\n`, `\v` for a line break in a line, and a picture
 //! (a U+FFFC of its own) for an object, clear and the size of what Goby draws there.
+use crate::code::Code;
+use crate::syntax::Kind;
 use crate::draw::*;
 use crate::host::{Shared, services};
 use crate::links;
@@ -17,7 +19,7 @@ use goby_core::editor::content::{Change, LINE_BREAK, NEWLINE, Placed};
 use goby_core::editor::ffi::{Bound, structure};
 use goby_core::open_note::{NumberedItem, TocEntry, WidgetDisplay, WidgetHighlight, WidgetTableHighlight};
 use goby_core::editor::{CellCursor, Copied, Edit, Editor, Input, Settings};
-use goby_core::parse::Span;
+use goby_core::parse::{Span, code_parser::inline_spans};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use windows::Win32::Foundation::*;
@@ -46,10 +48,10 @@ pub struct Mods { pub ctrl: bool, pub shift: bool, pub alt: bool }
 
 /// A run of text's looks.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
-pub struct Face { pub level: usize, pub bold: bool, pub italic: bool, pub strike: bool, pub faint: bool, pub back: Option<Rgb>, pub hidden: bool }
+pub struct Face { pub level: usize, pub bold: bool, pub italic: bool, pub strike: bool, pub faint: bool, pub back: Option<Rgb>, pub hidden: bool, pub code: bool, /** What it is in the code it's in. */ pub part: Option<Kind> }
 
-/// A line's indent: its tabs, whether it has a marker, and whether there's room above it.
-type Place = (usize, bool, bool);
+/// A line's indent: its tabs, whether it has a marker, whether there's room above it, and whether it's code.
+type Place = (usize, bool, bool, bool);
 
 /// What a line of math comes to, drawn after it, and the room it's given there.
 #[derive(Clone, PartialEq, Debug)]
@@ -92,6 +94,8 @@ pub struct View {
     composing: bool,
     /// The change being put in is beside an emoji, or in place of one.
     by_emoji: bool,
+    /// Code blocks, and what's in them.
+    pub(crate) code: Code,
     /// The size of the picture on each object.
     pub(crate) sizes: BTreeMap<usize, (i32, i32)>,
     /// What each fold hides: from the end of its line to the end of the last line in it.
@@ -150,7 +154,7 @@ impl View {
         let selection = unsafe { doc.GetSelection2()? };
         let mut v = View {
             services, _host: host, shared, doc, selection, ed, bound, gfx, look, scale, zoom: 1.0, is_cell, is_list: false, wanted: vec![], rows: vec![], within: None, focused: false, lit: true, composing: false, by_emoji: false,
-            faces: HashMap::new(), places: HashMap::new(), sizes: BTreeMap::new(), folds: vec![], foldable: BTreeSet::new(),
+            code: Code::default(), faces: HashMap::new(), places: HashMap::new(), sizes: BTreeMap::new(), folds: vec![], foldable: BTreeSet::new(),
             numbers: HashMap::new(), found: Default::default(), headings: vec![], summed: vec![], summed_inside: vec![], over_sum: None, asked: None, cropping: None, sizing: None, widgets: HashMap::new(), tables: BTreeMap::new(), chosen: None, menu_for: None, cell: None, checklists: BTreeMap::new(), inside: None, held: None,
             extra: vec![], goals: vec![], press: Press::None, hovered: None, answers: BTreeMap::new(), terms: vec![], answer_chosen: None, list: List::default(), ask: None, say: None,
         };
@@ -251,6 +255,7 @@ impl View {
             self.sizes = std::mem::take(&mut self.sizes).into_iter().filter(|(at, _)| !gone(*at)).map(|(at, s)| (c.map(at), s)).collect();
             self.answers = std::mem::take(&mut self.answers).into_iter().filter(|(at, _)| !gone(*at)).map(|(at, a)| (c.map(at), a)).collect();
             for f in &mut self.folds { *f = (c.map(f.0), c.map(f.1)); }
+            self.code.follow(c);
             // (A table with a change in it is put in place of itself.)
             let table = |at: usize| if !gone(at) { Some(c.map(at)) } else { c.objects.iter().any(|(o, p)| c.at + o == at && p.list == "tables").then_some(at) };
             self.tables = std::mem::take(&mut self.tables).into_iter().filter_map(|(at, d)| Some((table(at)?, d))).collect();
@@ -281,6 +286,9 @@ impl View {
             if end > start { folds.push((start, end)); }
         }
         for f in self.folds.iter().filter(|f| !folds.contains(f)) { dirty.extend(c.line_of(f.0)..=c.line_of(f.1.min(c.text.len()))); }
+
+        dirty.extend(self.find_code());
+        let c = &self.ed.content;
 
         // A line keeps room at its right for its answer, so it wraps before it.
         let math = self.ed.math();
@@ -347,8 +355,13 @@ impl View {
         let c = &self.ed.content;
         let (start, text, next) = (c.start(k), c.content_start(k), c.end(k) + 1);
         let done = self.is_checked(k) || !self.rows.is_empty();
-        let plain = Face { level: c.lines[k].heading(), bold: c.lines[k].heading() > 0, faint: done, ..Default::default() };
+        let block = self.code.block(k);
+        let plain = Face { level: c.lines[k].heading(), bold: c.lines[k].heading() > 0, faint: done || block.is_some_and(|b| b.0 == k || b.1 == k), code: block.is_some(), ..Default::default() };
         let mut cuts = BTreeSet::from([start, text, next]);
+        let inline = if block.is_some() { vec![] } else { inline_spans(&c.text, Span::new(text, c.end(k) - text)) };
+        for s in &inline { cuts.extend([s.location, s.location + s.length]); }
+        let parts = self.code.parts(start, next);
+        for p in parts { cuts.extend([p.0.max(start), p.1.min(next)]); }
         let mut found = vec![];
         for (kind, spans) in &c.marks {
             for s in &spans[spans.partition_point(|s| s.location + s.length <= start)..] {
@@ -360,7 +373,7 @@ impl View {
         }
         let cuts: Vec<usize> = cuts.into_iter().collect();
         cuts.windows(2).map(|w| {
-            let mut f = Face { hidden: w[0] < text, ..plain };
+            let mut f = Face { hidden: w[0] < text, code: plain.code || inline.iter().any(|s| s.location <= w[0] && s.location + s.length >= w[1]), part: parts.iter().find(|p| p.0 <= w[0] && p.1 >= w[1]).map(|p| p.2), ..plain };
             for (kind, ..) in found.iter().filter(|(_, a, b)| *a <= w[0] && *b >= w[1]) {
                 match kind.as_str() { "bold" => f.bold = true, "italic" => f.italic = true, "strikethrough" => f.strike = true, _ => f.back = self.look.highlight(kind) }
             }
@@ -370,7 +383,7 @@ impl View {
 
     fn style(&mut self, k: usize) -> Result<()> {
         let c = &self.ed.content;
-        let place = (c.indent(k), c.lines[k].has_marker(), c.lines[k].heading() > 0 && k > 0 && !self.is_cell);
+        let place = self.place_of(k);
         let (start, end) = (c.start(k), c.end(k) + 1);
         let room = self.answers.range(start..end).next().map_or(0, |a| a.1.room);
         let runs = self.runs(k);
@@ -379,12 +392,13 @@ impl View {
             let whole = self.range(start, end)?;
             if !self.places.contains_key(&(place, room)) {
                 let p = whole.GetPara()?.GetDuplicate()?;
-                p.SetIndents(0.0, pt(left(place)) * self.zoom, pt(room as f32) * self.zoom)?;
+                p.SetIndents(0.0, pt(self.left(place)) * self.zoom, pt(room as f32) * self.zoom)?;
                 p.SetSpaceBefore(if place.2 { pt(6.0) } else { 0.0 })?;
+                if place.3 { let tab = pt(self.tab()) * self.zoom; for n in 1..=24 { p.AddTab(tab * n as f32, 0, 0)?; } }
                 self.places.insert((place, room), p);
             }
             whole.SetPara(&self.places[&(place, room)])?;
-            for (a, b, face) in runs {
+            for &(a, b, face) in &runs {
                 if !self.faces.contains_key(&face) {
                     let f = whole.GetFont()?.GetDuplicate()?;
                     // Only what's set here is put on the text: its font stays, which RichEdit picks for each script.
@@ -394,14 +408,15 @@ impl View {
                     f.SetItalic(if face.italic { ON } else { OFF })?;
                     f.SetStrikeThrough(if face.strike { ON } else { OFF })?;
                     f.SetHidden(if face.hidden { ON } else { OFF })?;
-                    f.SetForeColor(bgr(if face.faint { self.look.faint() } else { self.look.ink() }) as i32)?;
+                    f.SetForeColor(bgr(if face.faint { self.look.faint() } else { face.part.map_or(self.look.ink(), |p| self.look.code(p)) }) as i32)?;
                     f.SetBackColor(face.back.map_or(tomAutoColor.0, |c| bgr(c) as i32))?;
                     self.faces.insert(face, f);
                 }
                 self.range(a, b)?.SetFont(&self.faces[&face])?;
             }
         }
-        self.style_emoji(start, end)
+        self.style_emoji(start, end)?;
+        self.style_code(&runs)
     }
 
     /// RichEdit gives most emoji a font without colours. And what's typed after one would take its font, so that goes back.
@@ -466,10 +481,12 @@ impl View {
         self.changing(&[])?;
         self.select(from, to)
     }
+    /// An input method is composing: the text's better left alone.
+    pub(crate) fn is_composing(&self) -> bool { self.composing || self.inner().is_some_and(|v| v.composing) }
     /// What a page is called, and its icon, for the links to it: in what's being edited, then everywhere else.
     pub fn take_page(&mut self, input: Input) -> Result<()> {
         // shortcut: dropped while an input method is composing, and looked up again when the link's next changed.
-        if self.composing || self.inner().is_some_and(|v| v.composing) { return Ok(()); }
+        if self.is_composing() { return Ok(()); }
         if self.cell.is_some() { self.in_cell(|v| { let edit = v.ed.input(input.clone(), &v.spans()); v.apply_and(edit, false) })?; }
         if let Some(at) = self.inside { return self.act_in_checklist(at, input); }
         let edit = self.ed.input(input, &self.spans());
@@ -549,7 +566,7 @@ impl View {
     /// The note as it now is, with changes from elsewhere in it: the cursors and the scrolling stay. False, with nothing
     /// done, while an input method is composing: try again once it's finished.
     pub fn receive(&mut self, file: &str) -> Result<bool> {
-        if self.composing || self.inner().is_some_and(|v| v.composing) { return Ok(false); }
+        if self.is_composing() { return Ok(false); }
         let note = goby_core::note::load(file).map_err(|e| Error::new(E_INVALIDARG, e.0))?;
         let (spots, selection) = (self.spots(), self.spans());
         let listed = self.inside.and(self.inner()).map(|v| v.cursors());
@@ -992,6 +1009,7 @@ impl View {
             if let (Some(top), Some(bottom)) = (self.top(c.content_start(*k)), bottom) { pen.fill(rect(x - MARKER / 2.0 - 1.5, top, x - MARKER / 2.0 + 1.5, bottom), faint); }
         }
         for c in &self.extra { let s = span(*c); if s.length > 0 { for r in self.boxes(s.location, s.location + s.length) { pen.fill(r, self.look.selected()); } } }
+        self.draw_code(&pen, &lines);
         pen.points(false);
         self.draw_summed(&pen);
         self.draw_found(&pen);
@@ -1129,7 +1147,7 @@ fn is_faded(o: &Placed) -> bool { o.list == "checklist" }
 /// Whether the character there is part of an emoji: U+1F000 to U+1FBFF, one asked for with U+FE0F after it, or what joins them.
 /// shortcut: ⭐, ✅, ⚡ and the other emoji below U+3000 without U+FE0F are black, as RichEdit won't have the font with colours
 /// for them; draw those over it, as chips are.
-fn is_emoji(text: &[u16], at: usize) -> bool {
+pub(crate) fn is_emoji(text: &[u16], at: usize) -> bool {
     match text[at] {
         0xD83C..=0xD83E | 0xDB40 | 0x200D | 0x20E3 | 0xFE0F => true,
         0xDC00..=0xDFFF => at > 0 && matches!(text[at - 1], 0xD83C..=0xD83E | 0xDB40),
@@ -1137,4 +1155,3 @@ fn is_emoji(text: &[u16], at: usize) -> bool {
     }
 }
 
-pub fn left((tabs, marker, _): Place) -> f32 { tabs as f32 * INDENT + if marker { MARKER } else { 0.0 } }

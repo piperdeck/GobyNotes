@@ -15,6 +15,7 @@ if "%1"=="app" exit /b 0
 "%~dp0..\build\release\checks_chips.exe" || exit /b 1
 "%~dp0..\build\release\checks_share.exe" || exit /b 1
 "%~dp0..\build\release\checks_images.exe" || exit /b 1
+"%~dp0..\build\release\checks_page.exe" || exit /b 1
 rem The core's own tests, on Windows too.
 set CARGO_TARGET_DIR=
 cargo test -q --locked --manifest-path "%~dp0..\..\..\core\Cargo.toml" || exit /b 1
