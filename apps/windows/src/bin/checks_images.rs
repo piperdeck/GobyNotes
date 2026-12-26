@@ -1,5 +1,6 @@
 //! The checks of images: their files, how they show, and sizing, cropping, copying and pasting them.
 //!   checks_images [NAME]    the checks, or the ones with NAME in their name
+//!   checks_images shots DIR pictures
 use goby_win32::image_view::ImageAct;
 use goby_win32::window::Command;
 use goby_win32::{clip, draw::*, export, image_clip, images, window};
@@ -168,18 +169,20 @@ fn they_are_copied_and_pasted(g: &Rc<Gfx>) -> Done {
     Ok(())
 }
 
+fn w_cell(w: Window, row: usize, column: usize) -> std::result::Result<windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F, String> { w.borrow().view.cell_rect(0, row, column).ok_or("no cell".into()) }
 fn tables_and_checklists_hold_them(g: &Rc<Gfx>) -> Done {
     let _f = Folder::new("image-cells", &[]);
     let file = images::add(g, &bmp(200, 100)).ok_or("not added")?;
     let w = note(json!({"text": "\u{FFFC}", "tables": [{"location": 0, "cells": [["", "b"], ["c", "d"]]}]}), g, false)?;
-    let r = w.borrow().view.cell_rect(0, 0, 0).ok_or("no cell")?;
+    let r = w_cell(w, 0, 0)?;
     click(w, middle(r));
     let cell = w.borrow().view.active();
     w.borrow_mut().view.insert_images(&[file.clone()])?;
     yes!(json_of(w, 0)["images"][0].is_object(), "nothing in its cell: {cell:?} {}", json_of(w, 0));
     same!(json_of(w, 0)["images"][0]["file"].as_str(), Some(&file[..]), "in its cell");
-    let r = w.borrow().view.cell_rect(0, 0, 0).ok_or("no cell")?;
+    let r = w_cell(w, 0, 0)?;
     yes!(((r.right - r.left) / (r.bottom - r.top) - 2.0).abs() < 0.1, "fills it: {r:?}");
+    click(w, middle(w_cell(w, 1, 1)?));
     let look = seen(w, g)?;
     same!((at(&look, (r.left + 20.0, r.top + 30.0)), at(&look, (r.right - 20.0, r.top + 30.0))), (RED, BLUE), "drawn");
     // The crop moves over it, and what's kept fills the column.
@@ -202,8 +205,33 @@ fn tables_and_checklists_hold_them(g: &Rc<Gfx>) -> Done {
     Ok(())
 }
 
+/// Pictures to look at.
+fn shots(g: &Rc<Gfx>, dir: &str) -> Done {
+    std::fs::create_dir_all(dir)?;
+    let _f = Folder::new("image-shots", &[]);
+    let file = images::add(g, &bmp(300, 180)).ok_or("not added")?;
+    let list = json!({"location": 24, "kind": "checklist", "direction": "down", "content": {"text": "one\n\u{FFFC}\ntwo", "styles": [0, 1, 2].map(|l| json!({"line": l, "style": "checklist", "checked": false})), "images": [image(&file, json!({"location": 4, "maxWidth": 90}))]}});
+    let n = json!({"text": "Some text above\n\u{FFFC}\nafter\n\u{FFFC}\n\u{FFFC}\nThe end", "images": [image(&file, json!({"location": 16, "maxWidth": 200, "alignment": "center"}))], "widgets": [list],
+        "tables": [{"location": 26, "cells": [["", "b"], ["c", "d"]], "images": [{"row": 0, "column": 0, "file": file}], "columnWidths": [120, 60]}]});
+    for (name, dark, crop) in [("images", false, None), ("images-dark", true, None), ("images-crop", false, Some(16)), ("images-crop-dark", true, Some(16))] {
+        let w = note(n.clone(), g, dark)?;
+        seen(w, g)?;
+        w.borrow_mut().view.set_cursors(&[(16, 17)])?;
+        if let Some(at) = crop {
+            let r = place(w, at)?;
+            w.borrow_mut().command(Command::Image(ImageAct::Crop))?;
+            drag(w, (r.right - 1.0, r.top + 50.0), (r.right - 61.0, r.top + 50.0));
+        }
+        seen(w, g)?;
+        save(g, &w.borrow_mut().picture()?, &format!(r"{dir}\{name}.png"))?;
+    }
+    Ok(())
+}
+
 fn main() -> Done {
     let g = window::start()?;
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let [what, dir] = &args[..] && what == "shots" { return shots(&g, dir); }
     checks_kit::run(&g, "Goby-checks-images", &[("files_are_kept_as_they_are", files_are_kept_as_they_are), ("they_show_and_change_size", they_show_and_change_size), ("cropping_keeps_a_part", cropping_keeps_a_part), ("they_are_copied_and_pasted", they_are_copied_and_pasted), ("tables_and_checklists_hold_them", tables_and_checklists_hold_them)]);
     Ok(())
 }
