@@ -9,6 +9,8 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 ## Unreleased
 
+## 0.10.1 - 2026-12-26
+
 ### Bugs
 
 - A note deleted on another device kept its window open here, and editing it could bring it back.

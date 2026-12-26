@@ -4,6 +4,8 @@ Goby for Android (called Stickler until 2026-12-21) shares its version line with
 
 ## Unreleased
 
+## 0.10.1 - 2026-12-26
+
 ### Bugs
 
 - An image that arrived after its note didn't show, in the note or on its card, until Goby was reopened.
