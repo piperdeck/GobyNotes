@@ -614,11 +614,16 @@ impl View {
         Ok(())
     }
     pub(crate) fn table_up(&mut self, m: &Mods) -> Result<()> {
-        let Press::Table { at, hit, dragged, drop, size, .. } = std::mem::take(&mut self.press) else { return Ok(()) };
+        let Press::Table { at, hit, from, dragged, drop, size } = std::mem::take(&mut self.press) else { return Ok(()) };
         let (rows, columns) = self.shape(at);
         let anchor = self.chosen.filter(|c| c.at == at && m.shift).map(|c| c.anchor);
         match (hit, dragged) {
-            (Hit::Cell(r, c), false) => self.enter(at, (r, c), Put::All, false, vec![]),
+            (Hit::Cell(r, c), false) => {
+                self.enter(at, (r, c), Put::All, false, vec![])?;
+                self.place_cell()?;
+                // (A chip there is clicked at once.)
+                self.in_cell(|v| match v.clickable(from.0, from.1) { Some(on) => v.clicked(on, from), None => Ok(()) })
+            }
             (Hit::Column(c), false) => self.select_cells(at, (0, anchor.map_or(c, |a| a.1)), (rows - 1, c)),
             (Hit::Row(r), false) => self.select_cells(at, (anchor.map_or(r, |a| a.0), 0), (r, columns - 1)),
             (Hit::Column(c), true) if drop.is_some_and(|to| to != c) => { let to = drop.unwrap(); self.table_op(at, TableOp::MoveColumn { from: c, to })?; self.select_cells(at, (0, to), (rows - 1, to)) }

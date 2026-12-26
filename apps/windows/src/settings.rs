@@ -14,9 +14,9 @@ use windows::core::*;
 const SECTIONS: [&str; 4] = ["General", "Appearance", "Widgets", "Lists and Dates"];
 /// The keys whose controls are a menu of names, by what each name stands for.
 const THEMES: [(&str, &str); 3] = [("system", "Match Windows"), ("light", "Light"), ("dark", "Dark")];
-const STYLES: [(&str, &str); 5] = [("numbers", "1, 2, 3"), ("upperRoman", "I, II, III"), ("lowerRoman", "i, ii, iii"), ("upperLetters", "A, B, C"), ("lowerLetters", "a, b, c")];
-const PUNCTUATION: [(&str, &str); 7] = [("period", "1."), ("parenthesis", "1)"), ("parentheses", "(1)"), ("dash", "1–"), ("none", "1 alone"), ("circle", "1 in a circle"), ("square", "1 in a square")];
-const BACKGROUNDS: [&str; 7] = ["Gray", "Orange", "Blue", "Green", "Purple", "Pink", "Teal"];
+pub(crate) const STYLES: [(&str, &str); 5] = [("numbers", "1, 2, 3"), ("upperRoman", "I, II, III"), ("lowerRoman", "i, ii, iii"), ("upperLetters", "A, B, C"), ("lowerLetters", "a, b, c")];
+pub(crate) const PUNCTUATION: [(&str, &str); 7] = [("period", "1."), ("parenthesis", "1)"), ("parentheses", "(1)"), ("dash", "1–"), ("none", "1 alone"), ("circle", "1 in a circle"), ("square", "1 in a square")];
+pub(crate) const BACKGROUNDS: [&str; 7] = ["Gray", "Orange", "Blue", "Green", "Purple", "Pink", "Teal"];
 const STAMPS: [&str; 7] = ["ISO 8601", "ISO 8601 with weekday", "ISO 8601 with seconds and time zone", "Windows, short", "Windows, medium", "Windows, long", "Custom"];
 const FONTS_SET: [(&str, &str, &str); 3] = [("sansFont", "Sans-Serif", "Segoe UI"), ("serifFont", "Serif", "Georgia"), ("monoFont", "Monospaced", "Cascadia Mono")];
 
@@ -31,8 +31,13 @@ pub fn about(name: &str) -> &'static str {
 
 /// A color by its name, as people read it.
 pub fn titled(name: &str) -> String { name[..1].to_uppercase() + &name[1..] }
-fn names(all: &[(&str, &str)]) -> Vec<String> { all.iter().map(|a| a.1.into()).collect() }
-fn place(all: &[(&str, &str)], now: &str) -> usize { all.iter().position(|a| a.0 == now).unwrap_or(0) }
+pub(crate) fn names(all: &[(&str, &str)]) -> Vec<String> { all.iter().map(|a| a.1.into()).collect() }
+pub(crate) fn place(all: &[(&str, &str)], now: &str) -> usize { all.iter().position(|a| a.0 == now).unwrap_or(0) }
+
+/// What's behind a numbered list's labels, with its color.
+pub(crate) fn backgrounds(at: usize) -> Control {
+    Control::Choice { all: BACKGROUNDS.iter().enumerate().map(|(n, name)| (name.to_string(), Some(n.checked_sub(1).map_or(0x8E8E93, |n| WIDGET_COLORS[n])))).collect(), at }
+}
 
 struct Settings { families: Vec<String>, fixed: Vec<String> }
 
@@ -98,7 +103,7 @@ impl Settings {
             let get = |key: &str| level.get(key).and_then(Json::as_str).unwrap_or("").to_string();
             let (behind, color) = (level.get("background") != Some(&Json::Bool(false)), level.get("backgroundColor").and_then(Json::as_u64).map_or(0, |c| c as usize + 1).min(6));
             out.push(Row::new(&format!("Level {}", n + 1)).choice(&format!("level {n} style"), "Style", names(&STYLES), place(&STYLES, &get("style"))).choice(&format!("level {n} punctuation"), "Punctuation", names(&PUNCTUATION), place(&PUNCTUATION, &get("punctuation")))
-                .with(&format!("level {n} background"), "Background", Control::Switch(behind)).choice(&format!("level {n} backgroundColor"), "Background color", BACKGROUNDS.map(String::from).into(), color).only_if(behind));
+                .with(&format!("level {n} background"), "Background", Control::Switch(behind)).with(&format!("level {n} backgroundColor"), "Background color", backgrounds(color)).only_if(behind));
         }
         out.push(Row::words(&format!("How a {mark}numlist looks at each level of indentation. Deeper levels take turns with these. A list whose look you've changed by clicking one of its numbers keeps it.")));
         let (format, now) = (prefs::text("stampFormat"), now());

@@ -188,6 +188,9 @@ impl<'a> Pen<'a> {
     }
 }
 
+/// The colors behind numbered lists' labels, in the format's order.
+pub const WIDGET_COLORS: [Rgb; 6] = [0xFF9400, 0x1A85FF, 0x33BD52, 0xB85CEB, 0xFF426B, 0x1FB3C2];
+
 /// A checklist item's circle.
 pub fn circle(pen: &Pen, x: f32, y: f32, done: bool, look: Look) {
     if done { pen.dot(x, y, 6.5, look.faint(), true); }

@@ -2,6 +2,7 @@
 use crate::bar::{self, Button};
 use crate::draw::*;
 use crate::cells::TableAct;
+use crate::chips;
 use crate::clip;
 use crate::field::Field;
 use crate::host::FOCUS_ME;
@@ -10,6 +11,7 @@ use crate::prefs;
 use crate::stack;
 use crate::theme;
 use crate::view::{MARGIN, Mods, View};
+use goby_core::editor::content::Placed;
 use goby_core::editor::ffi::Bound;
 use goby_core::editor::{ChecklistOp, Editor, Input};
 use std::cell::RefCell;
@@ -29,6 +31,7 @@ use windows::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::Ime::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
@@ -69,12 +72,19 @@ pub enum Ask {
     /// The menu of the checklist widget there, and its Done's.
     Checklist(usize),
     ChecklistDone(usize),
+    /// What `View::asked` is: a chip that was clicked, and a numbered item.
+    Chip,
+    Numbers,
 }
 
 #[derive(Clone, PartialEq, Debug)]
-pub enum Command { Table(TableAct), Act(Input), Link, Key(&'static str, String), Resize(i32), Title, New, AllNotes, Star, Pin, Collapse, Archive, Trash, Close, Undo, Redo, Cut, Copy, Paste, SelectAll, MakeChecklist, Checklist(usize, Input) }
+pub enum Command { Table(TableAct), Chip(ChipAct), Act(Input), Link, Key(&'static str, String), Resize(i32), Title, New, AllNotes, Star, Pin, Collapse, Archive, Trash, Close, Undo, Redo, Cut, Copy, Paste, SelectAll, MakeChecklist, Checklist(usize, Input) }
 
-enum Row { Line, Do(String, Command, bool, bool), More(&'static str, Vec<Row>) }
+/// Something a menu does with the chip there.
+#[derive(Clone, PartialEq, Debug)]
+pub enum ChipAct { Options, Numbers, TagColor(Option<&'static str>), Open, CopyText(String) }
+
+enum Row { Line, /** With a dot of a color. */ Dot(String, Command, bool, Option<Rgb>), Do(String, Command, bool, bool), More(&'static str, Vec<Row>) }
 /// `can` it be done, and is it `ticked`.
 fn row(name: &str, command: Command, can: bool, ticked: bool) -> Row { Row::Do(name.into(), command, can, ticked) }
 
@@ -120,7 +130,7 @@ pub fn draw(view: &mut View, to: &ID2D1RenderTarget) -> Result<()> {
     }
 }
 
-pub struct NoteWindow { pub view: View, pub handle: HWND, gfx: Rc<Gfx>, scale: f32, target: Option<ID2D1HwndRenderTarget>, high: Option<u16>, access: Option<IRawElementProviderSimple>,
+pub struct NoteWindow { pub view: View, pub handle: HWND, pub(crate) gfx: Rc<Gfx>, pub(crate) scale: f32, target: Option<ID2D1HwndRenderTarget>, high: Option<u16>, access: Option<IRawElementProviderSimple>,
     /// The box a link's address is typed in (Ctrl+K), or a table's size, and which.
     link: Option<Field>,
     question: Question,
@@ -139,6 +149,8 @@ pub struct NoteWindow { pub view: View, pub handle: HWND, gfx: Rc<Gfx>, scale: f
     inside: bool,
     /// It's being dragged or sized; its menu's open.
     moving: bool, menu: bool,
+    /// A small form's open about something in the note.
+    pub(crate) asking: bool,
     /// Its height open, in pixels; and where its strip was if it had to open upwards.
     open_height: i32, strip_top: Option<i32>,
     /// It's to open (or shut), once nothing's being done with the window; and it's on its way.
@@ -174,7 +186,7 @@ impl NoteWindow {
             let look = look_of(&keys, dark.unwrap_or_else(theme::is_dark));
             let view = View::new(ed, bound, gfx.clone(), look, scale, handle, text_area(460, 640, scale))?;
             // shortcut: never freed; the window lives as long as the app, or a check.
-            let it: &'static RefCell<NoteWindow> = Box::leak(Box::new(RefCell::new(NoteWindow { view, handle, gfx, scale, target: None, high: None, access: None, link: None, question: Question::Link, double: None, fixed_theme: dark.is_some(), name: String::new(), kept, peeking: false, held: false, shut_under: false, inside: false, moving: false, menu: false, open_height: (kept.size.1 * scale) as i32, strip_top: None, wanted: None, glide: None, library: None, keys, over_bar: false, hover: None, pressed: None, bar_focus: None, closing: None })));
+            let it: &'static RefCell<NoteWindow> = Box::leak(Box::new(RefCell::new(NoteWindow { view, handle, gfx, scale, target: None, high: None, access: None, link: None, question: Question::Link, double: None, fixed_theme: dark.is_some(), name: String::new(), kept, peeking: false, held: false, shut_under: false, inside: false, moving: false, menu: false, asking: false, open_height: (kept.size.1 * scale) as i32, strip_top: None, wanted: None, glide: None, library: None, keys, over_bar: false, hover: None, pressed: None, bar_focus: None, closing: None })));
             SetWindowLongPtrW(handle, GWLP_USERDATA, it as *const _ as isize);
             it.borrow().frame();
             // Its place, if there's still a screen there.
@@ -193,7 +205,7 @@ impl NoteWindow {
         }
     }
     fn size(&self) -> (i32, i32) { let mut r = RECT::default(); unsafe { let _ = GetClientRect(self.handle, &mut r); } (r.right, r.bottom) }
-    fn redraw(&self) { unsafe { let _ = InvalidateRect(Some(self.handle), None, false); } }
+    pub(crate) fn redraw(&self) { unsafe { let _ = InvalidateRect(Some(self.handle), None, false); } }
 
     pub fn paint(&mut self) -> Result<()> {
         let (w, h) = self.size();
@@ -365,7 +377,7 @@ impl NoteWindow {
     fn rested(&mut self) {
         self.look_for_pointer();
         if !self.kept.collapsed || !(self.peeking || self.inside) { unsafe { let _ = KillTimer(Some(self.handle), REST); } }
-        if !self.kept.collapsed || self.moving || self.menu { return; }
+        if !self.kept.collapsed || self.moving || self.menu || self.asking { return; }
         let used = self.link.is_some() || self.bar_focus.is_some() || unsafe { GetCapture() == self.handle || (self.held && GetForegroundWindow() == self.handle) };
         if self.strip() { if self.inside && !self.shut_under { self.peek(false); } }
         else if !self.inside && !used { self.go(false); }
@@ -523,6 +535,7 @@ impl NoteWindow {
         match ask {
             Ask::Checklist(at) => checklist(at),
             Ask::ChecklistDone(at) => done(at),
+            Ask::Chip | Ask::Numbers => v.asked_object().map_or(vec![], |(_, o)| chip_rows(o, true)),
             Ask::Bar(Button::Style) => styles(),
             Ask::Bar(Button::Font) => fonts(),
             Ask::Bar(Button::Color) => colors(),
@@ -542,12 +555,16 @@ impl NoteWindow {
                 let table = table.into_iter().map(|r| r.map_or(Row::Line, |(name, act, can, ticked)| row(name, Command::Table(act), can, ticked)));
                 if only { return table.collect(); }
                 let selected = v.copied().is_some();
-                let mut rows = vec![
+                let mut rows = v.chip_here().map_or(vec![], |(_, o)| chip_rows(o, false));
+                let numbered = v.inside().is_none() && v.active().is_none() && v.numbers.contains_key(&v.ed.content.line_of(v.ends().1));
+                if numbered { rows.push(row("Numbered List…", Command::Chip(ChipAct::Numbers), true, false)); }
+                if !rows.is_empty() { rows.push(Row::Line); }
+                rows.extend([
                     row("Undo\tCtrl+Z", Command::Undo, v.ed.can_undo(), false), row("Redo\tCtrl+Y", Command::Redo, v.ed.can_redo(), false), Row::Line,
                     row("Cut\tCtrl+X", Command::Cut, selected && v.answer_chosen.is_none(), false), row("Copy\tCtrl+C", Command::Copy, selected, false), row("Paste\tCtrl+V", Command::Paste, clip::has(), false), Row::Line,
                     Row::More("Text Style", styles()), Row::More("Format", formats()), row("Insert Link…\tCtrl+K", Command::Link, true, false), Row::Line,
                     row("Select All\tCtrl+A", Command::SelectAll, true, false),
-                ];
+                ]);
                 // (The keyboard's way to a checklist's buttons.)
                 rows.push(Row::Line);
                 match v.inside() {
@@ -584,6 +601,7 @@ impl NoteWindow {
             }
             Command::Trash => { self.change(|n| { n.insert("trashedAt".into(), now().into()); })?; self.close()?; }
             Command::Close => self.close()?,
+            Command::Chip(act) => self.chip_act(act)?,
             Command::Table(TableAct::Size { columns, first, last, now }) => self.ask(Question::Size { columns, first, last }, &now.to_string())?,
             Command::Table(act) => self.view.table_act(act)?,
             Command::Undo => self.view.undo()?,
@@ -598,6 +616,31 @@ impl NoteWindow {
         self.redraw();
         Ok(())
     }
+    /// Something about the chip that was clicked, or else the one that's selected or beside the caret.
+    fn chip_act(&mut self, act: ChipAct) -> Result<()> {
+        if act == ChipAct::Numbers {
+            let at = self.view.ed.content.start(self.view.ed.content.line_of(self.view.ends().1));
+            self.view.ask_about(Some(at));
+            self.view.ask = Some(Ask::Numbers);
+            return Ok(());
+        }
+        let Some((at, o)) = self.view.asked_object().or(self.view.chip_here()) else { return Ok(()) };
+        let get = |key: &str| o.json.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        match act {
+            ChipAct::TagColor(color) => prefs::set_tag_color(&get("name"), color),
+            ChipAct::CopyText(text) => clip::put(self.handle, None, &text)?,
+            ChipAct::Open => { let url = get("url"); self.open_link(&url); }
+            _ => { self.view.ask_about(Some(at)); self.view.ask = Some(Ask::Chip); }
+        }
+        Ok(())
+    }
+    /// shortcut: web and mail addresses only; links to notes come with `goby://`.
+    fn open_link(&self, url: &str) {
+        let lower = url.to_lowercase();
+        if !["http://", "https://", "mailto:"].iter().any(|s| lower.starts_with(s)) { unsafe { let _ = MessageBeep(MB_OK); } return; }
+        // (Another window opens: not while this one's borrowed.)
+        unsafe { ShellExecuteW(Some(self.handle), w!("open"), &HSTRING::from(url), None, None, SW_SHOWNORMAL); }
+    }
     /// Where a menu goes, on the screen.
     fn menu_place(&self, ask: Ask) -> POINT {
         let mut at = match ask {
@@ -605,6 +648,7 @@ impl NoteWindow {
             // From the keyboard: under the caret.
             Ask::Menu(..) => { let (x, y, h) = self.view.caret_place(); POINT { x, y: y + h } }
             Ask::Bar(b) => return self.button_place(b).map_or(POINT::default(), |r| POINT { x: r.left, y: r.bottom + 2 }),
+            Ask::Chip | Ask::Numbers => self.view.asked_place().map_or(POINT::default(), |r| POINT { x: (r.left * self.scale) as i32, y: ((r.bottom + 2.0) * self.scale) as i32 }),
             Ask::Checklist(at) | Ask::ChecklistDone(at) => self.view.checklist_parts(at).map(|p| if ask == Ask::Checklist(at) { p.dots } else { p.header.map_or(p.dots, |h| h.1) })
                 .map_or(POINT::default(), |r| POINT { x: (r.left * self.scale) as i32, y: ((r.bottom + 2.0) * self.scale) as i32 }),
         };
@@ -805,7 +849,7 @@ impl NoteWindow {
                     GetCursorPos(&mut p)?;
                     let _ = ScreenToClient(self.handle, &mut p);
                     let (x, y) = (p.x as f32 / self.scale, p.y as f32 / self.scale);
-                    SetCursor(LoadCursorW(None, if y < BAR { IDC_ARROW } else { self.view.table_cursor(x, y).unwrap_or(if self.view.is_text(x, y) { IDC_IBEAM } else { IDC_ARROW }) }).ok());
+                    SetCursor(LoadCursorW(None, if y < BAR { IDC_ARROW } else if self.view.is_link(x, y) { IDC_HAND } else { self.view.table_cursor(x, y).unwrap_or(if self.view.is_text(x, y) { IDC_IBEAM } else { IDC_ARROW }) }).ok());
                 }
                 Some(LRESULT(1))
             }
@@ -876,12 +920,20 @@ pub(crate) fn waiting(handle: HWND, key: VIRTUAL_KEY, m: &Mods) -> Option<u16> {
 pub(crate) fn mods() -> Mods { Mods { ctrl: held(VK_CONTROL), shift: held(VK_SHIFT), alt: held(VK_MENU) } }
 
 /// Puts rows in a menu, and what they do in `all`, by their numbers.
-fn fill(menu: HMENU, rows: Vec<Row>, all: &mut Vec<Command>) -> Result<()> {
+fn fill(menu: HMENU, rows: Vec<Row>, all: &mut Vec<Command>, dots: &mut Vec<HBITMAP>) -> Result<()> {
     for r in rows {
         unsafe {
             match r {
                 Row::Line => AppendMenuW(menu, MF_SEPARATOR, 0, None)?,
-                Row::More(name, rows) => { let inner = CreatePopupMenu()?; AppendMenuW(menu, MF_POPUP, inner.0 as usize, &HSTRING::from(name))?; fill(inner, rows, all)?; }
+                Row::More(name, rows) => { let inner = CreatePopupMenu()?; AppendMenuW(menu, MF_POPUP, inner.0 as usize, &HSTRING::from(name))?; fill(inner, rows, all, dots)?; }
+                Row::Dot(name, command, ticked, dot) => {
+                    all.push(command);
+                    AppendMenuW(menu, if ticked { MF_CHECKED } else { MF_UNCHECKED }, all.len(), &HSTRING::from(name))?;
+                    if let Some(picture) = dot.and_then(|c| crate::form::swatch(c, GetSystemMetrics(SM_CXSMICON))) {
+                        dots.push(picture);
+                        SetMenuItemInfoW(menu, all.len() as u32, false, &MENUITEMINFOW { cbSize: size_of::<MENUITEMINFOW>() as u32, fMask: MIIM_BITMAP, hbmpItem: picture, ..Default::default() })?;
+                    }
+                }
                 Row::Do(name, command, can, ticked) => {
                     all.push(command);
                     AppendMenuW(menu, if can { MF_ENABLED } else { MF_GRAYED } | if ticked { MF_CHECKED } else { MF_UNCHECKED }, all.len(), &HSTRING::from(name))?;
@@ -891,20 +943,45 @@ fn fill(menu: HMENU, rows: Vec<Row>, all: &mut Vec<Command>) -> Result<()> {
     }
     Ok(())
 }
-fn answer(it: &RefCell<NoteWindow>, ask: Ask) -> Result<()> {
+/// What can be done with a chip: just its colors, for a tag that was clicked.
+fn chip_rows(o: &Placed, clicked: bool) -> Vec<Row> {
+    let get = |key: &str| o.json.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    match o.list.as_str() {
+        "tags" => {
+            let colors = chips::tag_colors(&get("name")).into_iter().map(|(name, c, now)| Row::Dot(name, Command::Chip(ChipAct::TagColor(c)), now, c.map(prefs::tag_shade))).collect();
+            if clicked { colors } else { vec![Row::More("Tag Color", colors)] }
+        }
+        "links" => vec![row("Open Link", Command::Chip(ChipAct::Open), true, false), row("Copy Link", Command::Chip(ChipAct::CopyText(get("url"))), true, false)],
+        "stamps" => vec![row("Change Date…", Command::Chip(ChipAct::Options), true, false), row("Copy as Text", Command::Chip(ChipAct::CopyText(format!("[{}]", crate::stamps::written(&o.json)))), true, false)],
+        _ if get("kind") == "toc" => vec![],
+        _ => vec![row("Widget Options…", Command::Chip(ChipAct::Options), true, false)],
+    }
+}
+fn answer(it: &'static RefCell<NoteWindow>, ask: Ask) -> Result<()> {
+    if matches!(ask, Ask::Chip | Ask::Numbers) {
+        if crate::options::open(it, ask == Ask::Numbers)?.is_some() { return Ok(()); }
+        let list = it.borrow().view.asked_object().map(|(_, o)| o.list.clone());
+        if list.as_deref() != Some("tags") {
+            let done = if list.is_some() { it.borrow_mut().chip_act(ChipAct::Open) } else { Ok(()) };
+            it.borrow_mut().view.ask_about(None);
+            return done;
+        }
+    }
     let (rows, at, handle) = { let mut w = it.borrow_mut(); w.menu = true; (w.rows(ask), w.menu_place(ask), w.handle) };
-    let mut all = vec![];
+    let (mut all, mut dots) = (vec![], vec![]);
     let picked = unsafe {
         CreatePopupMenu().and_then(|menu| {
-            let picked = fill(menu, rows, &mut all).map(|_| TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, None, handle, None).0 as usize);
+            let picked = fill(menu, rows, &mut all, &mut dots).map(|_| TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, None, handle, None).0 as usize);
             DestroyMenu(menu)?;
             picked
         })
     };
+    for d in dots { unsafe { let _ = DeleteObject(d.into()); } }
     let mut w = it.borrow_mut();
     w.menu = false;
     let picked = picked?;
     if picked > 0 { w.command(all.swap_remove(picked - 1))?; }
+    if ask == Ask::Chip { w.view.ask_about(None); }
     // (The pointer may be somewhere else now.)
     w.look_for_pointer();
     Ok(())

@@ -27,6 +27,7 @@ pub mod markdown;
 mod math;
 pub use math::operations;
 mod objects;
+mod options;
 pub use objects::{Completion, CompletionKind, MACROS};
 mod pairing;
 mod paste;
@@ -153,6 +154,11 @@ pub enum Input {
     /// Puts an object (its list, `links`, `images`, `stamps`, `widgets`…, and its JSON without `location`) in place of
     /// the selection.
     InsertObject { list: String, json: Note },
+    /// Gives the object at `at` this JSON, in place of what it had (a widget's options, a link's title). What it is stays
+    /// the same, and so does the selection.
+    SetObject { at: usize, json: Note },
+    /// Gives lines these styles, each by where its line starts (a numbered list's look), leaving the selection.
+    SetStyles(Vec<(usize, Note)>),
     /// Pastes text: Markdown made structure, or with `plain`, exactly as it is (Plain Paste).
     Paste { text: String, plain: bool },
     /// Pastes Goby's own format, a note holding what was copied (`Editor::copy`): everything kept.
@@ -367,6 +373,8 @@ impl Editor {
             Input::DissolveChecklist { at } => self.dissolve_checklist(at),
             Input::Checklist { at, op } => self.change_checklist(at, op).map(|run| (selection.clone(), run)),
             Input::Tags(op) => self.change_tags(op, &selection),
+            Input::SetObject { at, json } => self.set_object(at, json).then(|| (selection.clone(), Run::Alone)),
+            Input::SetStyles(styles) => self.set_styles(styles).then(|| (selection.clone(), Run::Alone)),
             Input::Reveal => { self.reveal(&selection.iter().flat_map(|s| [s.location, s.end()]).collect::<Vec<_>>()); Some((selection.clone(), Run::Alone)) }
             input => self.at_cursors(input, selection.clone(), typing, &dashes),
         };

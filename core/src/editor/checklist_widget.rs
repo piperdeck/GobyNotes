@@ -392,7 +392,7 @@ fn checklist_input(input: Input) -> Option<Input> {
             Input::PasteNote { note: json!({"text": "\u{FFFC}", "images": [json]}).as_object().cloned().unwrap() }
         }
         Input::SetHeading(_) | Input::ToggleCodeBlock | Input::ToggleFold { .. } | Input::Reveal | Input::InsertOperation { .. } | Input::InsertObject { .. } | Input::Table { .. }
-            | Input::MakeChecklist | Input::DissolveChecklist { .. } | Input::Checklist { .. } | Input::Tags(_) => return None,
+            | Input::MakeChecklist | Input::DissolveChecklist { .. } | Input::Checklist { .. } | Input::Tags(_) | Input::SetStyles(_) => return None,
         input => input,
     })
 }

@@ -14,7 +14,7 @@ use crate::checklist::{Checklist, is_checklist};
 use crate::table::{Drawn, Hit};
 use goby_core::editor::content::{Change, LINE_BREAK, NEWLINE, Placed};
 use goby_core::editor::ffi::{Bound, structure};
-use goby_core::open_note::WidgetDisplay;
+use goby_core::open_note::{NumberedItem, TocEntry, WidgetDisplay, WidgetHighlight, WidgetTableHighlight};
 use goby_core::editor::{CellCursor, Copied, Edit, Editor, Input, Settings};
 use goby_core::parse::Span;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -96,8 +96,13 @@ pub struct View {
     /// What each fold hides: from the end of its line to the end of the last line in it.
     pub folds: Vec<(usize, usize)>,
     pub foldable: BTreeSet<usize>,
-    labels: HashMap<usize, String>,
-    widgets: HashMap<usize, WidgetDisplay>,
+    pub(crate) numbers: HashMap<usize, NumberedItem>,
+    pub(crate) headings: Vec<TocEntry>,
+    /// The numbers sums add up, and the sum the pointer's on.
+    pub(crate) summed: Vec<WidgetHighlight>, pub(crate) summed_inside: Vec<WidgetTableHighlight>, pub(crate) over_sum: Option<usize>,
+    /// The chip or line a form was opened about.
+    pub asked: Option<usize>,
+    pub(crate) widgets: HashMap<usize, WidgetDisplay>,
     pub(crate) tables: BTreeMap<usize, Drawn>,
     /// A table's cells that are selected, and what in one the right button went down on.
     pub chosen: Option<Chosen>,
@@ -139,7 +144,7 @@ impl View {
         let mut v = View {
             services, _host: host, shared, doc, selection, ed, bound, gfx, look, scale, zoom: 1.0, is_cell, is_list: false, wanted: vec![], rows: vec![], within: None, focused: false, lit: true, composing: false, by_emoji: false,
             faces: HashMap::new(), places: HashMap::new(), sizes: BTreeMap::new(), folds: vec![], foldable: BTreeSet::new(),
-            labels: HashMap::new(), widgets: HashMap::new(), tables: BTreeMap::new(), chosen: None, menu_for: None, cell: None, checklists: BTreeMap::new(), inside: None, held: None,
+            numbers: HashMap::new(), headings: vec![], summed: vec![], summed_inside: vec![], over_sum: None, asked: None, widgets: HashMap::new(), tables: BTreeMap::new(), chosen: None, menu_for: None, cell: None, checklists: BTreeMap::new(), inside: None, held: None,
             extra: vec![], goals: vec![], press: Press::None, hovered: None, answers: BTreeMap::new(), terms: vec![], answer_chosen: None, list: List::default(), ask: None, say: None,
         };
         v.send(EM_SETUNDOLIMIT, 0, 0);
@@ -238,6 +243,7 @@ impl View {
             self.tables = std::mem::take(&mut self.tables).into_iter().filter_map(|(at, d)| Some((table(at)?, d))).collect();
             self.cell = self.cell.take().and_then(|mut cell| { cell.at = table(cell.at)?; Some(cell) });
             self.chosen = self.chosen.and_then(|s| Some(Chosen { at: table(s.at)?, ..s }));
+            self.asked = self.asked.and_then(|at| if !gone(at) { Some(c.map(at)) } else { c.objects.iter().any(|(o, _)| c.at + o == at).then_some(at) });
             let list = |at: usize| if !gone(at) { Some(c.map(at)) } else { c.objects.iter().any(|(o, p)| c.at + o == at && is_checklist(p)).then_some(at) };
             self.checklists = std::mem::take(&mut self.checklists).into_iter().filter_map(|(at, l)| Some((list(at)?, l))).collect();
             self.inside = self.inside.and_then(list);
@@ -246,10 +252,11 @@ impl View {
         let c = &self.ed.content;
         let mut dirty: BTreeSet<usize> = touched.iter().flat_map(|(a, b)| c.line_of(*a)..=c.line_of(*b)).collect();
 
-        let now = structure(&self.ed);
+        let now = structure(&self.ed, &|o| label(o, None));
         // (Nothing in a checklist folds.)
         self.foldable = if self.is_cell { BTreeSet::new() } else { now.foldable.iter().map(|at| c.line_of(*at as usize)).collect() };
-        self.labels = now.numbers.into_iter().map(|n| (c.line_of(n.location as usize), n.label)).collect();
+        self.numbers = now.numbers.into_iter().map(|n| (c.line_of(n.location as usize), n)).collect();
+        (self.headings, self.summed, self.summed_inside, self.over_sum) = (now.headings, now.summed, now.summed_inside, None);
         self.widgets = now.widgets.into_iter().map(|w| (w.location as usize, w)).collect();
         let mut folds: Vec<(usize, usize)> = vec![];
         for f in &now.folded {
@@ -882,6 +889,7 @@ impl View {
         let o = &self.ed.content.objects[&at];
         // shortcut: a copy's text is one line, cut short where it doesn't fit; wrap it when long items need it.
         let (room, pad) = if is_faded(o) { ((line - 40.0).max(40.0), 2.0) } else { (line, 14.0) };
+        if o.json.get("kind").and_then(|k| k.as_str()) == Some("toc") && o.list == "widgets" { return self.contents(at, line); }
         let t = self.gfx.text(&self.label(at).encode_utf16().collect::<Vec<_>>(), self.look.face, self.look.size, false, 1e6)?;
         let (w, h, ascent) = measure(&t);
         if is_rule(o) { return Ok((t, line, h, ascent)); }
@@ -939,6 +947,7 @@ impl View {
         }
         for c in &self.extra { let s = span(*c); if s.length > 0 { for r in self.boxes(s.location, s.location + s.length) { pen.fill(r, self.look.selected()); } } }
         pen.points(false);
+        self.draw_summed(&pen);
         // Of a selection from one item to another, what RichEdit doesn't show of the lines it takes whole.
         if self.is_list && self.focused {
             let (own, all) = (self.ends(), self.whole(self.ends()));
@@ -973,9 +982,7 @@ impl View {
                     circle(&pen, mid.0, mid.1, done, self.look);
                 }
                 "numbered" => {
-                    let t = self.gfx.text(&self.labels.get(&k).map(|l| l.encode_utf16().collect::<Vec<_>>()).unwrap_or_default(), self.look.face, size, false, 1e6)?;
-                    let (w, _, ascent) = measure(&t);
-                    pen.text(&t, x - 6.0 - w, y - ascent, ink);
+                    self.draw_number(&pen, k)?;
                 }
                 _ => {}
             }
@@ -1013,6 +1020,7 @@ impl View {
                     let (t, w, h, ascent) = self.chip(*at)?;
                     if is_rule(o) { let m = y - size * 0.27; pen.line(&[(x, m), (x + w, m)], faint, 1.0); continue; }
                     if is_faded(o) { pen.text(&t, x, y - ascent, faint); continue; }
+                    if self.is_contents(*at) { self.draw_contents(&pen, *at, (x, y - ascent, w, h), &t); continue; }
                     pen.pill(rect(x + 1.0, y - ascent + 0.5, x + w - 1.0, y - ascent + h - 0.5), self.look.chip_of(o));
                     pen.text(&t, x + 7.0, y - ascent, ink);
                 }

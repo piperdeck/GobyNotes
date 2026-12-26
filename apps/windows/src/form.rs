@@ -6,6 +6,7 @@ use crate::field::Field;
 use crate::form_access;
 use crate::host::FOCUS_ME;
 use crate::prefs::CHANGED;
+use crate::stamps;
 use crate::theme::{self, Theme};
 use crate::view::Mods;
 use crate::window;
@@ -36,6 +37,9 @@ pub enum Control {
     Text(Text),
     /// `main`: Enter presses it, wherever the focus is.
     Button { main: bool },
+    /// One of a list under a box, with something fainter after it: Down goes to it from the box, and Enter in the box picks the first.
+    Item { aside: String, indent: f32 },
+    Calendar { shown: (u16, u16), chosen: (u16, u16, u16) },
     /// Only words.
     Words,
 }
@@ -80,12 +84,14 @@ impl Row {
     pub fn number(self, id: &str, name: &str, n: f32, step: (f32, f32, f32)) -> Row { self.with(id, name, Control::Text(Text { text: n.to_string(), width: 64.0, step: Some(step), ..Default::default() })) }
     pub fn button(self, id: &str, name: &str) -> Row { self.with(id, name, Control::Button { main: false }) }
     pub fn main_button(self, id: &str, name: &str) -> Row { self.with(id, name, Control::Button { main: true }) }
+    /// One of a list under a box.
+    pub fn item(id: &str, name: &str, aside: &str, indent: f32) -> Row { Row::new("").with(id, name, Control::Item { aside: aside.into(), indent }) }
     pub fn said(self, words: &str) -> Row { self.with("", words, Control::Words) }
 }
 
 /// What was done to a control.
 #[derive(Clone, PartialEq, Debug)]
-pub enum Value { On(bool), At(usize), Text(String), Pressed }
+pub enum Value { On(bool), At(usize), Text(String), Pressed, /** A calendar's day, and the month it's to show. */ Day(u16, u16, u16), Month(u16, u16) }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Next { Stay, Close }
 
@@ -147,6 +153,8 @@ pub struct Form {
 const SIDE: f32 = 200.0;
 const TITLE: f32 = 60.0;
 const BLINK: usize = 1;
+/// A calendar's days, across and down.
+const DAY: f32 = 32.0;
 
 fn inside(r: &D2D_RECT_F, (x, y): (f32, f32)) -> bool { x >= r.left && x < r.right && y >= r.top && y < r.bottom }
 fn moved(r: D2D_RECT_F, by: f32) -> D2D_RECT_F { rect(r.left, r.top + by, r.right, r.bottom + by) }
@@ -211,6 +219,8 @@ impl Form {
             }
             Control::Text(t) => t.width,
             Control::Button { .. } => (long(&p.name)? + 26.0).max(76.0),
+            Control::Item { .. } => 0.0,
+            Control::Calendar { .. } => 7.0 * DAY,
             Control::Words => long(&p.name)?,
         })
     }
@@ -240,19 +250,29 @@ impl Form {
                     let sum = widths.iter().sum::<f32>() + 8.0 * widths.len().saturating_sub(1) as f32;
                     // Its controls are beside its label, or below it if there's no room.
                     let below = fills || !row.label.is_empty() && sum + 130.0 > to - from;
+                    let tall = |p: &Part| match p.control { Control::Calendar { .. } => 8.0 * DAY, Control::Item { .. } => 28.0, _ => 32.0 };
+                    let highest = row.parts.iter().map(tall).fold(32.0, f32::max);
+                    let is_item = matches!(row.parts.first(), Some(Part { control: Control::Item { .. }, .. }));
                     if fills { let rest = (to - from - sum).max(60.0); for w in &mut widths { if *w == 0.0 { *w = rest; } } }
                     let room = if below { to - from } else { to - from - sum - if sum > 0.0 { 16.0 } else { 0.0 } };
                     let label = if row.label.is_empty() { None } else { Some(words(&row.label, 14.0, false, room)?) };
                     let help = if row.help.is_empty() { None } else { Some(words(&row.help, 12.0, false, room)?) };
                     let (a, b) = (label.as_ref().map_or(0.0, |t| measure(t).1), help.as_ref().map_or(0.0, |t| measure(t).1 + 2.0));
                     let gap = if self.small { 4.0 } else { 12.0 };
-                    let high = if below { gap * 2.0 + a + b + if a + b > 0.0 { 6.0 } else { 0.0 } + 32.0 } else { (a + b + gap * 2.0).max(if self.small { 40.0 } else { 56.0 }) };
+                    // More lines of them, if one's too short.
+                    let (mut spots, mut x, mut down) = (vec![], 0.0, 0.0);
+                    for w in &widths {
+                        if below && x > 0.0 && x + w > to - from { x = 0.0; down += highest + 6.0; }
+                        spots.push((x, down));
+                        x += w + 8.0;
+                    }
+                    let high = if is_item { 28.0 } else if below { gap * 2.0 + a + b + if a + b > 0.0 { 6.0 } else { 0.0 } + down + highest } else { (a + b + gap * 2.0).max(highest + if self.small { 8.0 } else { 24.0 }) };
                     let text = if below { y + gap } else { y + (high - a - b) / 2.0 };
                     l.label = label.map(|t| (t, from, text));
                     l.help = help.map(|t| (t, from, text + a + 2.0));
-                    let mut x = if below || row.label.is_empty() && !matches!(row.parts.first(), Some(Part { control: Control::Button { .. }, .. })) { from } else { to - sum };
-                    let top = if below { y + high - gap - 32.0 } else { y + (high - 32.0) / 2.0 };
-                    for w in widths { l.parts.push(rect(x, top, x + w, top + 32.0)); x += w + 8.0; }
+                    let x = if below || row.label.is_empty() && !matches!(row.parts.first(), Some(Part { control: Control::Button { .. }, .. })) { from } else { to - sum };
+                    let top = if is_item { y } else if below { y + high - gap - highest - down } else { y + (high - highest) / 2.0 };
+                    for ((w, (dx, dy)), p) in widths.iter().zip(spots).zip(&row.parts) { l.parts.push(rect(x + dx, top + dy, x + dx + w, top + dy + if is_item { 28.0 } else { tall(p) })); }
                     y += high + if self.small { 0.0 } else { 4.0 };
                 }
             }
@@ -329,8 +349,8 @@ impl Form {
         match &p.control {
             Control::Switch(on) => { let to = !on; self.act(id, Value::On(to)); }
             Control::Choice { .. } => self.doing.push(Doing::Menu(id.clone())),
-            Control::Button { .. } => self.act(id, Value::Pressed),
-            Control::Text(_) | Control::Words => {}
+            Control::Button { .. } | Control::Item { .. } => self.act(id, Value::Pressed),
+            Control::Calendar { .. } | Control::Text(_) | Control::Words => {}
         }
         self.focus_on(Some(spot.clone()));
     }
@@ -376,15 +396,28 @@ impl Form {
                             self.fill(&id, &(now + if key == VK_UP { by } else { -by }).clamp(least, most).to_string());
                             true
                         }
+                        VK_DOWN | VK_RETURN if self.item_by(1).is_some() => { let spot = self.item_by(1).unwrap(); if key == VK_DOWN { self.focus_on(Some(spot)); } else { self.invoke(&spot); } true }
                         VK_RETURN => { self.press_main(); true }
                         _ => false,
                     },
+                    Some(Part { id, control: Control::Calendar { chosen: (y, mo, d), .. }, .. }) if matches!(key, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT) => {
+                        let to = match key {
+                            VK_LEFT => stamps::moved((y, mo, d), -1), VK_RIGHT => stamps::moved((y, mo, d), 1), VK_UP => stamps::moved((y, mo, d), -7), VK_DOWN => stamps::moved((y, mo, d), 7),
+                            _ => { let (y, mo) = stamps::month(y, mo, if key == VK_NEXT { 1 } else { -1 }); (y, mo, d.min(stamps::days_in(y, mo))) }
+                        };
+                        self.act(&id, Value::Day(to.0, to.1, to.2));
+                        true
+                    }
+                    Some(Part { control: Control::Item { .. }, .. }) if matches!(key, VK_UP | VK_DOWN) => {
+                        if let Some(spot) = self.item_by(if key == VK_DOWN { 1 } else { -1 }) { self.focus_on(Some(spot)); }
+                        true
+                    }
                     Some(Part { id, control: Control::Choice { at, .. }, .. }) if matches!(key, VK_UP | VK_DOWN) && !m.alt => {
                         if key == VK_DOWN { self.choose(&id, at + 1); } else if at > 0 { self.choose(&id, at - 1); }
                         true
                     }
                     Some(Part { id, control: Control::Choice { .. }, .. }) if matches!(key, VK_DOWN | VK_F4) => { self.invoke(&Spot::Part(id)); true }
-                    Some(Part { id, control, .. }) if key == VK_SPACE || key == VK_RETURN && matches!(control, Control::Button { .. }) => { self.invoke(&Spot::Part(id)); true }
+                    Some(Part { id, control, .. }) if key == VK_SPACE || key == VK_RETURN && matches!(control, Control::Button { .. } | Control::Item { .. }) => { self.invoke(&Spot::Part(id)); true }
                     _ if key == VK_RETURN => { self.press_main(); true }
                     _ if matches!(key, VK_PRIOR | VK_NEXT) => { let page = self.size.1 - 60.0; self.scroll_to(self.scroll + if key == VK_NEXT { page } else { -page }); true }
                     _ => false,
@@ -394,6 +427,24 @@ impl Form {
         }
         self.redraw();
         true
+    }
+    /// The item of the list the focus is in, or in the box above, so many further on; above the first, the box.
+    fn item_by(&self, by: i32) -> Option<Spot> {
+        let stops = self.stops();
+        let at = stops.iter().position(|s| Some(s) == self.focus.as_ref())?;
+        let next = stops.get(at.checked_add_signed(by as isize)?)?;
+        let Spot::Part(id) = next else { return None };
+        matches!(self.part(id)?.control, Control::Item { .. } | Control::Text(_)).then(|| next.clone()).filter(|_| by < 0 || matches!(self.part(id).map(|p| &p.control), Some(Control::Item { .. })))
+    }
+    /// What a calendar has at a point: a day, or one of the arrows beside its month.
+    fn on_calendar(&self, id: &str, x: f32, y: f32) -> Option<Value> {
+        let Control::Calendar { shown: (year, month), .. } = self.part(id)?.control else { return None };
+        let r = self.place_of(&Spot::Part(id.into()))?;
+        let (column, line) = (((x - r.left) / DAY) as i32, ((y - r.top) / DAY) as i32);
+        if line == 0 { return match column { 5 => Some(stamps::month(year, month, -1)), 6 => Some(stamps::month(year, month, 1)), _ => None }.map(|m| Value::Month(m.0, m.1)); }
+        if line < 2 { return None; }
+        let day = stamps::moved(stamps::first_shown(year, month), (line - 2) * 7 + column);
+        Some(Value::Day(day.0, day.1, day.2))
     }
     /// Enter: the button it stands for. A small form without one is done with.
     fn press_main(&mut self) {
@@ -514,6 +565,15 @@ impl Form {
                 let (w, h, _) = measure(&l);
                 pen.text(&l, (r.left + r.right - w) / 2.0, middle(&r) - h / 2.0, if *main && p.on { if t.dark { 0 } else { 0xFFFFFF } } else { ink });
             }
+            Control::Item { aside, indent } => {
+                if self.focus == spot || self.hover == spot { pen.round(r, 4.0, if self.focus == spot { t.chosen() } else { t.hover() }); }
+                let l = self.gfx.line(&p.name, w!("Segoe UI"), 14.0, 400, r.right - r.left - indent - 20.0)?;
+                let (w, h, _) = measure(&l);
+                pen.text(&l, r.left + 10.0 + indent, middle(&r) - h / 2.0, ink);
+                let left = r.right - 10.0 - (r.left + 10.0 + indent + w + 10.0);
+                if !aside.is_empty() && left > 30.0 { let a = self.gfx.line(aside, w!("Segoe UI"), 12.0, 400, left)?; pen.text(&a, r.left + indent + w + 20.0, middle(&r) - measure(&a).1 / 2.0, t.faint); }
+            }
+            Control::Calendar { shown, chosen } => self.draw_calendar(pen, r, *shown, *chosen)?,
             Control::Words => words(&p.name, r.left, 1e4, t.faint)?,
             Control::Text(text) => {
                 let Some(b) = self.boxes.get(&p.id) else { return Ok(()) };
@@ -526,6 +586,24 @@ impl Form {
                 if let Some((x, y, h)) = b.field.caret() { pen.fill(rect(x as f32, y as f32, x as f32 + self.scale.round(), (y + h) as f32), t.ink); }
                 pen.points(true);
             }
+        }
+        Ok(())
+    }
+
+    fn draw_calendar(&self, pen: &Pen, r: D2D_RECT_F, (year, month): (u16, u16), chosen: (u16, u16, u16)) -> Result<()> {
+        let t = &self.theme;
+        let at = |line: i32, column: i32| (r.left + DAY * (column as f32 + 0.5), r.top + DAY * (line as f32 + 0.5));
+        let put = |text: &str, size: f32, (x, y): (f32, f32), c: Rgb| -> Result<()> { let l = self.gfx.line(text, w!("Segoe UI"), size, 400, DAY * 2.0)?; let (w, h, _) = measure(&l); pen.text(&l, x - w / 2.0, y - h / 2.0, c); Ok(()) };
+        let l = self.gfx.line(&stamps::month_name(year, month), w!("Segoe UI"), 14.0, 600, DAY * 5.0)?;
+        pen.text(&l, r.left + 8.0, r.top + (DAY - measure(&l).1) / 2.0, t.ink);
+        for (column, by) in [(5, 1.0), (6, -1.0)] { let (x, y) = at(0, column); pen.line(&[(x + 2.0 * by, y - 4.5), (x - 2.5 * by, y), (x + 2.0 * by, y + 4.5)], t.ink, 1.3); }
+        for (n, name) in stamps::day_names().iter().enumerate() { put(name, 12.0, at(1, n as i32), t.faint)?; }
+        let (first, today) = (stamps::first_shown(year, month), stamps::today());
+        for n in 0..42 {
+            let day = stamps::moved(first, n);
+            let place = at(2 + n / 7, n % 7);
+            if day == chosen { pen.dot(place.0, place.1, DAY / 2.0 - 2.0, t.accent, true); } else if day == today { pen.dot(place.0, place.1, DAY / 2.0 - 2.0, t.accent, false); }
+            put(&day.2.to_string(), 14.0, place, if day == chosen { if t.dark { 0 } else { 0xFFFFFF } } else if day.1 != month { t.faint } else { t.ink })?;
         }
         Ok(())
     }
@@ -608,7 +686,10 @@ impl Form {
             WM_LBUTTONUP => {
                 unsafe { let _ = ReleaseCapture(); }
                 let pressed = self.pressed.take();
-                if self.typing() && pressed == self.focus { self.edit(message, w, l); } else if let Some(spot) = pressed && self.hit(x, y).as_ref() == Some(&spot) { self.invoke(&spot); }
+                if self.typing() && pressed == self.focus { self.edit(message, w, l); } else if let Some(spot) = pressed && self.hit(x, y).as_ref() == Some(&spot) {
+                    if let Spot::Part(id) = &spot && let Some(value) = self.on_calendar(id, x, y) { self.act(id, value); }
+                    self.invoke(&spot);
+                }
                 DONE
             }
             WM_MOUSEWHEEL => { self.scroll_to(self.scroll - ((w.0 >> 16) as i16) as f32 / 120.0 * 96.0); DONE }

@@ -22,6 +22,68 @@ fn ticks(t: &SYSTEMTIME) -> Option<i64> {
     unsafe { SystemTimeToFileTime(t, &mut f).ok()?; }
     Some((f.dwHighDateTime as i64) << 32 | f.dwLowDateTime as i64)
 }
+// MARK: Calendars
+
+pub type Day = (u16, u16, u16);
+pub fn days_in(year: u16, month: u16) -> u16 { match month { 2 => if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) { 29 } else { 28 }, 4 | 6 | 9 | 11 => 30, _ => 31 } }
+/// So many months on. (Windows' dates go from 1601 to 30827; these stop where four digits do.)
+pub fn month(year: u16, month: u16, by: i32) -> (u16, u16) {
+    let all = (year as i32 * 12 + month as i32 - 1 + by).clamp(1602 * 12, 9998 * 12 + 11);
+    ((all / 12) as u16, (all % 12) as u16 + 1)
+}
+fn at_noon((y, m, d): Day) -> SYSTEMTIME { SYSTEMTIME { wYear: y, wMonth: m, wDay: d, wHour: 12, ..Default::default() } }
+fn of_ticks(t: i64) -> Option<SYSTEMTIME> {
+    let mut out = SYSTEMTIME::default();
+    unsafe { FileTimeToSystemTime(&FILETIME { dwLowDateTime: t as u32, dwHighDateTime: (t >> 32) as u32 }, &mut out).ok()?; }
+    Some(out)
+}
+/// So many days on.
+pub fn moved(day: Day, by: i32) -> Day {
+    ticks(&at_noon(day)).and_then(|t| of_ticks(t + by as i64 * 864_000_000_000)).map(|t| (t.wYear, t.wMonth, t.wDay)).filter(|d| (1602..=9998).contains(&d.0)).unwrap_or(day)
+}
+/// The first day of the week, where the person is: 0 is Monday.
+fn first_of_week() -> i32 {
+    let mut text = [0u16; 4];
+    unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_IFIRSTDAYOFWEEK, Some(&mut text)); }
+    (text[0] as i32 - '0' as i32).clamp(0, 6)
+}
+/// The day a month's calendar starts with, in the week its first is in.
+pub fn first_shown(year: u16, month: u16) -> Day {
+    let first = (year, month, 1);
+    let weekday = ticks(&at_noon(first)).and_then(of_ticks).map_or(0, |t| (t.wDayOfWeek as i32 + 6) % 7);
+    moved(first, -((weekday - first_of_week() + 7) % 7))
+}
+pub fn day_names() -> [String; 7] {
+    std::array::from_fn(|n| {
+        let mut text = [0u16; 40];
+        let n = unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_SSHORTESTDAYNAME1 + (n as u32 + first_of_week() as u32) % 7, Some(&mut text)) };
+        String::from_utf16_lossy(&text[..(n - 1).max(0) as usize])
+    })
+}
+pub fn month_name(year: u16, month: u16) -> String { date(&at_noon((year, month, 1)), ENUM_DATE_FORMATS_FLAGS(0), Some("MMMM yyyy"), PCWSTR::null()) }
+pub fn day_name(day: Day) -> String { date(&at_noon(day), DATE_LONGDATE, None, PCWSTR::null()) }
+pub fn today() -> Day { let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }; (t.wYear, t.wMonth, t.wDay) }
+/// A stamp's day and time, where the person is; and one made of them.
+pub fn parts(iso: &str) -> Option<(Day, (u16, u16))> { let t = local(&utc(iso)?)?; Some(((t.wYear, t.wMonth, t.wDay), (t.wHour, t.wMinute))) }
+pub fn made((y, m, d): Day, (hour, minute): (u16, u16)) -> Option<String> {
+    let mut out = SYSTEMTIME::default();
+    let t = SYSTEMTIME { wYear: y, wMonth: m, wDay: d, wHour: hour, wMinute: minute, ..Default::default() };
+    unsafe { TzSpecificLocalTimeToSystemTime(None, &t, &mut out).ok()?; }
+    Some(iso(&out))
+}
+/// A time as it's shown to be typed over.
+pub fn time_of((hour, minute): (u16, u16)) -> String { time(&SYSTEMTIME { wHour: hour, wMinute: minute, ..at_noon((2026, 1, 1)) }) }
+/// A time typed: 14:30, 2:30 pm, 2pm, 14.30.
+pub fn read_time(typed: &str) -> Option<(u16, u16)> {
+    let typed = typed.trim().to_lowercase().replace('.', ":");
+    let digits = typed.trim_end_matches(|c: char| !c.is_ascii_digit());
+    let half: String = typed[digits.len()..].chars().filter(|c| c.is_alphabetic()).collect();
+    let (hour, minute) = digits.split_once(':').unwrap_or((digits, "0"));
+    let (hour, minute) = (hour.trim().parse::<u16>().ok()?, minute.trim().parse::<u16>().ok()?);
+    let hour = match half.as_str() { "" => hour, "a" | "am" if (1..=12).contains(&hour) => hour % 12, "p" | "pm" if (1..=12).contains(&hour) => hour % 12 + 12, _ => return None };
+    (hour < 24 && minute < 60).then_some((hour, minute))
+}
+
 /// Now, as notes write dates.
 pub fn now() -> String {
     let t = unsafe { windows::Win32::System::SystemInformation::GetSystemTime() };

@@ -535,7 +535,7 @@ impl Editor {
             }
             input @ (Input::Paste { .. } | Input::LineBreak | Input::Backspace | Input::Delete | Input::DeleteSelection | Input::DeleteWordBackward
                 | Input::DeleteWordForward | Input::ToggleFormat(_) | Input::ClearFormatting | Input::ToggleCode | Input::SetHeading(_)
-                | Input::SetTextStyle(_) | Input::ToggleList(_) | Input::ToggleChecked { .. } | Input::Complete { .. } | Input::PasteRich { .. }) => input,
+                | Input::SetTextStyle(_) | Input::ToggleList(_) | Input::ToggleChecked { .. } | Input::Complete { .. } | Input::PasteRich { .. } | Input::SetObject { .. }) => input,
             _ => return None,
         })
     }

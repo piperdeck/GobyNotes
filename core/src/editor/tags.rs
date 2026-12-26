@@ -87,7 +87,7 @@ impl Editor {
         }
     }
 
-    fn put_object(&mut self, at: usize, placed: Placed) {
+    pub(super) fn put_object(&mut self, at: usize, placed: Placed) {
         let c = &self.content;
         let marks = c.kinds_at(at).into_iter().map(|k| (k, Span::new(0, 1))).collect();
         let lines = vec![c.lines[c.line_of(at)].clone()];

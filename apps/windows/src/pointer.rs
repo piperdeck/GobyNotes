@@ -1,4 +1,5 @@
 //! The mouse in a note's text, and its several cursors.
+use crate::chips::Clicked;
 use crate::draw::*;
 use crate::view::{Mods, View};
 use crate::table::{Hit, Spot};
@@ -36,6 +37,8 @@ pub enum Press {
     None,
     /// Selecting, as RichEdit does it: what was selected before, and the number or name of math's that was clicked.
     Text { before: Ends, term: Option<Span> },
+    /// On a chip, or a numbered item's number: clicked, if it's let go there; from here, selecting, if it's dragged.
+    Chip { on: Clicked, from: (f32, f32) },
     /// Alt: another cursor from here, with those there were. None: only waiting for the button.
     Adding { from: Option<usize>, before: Vec<Ends>, dragged: bool },
     /// In a table: on a cell, or dragging cells, a handle or its edge. Where a row or column would go, or how big it would be.
@@ -135,6 +138,7 @@ impl View {
         let beside = x < self.bounds().left && self.dots(k).is_some_and(|r| y >= r.top - 6.0 && y < r.bottom + 6.0);
         if self.foldable.contains(&k) && (beside || (folded && on(self.dots(k), 3.0))) { return self.toggle_fold(k, m.shift); }
         if on(self.circle(k), 0.0) { return self.act(Input::ToggleChecked { nested: m.shift, at: Some(start) }); }
+        if clicks == 1 && !m.shift && let Some(on) = self.clickable(x, y) { self.press = Press::Chip { on, from: (x, y) }; return Ok(()); }
         self.extra.clear();
         self.goals.clear();
         // An answer is selected as one piece, the caret waiting at the end of its line.
@@ -156,6 +160,8 @@ impl View {
     pub fn right_down(&mut self, x: f32, y: f32) -> Result<()> {
         self.close_list();
         if !self.is_cell && (self.table_right_down(x, y)? || self.checklist_right_down(x, y)?) { return Ok(()); }
+        // A chip's selected, so the menu's about it.
+        if let Some(Clicked::Chip(at)) = self.clickable(x, y) && !self.spans().iter().any(|s| at >= s.location && at < s.location + s.length) { return self.set_cursors(&[(at, at + 1)]); }
         let at = self.character(x, y);
         if self.spans().iter().any(|s| at >= s.location && at <= s.location + s.length) || self.answer_chosen.is_some() { return Ok(()); }
         let at = self.settled(at, at, false);
@@ -171,11 +177,20 @@ impl View {
                 self.press = Press::Adding { from: Some(from), dragged: dragged || to != from, before: before.clone() };
                 return self.set_cursors(&[&[(from, to)][..], &before].concat());
             }
+            Press::Chip { from, .. } => {
+                if (x - from.0).abs() + (y - from.1).abs() < 5.0 { return Ok(()); }
+                (self.extra, self.goals) = (vec![], vec![]);
+                self.press = Press::Text { before: self.ends(), term: None };
+                self.mouse(WM_LBUTTONDOWN, from.0, from.1, true, m);
+                self.mouse(WM_MOUSEMOVE, x, y, true, m);
+                return Ok(());
+            }
             Press::Text { .. } => { self.mouse(WM_MOUSEMOVE, x, y, true, m); self.lit = true; }
             _ => {}
         }
         let k = self.line_at(x, y);
         self.hovered = self.cross(k).filter(|r| y >= r.top && y < r.bottom).map(|_| k);
+        self.hover_chip(x, y);
         self.hover_done(x, y)
     }
     pub fn up(&mut self, x: f32, y: f32, m: &Mods) -> Result<()> {
@@ -193,6 +208,7 @@ impl View {
                 }
                 Ok(())
             }
+            Press::Chip { on, from } => self.clicked(on, from),
             Press::Text { before, term } => {
                 self.mouse(WM_LBUTTONUP, x, y, false, m);
                 self.settle()?;
@@ -248,6 +264,7 @@ impl View {
         if let Some(is) = self.is_list_text(x, y) { return is; }
         let k = self.line_at(x, y);
         let on = |r: Option<D2D_RECT_F>| r.is_some_and(|r| x >= r.left && x < r.right && y >= r.top && y < r.bottom);
+        if self.clickable(x, y).is_some() { return false; }
         x >= self.bounds().left && self.list_hit(self.bounds(), x, y).is_none() && !on(self.circle(k)) && !on(self.cross(k))
             && !(self.folds.iter().any(|f| self.ed.content.line_of(f.0) == k) && on(self.dots(k)))
     }

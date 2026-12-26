@@ -32,7 +32,9 @@ fn with<T>(form: &Shared, f: impl FnOnce(Ref<Form>) -> Result<T>) -> Result<T> {
 /// Tells screen readers when the focus is somewhere new.
 pub fn tell(form: &Rc<RefCell<Form>>, window: HWND, told: &Cell<u64>) {
     let Ok(Some(spot)) = form.try_borrow().map(|f| f.focus.clone()) else { return };
-    let now = number(&spot) ^ window.0 as u64;
+    // (And when a calendar's on another day.)
+    let day = match &spot { Spot::Part(id) => form.try_borrow().ok().and_then(|f| match f.part(id)?.control { Control::Calendar { chosen: (y, m, d), .. } => Some(y as u64 * 512 + m as u64 * 32 + d as u64), _ => None }), _ => None };
+    let now = number(&spot) ^ window.0 as u64 ^ day.unwrap_or(0) << 32;
     if told.replace(now) == now || !unsafe { UiaClientsAreListening() }.as_bool() { return; }
     let _ = (|| unsafe { UiaRaiseAutomationEvent(&deepest(&Rc::downgrade(form), window, spot)?.cast::<IRawElementProviderSimple>()?, UIA_AutomationFocusChangedEventId) })();
 }
@@ -92,10 +94,10 @@ impl IRawElementProviderSimple_Impl for Element_Impl {
     fn ProviderOptions(&self) -> Result<ProviderOptions> { Ok(ProviderOptions_ServerSideProvider | ProviderOptions_UseComThreading) }
     fn GetPatternProvider(&self, what: UIA_PATTERN_ID) -> Result<IUnknown> {
         match (what, self.control()?) {
-            (UIA_InvokePatternId, Some(Control::Button { .. })) => Ok(self.to_interface::<IInvokeProvider>().into()),
+            (UIA_InvokePatternId, Some(Control::Button { .. } | Control::Item { .. })) => Ok(self.to_interface::<IInvokeProvider>().into()),
             (UIA_TogglePatternId, Some(Control::Switch(_))) => Ok(self.to_interface::<IToggleProvider>().into()),
             (UIA_ExpandCollapsePatternId, Some(Control::Choice { .. })) => Ok(self.to_interface::<IExpandCollapseProvider>().into()),
-            (UIA_ValuePatternId, Some(Control::Choice { .. })) => Ok(self.to_interface::<IValueProvider>().into()),
+            (UIA_ValuePatternId, Some(Control::Choice { .. } | Control::Calendar { .. })) => Ok(self.to_interface::<IValueProvider>().into()),
             (UIA_SelectionItemPatternId, None) if matches!(self.spot, Spot::Section(_)) => Ok(self.to_interface::<ISelectionItemProvider>().into()),
             _ => nothing(),
         }
@@ -108,6 +110,7 @@ impl IRawElementProviderSimple_Impl for Element_Impl {
             UIA_ControlTypePropertyId => VARIANT::from(match (&self.spot, control) {
                 (Spot::Section(_), _) => UIA_ListItemControlTypeId, (Spot::Words(_), _) => UIA_TextControlTypeId,
                 (_, Some(Control::Switch(_))) => UIA_CheckBoxControlTypeId, (_, Some(Control::Choice { .. })) => UIA_ComboBoxControlTypeId, (_, Some(Control::Button { .. })) => UIA_ButtonControlTypeId,
+                (_, Some(Control::Item { .. })) => UIA_ListItemControlTypeId, (_, Some(Control::Calendar { .. })) => UIA_CalendarControlTypeId,
                 _ => UIA_GroupControlTypeId,
             }.0),
             UIA_HasKeyboardFocusPropertyId => VARIANT::from(f.focus.as_ref() == Some(&self.spot)),
@@ -172,6 +175,6 @@ impl IValueProvider_Impl for Element_Impl {
         let n = all.iter().position(|a| a.0 == wanted).ok_or(E_INVALIDARG)?;
         self.act(|f| f.choose(id, n))
     }
-    fn Value(&self) -> Result<BSTR> { Ok(match self.control()? { Some(Control::Choice { all, at }) => all.get(at).map_or(BSTR::new(), |a| BSTR::from(&a.0)), _ => BSTR::new() }) }
-    fn IsReadOnly(&self) -> Result<BOOL> { Ok(false.into()) }
+    fn Value(&self) -> Result<BSTR> { Ok(match self.control()? { Some(Control::Choice { all, at }) => all.get(at).map_or(BSTR::new(), |a| BSTR::from(&a.0)), Some(Control::Calendar { chosen, .. }) => BSTR::from(crate::stamps::day_name(chosen)), _ => BSTR::new() }) }
+    fn IsReadOnly(&self) -> Result<BOOL> { Ok(matches!(self.control()?, Some(Control::Calendar { .. })).into()) }
 }
