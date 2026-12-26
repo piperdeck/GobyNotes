@@ -590,7 +590,7 @@ impl View {
             Ok(out)
         })?;
         if !took { return Ok(None); }
-        if wrote && show && let Some(at) = self.ed.paste_place() { unsafe { let _ = self.range(at, at + 1)?.ScrollIntoView(tomStart.0); } }
+        if wrote && show && let Some(at) = self.ed.first_paste_widget() { unsafe { let _ = self.range(at, at + 1)?.ScrollIntoView(tomStart.0); } }
         Ok(Some(wrote))
     }
     pub fn delete_paste_widgets(&mut self) -> Result<bool> {

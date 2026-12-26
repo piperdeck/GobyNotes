@@ -55,7 +55,7 @@ impl Editor {
         self.content.objects.iter().map(|(at, o)| if is_paste(o) { 1 } else { self.pastes_in(*at).len() }).sum()
     }
     /// Where the first is, or the table it's in.
-    pub fn paste_place(&self) -> Option<usize> { self.content.objects.iter().find(|(at, o)| is_paste(o) || !self.pastes_in(**at).is_empty()).map(|(at, _)| *at) }
+    pub fn first_paste_widget(&self) -> Option<usize> { self.content.objects.iter().find(|(at, o)| is_paste(o) || !self.pastes_in(**at).is_empty()).map(|(at, _)| *at) }
     fn pastes_in(&self, table: usize) -> Vec<(usize, usize)> {
         let Some(all) = self.content.objects.get(&table).filter(|o| o.list == "tables").and_then(|o| o.json.get("widgets")?.as_array()) else { return vec![] };
         let place = |w: &Json, key: &str| w.get(key).and_then(Json::as_u64).unwrap_or(0) as usize;
@@ -188,7 +188,7 @@ impl Editor {
                 self.change(Change { at: place, removed: 0, text: f.text, marks: f.marks, objects: f.objects, lines: data });
                 if then_insert { self.insert_from_now(if up { at } else { at + added }); }
                 // (What's at the end of the widget's line stays there, going up.)
-                return Some(Box::new(move |p: usize| if p > place || !up && p == place { p + added } else { p });
+                return Some(Box::new(move |p: usize| if p > place || !up && p == place { p + added } else { p }));
             }
         };
         let (start, end) = (c.start(range.0), c.end(range.1));
@@ -298,9 +298,9 @@ mod tests {
         assert_eq!(text(&e), "a\n\tone\n\t*\nb", "each write is its own step");
         let mut e = editor(json!({"text": "\u{FFFC}", "widgets": [paste(0, json!({"direction": "up"}))]}));
         copy(&mut e, "one");
-        copy(&mut e, "**two**");
+        copy(&mut e, "==two==");
         assert_eq!(text(&e), "*\ntwo\none");
-        assert_eq!(e.content.to_note()["bold"], json!([[2, 3]]));
+        assert_eq!(e.content.to_note()["highlights"], json!([[2, 3, "yellow"]]));
     }
 
     #[test]
