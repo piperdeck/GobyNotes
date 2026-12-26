@@ -71,7 +71,7 @@ fn they_show_and_change_size(g: &Rc<Gfx>) -> Done {
     w.borrow_mut().command(Command::Undo)?;
     same!(json_of(w, 2)["maxWidth"], json!(200), "one step to undo");
     // On the right, its left edge does.
-    w.borrow_mut().view.set_cursors(&[(2, 3)])?;
+    click(w, middle(place(w, 2)?));
     w.borrow_mut().command(Command::Image(ImageAct::Align("right")))?;
     let r = place(w, 2)?;
     drag(w, (r.left + 1.0, r.top + 50.0), (r.left + 41.0, r.top + 50.0));
@@ -172,7 +172,8 @@ fn tables_and_checklists_hold_them(g: &Rc<Gfx>) -> Done {
     let _f = Folder::new("image-cells", &[]);
     let file = images::add(g, &bmp(200, 100)).ok_or("not added")?;
     let w = note(json!({"text": "\u{FFFC}", "tables": [{"location": 0, "cells": [["", "b"], ["c", "d"]]}]}), g, false)?;
-    click(w, middle(w.borrow().view.cell_rect(0, 0, 0).ok_or("no cell")?));
+    let r = w.borrow().view.cell_rect(0, 0, 0).ok_or("no cell")?;
+    click(w, middle(r));
     let cell = w.borrow().view.active();
     w.borrow_mut().view.insert_images(&[file.clone()])?;
     yes!(json_of(w, 0)["images"][0].is_object(), "nothing in its cell: {cell:?} {}", json_of(w, 0));

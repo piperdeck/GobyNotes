@@ -178,12 +178,12 @@ impl View {
         let (across, down) = (w + edge.x as f32 * dx * twice, (h + edge.y as f32 * dy) * w / h);
         let wide = if edge.y == 0 { across } else if edge.x == 0 { down } else if (across - w).abs() > (down - w).abs() { across } else { down };
         self.sizing = Some((at, wide.clamp(LEAST, self.image_line(at) - 2.0 * PAD.0).round()));
-        self.changing(&[])
+        self.lay_out()
     }
     pub(crate) fn image_up(&mut self) -> Result<()> {
         self.press = Press::None;
         let Some((at, wide)) = self.sizing.take() else { return Ok(()) };
-        self.changing(&[])?;
+        self.lay_out()?;
         self.change_image(Spot { at, cell: None }, |i| { i.insert("maxWidth".into(), wide.into()); })
     }
     /// The mouse's shape over an image, or while one's cropped.
@@ -290,10 +290,16 @@ impl View {
         let Some((full, _)) = self.crop_places() else { return };
         if let Some(c) = &mut self.cropping { c.drag = Some((edge, from, c.crop, full)); }
     }
+    /// Lays it out again, an image being another size, with the same selected.
+    pub(crate) fn lay_out(&mut self) -> Result<()> {
+        let (from, to) = self.ends();
+        self.changing(&[])?;
+        self.select(from, to)
+    }
     /// Lays the note out with an image as it's being cropped.
     fn preview(&mut self) -> Result<()> {
-        if let Some(l) = self.inside.and_then(|at| self.checklists.get_mut(&at)) { l.list.changing(&[])?; }
-        self.changing(&[])
+        if let Some(l) = self.inside.and_then(|at| self.checklists.get_mut(&at)) { l.list.lay_out()?; }
+        self.lay_out()
     }
     /// The button going down while an image is cropped. False: none is.
     pub(crate) fn crop_down(&mut self, x: f32, y: f32, clicks: u32, m: &Mods) -> Result<bool> {

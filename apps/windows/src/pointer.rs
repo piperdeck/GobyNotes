@@ -182,7 +182,7 @@ impl View {
             let v = self.inner_mut().unwrap();
             v.moved(x, y, m)?;
             // (The note makes room for one of its images that's another size.)
-            return if v.sizing.is_some() { self.changing(&[]) } else { Ok(()) };
+            return if v.sizing.is_some() { self.lay_out() } else { Ok(()) };
         }
         match self.press.clone() {
             Press::Adding { from: Some(from), before, dragged } => {
