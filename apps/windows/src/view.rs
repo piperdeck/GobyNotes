@@ -96,8 +96,8 @@ pub struct View {
     /// What each fold hides: from the end of its line to the end of the last line in it.
     pub folds: Vec<(usize, usize)>,
     pub foldable: BTreeSet<usize>,
-    pub(crate) numbers: HashMap<usize, NumberedItem>,
-    pub(crate) headings: Vec<TocEntry>,
+    pub numbers: HashMap<usize, NumberedItem>,
+    pub headings: Vec<TocEntry>,
     /// The numbers sums add up, and the sum the pointer's on.
     pub(crate) summed: Vec<WidgetHighlight>, pub(crate) summed_inside: Vec<WidgetTableHighlight>, pub(crate) over_sum: Option<usize>,
     /// The chip or line a form was opened about.
