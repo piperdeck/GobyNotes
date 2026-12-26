@@ -65,7 +65,7 @@ pub fn title(note: &Note) -> String {
 
 /// The images a note uses: its own, its tables' cells' and its checklist widgets'.
 pub fn images(note: &Note) -> Vec<String> {
-    fn list<'a>(of: Option<&'a Json>) -> impl Iterator<Item = &'a Json> { of.and_then(Json::as_array).into_iter().flatten() }
+    fn list(of: Option<&Json>) -> impl Iterator<Item = &Json> { of.and_then(Json::as_array).into_iter().flatten() }
     list(note.get("images"))
         .chain(list(note.get("tables")).flat_map(|t| list(t.get("images"))))
         .chain(list(note.get("widgets")).flat_map(|w| list(w.get("content").and_then(|c| c.get("images")))))

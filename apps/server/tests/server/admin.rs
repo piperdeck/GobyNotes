@@ -155,6 +155,10 @@ async fn a_deleted_users_notes_go_to_whoever_they_shared_them_with_first() {
     tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
     server.share(&gone, NOTE, "second", "editor").await;
     let (live, root) = (Live::open(&server, &first).await, server.admin().await);
+    let heir = Device::open(&server, &first).await;
+    let entry = server.get("/api/notes", &first.token).await.json[0].clone();
+    let doc = entry["document"].as_str().unwrap();
+    assert!(heir.fetch(doc).await);
 
     assert_eq!(root.act("gone", "delete", &[("confirm", "someone else")]).await.status, 400);
     assert_eq!(root.act("gone", "delete", &[("confirm", "GONE")]).await.status, 303);
@@ -162,6 +166,11 @@ async fn a_deleted_users_notes_go_to_whoever_they_shared_them_with_first() {
     assert_eq!(server.shares(&second, NOTE).await, pairs(&[("first", "owner"), ("second", "editor")]));
     assert_eq!(server.try_sign_in("gone", &gone.password).await.status, 401);
     assert_eq!(server.get("/api/me", &gone.token).await.error(), "signed_out");
+
+    // Only able to look at it before, on a device that's been connected all along.
+    heir.type_at_start(doc, "Mine now. ");
+    let stored = async || on_server(&server, &second, doc).await.is_some_and(|d| goby_core::sync::document_text(&d).unwrap().starts_with("Mine now. "));
+    until("the new owner's change on the server", stored).await;
 
     // The one nobody else had is an orphan, which an admin gives to someone or deletes.
     let page = root.page("/admin").await;

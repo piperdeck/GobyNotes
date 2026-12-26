@@ -337,6 +337,8 @@ export class Server {
     })
     for (const m of notes) this.deleteDocument(m.personal_doc_id)
     for (const c of changes) this.notify(c.users, c.notice as any)
+    // Someone who could only look may be the owner now.
+    this.sync.recheck(notes.map((m) => m.doc_id))
     // Their devices are signed out above; the notes they left have nobody of theirs syncing them.
   }
 }

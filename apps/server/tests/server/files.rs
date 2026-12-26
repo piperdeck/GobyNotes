@@ -29,7 +29,7 @@ async fn a_backup_made_while_it_runs_is_a_whole_server() {
     let (server, ann, doc) = with_a_note("text.shared").await;
     let image = "0123456789abcdef0123456789abcdef.png";
     std::fs::write(server.data.path().join("images").join(image), b"an image").unwrap();
-    let file = server.data.path().join("goby.tar");
+    let file = server.data.path().join("backups/goby.tar");
     let made = run(&server.data, &["backup", file.to_str().unwrap()]).await;
     assert!(made.status.success(), "{}", printed(&made.stderr));
     let restored = DataFolder::new();

@@ -54,7 +54,7 @@ fn origin(config: &Config, remote: SocketAddr, headers: &HeaderMap) -> Origin {
     let all = |name| headers.get_all(name).iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(',')).map(str::trim).filter(|v| !v.is_empty());
     Origin {
         // The proxy adds the address it saw at the end; the ones before it are the client's word.
-        address: all("x-forwarded-for").last().map_or(address.to_string(), String::from),
+        address: all("x-forwarded-for").next_back().map_or(address.to_string(), String::from),
         https: all("x-forwarded-proto").next() == Some("https"),
     }
 }

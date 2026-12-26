@@ -34,7 +34,7 @@ async fn a_note_goes_up_from_one_device_and_down_to_another() {
         assert_eq!((changes.len(), changes[0].message()), (1, Some(r#"{"server":true}"#)));
     });
     // Read with it, the note is what the Mac has, with the format's defaults for this person.
-    let note = phone.read(&doc, |shared| phone_note(shared));
+    let note = phone.read(&doc, phone_note);
     let fixture = note_file("objects");
     for key in ["text", "links", "images", "stamps", "tags"] { assert_eq!(note.get(key), fixture.get(key), "{key}"); }
 

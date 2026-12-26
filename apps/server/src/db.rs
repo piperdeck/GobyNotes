@@ -8,8 +8,10 @@ use rusqlite::{Connection, OptionalExtension, params};
 use std::error::Error;
 use std::path::Path;
 
+type Migration = fn(&Connection) -> Result<(), Box<dyn Error>>;
+
 /// Each runs once, in a transaction, after a backup; `user_version` counts those that have.
-const MIGRATIONS: [fn(&Connection) -> Result<(), Box<dyn Error>>; 2] = [
+const MIGRATIONS: [Migration; 2] = [
     |db| Ok(db.execute_batch(include_str!("schema.sql"))?),
     // Protocol 3 (step 7.6 of specs/old/rust-core.md).
     move_automerge_repos_chunks,

@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process"
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import { configFromEnv, VERSION } from "./config.ts"
 import { open } from "./db.ts"
 import { note, noteFile } from "./mapping.ts"
@@ -31,6 +31,7 @@ switch (command ?? "serve") {
   case "backup": {
     // A consistent copy of the database while the server runs, and the images, in one tar file.
     const file = resolve(args[0] ?? usage())
+    mkdirSync(dirname(file), { recursive: true })
     const tmp = mkdtempSync(join(tmpdir(), "goby-backup-"))
     try {
       open(config.dataDir).prepare("VACUUM INTO ?").run(join(tmp, "goby.db"))

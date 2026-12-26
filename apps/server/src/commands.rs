@@ -14,6 +14,7 @@ pub fn backup(config: &Config, file: &Path) -> Result<(), Box<dyn Error>> {
     let named = |end: &str| { let mut name = file.as_os_str().to_owned(); name.push(end); std::path::PathBuf::from(name) };
     let (copy, part) = (named(".db.part"), named(".part"));
     let written = (|| {
+        if let Some(folder) = file.parent() { fs::create_dir_all(folder)?; }
         let _ = fs::remove_file(&copy); // left by one that was interrupted
         db::copy(&db::open(&config.data)?, &copy)?;
         let mut tar = tar::Builder::new(fs::File::create(&part)?);

@@ -67,7 +67,7 @@ impl Drop for DataFolder {
 
 /// The server's command, with nothing of this shell's settings.
 pub fn command(data: &Path) -> Command {
-    let line = std::env::var("GOBY_SERVER").unwrap_or_else(|_| env!("CARGO_BIN_EXE_goby-server").to_string());
+    let line = std::env::var("GOBY_SERVER").unwrap_or_else(|_| option_env!("CARGO_BIN_EXE_goby-server").expect("GOBY_SERVER says what to run").to_string());
     let mut words = line.split_whitespace();
     let mut command = Command::new(words.next().expect("GOBY_SERVER is a command"));
     command.args(words);
