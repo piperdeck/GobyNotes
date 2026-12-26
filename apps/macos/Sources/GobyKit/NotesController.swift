@@ -172,7 +172,6 @@ public final class NotesController {
         return NSRect(origin: best, size: size)
     }
 
-    /// Keeps a saved frame reachable if the display layout changed since it was stored.
     /// `size`, made no bigger than the screen area it goes on (less a small margin).
     static func fitting(_ size: NSSize, in visible: NSRect) -> NSSize {
         let room = visible.insetBy(dx: 8, dy: 8).size
@@ -180,6 +179,7 @@ public final class NotesController {
                       height: max(min(size.height, room.height), NoteWindowController.minContentSize.height))
     }
 
+    /// Keeps a saved frame reachable if the display layout changed since it was stored.
     static func onScreen(_ frame: NSRect) -> NSRect {
         let screens = NSScreen.screens
         guard !screens.isEmpty else { return frame }
@@ -315,16 +315,20 @@ public final class NotesController {
 
     /// Renames a tag in every note that has it, wherever the note is.
     func renameTag(_ old: String, to new: String) {
-        let ids = store.notes.values.filter { $0.tags.contains { TagParser.key($0) == TagParser.key(old) } }.map(\.id)
-        editText(of: ids) { $0.renameTag(old, to: new) }
+        editText(of: notes(tagged: old)) { $0.renameTag(old, to: new) }
         TagColors.rename(old, to: new)
     }
 
     /// Takes a tag out of every note that has it, wherever the note is.
     func deleteTag(_ name: String) {
-        let ids = store.notes.values.filter { $0.tags.contains { TagParser.key($0) == TagParser.key(name) } }.map(\.id)
-        editText(of: ids) { $0.removeTag(name) }
+        editText(of: notes(tagged: name)) { $0.removeTag(name) }
         TagColors.set(nil, for: name)
+    }
+
+    /// Every note that has a tag, wherever the note is.
+    private func notes(tagged name: String) -> [UUID] {
+        let key = TagParser.key(name)
+        return store.notes.values.filter { $0.tags.contains { TagParser.key($0) == key } }.map(\.id)
     }
 
     func emptyTrash() { deletePermanently(store.trashedNotes.map(\.id)) }

@@ -316,7 +316,7 @@ struct WidgetEditorTests {
         defer { NoteTextView.presentCountOptions = saved }
         e.view.layoutManager?.ensureLayout(for: e.view.textContainer!)
         let hit = try require(e.view.widgetChip(at: NSPoint(x: e.view.textContainerOrigin.x + 6, y: e.view.rect(forCharacterAt: 0).midY)))
-        let chip = try require(e.view.countChip(at: NSPoint(x: hit.rect.minX + 4, y: hit.rect.midY)))
+        let chip = try require(e.view.optionsChip(at: NSPoint(x: hit.rect.minX + 4, y: hit.rect.midY)))
         e.view.showCountOptions(at: chip.index, rect: chip.rect)
         expect(shown == .words)
         e.event { change?(NoteWidget.CountOptions(mode: .characters)) }
