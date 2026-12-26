@@ -981,7 +981,7 @@ mod tests {
             "widgets": [{"location": 9, "kind": "sum", "direction": "up"}]}"#;
         let settings = EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
             widget_char: String::new(), widget_aliases: vec![], auto_checklist_widgets: false };
-        let s = structure(&NoteEditor::new(file.into(), settings).unwrap().ed());
+        let s = structure(&NoteEditor::new(file.into(), settings).unwrap().ed(), &|_| String::new());
         assert_eq!(s.foldable, [0]);
         assert_eq!(s.folded, [FoldedLine { location: 0, hidden: TextSpan { location: 2, length: 3 } }]);
         assert_eq!(s.numbers.iter().map(|n| (n.location, n.label.as_str())).collect::<Vec<_>>(), [(0, "1."), (5, "2.")]);

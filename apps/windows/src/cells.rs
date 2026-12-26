@@ -512,6 +512,11 @@ impl View {
     fn table_hit(&self, x: f32, y: f32) -> Option<(usize, Hit)> { let (at, x, y) = self.table_at(x, y)?; Some((at, self.tables[&at].hit(x, y)?)) }
 
     /// The room for a cell's editor, in pixels: past its row's bottom when that was made shorter than its text.
+    /// Where a cell shows, whether it's being edited or not.
+    pub fn cell_of(&self, at: usize, row: usize, column: usize) -> Option<D2D_RECT_F> {
+        let ((x, y), r) = (self.table_place(at)?, self.tables.get(&at)?.part(row, column));
+        Some(crate::draw::rect(x + r.left, y + r.top, x + r.right, y + r.bottom))
+    }
     fn cell_area(&self, at: usize, row: usize, column: usize) -> Option<RECT> {
         let r = self.cell_rect(at, row, column)?;
         let p = |v: f32| (v * self.scale).round() as i32;

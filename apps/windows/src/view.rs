@@ -73,7 +73,7 @@ pub struct View {
     bound: Option<Bound>,
     pub(crate) gfx: Rc<Gfx>,
     pub look: Look,
-    pub(crate) scale: f32,
+    pub scale: f32,
     /// How much of `scale` RichEdit doesn't get from the screen's own. It scales text by it, but not indents.
     zoom: f32,
     /// A table's cell, or a checklist's list or Done: no chevrons, scrollbar or tables of its own.

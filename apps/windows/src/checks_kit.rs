@@ -18,3 +18,20 @@ pub fn picture(g: &Gfx, w: f32, h: f32, scale: f32, mut draw: impl FnMut(&ID2D1R
         Ok((made, bytes))
     }
 }
+
+/// Runs the checks, or the ones with what's asked for in their name, each on settings nobody's changed.
+#[allow(dead_code)]
+pub fn run(g: &std::rc::Rc<Gfx>, key: &'static str, checks: &[(&str, fn(&std::rc::Rc<Gfx>) -> std::result::Result<(), Box<dyn std::error::Error>>)]) {
+    use goby_win32::{places, prefs};
+    let _ = places::KEY.set(key);
+    let only = std::env::args().nth(1).unwrap_or_default();
+    let mut failed = 0;
+    for (name, check) in checks.iter().filter(|c| c.0.contains(&only)) {
+        places::forget_everything();
+        prefs::read_again();
+        match check(g) { Ok(()) => println!("ok    {name}"), Err(e) => { failed += 1; println!("FAIL  {name}: {e}"); } }
+    }
+    places::forget_everything();
+    println!("{}", if failed == 0 { "All passed.".into() } else { format!("{failed} failed.") });
+    if failed > 0 { std::process::exit(1); }
+}

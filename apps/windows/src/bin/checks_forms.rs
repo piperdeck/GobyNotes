@@ -82,9 +82,10 @@ fn every_section_has_room(g: &Rc<Gfx>) -> Done {
                 let r = f.place_of(&Spot::Words(n)).unwrap();
                 yes!(r.top >= bottom - 0.5 && r.right <= width, "section {section}, “{}” is over what's above it, or too wide", row.label);
                 bottom = r.bottom;
-                let mut left = r.left;
+                let (mut left, mut line) = (r.left, r.top);
                 for p in row.parts.iter().filter(|p| p.control != Control::Words) {
                     let q = f.place_of(&Spot::Part(p.id.clone())).unwrap();
+                    if q.top > line { (left, line) = (r.left, q.top); }
                     yes!(q.left >= left && q.right <= r.right + 0.5 && q.top >= r.top && q.bottom <= r.bottom + 0.5, "at {width}, {} isn't in its row: {q:?} in {r:?}", p.id);
                     left = q.right;
                 }
@@ -193,21 +194,10 @@ fn main() -> Done {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let g = window::start()?;
     if let [what, dir] = &args[..] && what == "shots" { return shots(&g, dir); }
-    let _ = places::KEY.set("Goby-checks-forms");
     let checks: &[(&str, fn(&Rc<Gfx>) -> Done)] = &[
         ("settings_are_kept", settings_are_kept), ("aliases_are_read_as_on_the_mac", aliases_are_read_as_on_the_mac), ("stamps_are_written_in_every_format", stamps_are_written_in_every_format),
         ("every_section_has_room", every_section_has_room), ("the_controls_change_the_settings", the_controls_change_the_settings), ("small_forms_answer", small_forms_answer), ("open_notes_follow", open_notes_follow),
     ];
-    let only = args.first().map_or("", |a| a);
-    let mut failed = 0;
-    for (name, check) in checks.iter().filter(|c| c.0.contains(only)) {
-        // Each starts with settings nobody's changed.
-        places::forget_everything();
-        prefs::read_again();
-        match check(&g) { Ok(()) => println!("ok    {name}"), Err(e) => { failed += 1; println!("FAIL  {name}: {e}"); } }
-    }
-    places::forget_everything();
-    println!("{}", if failed == 0 { "All passed.".into() } else { format!("{failed} failed.") });
-    if failed > 0 { std::process::exit(1); }
+    checks_kit::run(&g, "Goby-checks-forms", checks);
     Ok(())
 }

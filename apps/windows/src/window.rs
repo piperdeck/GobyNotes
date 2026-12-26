@@ -1101,7 +1101,11 @@ extern "system" fn procedure(handle: HWND, message: u32, w: WPARAM, l: LPARAM) -
                 let _ = UiaRaiseNotificationEvent(from, NotificationKind_Other, NotificationProcessing_MostRecent, &BSTR::from(text), &BSTR::from("Goby"));
             }
         }
-        if let Some(ask) = ask && let Err(e) = answer(&*it, ask) { eprintln!("Goby: a menu: {e}"); }
+        while let Some(now) = ask {
+            if let Err(e) = answer(&*it, now) { eprintln!("Goby: a menu: {e}"); }
+            // (What was picked may ask something more.)
+            ask = (*it).try_borrow_mut().ok().and_then(|mut w| w.view.ask.take());
+        }
         if let Some(done) = done { return done; }
         DefWindowProcW(handle, message, w, l)
     }

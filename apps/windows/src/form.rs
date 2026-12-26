@@ -833,6 +833,19 @@ pub fn swatch(c: Rgb, side: i32) -> Option<HBITMAP> {
 
 thread_local! { static TOLD: Cell<u64> = const { Cell::new(0) }; }
 
+/// The form a window's of.
+pub fn of(handle: HWND) -> Option<Rc<RefCell<Form>>> {
+    let mut class = [0; 16];
+    unsafe {
+        let n = GetClassNameW(handle, &mut class) as usize;
+        if class[..n] != *w!("GobyForm").as_wide() { return None; }
+        let raw = GetWindowLongPtrW(handle, GWLP_USERDATA) as *const RefCell<Form>;
+        if raw.is_null() { return None; }
+        Rc::increment_strong_count(raw);
+        Some(Rc::from_raw(raw))
+    }
+}
+
 extern "system" fn procedure(handle: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         if message == FOCUS_ME { let _ = SetFocus(Some(handle)); return LRESULT(0); }
