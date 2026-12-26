@@ -67,7 +67,7 @@ fn what_other_apps_copy(g: &Rc<Gfx>) -> Done {
     Ok(())
 }
 
-fn notes_are_exported(_: &Rc<Gfx>) -> Done {
+fn notes_are_exported(g: &Rc<Gfx>) -> Done {
     let named = |all: &[(&str, &str)]| export::names(&all.iter().map(|(t, i)| (t.to_string(), i.to_string())).collect::<Vec<_>>(), "md", &["Shopping.md".into()]);
     same!(named(&[("shopping", "1"), ("Shopping", "2"), ("", "3"), ("a/b: c?", "4"), ("..x. ", "5"), ("nul", "6"), ("COM1.x", "7")]), ["shopping 1.md", "Shopping 2.md", "3.md", "a-b- c-.md", "x.md", "nul_.md", "COM1.x_.md"], "names");
     let f = Folder::new("export", &[
