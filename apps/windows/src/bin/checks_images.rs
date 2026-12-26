@@ -210,7 +210,8 @@ fn shots(g: &Rc<Gfx>, dir: &str) -> Done {
     std::fs::create_dir_all(dir)?;
     let _f = Folder::new("image-shots", &[]);
     let file = images::add(g, &bmp(300, 180)).ok_or("not added")?;
-    let list = json!({"location": 24, "kind": "checklist", "direction": "down", "content": {"text": "one\n\u{FFFC}\ntwo", "styles": [0, 1, 2].map(|l| json!({"line": l, "style": "checklist", "checked": false})), "images": [image(&file, json!({"location": 4, "maxWidth": 90}))]}});
+    let items = [0, 1, 2].map(|l| json!({"line": l, "style": "checklist", "checked": false}));
+    let list = json!({"location": 24, "kind": "checklist", "direction": "down", "content": {"text": "one\n\u{FFFC}\ntwo", "styles": items, "images": [image(&file, json!({"location": 4, "maxWidth": 90}))]}});
     let n = json!({"text": "Some text above\n\u{FFFC}\nafter\n\u{FFFC}\n\u{FFFC}\nThe end", "images": [image(&file, json!({"location": 16, "maxWidth": 200, "alignment": "center"}))], "widgets": [list],
         "tables": [{"location": 26, "cells": [["", "b"], ["c", "d"]], "images": [{"row": 0, "column": 0, "file": file}], "columnWidths": [120, 60]}]});
     for (name, dark, crop) in [("images", false, None), ("images-dark", true, None), ("images-crop", false, Some(16)), ("images-crop-dark", true, Some(16))] {
