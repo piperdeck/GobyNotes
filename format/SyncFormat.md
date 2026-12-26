@@ -160,7 +160,7 @@ Bodies are JSON. An error is a status and `{"error": "<code>", "message": "<plai
 | 403 | `locked` | The account is locked (`until`: when it unlocks; `9999-…` until the admin unlocks it). |
 | 403 | `password_change_required` | Only `GET /api/me`, `POST /api/password` and `DELETE /api/devices/current` work until the password is changed. |
 | 426 | `app_too_old`, `server_too_old` | The protocol versions don't overlap (`protocols`: the server's). |
-| 429 | `too_many_attempts` | Too many failed sign-ins (`retryAfter`: seconds, also in `Retry-After`). |
+| 429 | `too_many_attempts` | Too many wrong passwords, signing in or changing one (`retryAfter`: seconds, also in `Retry-After`). |
 | 507 | `storage_full` | An image would go over the account's quota. |
 
 A **profile** is `{username, displayName, color, photo}`: `color` is `#RRGGBB`, and `photo` is a path to fetch it from (`GET`, with the token) or `null`.
