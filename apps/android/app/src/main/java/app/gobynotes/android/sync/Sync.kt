@@ -200,7 +200,9 @@ object Sync {
     suspend fun begin(pending: Pending, replace: Boolean) = withContext(NonCancellable + Dispatchers.IO) {
         val library = Library.shared
         val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH.mm.ss"))
-        val backup = File(library.notesDir.parentFile, "Backups/Notes $stamp")
+        // A folder of its own, even for two in one second: no backup is ever written over, or taken away with a failed one.
+        val backup = generateSequence(1) { it + 1 }.map { File(library.notesDir.parentFile, "Backups/Notes $stamp" + if (it > 1) " $it" else "") }
+            .first { !it.exists() }
         try { library.notesDir.copyRecursively(backup) } catch (e: Exception) {
             backup.deleteRecursively()
             cancel(pending)
