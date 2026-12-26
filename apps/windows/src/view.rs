@@ -838,7 +838,11 @@ impl View {
     }
     /// Where it is, in points.
     pub(crate) fn thing_box(&self, at: usize, cell: Option<(usize, usize)>) -> Option<D2D_RECT_F> {
-        if let Some((row, column)) = cell { return self.cell_of(at, row, column); }
+        if let Some((row, column)) = cell {
+            // (No more of it than its part of the table shows.)
+            let (r, part) = (self.cell_rect(at, row, column)?, self.cell_of(at, row, column)?);
+            return Some(rect(r.left.max(part.left), r.top.max(part.top), r.right.min(part.right), r.bottom.min(part.bottom)));
+        }
         if self.tables.contains_key(&at) { let ((x, y), (w, h)) = (self.table_place(at)?, *self.sizes.get(&at)?); return Some(rect(x, y, x + w as f32, y + h as f32)); }
         if !self.ed.content.objects.contains_key(&at) { return None; }
         let ((x, y), (_, w, h, ascent)) = (self.point(at)?, self.chip(at).ok()?);

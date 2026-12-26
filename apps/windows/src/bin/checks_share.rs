@@ -4,6 +4,7 @@ use goby_win32::export::{self, Format};
 use goby_win32::{clip, draw::*, prefs, window};
 use serde_json::json;
 use std::rc::Rc;
+use windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
 
 #[path = "../checks_kit.rs"]
 #[macro_use]

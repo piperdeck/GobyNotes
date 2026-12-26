@@ -161,7 +161,7 @@ fn notes_sync_and_are_shared(g: &Rc<Gfx>) -> Done {
     wait(sam.server.share(THEIRS.into(), "piper".into(), "viewer".into()))?;
     until(home, "Sam's note has come", || text(&library, THEIRS) == "Sam's" && home.borrow().item(THEIRS).is_some())?;
     yes!(home.borrow().window_of(THEIRS).is_none(), "it doesn't open by itself");
-    yes!(sync::with(|s| s.shared_by(THEIRS)).is_some(), "who shared it");
+    until(home, "who shared it", || sync::with(|s| s.shared_by(THEIRS)).is_some())?;
     home::open_note(home, THEIRS.into());
     let v = home.borrow().window_of(THEIRS).and_then(window::of).ok_or("Sam's note's window")?;
     until(home, "it's only to look at", || v.borrow().view.read_only)?;

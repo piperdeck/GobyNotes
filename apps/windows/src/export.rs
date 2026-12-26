@@ -140,10 +140,11 @@ pub fn print(html: &str, to: &Path, over: bool) -> Done {
     std::fs::create_dir_all(&folder)?;
     let done = (|| -> Done {
         let (page, made) = (folder.join("note.html"), folder.join("note.pdf"));
-        std::fs::write(&page, html)?;
-        // (An Edge of its own, whatever's open; nothing in a note may run.)
+        // (Nothing in a note may run. Edge can't print with scripts turned off altogether.)
+        std::fs::write(&page, html.replacen("<head>", "<head>\n<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'none'\">", 1))?;
+        // (An Edge of its own, whatever's open.)
         let mut run = std::process::Command::new(edge)
-            .args(["--headless", "--disable-gpu", "--no-first-run", "--disable-extensions", "--disable-sync", "--no-pdf-header-footer", "--blink-settings=scriptEnabled=false"])
+            .args(["--headless", "--disable-gpu", "--no-first-run", "--disable-extensions", "--disable-sync", "--no-pdf-header-footer"])
             .arg(format!("--user-data-dir={}", folder.join("edge").display())).arg(format!("--print-to-pdf={}", made.display()))
             .arg(format!("file:///{}", page.display().to_string().replace('\\', "/").replace('%', "%25").replace('#', "%23").replace(' ', "%20")))
             .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn()?;
