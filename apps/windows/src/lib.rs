@@ -1,5 +1,6 @@
 //! Goby for Windows: Win32, with RichEdit for text (specs/apps/windows.md).
 #![cfg(windows)]
+pub mod export;
 pub mod files;
 pub mod app;
 mod access;

@@ -62,14 +62,14 @@ impl Place {
 pub enum Part { Place(Place), TagSort, Tag(String), Search, Sort, Layout, New, List, Note(String), Settings, /** What a tag's called, while that's asked. */ Name, Yes, No }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Command { Open, CopyLink, Star, Tag, Color(&'static str), Archive, Unarchive, Trash, PutBack, Delete, Empty }
+pub enum Command { Open, CopyLink, Export, Star, Tag, Color(&'static str), Archive, Unarchive, Trash, PutBack, Delete, Empty }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Sort { Changed, Made, Stamp }
 
 /// What's done once the window isn't busy with a message, since each runs messages of its own.
 #[derive(Clone, PartialEq, Debug)]
-pub enum Ask { Settings, Menu(i32, i32), SortMenu, TagMenu(String, i32, i32), TagSortMenu, Delete, Empty, Open(Vec<String>) }
+pub enum Ask { Settings, Export(Vec<String>), Menu(i32, i32), SortMenu, TagMenu(String, i32, i32), TagSortMenu, Delete, Empty, Open(Vec<String>) }
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Item { pub id: String, pub title: Option<String>, pub tags: Vec<String>, pub preview: String, pub place: Place, pub starred: bool, closed: bool, color: String, changed: String, made: String, trashed: Option<String>, stamp: String }
@@ -378,8 +378,8 @@ impl Home {
         let mut all = match self.place {
             Place::Trash if self.chosen.is_empty() => vec![],
             _ if self.chosen.is_empty() => return vec![],
-            Place::Active => vec![(Command::Open, "Open\tEnter"), (Command::CopyLink, "Copy Link"), (Command::Star, if starred { "Unstar\tCtrl+Shift+S" } else { "Star\tCtrl+Shift+S" }), (Command::Archive, "Archive\tCtrl+Shift+A"), (Command::Trash, "Move to Trash\tDelete")],
-            Place::Archive => vec![(Command::Open, "Open\tEnter"), (Command::CopyLink, "Copy Link"), (Command::Unarchive, "Unarchive\tCtrl+Shift+A"), (Command::Trash, "Move to Trash\tDelete")],
+            Place::Active => vec![(Command::Open, "Open\tEnter"), (Command::CopyLink, "Copy Link"), (Command::Export, "Export…\tCtrl+E"), (Command::Star, if starred { "Unstar\tCtrl+Shift+S" } else { "Star\tCtrl+Shift+S" }), (Command::Archive, "Archive\tCtrl+Shift+A"), (Command::Trash, "Move to Trash\tDelete")],
+            Place::Archive => vec![(Command::Open, "Open\tEnter"), (Command::CopyLink, "Copy Link"), (Command::Export, "Export…\tCtrl+E"), (Command::Unarchive, "Unarchive\tCtrl+Shift+A"), (Command::Trash, "Move to Trash\tDelete")],
             Place::Trash => vec![(Command::Open, "Put Back and Open\tEnter"), (Command::PutBack, "Put Back"), (Command::Delete, "Delete Forever…\tDelete")],
         };
         if self.place == Place::Trash { if self.count(Place::Trash) > 0 { all.push((Command::Empty, "Empty Trash…")); } } else { let last = all.len() - 2; all.splice(last..last, look()); }
@@ -394,7 +394,8 @@ impl Home {
                 self.ask = Some(Ask::Open(ids));
             }
             Command::Star => { let on = !ids.iter().all(|id| self.items[id].starred); self.change(&ids, |n| { if on { n.insert("starred".into(), true.into()); } else { n.remove("starred"); } }) }
-            Command::CopyLink => { let all: Vec<String> = ids.iter().map(|id| goby_core::link_targets::address(id, None)).collect(); if let Err(e) = crate::clip::put(self.handle, None, &all.join("\n")) { eprintln!("Goby: a note's link wasn't copied: {e}"); } }
+            Command::Export => self.ask = Some(Ask::Export(ids)),
+            Command::CopyLink => { let all: Vec<String> = ids.iter().map(|id| goby_core::link_targets::address(id, None)).collect(); if let Err(e) = crate::clip::put(self.handle, &all.join("\n")) { eprintln!("Goby: a note's link wasn't copied: {e}"); } }
             Command::Archive => self.move_to(&ids, Place::Archive),
             Command::Unarchive => self.move_to(&ids, Place::Active),
             Command::Trash => self.move_to(&ids, Place::Trash),
@@ -452,6 +453,7 @@ impl Home {
             }
             (VK_F, true, false, false) => { self.focus_on(Part::Search); self.field.send(windows::Win32::UI::Controls::EM_SETSEL, 0, -1); }
             (VK_N, true, false, false) => self.make(),
+            (VK_E, true, false, false) => self.command(Command::Export),
             (VK_OEM_COMMA, true, false, false) => self.ask = Some(Ask::Settings),
             (VK_S, true, true, false) => self.command(Command::Star),
             (VK_A, true, true, false) => self.command(if self.place == Place::Archive { Command::Unarchive } else { Command::Archive }),
@@ -1083,6 +1085,7 @@ fn answer(home: &'static RefCell<Home>, ask: Ask) {
     let sure = |text: String| unsafe { MessageBoxW(Some(handle), &HSTRING::from(text), w!("Goby"), MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) } == IDOK;
     match ask {
         Ask::Settings => { let (gfx, dark) = { let h = home.borrow(); (h.gfx.clone(), h.fixed_theme.then_some(h.theme.dark)) }; if let Err(e) = crate::settings::open(gfx, dark) { eprintln!("Goby: Settings: {e}"); } }
+        Ask::Export(ids) => { let library = home.borrow().library.clone(); crate::export::ask(handle, &library, &ids); }
         Ask::Menu(x, y) => {
             let (commands, rows) = {
                 let h = home.borrow();

@@ -1,4 +1,5 @@
 //! A web page's title and icon, for a link to it (specs/features/links.md).
+use crate::editor::html_in::{attribute, found, unescaped};
 use fancy_regex::Regex;
 use reqwest::Url;
 use std::sync::LazyLock;
@@ -7,31 +8,6 @@ use std::time::Duration;
 /// `icons`: where its icon may be, the best first.
 #[derive(Debug, Default, PartialEq)]
 pub struct Page { pub title: Option<String>, pub icons: Vec<String> }
-
-fn found(pattern: &Regex, text: &str) -> Option<String> { let c = pattern.captures(text).ok()??; (1..c.len()).find_map(|n| c.get(n)).map(|m| m.as_str().to_string()) }
-/// A tag's attribute, in quotes or without.
-fn attribute(tag: &str, name: &str) -> Option<String> { found(&Regex::new(&format!(r#"(?i)\s{name}\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#)).ok()?, tag) }
-
-/// The characters a page's text names: the few that titles use, and any by number.
-fn unescaped(text: &str) -> String {
-    let mut out = String::new();
-    let mut rest = text;
-    while let Some(at) = rest.find('&') {
-        out.push_str(&rest[..at]);
-        rest = &rest[at..];
-        let named = rest.find(';').filter(|end| *end < 12).and_then(|end| {
-            let name = &rest[1..end];
-            let c = match name {
-                "amp" => '&', "lt" => '<', "gt" => '>', "quot" => '"', "apos" => '\'', "nbsp" => ' ', "ndash" => '–', "mdash" => '—', "hellip" => '…', "middot" => '·', "bull" => '•', "raquo" => '»', "laquo" => '«',
-                "lsquo" => '‘', "rsquo" => '’', "ldquo" => '“', "rdquo" => '”', "copy" => '©', "reg" => '®', "trade" => '™', "eacute" => 'é',
-                _ => { let n = name.strip_prefix('#')?; char::from_u32(match n.strip_prefix(['x', 'X']) { Some(hex) => u32::from_str_radix(hex, 16).ok()?, None => n.parse().ok()? })? }
-            };
-            Some((c, end + 1))
-        });
-        match named { Some((c, end)) => { out.push(c); rest = &rest[end..]; } None => { out.push('&'); rest = &rest[1..]; } }
-    }
-    out + rest
-}
 
 /// What the page at `address` says it's called, and where its icon is.
 /// shortcut: read as UTF-8, so an old page in another encoding loses its accents; go by its charset when one's seen.

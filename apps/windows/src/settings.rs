@@ -11,7 +11,7 @@ use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
-const SECTIONS: [&str; 4] = ["General", "Appearance", "Widgets", "Lists and Dates"];
+const SECTIONS: [&str; 5] = ["General", "Appearance", "Widgets", "Lists and Dates", "Export"];
 /// The keys whose controls are a menu of names, by what each name stands for.
 const THEMES: [(&str, &str); 3] = [("system", "Match Windows"), ("light", "Light"), ("dark", "Dark")];
 pub(crate) const STYLES: [(&str, &str); 5] = [("numbers", "1, 2, 3"), ("upperRoman", "I, II, III"), ("lowerRoman", "i, ii, iii"), ("upperLetters", "A, B, C"), ("lowerLetters", "a, b, c")];
@@ -118,13 +118,31 @@ impl Settings {
         out.push(Row::words(&format!("How {mark}now and {mark}today are written, between square brackets, when copied to other apps or exported.{}", if format == "custom" { " Patterns use Unicode date symbols, like yyyy-MM-dd HH:mm." } else { "" })));
         out
     }
+    fn export(&self) -> Vec<Row> {
+        let chosen = prefs::text("exportStylesheet");
+        let own = crate::export::default_stylesheet().to_string_lossy().to_string();
+        let mut row = Row::new("Stylesheet").button("showStyles", "Show").button("chooseStyles", "Choose…");
+        if !chosen.is_empty() { row = row.button("ownStyles", "Use Goby's"); }
+        vec![row, Row::words(if chosen.is_empty() { &own } else { &chosen }),
+            Row::words("Notes exported as HTML are styled by this file. Goby makes it the first time it's needed, with a style for every part of a note and notes on how to change them. Delete it to go back to Goby's own styles.")]
+    }
+}
+
+fn choose_styles(window: HWND) -> Result<Option<String>> {
+    use windows::Win32::UI::Shell::{Common::COMDLG_FILTERSPEC, FileOpenDialog, IFileOpenDialog};
+    unsafe {
+        let ask: IFileOpenDialog = windows::Win32::System::Com::CoCreateInstance(&FileOpenDialog, None, windows::Win32::System::Com::CLSCTX_INPROC_SERVER)?;
+        ask.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Stylesheets"), pszSpec: w!("*.css") }])?;
+        if ask.Show(Some(window)).is_err() { return Ok(None); }
+        Ok(Some(crate::export::chosen(&ask.GetResult()?)?.to_string_lossy().into()))
+    }
 }
 
 impl Source for Settings {
     fn title(&self, _: usize) -> String { "Goby Settings".into() }
     fn sections(&self) -> Vec<&'static str> { SECTIONS.into() }
-    fn rows(&self, section: usize) -> Vec<Row> { match section { 0 => self.general(), 1 => self.appearance(), 2 => self.widgets(), _ => self.lists() } }
-    fn act(&self, id: &str, value: Value, _: HWND) -> Next {
+    fn rows(&self, section: usize) -> Vec<Row> { match section { 0 => self.general(), 1 => self.appearance(), 2 => self.widgets(), 3 => self.lists(), _ => self.export() } }
+    fn act(&self, id: &str, value: Value, window: HWND) -> Next {
         let (what, name) = id.split_once(' ').unwrap_or((id, ""));
         match (what, value) {
             ("pair", Value::On(on)) => {
@@ -152,6 +170,9 @@ impl Source for Settings {
                 }
                 prefs::set("numlistLevels", json!(levels));
             }
+            ("showStyles", Value::Pressed) => if let Err(e) = crate::export::stylesheet().map_err(|e| e.to_string()).and_then(|p| crate::export::reveal(&p).map_err(|e| e.message())) { crate::app::tell(&format!("The stylesheet couldn't be shown.\n\n{e}")); },
+            ("chooseStyles", Value::Pressed) => match choose_styles(window) { Ok(Some(path)) => prefs::set("exportStylesheet", path.into()), Ok(None) => {} Err(e) => eprintln!("Goby: choosing a stylesheet: {e}") },
+            ("ownStyles", Value::Pressed) => prefs::set("exportStylesheet", Json::Null),
             (_, Value::On(on)) => prefs::set(id, on.into()),
             ("tabTypesTab", Value::At(n)) => prefs::set(id, (n == 1).into()),
             ("theme", Value::At(n)) => prefs::set(id, THEMES[n].0.into()),

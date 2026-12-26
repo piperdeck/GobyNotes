@@ -1,0 +1,182 @@
+//! Notes as files other apps read (specs/features/export.md): Markdown, plain text and HTML, one with a save dialog or
+//! several into a folder. And the HTML a copy gives other apps, which is made the same way.
+//! shortcut: no PDF yet; it needs a browser to set the HTML out in pages (WebView2, decision 16).
+use crate::draw::paper;
+use crate::{links, prefs, stamps};
+use goby_core::editor::content::{Content, Placed};
+use goby_core::editor::html::{self, HtmlOptions};
+use goby_core::editor::markdown::{self, MarkdownOptions};
+use goby_core::editor::Editor;
+use goby_core::library::NoteLibrary;
+use goby_core::note::Note;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use windows::Win32::Foundation::*;
+use windows::Win32::System::Com::*;
+use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::*;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Format { Markdown, Text, Html }
+impl Format {
+    pub const ALL: [Format; 3] = [Format::Markdown, Format::Text, Format::Html];
+    pub fn ending(self) -> &'static str { match self { Format::Markdown => "md", Format::Text => "txt", Format::Html => "html" } }
+    fn name(self) -> &'static str { match self { Format::Markdown => "Markdown", Format::Text => "Plain Text", Format::Html => "HTML" } }
+}
+
+fn shown(o: &Placed) -> String {
+    match o.list.as_str() { "links" => links::text(o), "stamps" => stamps::stamp(o.json.get("date").and_then(|d| d.as_str()).unwrap_or(""), o.json.get("kind").is_some_and(|k| k == "today")).unwrap_or_default(), _ => String::new() }
+}
+
+/// What was copied, as other apps take it with its formatting.
+pub fn copied_html(note: &Note) -> String {
+    html::fragment(&Content::from_note(note.clone()), &prefs::editor(), &HtmlOptions { note_id: String::new(), shown: &shown, picture: &|_| None, bare: true })
+}
+
+/// A note as a file's text. None: there's no such note.
+pub fn written(library: &NoteLibrary, id: &str, format: Format, styles: &[String]) -> Option<String> {
+    let serde_json::Value::Object(note) = serde_json::from_str(&library.note(id.into())?).ok()? else { return None };
+    let content = Content::from_note(note.clone());
+    if format != Format::Html {
+        let titled = |id: &str| library.summary(id.into()).map(|s| s.title);
+        let mark = prefs::text("widgetCharacter").chars().next().unwrap_or(';');
+        return Some(markdown::export(&content, &MarkdownOptions { note_id: id.into(), widget_char: mark, stamp_text: &stamps::written, note_title: &titled }));
+    }
+    let title = library.summary(id.into()).map(|s| s.title).unwrap_or_default();
+    let color = format!("#{:06X}", paper(note.get("color").and_then(|c| c.as_str()).unwrap_or("yellow"), false));
+    let styles: Vec<&str> = styles.iter().map(String::as_str).collect();
+    // shortcut: images are left out until notes on Windows have them.
+    let o = HtmlOptions { note_id: id.into(), shown: &shown, picture: &|_| None, bare: false };
+    Some(html::document(&Editor::new(content, prefs::editor()), &note, &title, &language(), &color, &styles, &o))
+}
+fn language() -> String {
+    let mut name = [0; 85];
+    let n = unsafe { windows::Win32::Globalization::GetUserDefaultLocaleName(&mut name) } as usize;
+    String::from_utf16_lossy(&name[..n.saturating_sub(1)]).split('-').next().filter(|l| !l.is_empty()).unwrap_or("en").into()
+}
+
+// MARK: Stylesheets
+
+pub fn default_stylesheet() -> PathBuf { PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default()).join(".goby").join("goby-pdf.css") }
+/// The person's stylesheet, made with the defaults in it if there's none.
+pub fn stylesheet() -> std::io::Result<PathBuf> {
+    let chosen = prefs::text("exportStylesheet");
+    let path = if chosen.is_empty() { default_stylesheet() } else { PathBuf::from(chosen) };
+    if !path.exists() {
+        if let Some(folder) = path.parent() { std::fs::create_dir_all(folder)?; }
+        std::fs::write(&path, html::USER_STYLES)?;
+    }
+    Ok(path)
+}
+/// Goby's own stylesheet, with the fonts chosen in Settings, then the person's.
+pub fn styles() -> Vec<String> {
+    let font = |key: &str, or: &str| { let f = prefs::text(key).replace(['"', '<'], ""); if f.is_empty() { or.to_string() } else { format!("\"{f}\", {or}") } };
+    let mono = "\"Cascadia Mono\", Consolas, monospace";
+    let fonts = format!("/* Goby's stylesheet. It comes first, so the user's stylesheet overrides any of it. */\n:root {{\n  /* The typefaces chosen in Goby's Settings. */\n  --font-sans: {};\n  --font-serif: {};\n  --font-mono: {};\n  --font-code: {};\n}}\n",
+        font("sansFont", "\"Segoe UI\", Arial, sans-serif"), font("serifFont", "Georgia, \"Times New Roman\", serif"), font("monoFont", mono), font("codeFont", mono));
+    let own = stylesheet().and_then(std::fs::read_to_string).unwrap_or_else(|e| { eprintln!("Goby: the export stylesheet: {e}"); html::USER_STYLES.into() });
+    vec![fonts + html::STYLES, own]
+}
+
+// MARK: Files
+
+/// A file name for a note, without its ending: its title, without what Windows can't have in one, or its ID.
+pub fn base_name(title: &str, id: &str) -> String {
+    let safe: String = title.chars().filter(|c| !c.is_control()).map(|c| if "/\\:*?\"<>|".contains(c) { '-' } else { c }).collect();
+    let name: String = safe.trim().trim_start_matches('.').chars().take(100).collect();
+    let name = name.trim_end_matches(['.', ' ']).trim_start().to_string();
+    // (Names Windows keeps for devices.)
+    let first = name.split('.').next().unwrap_or("").trim_end().to_uppercase();
+    let device = matches!(first.as_str(), "CON" | "PRN" | "AUX" | "NUL") || first.len() == 4 && (first.starts_with("COM") || first.starts_with("LPT")) && first.ends_with(|c: char| c.is_ascii_digit());
+    if name.is_empty() { id.into() } else if device { format!("{name}_") } else { name }
+}
+/// A name for each note, with 1, 2, 3… after any that's taken.
+pub fn names(all: &[(String, String)], ending: &str, there: &[String]) -> Vec<String> {
+    let mut taken: HashSet<String> = there.iter().map(|n| n.to_lowercase()).collect();
+    all.iter().map(|(title, id)| {
+        let base = base_name(title, id);
+        let name = std::iter::once(format!("{base}.{ending}")).chain((1..).map(|n| format!("{base} {n}.{ending}"))).find(|n| !taken.contains(&n.to_lowercase())).unwrap();
+        taken.insert(name.to_lowercase());
+        name
+    }).collect()
+}
+/// Writes notes into a folder. What was already there stays.
+pub fn write_all(library: &NoteLibrary, ids: &[String], format: Format, folder: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let there: Vec<String> = std::fs::read_dir(folder)?.flatten().map(|f| f.file_name().to_string_lossy().into()).collect();
+    let titled: Vec<(String, String)> = ids.iter().map(|id| (library.summary(id.clone()).map(|s| s.title).unwrap_or_default(), id.clone())).collect();
+    let styles = if format == Format::Html { styles() } else { vec![] };
+    let mut out = vec![];
+    for (name, id) in names(&titled, format.ending(), &there).into_iter().zip(ids) {
+        let Some(text) = written(library, id, format, &styles) else { continue };
+        let path = folder.join(name);
+        // (Never over a file that's come since.)
+        std::io::Write::write_all(&mut std::fs::File::options().write(true).create_new(true).open(&path)?, text.as_bytes())?;
+        out.push(path);
+    }
+    Ok(out)
+}
+
+// MARK: Asking where
+
+const FORMAT: u32 = 100;
+/// Asks where the notes go, and as what, then writes them.
+pub fn ask(window: HWND, library: &NoteLibrary, ids: &[String]) {
+    let done = match ids { [] => return, [id] => one(window, library, id), _ => several(window, library, ids) };
+    if let Err(e) = done { unsafe { MessageBoxW(Some(window), &HSTRING::from(format!("That couldn't be exported.\n\n{e}")), w!("Goby"), MB_OK | MB_ICONWARNING); } }
+}
+type Done = std::result::Result<(), Box<dyn std::error::Error>>;
+fn one(window: HWND, library: &NoteLibrary, id: &str) -> Done {
+    let title = library.summary(id.into()).map(|s| s.title).unwrap_or_default();
+    let texts: Vec<(HSTRING, HSTRING)> = Format::ALL.iter().map(|f| (f.name().into(), format!("*.{}", f.ending()).into())).collect();
+    let types: Vec<COMDLG_FILTERSPEC> = texts.iter().map(|t| COMDLG_FILTERSPEC { pszName: PCWSTR(t.0.as_ptr()), pszSpec: PCWSTR(t.1.as_ptr()) }).collect();
+    let (path, format) = unsafe {
+        let ask: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
+        ask.SetTitle(w!("Export Note"))?;
+        ask.SetFileTypes(&types)?;
+        ask.SetDefaultExtension(w!("md"))?;
+        ask.SetFileName(&HSTRING::from(base_name(&title, id)))?;
+        if ask.Show(Some(window)).is_err() { return Ok(()); }
+        (chosen(&ask.GetResult()?)?, Format::ALL[(ask.GetFileTypeIndex()? as usize - 1).min(2)])
+    };
+    let styles = if format == Format::Html { styles() } else { vec![] };
+    std::fs::write(path, written(library, id, format, &styles).ok_or("The note is gone.")?)?;
+    Ok(())
+}
+fn several(window: HWND, library: &NoteLibrary, ids: &[String]) -> Done {
+    let (folder, format) = unsafe {
+        let ask: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+        ask.SetTitle(&HSTRING::from(format!("Export {} Notes", ids.len())))?;
+        ask.SetOptions(ask.GetOptions()? | FOS_PICKFOLDERS)?;
+        ask.SetOkButtonLabel(w!("Export"))?;
+        let more: IFileDialogCustomize = ask.cast()?;
+        more.StartVisualGroup(FORMAT + 1, w!("Format:"))?;
+        more.AddComboBox(FORMAT)?;
+        for (n, f) in Format::ALL.iter().enumerate() { more.AddControlItem(FORMAT, n as u32, &HSTRING::from(f.name()))?; }
+        more.SetSelectedControlItem(FORMAT, 0)?;
+        more.EndVisualGroup()?;
+        if ask.Show(Some(window)).is_err() { return Ok(()); }
+        (chosen(&ask.GetResult()?)?, Format::ALL[(more.GetSelectedControlItem(FORMAT)? as usize).min(2)])
+    };
+    write_all(library, ids, format, &folder)?;
+    Ok(())
+}
+pub(crate) fn chosen(item: &IShellItem) -> Result<PathBuf> {
+    unsafe {
+        let name = item.GetDisplayName(SIGDN_FILESYSPATH)?;
+        let path = PathBuf::from(HSTRING::from_wide(name.as_wide()).to_os_string());
+        CoTaskMemFree(Some(name.0 as *const _));
+        Ok(path)
+    }
+}
+/// Shows a file or a folder in File Explorer, chosen in the one that holds it.
+pub fn reveal(path: &Path) -> Result<()> {
+    unsafe {
+        let item = ILCreateFromPathW(&HSTRING::from(path.as_os_str()));
+        if item.is_null() { return Err(Error::from(ERROR_FILE_NOT_FOUND)); }
+        let done = SHOpenFolderAndSelectItems(item, None, 0);
+        ILFree(Some(item));
+        done
+    }
+}

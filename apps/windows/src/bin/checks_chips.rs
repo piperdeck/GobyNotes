@@ -1,52 +1,21 @@
 //! The checks of what clicking a chip does, and of the forms about what's in a note.
 //!   checks_chips [NAME]     the checks, or the ones with NAME in their name
 //!   checks_chips shots DIR  pictures
-use goby_core::editor::Editor;
-use goby_core::editor::content::Content;
 use goby_win32::chips::Clicked;
-use goby_win32::form::{self, Form, Spot, settle};
-use goby_core::editor::ffi::Bound;
-use goby_core::library::NoteLibrary;
-use goby_win32::{draw::*, files::Files, link_form, links, options, prefs, stamps, view::Mods, window::{self, NoteWindow}};
+use goby_win32::form::{Form, settle};
+use goby_win32::{draw::*, link_form, links, options, prefs, stamps, view::Mods, window};
 use serde_json::{Value as Json, json};
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Arc;
 use windows::Win32::Foundation::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::w;
 
 #[path = "../checks_kit.rs"]
+#[macro_use]
 mod checks_kit;
-use checks_kit::picture;
-
-type Done = std::result::Result<(), Box<dyn std::error::Error>>;
-type Window = &'static RefCell<NoteWindow>;
-const NONE: Mods = Mods { ctrl: false, shift: false, alt: false };
-
-macro_rules! same { ($got:expr, $wanted:expr, $($what:tt)+) => { match (&$got, &$wanted) { (got, wanted) => if got != wanted { return Err(format!("{}: got {got:?}, wanted {wanted:?}", format!($($what)+)).into()); } } } }
-macro_rules! yes { ($ok:expr, $($what:tt)+) => { if !$ok { return Err(format!($($what)+).into()); } } }
-
-fn note(mut note: Json, g: &Rc<Gfx>, dark: bool) -> std::result::Result<Window, Box<dyn std::error::Error>> {
-    note["id"] = json!("6F9619FF-8B86-D011-B42D-00C04FC964FF");
-    note["formatVersion"] = json!(2);
-    let ed = Editor::new(Content::from_note(goby_core::note::load(&note.to_string()).map_err(|e| e.0)?), prefs::editor());
-    Ok(NoteWindow::hidden(ed, None, g.clone(), Some(dark), (460.0, 640.0))?)
-}
-fn part(id: &str) -> Spot { Spot::Part(id.into()) }
-fn send(w: Window, message: u32, (x, y): (f32, f32)) {
-    let (handle, s) = { let w = w.borrow(); (w.handle, w.view.scale) };
-    let l = ((y * s) as i32 as u32) << 16 | ((x * s) as i32 as u32 & 0xFFFF);
-    unsafe { SendMessageW(handle, message, None, Some(LPARAM(l as isize))); }
-}
-fn click(w: Window, at: (f32, f32)) { send(w, WM_LBUTTONDOWN, at); send(w, WM_LBUTTONUP, at); }
-fn middle(r: windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F) -> (f32, f32) { ((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0) }
-/// The small form that's open, if there is one.
-fn shown() -> Option<Rc<RefCell<Form>>> { unsafe { FindWindowW(w!("GobyForm"), None) }.ok().and_then(form::of) }
-fn close(f: Rc<RefCell<Form>>, kept: bool) { let h = f.borrow().handle; if kept { unsafe { SendMessageW(h, WM_CLOSE, None, None); } } else { f.borrow_mut().key(VK_ESCAPE, &NONE); settle(&f); } }
-fn json_of(w: Window, at: usize) -> Json { Json::Object(w.borrow().view.ed.content.objects[&at].json.clone()) }
-fn done(w: Window) { let h = w.borrow().handle; unsafe { let _ = DestroyWindow(h); } }
+use checks_kit::*;
 
 const NUMBERS: &str = "1 apple\n2 pears\n\u{FFFC}\nafter";
 
@@ -211,29 +180,6 @@ fn other_ways_to_a_chip(g: &Rc<Gfx>) -> Done {
 
 // MARK: Links
 
-const A: &str = "11111111-1111-4111-8111-111111111111";
-const B: &str = "22222222-2222-4222-8222-222222222222";
-struct Folder { path: std::path::PathBuf, library: Arc<NoteLibrary> }
-impl Folder {
-    fn new(name: &str, notes: &[Json]) -> Folder {
-        let path = std::env::temp_dir().join(format!("goby-checks-links-{name}"));
-        let _ = std::fs::remove_dir_all(&path);
-        let library = NoteLibrary::new(Arc::new(Files::new(path.clone())));
-        library.load();
-        for n in notes { library.save(n.to_string()); }
-        links::know(&library);
-        Folder { path, library }
-    }
-    fn open(&self, g: &Rc<Gfx>, id: &str, dark: bool) -> std::result::Result<Window, Box<dyn std::error::Error>> {
-        let (ed, bound) = Bound::open(&self.library, id.into(), prefs::editor()).map_err(|e| e.to_string())?;
-        let w = NoteWindow::hidden(ed, Some(bound), g.clone(), Some(dark), (460.0, 640.0))?;
-        w.borrow_mut().belongs_to(self.library.clone(), id.into())?;
-        Ok(w)
-    }
-}
-impl Drop for Folder { fn drop(&mut self) { self.library.ids(); let _ = std::fs::remove_dir_all(&self.path); } }
-fn full(id: &str, mut n: Json) -> Json { n["id"] = json!(id); n["formatVersion"] = json!(2); n }
-fn said(w: Window, at: usize) -> String { w.borrow().view.label(at) }
 fn new_link(w: Window) -> std::result::Result<Rc<RefCell<Form>>, Box<dyn std::error::Error>> {
     let h = w.borrow().handle;
     w.borrow_mut().command(window::Command::Link)?;
@@ -244,7 +190,7 @@ fn new_link(w: Window) -> std::result::Result<Rc<RefCell<Form>>, Box<dyn std::er
 
 fn links_are_made_and_changed(g: &Rc<Gfx>) -> Done {
     let w = note(json!({"text": "see this page now"}), g, false)?;
-    goby_win32::clip::put(w.borrow().handle, None, " https://a.example/x ")?;
+    goby_win32::clip::put(w.borrow().handle, " https://a.example/x ")?;
     w.borrow_mut().view.set_cursors(&[(4, 13)])?;
     let f = new_link(w)?;
     same!((f.borrow().typed("title"), f.borrow().typed("address")), (Some("this page".into()), Some("https://a.example/x".into())), "to start with");
@@ -269,7 +215,7 @@ fn links_are_made_and_changed(g: &Rc<Gfx>) -> Done {
     close(f, false);
     same!(json_of(w, 4)["url"], json!("https://b.example/y"), "left with Esc");
     // Nothing's made with no address.
-    goby_win32::clip::put(w.borrow().handle, None, "just words")?;
+    goby_win32::clip::put(w.borrow().handle, "just words")?;
     let was = w.borrow().view.ed.content.to_note();
     let f = new_link(w)?;
     same!(f.borrow().typed("address"), Some(String::new()), "words aren't an address");
@@ -286,7 +232,7 @@ fn links_to_notes_and_headings(g: &Rc<Gfx>) -> Done {
     let (a, b) = (f.open(g, A, false)?, f.open(g, B, false)?);
     // Typing lists what matches; Enter takes the first, and Down goes on to the next.
     a.borrow_mut().view.set_cursors(&[(6, 6)])?;
-    goby_win32::clip::put(a.borrow().handle, None, "")?;
+    goby_win32::clip::put(a.borrow().handle, "")?;
     let form = new_link(a)?;
     form.borrow_mut().fill("address", "pack");
     settle(&form);
@@ -319,7 +265,7 @@ fn links_to_notes_and_headings(g: &Rc<Gfx>) -> Done {
     same!(said(a, 6), "Trip plans # Shopping list".to_string(), "put back");
     // Copied from the note's menu, and pasted: a chip.
     b.borrow_mut().command(window::Command::CopyLink { heading: false })?;
-    let copied = goby_win32::clip::get(a.borrow().handle).1.unwrap_or_default();
+    let copied = goby_win32::clip::get(a.borrow().handle).text.unwrap_or_default();
     same!(copied, format!("goby://note/{B}"), "a note's link");
     { let mut a = a.borrow_mut(); let end = a.view.ed.content.text.len(); a.view.set_cursors(&[(end, end)])?; a.view.paste(None, Some(copied), false)?; }
     same!(said(a, 7), "Trip plans".to_string(), "pasted");

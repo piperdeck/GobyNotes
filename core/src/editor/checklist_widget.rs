@@ -487,7 +487,7 @@ impl Editor {
 }
 
 /// The list a widget holds.
-fn content_in(o: &Placed) -> Content {
+pub(super) fn content_in(o: &Placed) -> Content {
     let mut c = Content::from_note(o.json.get("content").and_then(Json::as_object).cloned().unwrap_or_default());
     if c.text.is_empty() && c.lines[0].style.is_none() { c.lines[0] = item(false); }
     c.set_has_done(o.json.get(DONE_SECTION) != Some(&Json::Bool(false)));

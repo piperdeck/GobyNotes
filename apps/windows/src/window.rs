@@ -82,10 +82,11 @@ pub enum Ask {
     /// The link that was clicked is opened; one is made.
     Follow,
     NewLink,
+    Export,
 }
 
 #[derive(Clone, PartialEq, Debug)]
-pub enum Command { Table(TableAct), Chip(ChipAct), Act(Input), Highlight(Option<&'static str>), Rehighlight(usize, Option<&'static str>), Find, FindNext { back: bool }, Link, CopyLink { heading: bool }, Key(&'static str, String), Resize(i32), Title, New, AllNotes, Star, Pin, Collapse, Archive, Trash, Close, Undo, Redo, Cut, Copy, Paste, SelectAll, MakeChecklist, Checklist(usize, Input) }
+pub enum Command { Table(TableAct), Chip(ChipAct), Act(Input), Export, Reveal, Highlight(Option<&'static str>), Rehighlight(usize, Option<&'static str>), Find, FindNext { back: bool }, Link, CopyLink { heading: bool }, Key(&'static str, String), Resize(i32), Title, New, AllNotes, Star, Pin, Collapse, Archive, Trash, Close, Undo, Redo, Cut, Copy, Paste, SelectAll, MakeChecklist, Checklist(usize, Input) }
 
 /// Something a menu does with the chip there.
 #[derive(Clone, PartialEq, Debug)]
@@ -528,12 +529,19 @@ impl NoteWindow {
         Ok(())
     }
 
-    fn paste(&mut self, plain: bool) -> Result<()> { let (note, text) = clip::get(self.handle); self.view.paste(note.as_deref(), text, plain) }
+    fn paste(&mut self, plain: bool) -> Result<()> {
+        let held = clip::get(self.handle);
+        // (A web address on its own is just that, whatever it was a link in.)
+        let is_address = held.text.as_ref().is_some_and(|t| crate::links::is_web(t.trim()) && !t.trim().contains(char::is_whitespace));
+        if !plain && held.note.is_none() && !is_address && let Some(rich) = held.html.as_deref().and_then(goby_core::editor::html_in::read) { return self.view.paste_rich(rich, held.text); }
+        self.view.paste(held.note.as_deref(), held.text, plain)
+    }
     /// False: nothing's selected.
     fn copy(&self, plain: bool) -> Result<bool> {
         let Some(c) = self.view.copied() else { return Ok(false) };
-        let note = (!plain && !c.note.is_empty()).then(|| serde_json::Value::Object(c.note).to_string());
-        clip::put(self.handle, note.as_deref(), if plain { &c.plain } else { &c.markdown })?;
+        if plain || c.note.is_empty() { clip::put(self.handle, if plain { &c.plain } else { &c.markdown })?; return Ok(true); }
+        let rich = crate::export::copied_html(&c.note);
+        clip::put_all(self.handle, Some(&serde_json::Value::Object(c.note).to_string()), Some(&rich), &c.markdown)?;
         Ok(true)
     }
     fn cut(&mut self) -> Result<()> { if self.view.answer_chosen.is_none() && self.copy(false)? { self.view.act(Input::DeleteSelection)?; } Ok(()) }
@@ -566,7 +574,7 @@ impl NoteWindow {
         match ask {
             Ask::Checklist(at) => checklist(at),
             Ask::ChecklistDone(at) => done(at),
-            Ask::Chip | Ask::Numbers | Ask::Follow | Ask::NewLink => v.asked_object().map_or(vec![], |(_, o)| chip_rows(o, true)),
+            Ask::Chip | Ask::Numbers | Ask::Follow | Ask::NewLink | Ask::Export => v.asked_object().map_or(vec![], |(_, o)| chip_rows(o, true)),
             Ask::Bar(Button::Style) => styles(),
             Ask::Bar(Button::Highlight) => inks(),
             Ask::Bar(Button::Font) => fonts(),
@@ -578,7 +586,7 @@ impl NoteWindow {
                     row("Set Title…\tF2", Command::Title, true, false), Row::More("Text Style", styles()), Row::More("Format", formats()), Row::More("Font", fonts()),
                     Row::More("Text Size", vec![row("Bigger\tCtrl+=", Command::Resize(1), true, false), row("Smaller\tCtrl+-", Command::Resize(-1), true, false), row("Reset\tCtrl+0", Command::Resize(0), true, false)]),
                     Row::More("Color", colors()), Row::Line,
-                    row("Copy Link to This Note", Command::CopyLink { heading: false }, self.library.is_some(), false), row("Star\tCtrl+Shift+S", Command::Star, !archived, self.has_key("starred")), row("Pin\tCtrl+Shift+P", Command::Pin, true, self.kept.pinned), row("Collapse\tCtrl+Shift+M", Command::Collapse, true, self.kept.collapsed), row("Archive\tCtrl+Shift+A", Command::Archive, true, archived), row("Move to Trash", Command::Trash, true, false), Row::Line,
+                    row("Copy Link to This Note", Command::CopyLink { heading: false }, self.library.is_some(), false), row("Export…\tCtrl+E", Command::Export, self.library.is_some(), false), row("Show in File Explorer", Command::Reveal, self.library.is_some(), false), row("Star\tCtrl+Shift+S", Command::Star, !archived, self.has_key("starred")), row("Pin\tCtrl+Shift+P", Command::Pin, true, self.kept.pinned), row("Collapse\tCtrl+Shift+M", Command::Collapse, true, self.kept.collapsed), row("Archive\tCtrl+Shift+A", Command::Archive, true, archived), row("Move to Trash", Command::Trash, true, false), Row::Line,
                     row("Close\tCtrl+W", Command::Close, true, false),
                 ]
             }
@@ -646,6 +654,8 @@ impl NoteWindow {
                 if to == now { unsafe { let _ = MessageBeep(MB_OK); } } else { self.change(|n| { n.insert("fontSize".into(), to.into()); })? }
             }
             Command::New => crate::app::please("new"),
+            Command::Export => self.view.ask = Some(Ask::Export),
+            Command::Reveal => if let Some(id) = self.id() { crate::app::please(&format!("show {id}")); },
             Command::AllNotes => crate::app::please(""),
             // (An archived note can't be starred.)
             Command::Star => if !self.has_key("archivedAt") { let on = !self.has_key("starred"); self.change(|n| { if on { n.insert("starred".into(), true.into()); } else { n.remove("starred"); } })? },
@@ -684,7 +694,7 @@ impl NoteWindow {
         let get = |key: &str| o.json.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string();
         match act {
             ChipAct::TagColor(color) => prefs::set_tag_color(&get("name"), color),
-            ChipAct::CopyText(text) => clip::put(self.handle, None, &text)?,
+            ChipAct::CopyText(text) => clip::put(self.handle, &text)?,
             ChipAct::Open => { let url = get("url"); self.open_link(&url); }
             _ => { self.view.ask_about(Some(at)); self.view.ask = Some(Ask::Chip); }
         }
@@ -717,7 +727,7 @@ impl NoteWindow {
     fn copy_link(&mut self, heading: bool) -> Result<()> {
         let Some(id) = self.id().map(String::from) else { return Ok(()) };
         let anchor = if heading { let Some(at) = self.view.heading_here() else { return Ok(()) }; self.view.anchor(at)? } else { None };
-        clip::put(self.handle, None, &address(&id, anchor.as_deref()))
+        clip::put(self.handle, &address(&id, anchor.as_deref()))
     }
     /// Where a menu goes, on the screen.
     fn menu_place(&self, ask: Ask) -> POINT {
@@ -726,7 +736,7 @@ impl NoteWindow {
             // From the keyboard: under the caret.
             Ask::Menu(..) => { let (x, y, h) = self.view.caret_place(); POINT { x, y: y + h } }
             Ask::Bar(b) => return self.button_place(b).map_or(POINT::default(), |r| POINT { x: r.left, y: r.bottom + 2 }),
-            Ask::Chip | Ask::Numbers | Ask::Follow | Ask::NewLink => self.view.asked_place().map_or(POINT::default(), |r| POINT { x: (r.left * self.scale) as i32, y: ((r.bottom + 2.0) * self.scale) as i32 }),
+            Ask::Chip | Ask::Numbers | Ask::Follow | Ask::NewLink | Ask::Export => self.view.asked_place().map_or(POINT::default(), |r| POINT { x: (r.left * self.scale) as i32, y: ((r.bottom + 2.0) * self.scale) as i32 }),
             Ask::Checklist(at) | Ask::ChecklistDone(at) => self.view.checklist_parts(at).map(|p| if ask == Ask::Checklist(at) { p.dots } else { p.header.map_or(p.dots, |h| h.1) })
                 .map_or(POINT::default(), |r| POINT { x: (r.left * self.scale) as i32, y: ((r.bottom + 2.0) * self.scale) as i32 }),
         };
@@ -796,6 +806,7 @@ impl NoteWindow {
                     (VK_F, true, false, false) => self.command(Command::Find)?,
                     (VK_F3, false, back, false) => self.command(Command::FindNext { back })?,
                     (VK_TAB, true, back, false) => stack::next(back),
+                    (VK_E, true, false, false) => self.command(Command::Export)?,
                     (VK_F2, false, false, false) => self.command(Command::Title)?,
                     (VK_F10, false, false, false) => self.focus_bar(Some(self.buttons()[0].0))?,
                     (VK_OEM_PLUS | VK_ADD, true, _, false) => self.command(Command::Resize(1))?,
@@ -1050,6 +1061,11 @@ fn chip_rows(o: &Placed, clicked: bool) -> Vec<Row> {
 }
 fn answer(it: &'static RefCell<NoteWindow>, ask: Ask) -> Result<()> {
     match ask {
+        Ask::Export => {
+            let (library, handle) = { let w = it.borrow(); (w.library.clone(), w.handle) };
+            if let Some((library, id)) = library { crate::export::ask(handle, &library, &[id]); }
+            return Ok(());
+        }
         Ask::NewLink => return crate::link_form::open(it).map(|_| ()),
         Ask::Follow => { let done = it.borrow_mut().chip_act(ChipAct::Open); it.borrow_mut().view.ask_about(None); return done; }
         Ask::Chip | Ask::Numbers => {

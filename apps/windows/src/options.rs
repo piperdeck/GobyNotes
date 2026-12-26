@@ -205,7 +205,7 @@ impl Source for Stamp {
             ("day", Value::Day(y, m, d)) => { self.shown.set(None); if let Some(date) = stamps::made((y, m, d), self.date().1) { self.put("date", date); } }
             ("now", _) => { self.shown.set(None); self.put("date", stamps::now()); }
             ("copy", _) => {
-                if let Err(e) = crate::clip::put(window, None, &format!("[{}]", stamps::written(&asked(self.window)))) { eprintln!("Goby: a stamp's text wasn't copied: {e}"); }
+                if let Err(e) = crate::clip::put(window, &format!("[{}]", stamps::written(&asked(self.window)))) { eprintln!("Goby: a stamp's text wasn't copied: {e}"); }
                 return Next::Close;
             }
             _ => {}

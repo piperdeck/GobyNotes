@@ -28,6 +28,8 @@ mod math;
 pub use math::operations;
 mod objects;
 pub mod headings;
+pub mod html;
+pub mod html_in;
 mod options;
 pub use objects::{Completion, CompletionKind, MACROS};
 mod pairing;

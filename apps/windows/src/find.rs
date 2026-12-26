@@ -3,7 +3,7 @@
 use crate::draw::*;
 use crate::view::View;
 use goby_core::editor::Input;
-use goby_core::editor::content::Span;
+use goby_core::parse::Span;
 use windows::core::Result;
 
 /// What's looked for, where it is, and the match gone to last.

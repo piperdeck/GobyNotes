@@ -45,7 +45,7 @@ fn get(note: &Note, key: &str) -> String { note.get(key).and_then(Json::as_str).
 pub fn open(window: Window) -> Result<Rc<RefCell<Form>>> {
     let (was, selected, handle) = { let w = window.borrow(); (w.view.asked_object().map(|(_, o)| o.json.clone()), w.view.inner().unwrap_or(&w.view).selected_text(), w.handle) };
     let link = was.clone().unwrap_or_else(|| {
-        let copied = crate::clip::get(handle).1.map(|t| t.trim().to_string()).filter(|t| t.len() < 2048 && !t.contains(char::is_whitespace) && (is_web(t) || LinkTarget::parse(t).is_some()));
+        let copied = crate::clip::get(handle).text.map(|t| t.trim().to_string()).filter(|t| t.len() < 2048 && !t.contains(char::is_whitespace) && (is_web(t) || LinkTarget::parse(t).is_some()));
         [("url", copied.unwrap_or_default()), ("title", selected.trim().to_string())].into_iter().map(|(k, v)| (k.to_string(), v.into())).collect()
     });
     let (title, url) = (get(&link, "title"), get(&link, "url"));

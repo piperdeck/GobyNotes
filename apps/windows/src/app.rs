@@ -135,6 +135,7 @@ impl App {
                 if self.library.note(id.clone()).is_none() && !self.library.save(note) { return tell(&format!("{file} isn't a note.")); }
                 home::open_note(self.home, id);
             }
+            show if show.starts_with("show ") => { if let Err(e) = crate::export::reveal(&self.files.folder(&show[5..])) { tell(&format!("That note's files couldn't be shown.\n\n{e}")); } }
             link if LinkTarget::parse(link).is_some() => home::follow(self.home, &LinkTarget::parse(link).unwrap()),
             id if self.library.note(id.into()).is_some() => home::open_note(self.home, id.to_uppercase()),
             _ => home::bring(self.home),

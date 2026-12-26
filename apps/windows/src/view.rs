@@ -791,7 +791,15 @@ impl View {
         let all: Vec<Span> = self.cursors().into_iter().map(|e| span(self.whole(e))).collect();
         if all.iter().all(|s| s.length == 0) { return None; }
         let note = self.ed.content.to_note();
-        Some(self.ed.copy(&all, note.get("id").and_then(|i| i.as_str()).unwrap_or(""), &stamps::written, &|_| None))
+        Some(self.ed.copy(&all, note.get("id").and_then(|i| i.as_str()).unwrap_or(""), &stamps::written, &|id| crate::links::library()?.summary(id.into()).map(|s| s.title)))
+    }
+    /// What another app copied with its formatting; `text`, the same without.
+    pub fn paste_rich(&mut self, note: Note, text: Option<String>) -> Result<()> {
+        if (self.chosen.is_some() || (self.cell.is_some() && !self.several())) && let Some(cells) = self.ed.pasted_cells(note.clone(), true) { return self.put_cells(cells); }
+        // (Into code, exactly as it is.)
+        let v = self.inner().unwrap_or(self);
+        if v.has("code") { return self.paste(None, text, false); }
+        self.act(Input::PasteRich { note })
     }
     /// `note`: Goby's own format, everything kept. Otherwise the text, its Markdown made structure unless it's `plain`.
     pub fn paste(&mut self, note: Option<&str>, text: Option<String>, plain: bool) -> Result<()> {

@@ -33,6 +33,8 @@ fn patiently<T>(times: u64, f: impl Fn() -> io::Result<T>) -> io::Result<T> {
 impl Files {
     pub fn new(root: PathBuf) -> Self { Files { root, waiting: Mutex::default(), unread: Mutex::default() } }
 
+    /// Where a note's files are.
+    pub fn folder(&self, id: &str) -> PathBuf { self.root.join("docs").join(id.to_uppercase()) }
     /// Whether something isn't saved yet. It's tried again with each write after it, and by `retry`.
     pub fn unsaved(&self) -> bool { self.waiting.lock().unwrap().iter().any(|w| matches!(w.1, Op::Put(_))) }
     pub fn retry(&self) { self.drain(&mut self.waiting.lock().unwrap(), 1); }

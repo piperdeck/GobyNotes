@@ -274,16 +274,21 @@ impl View {
     }
     /// Puts more than one cell's worth in from here on. False for the rest, which goes into the cell.
     pub(crate) fn paste_cells(&mut self, note: Option<&Note>, text: &str) -> Result<bool> {
+        if self.chosen.is_none() && (self.cell.is_none() || self.several()) { return Ok(false); }
+        let Some(table) = self.ed.clipboard_cells(note.cloned(), text) else { return Ok(false) };
+        self.put_cells(table).map(|_| true)
+    }
+    /// Puts a table's cells over these, from the first that's chosen or the one being edited.
+    pub(crate) fn put_cells(&mut self, table: Note) -> Result<()> {
         let (at, (row, column)) = match (&self.chosen, &self.cell) {
             (Some(c), _) => (c.at, (c.range().rows.0, c.range().columns.0)),
-            (_, Some(c)) if !self.several() => (c.at, (c.row, c.column)),
-            _ => return Ok(false),
+            (_, Some(c)) => (c.at, (c.row, c.column)),
+            _ => return Ok(()),
         };
-        let Some(table) = self.ed.clipboard_cells(note.cloned(), text) else { return Ok(false) };
         let size = goby_core::editor::Table::from_json(&table);
         self.table_op(at, TableOp::Paste { row, column, table })?;
         self.select_cells(at, (row, column), (row + size.rows() - 1, column + size.columns() - 1))?;
-        Ok(true)
+        Ok(())
     }
 
     // MARK: Keys
