@@ -118,7 +118,7 @@ Keys don't change with every message, so whoever gets a note's key can read ever
 - **Note key:** a random key for each note, sealed to each member's account key. The personal document has its own, sealed only to its person.
 - **Members list:** who has a note, their roles and public keys, and which note key is current, numbered and signed by the owner. Devices follow this list, not the server's word, so a server can't add a reader or turn a viewer into an editor. A device refuses a list older than one it has seen. Make Owner is signed by the old owner.
 - **Sharing needs the other person's key**, so they must have set up encryption first. Until they have, the app says so and doesn't share the note.
-- **Removing someone** makes a new note key for everyone left, used from then on. The owner's device then uploads a new snapshot of the whole note under the new key, so someone added later can read all of it with the current key alone. The older entries are kept for 30 days, as after any compacting.
+- **Removing someone** makes a new note key for everyone left, used from then on. The owner's device then uploads a new snapshot of the whole note under the new key, so someone added later can read all of it with the current key alone. The older entries are kept as after any compacting ("Storage", below).
 
 **The password isn't a key.** It goes to the server at sign-in, so nothing can be encrypted with it. Sign-in, an admin's reset and temporary passwords all stay as they are, and none of them lets anyone read notes. A new device gets the account key in one of two ways:
 
@@ -138,9 +138,22 @@ The server stops being an Automerge peer. For each document it keeps a numbered 
 - **An entry** holds one or more Automerge changes, encrypted with the note key and padded. It's bound to its document, the key it uses and its kind, and signed by whoever made it. Devices drop an entry whose signer wasn't an editor.
 - **Sending:** a device sends an entry. The server checks the role, stores it, numbers it, and passes it to the others. Until the device hears that it's stored, it counts as unsent, across relaunches too.
 - **Catching up:** the device asks for everything after the last number it has, takes it in, then sends whatever the server's entries don't have. Automerge ignores repeats, so sending twice is harmless.
-- **Compacting:** the device that adds the 64th entry since the last snapshot sends a new one, saying which number it covers. The server keeps the entries it replaces for 30 days, since it can't check that a snapshot is complete.
+- **Compacting** is a device's job ("Storage", below).
 - **The empty personal document** is made by devices, not the server. Two may make it at once, so the core makes exactly the same change every time, as it does when converting Done sections (`format/SyncFormat.md`).
 - **`SyncServer` goes.** `core/src/connection.rs` changes; the library, the editor and mapping 2 don't.
+
+### Storage
+
+Automerge's columnar encoding needs the readable changes, so the server can store, pass on and delete entries, but never combine or compress them. Only devices compact.
+
+- **Compress, then pad, then encrypt.** Encrypted data doesn't compress.
+- **Compact by size, not by count.** A device sends a new snapshot, saying which number it covers, when the entries since the last one add up to more than that snapshot, and to at least a minimum (to set by measuring; 64 KB to start with). A snapshot every 64 entries, as `SyncServer` makes them, would be one every 6 or 7 seconds of live typing, each a whole upload.
+- **Compact at a quiet moment:** after a pause in typing, and on a phone preferably on Wi-Fi.
+- **Send changes together** when nobody else is in the note: one entry for a few seconds' edits, not one for each save.
+- **What's kept for 30 days,** since the server can't check that a snapshot is complete: the newest snapshot from more than 30 days ago (or the first, if there's none that old), every entry since it, and the latest snapshot. Snapshots between those two are deleted as soon as they're replaced: the entries make them again.
+- **Room for blocks in between:** an entry's kind can also be a block that covers a range of entries, so that a device can compact recent changes without sending the whole note again. Nothing makes them yet. Automerge's bundles (`Automerge::bundle`) are that, with the same compression as a snapshot, but 0.12 calls them experimental and not for production.
+
+Expected, not measured: 100–200 bytes for each entry's encryption and signature, up to about 12% for padding, and about today's size for a note nobody is editing.
 
 ## What the server does now by reading notes
 
@@ -192,6 +205,7 @@ The Mac and Android, and Windows if it syncs by then. The logic is in the core; 
 - **Fixtures** in `format/fixtures/` for every encrypted form, so each platform reads what the others write.
 - **Keys:** a removed member can't read later changes; someone added after a removal reads the whole note; a recovered account reads everything; a lost device reads nothing new.
 - **Speed:** a first sync of 10,000 notes on a phone, and live typing every 100 ms.
+- **Space:** real notes' size on disk and what's uploaded, against today's server, both left alone and after an hour of live typing.
 
 ## Open questions, for Piper
 
@@ -209,3 +223,4 @@ Read 2026-12-25: [Keyhive](https://github.com/inkandswitch/keyhive) and its [des
 
 - 2026-12-25 — Initiative written: the server as one Rust program, then end-to-end encryption. It replaces the design that was under "Later" in [sync.md](../features/sync.md).
 - 2026-12-25 — Added: a new snapshot under the new key when someone's removed, and sharing only with people who've set up encryption.
+- 2026-12-25 — Storage rules: devices compact by size and at quiet moments, only one old snapshot is kept beside the latest, and entries may later cover a range.
