@@ -7,7 +7,6 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::BITMAPINFOHEADER;
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::System::DataExchange::*;
-use windows::Win32::System::Memory::*;
 use windows::Win32::System::Ole::{CF_DIB, CF_HDROP};
 use windows::Win32::UI::Shell::{DROPFILES, DragQueryFileW, HDROP};
 use windows::core::*;

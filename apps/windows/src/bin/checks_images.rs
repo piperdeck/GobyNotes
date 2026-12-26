@@ -79,7 +79,7 @@ fn they_show_and_change_size(g: &Rc<Gfx>) -> Done {
     same!(place(w, 2)?.right, r.right, "its right edge stays");
     w.borrow_mut().command(Command::Image(ImageAct::Fill))?;
     let r = place(w, 2)?;
-    yes!(json_of(w, 2).get("maxWidth").is_none() && r.right - r.left > 380.0, "fills the line: {}", r.right - r.left);
+    yes!(json_of(w, 2).get("maxWidth").is_none() && r.right - r.left > 380.0, "fills the line: {} {} {:?}", r.right - r.left, json_of(w, 2), w.borrow().view.spans().iter().map(|s| (s.location, s.length)).collect::<Vec<_>>());
     // One that isn't there has a stand-in, and can go.
     let w = note(json!({"text": "\u{FFFC}", "images": [image("0123.png", json!({}))]}), g, false)?;
     seen(w, g)?;
@@ -173,7 +173,9 @@ fn tables_and_checklists_hold_them(g: &Rc<Gfx>) -> Done {
     let file = images::add(g, &bmp(200, 100)).ok_or("not added")?;
     let w = note(json!({"text": "\u{FFFC}", "tables": [{"location": 0, "cells": [["", "b"], ["c", "d"]]}]}), g, false)?;
     click(w, middle(w.borrow().view.cell_rect(0, 0, 0).ok_or("no cell")?));
+    let cell = w.borrow().view.active();
     w.borrow_mut().view.insert_images(&[file.clone()])?;
+    yes!(json_of(w, 0)["images"][0].is_object(), "nothing in its cell: {cell:?} {}", json_of(w, 0));
     same!(json_of(w, 0)["images"][0]["file"].as_str(), Some(&file[..]), "in its cell");
     let r = w.borrow().view.cell_rect(0, 0, 0).ok_or("no cell")?;
     yes!(((r.right - r.left) / (r.bottom - r.top) - 2.0).abs() < 0.1, "fills it: {r:?}");
