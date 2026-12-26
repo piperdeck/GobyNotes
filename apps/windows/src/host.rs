@@ -40,6 +40,8 @@ pub struct Shared {
     pub selected: Cell<u32>,
     /// One line of plain text (`Field`), which RichEdit edits itself.
     pub plain: bool,
+    /// Dots show in place of what's typed.
+    pub secret: Cell<bool>,
     pub cf: Cell<CHARFORMATW>,
     pub pf: PARAFORMAT,
 }
@@ -149,13 +151,13 @@ impl ITextHost_Impl for Host_Impl {
     fn TxGetBackStyle(&self, p: *mut TXTBACKSTYLE) -> Result<()> { unsafe { *p = TXTBACK_TRANSPARENT }; Ok(()) }
     fn TxGetMaxLength(&self, p: *mut u32) -> Result<()> { unsafe { *p = i32::MAX as u32 }; Ok(()) }
     fn TxGetScrollBars(&self, p: *mut u32) -> Result<()> { unsafe { *p = if self.0.plain { ES_AUTOHSCROLL as u32 } else { WS_VSCROLL.0 | ES_AUTOVSCROLL as u32 | ES_MULTILINE as u32 } }; Ok(()) }
-    fn TxGetPasswordChar(&self) -> Result<i8> { Err(S_FALSE.into()) }
+    fn TxGetPasswordChar(&self) -> Result<i8> { if self.0.secret.get() { Ok(b'*' as i8) } else { Err(S_FALSE.into()) } }
     fn TxGetAcceleratorPos(&self, p: *mut i32) -> Result<()> { unsafe { *p = -1 }; Ok(()) }
     fn TxGetExtent(&self, _: *mut SIZE) -> Result<()> { Err(E_NOTIMPL.into()) }
     fn OnTxCharFormatChange(&self, _: *const CHARFORMATW) -> Result<()> { Ok(()) }
     fn OnTxParaFormatChange(&self, _: *const PARAFORMAT) -> Result<()> { Ok(()) }
     fn TxGetPropertyBits(&self, mask: u32, p: *mut u32) -> Result<()> {
-        let on = TXTBIT_DISABLEDRAG | TXTBIT_D2DDWRITE | if self.0.plain { Default::default() } else { TXTBIT_RICHTEXT | TXTBIT_MULTILINE | TXTBIT_WORDWRAP };
+        let on = TXTBIT_DISABLEDRAG | TXTBIT_D2DDWRITE | if self.0.secret.get() { TXTBIT_USEPASSWORD } else { Default::default() } | if self.0.plain { Default::default() } else { TXTBIT_RICHTEXT | TXTBIT_MULTILINE | TXTBIT_WORDWRAP };
         unsafe { *p = mask & on };
         Ok(())
     }

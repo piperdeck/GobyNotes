@@ -124,8 +124,7 @@ impl LibraryHost for Files {
     fn keys(&self, prefix: String) -> Vec<String> { self.found(&prefix) }
     fn put(&self, key: String, data: Vec<u8>) { self.act(key, Op::Put(data)); }
     fn remove(&self, key: String) { self.act(key, Op::Remove); }
-    // shortcut: stamps are searched as their ISO dates; give the app's own format once Windows has search.
-    fn stamp_text(&self, date: String, _kind: String) -> String { date }
+    fn stamp_text(&self, date: String, kind: String) -> String { crate::stamps::stamp(&date, kind == "today").unwrap_or(date) }
 
     fn legacy_ids(&self) -> Vec<String> {
         let Ok(entries) = fs::read_dir(&self.root) else { return vec![] };

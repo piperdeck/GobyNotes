@@ -101,7 +101,7 @@ impl IRawElementProviderSimple_Impl for Element_Impl {
             UIA_SelectionItemPatternId if item => Ok(self.to_interface::<ISelectionItemProvider>().into()),
             UIA_ScrollItemPatternId if matches!(self.part, Part::Note(_)) => Ok(self.to_interface::<IScrollItemProvider>().into()),
             UIA_SelectionPatternId if self.part == Part::List => Ok(self.to_interface::<ISelectionProvider>().into()),
-            UIA_InvokePatternId if matches!(self.part, Part::Note(_) | Part::TagSort | Part::Sort | Part::Layout | Part::New | Part::Yes | Part::No) => Ok(self.to_interface::<IInvokeProvider>().into()),
+            UIA_InvokePatternId if matches!(self.part, Part::Note(_) | Part::TagSort | Part::Sort | Part::Layout | Part::New | Part::Settings | Part::Yes | Part::No) => Ok(self.to_interface::<IInvokeProvider>().into()),
             _ => nothing(),
         }
     }
@@ -123,7 +123,7 @@ impl IRawElementProviderSimple_Impl for Element_Impl {
                 Part::Tag(t) => VARIANT::from(format!("Tag {t}").as_str()),
                 part => h.parts().iter().find(|p| p.0 == *part).map_or(VARIANT::default(), |p| VARIANT::from(p.2.as_str())),
             },
-            UIA_ControlTypePropertyId => VARIANT::from(match self.part { Part::List => UIA_ListControlTypeId, Part::Search | Part::Name => UIA_GroupControlTypeId, Part::Yes | Part::No | Part::TagSort | Part::Sort | Part::Layout | Part::New => UIA_ButtonControlTypeId, _ => UIA_ListItemControlTypeId }.0),
+            UIA_ControlTypePropertyId => VARIANT::from(match self.part { Part::List => UIA_ListControlTypeId, Part::Search | Part::Name => UIA_GroupControlTypeId, Part::Yes | Part::No | Part::TagSort | Part::Sort | Part::Layout | Part::New | Part::Settings => UIA_ButtonControlTypeId, _ => UIA_ListItemControlTypeId }.0),
             UIA_HasKeyboardFocusPropertyId => VARIANT::from(h.focused() == self.part),
             UIA_IsKeyboardFocusablePropertyId => VARIANT::from(!matches!(self.part, Part::Search | Part::Name | Part::Yes | Part::No)),
             UIA_IsControlElementPropertyId | UIA_IsContentElementPropertyId => VARIANT::from(true),

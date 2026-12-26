@@ -1,6 +1,7 @@
 //! What's done to a note's tables: going into a cell, which gets an editor of its own over it, moving through and out of the
 //! table, selecting its cells, rows and columns, several cursors, and its handles' menus. The table itself is the core's to change.
 use crate::pointer::{Press, merge, span};
+use crate::stamps;
 use crate::table::{Hit, MOST, PAD, Shown, Spot};
 use crate::view::{Mods, View};
 use goby_core::editor::{CellCursor, CellCursors, CellRange, Copied, Edit, Input, TableOp, markdown};
@@ -262,15 +263,13 @@ impl View {
 
     /// What the cells selected hold, or the selections of several cursors.
     pub(crate) fn copied_cells(&self) -> Option<Copied> {
-        let offset = self.ed.settings.utc_offset_minutes;
-        let stamp = |s: &Note| markdown::iso_stamp_text_at(s, offset);
         if let Some(c) = &self.chosen {
-            let options = markdown::MarkdownOptions { note_id: String::new(), widget_char: char::from_u32(self.ed.settings.widget_char as u32).unwrap_or(';'), stamp_text: &stamp, note_title: &|_| None };
+            let options = markdown::MarkdownOptions { note_id: String::new(), widget_char: char::from_u32(self.ed.settings.widget_char as u32).unwrap_or(';'), stamp_text: &stamps::written, note_title: &|_| None };
             return self.ed.copy_cells(c.at, c.range(), &options);
         }
         let at: Vec<CellCursor> = self.spots().iter().map(cursor).collect();
         if at.iter().all(|c| c.span.length == 0) { return None; }
-        let copied = self.ed.cell_cursors(self.cell.as_ref()?.at, &at)?.copy(&at, &stamp);
+        let copied = self.ed.cell_cursors(self.cell.as_ref()?.at, &at)?.copy(&at, &stamps::written);
         Some(Copied { markdown: copied.plain.clone(), ..copied })
     }
     /// Puts more than one cell's worth in from here on. False for the rest, which goes into the cell.

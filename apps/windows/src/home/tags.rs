@@ -83,15 +83,15 @@ impl Home {
 
     pub(super) fn tag_row(&self, n: usize) -> D2D_RECT_F { let y = ROWS + STEP * n as f32 - self.side_scroll; rect(6.0, y, SIDE - 8.0, y + 34.0) }
     /// Where the tags show, and scroll.
-    pub(super) fn tags_area(&self) -> D2D_RECT_F { rect(0.0, ROWS - 4.0, SIDE, self.size.1) }
+    pub(super) fn tags_area(&self) -> D2D_RECT_F { rect(0.0, ROWS - 4.0, SIDE, self.size.1 - FOOT) }
     pub(super) fn scroll_tags(&mut self, y: f32) {
-        self.side_scroll = y.clamp(0.0, (STEP * self.tags.len() as f32 + 8.0 - (self.size.1 - ROWS)).max(0.0));
+        self.side_scroll = y.clamp(0.0, (STEP * self.tags.len() as f32 + 8.0 - (self.size.1 - FOOT - ROWS)).max(0.0));
         self.redraw();
     }
     pub(super) fn reveal_tag(&mut self, name: &str) {
         let Some(n) = self.tags.iter().position(|t| t.0 == name) else { return };
         let (r, by) = (self.tag_row(n), self.side_scroll);
-        if r.top < ROWS { self.scroll_tags(by + r.top - ROWS); } else if r.bottom + 6.0 > self.size.1 { self.scroll_tags(by + r.bottom + 6.0 - self.size.1); }
+        if r.top < ROWS { self.scroll_tags(by + r.top - ROWS); } else if r.bottom + 6.0 > self.size.1 - FOOT { self.scroll_tags(by + r.bottom + 6.0 - self.size.1 + FOOT); }
     }
     /// Which tag one dropped at `y` goes before.
     pub(super) fn tag_gap(&self, y: f32) -> usize { (((y - ROWS + self.side_scroll + STEP / 2.0) / STEP).max(0.0) as usize).min(self.tags.len()) }
@@ -102,7 +102,7 @@ impl Home {
             let y = ROWS + STEP * self.tag_gap(self.pointer.1) as f32 - self.side_scroll - 2.0;
             pen.round(rect(10.0, y - 1.0, SIDE - 12.0, y + 1.0), 1.0, (self.theme.accent, 1.0));
         }
-        let (page, whole) = (self.size.1 - ROWS, STEP * self.tags.len() as f32 + 8.0);
+        let (page, whole) = (self.size.1 - FOOT - ROWS, STEP * self.tags.len() as f32 + 8.0);
         if whole > page && (0.0..SIDE).contains(&self.pointer.0) {
             let high = (page * page / whole).max(28.0);
             let y = ROWS + (page - high) * self.side_scroll / (whole - page);
@@ -123,7 +123,7 @@ impl Home {
                 self.library.touch(id.clone(), now());
                 continue;
             }
-            let (mut ed, bound) = match Bound::open(&self.library, id.clone(), window::settings()) { Ok(b) => b, Err(e) => { eprintln!("Goby: note {id}'s tags: {e}"); continue; } };
+            let (mut ed, bound) = match Bound::open(&self.library, id.clone(), prefs::editor()) { Ok(b) => b, Err(e) => { eprintln!("Goby: note {id}'s tags: {e}"); continue; } };
             if ed.input(Input::Tags(op.clone()), &[goby_core::parse::Span::new(0, 0)]).changes.is_empty() { continue; }
             bound.write(&mut ed);
             // (Before the editor's let go of, as that's what it's compared with.)
@@ -147,6 +147,7 @@ impl Home {
         let mut once = HashSet::new();
         self.tag_order.retain(|t| once.insert(t.clone()));
         if self.tag.as_ref().is_some_and(|t| low(t) == low(old)) { self.tag = Some(new.clone()); }
+        prefs::rename_tag(old, new);
         self.edit_tags(&ids, TagOp::Rename { old: old.into(), new: new.clone() });
         if focused && let Some(t) = self.tags.iter().find(|t| low(&t.0) == low(new)) { self.focus = Part::Tag(t.0.clone()); }
         self.keep();

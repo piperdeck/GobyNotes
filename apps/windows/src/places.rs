@@ -34,21 +34,24 @@ pub fn write(id: &str, k: &Kept) {
 }
 pub fn forget(id: &str) { unsafe { let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &key(), &HSTRING::from(id)); } }
 
-const HOME: PCWSTR = w!("AllNotes");
-/// How All Notes was, as `Home::keep` kept it.
-pub fn home() -> Option<Value> {
-    let (key, mut size) = (HSTRING::from(app()), 0u32);
-    let read = |to: Option<*mut core::ffi::c_void>, size: &mut u32| unsafe { RegGetValueW(HKEY_CURRENT_USER, &key, HOME, RRF_RT_REG_SZ, None, to, Some(size)) } == ERROR_SUCCESS;
+/// A value of any length in the app's own key.
+pub fn text(name: &str) -> Option<String> {
+    let (key, name, mut size) = (HSTRING::from(app()), HSTRING::from(name), 0u32);
+    let read = |to: Option<*mut core::ffi::c_void>, size: &mut u32| unsafe { RegGetValueW(HKEY_CURRENT_USER, &key, &name, RRF_RT_REG_SZ, None, to, Some(size)) } == ERROR_SUCCESS;
     if !read(None, &mut size) { return None; }
     let mut text = vec![0u16; size as usize / 2 + 1];
     if !read(Some(text.as_mut_ptr() as _), &mut size) { return None; }
-    serde_json::from_str(String::from_utf16_lossy(&text).trim_end_matches('\0')).ok()
+    Some(String::from_utf16_lossy(&text).trim_end_matches('\0').into())
 }
-pub fn keep_home(v: &Value) {
-    let text = HSTRING::from(v.to_string());
-    let done = unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(app()), HOME, REG_SZ.0, Some(text.as_ptr() as _), ((text.len() + 1) * 2) as u32) };
-    if done != ERROR_SUCCESS { eprintln!("Goby: how All Notes looks wasn't kept: {done:?}"); }
+pub fn keep_text(name: &str, text: &str) {
+    let text = HSTRING::from(text);
+    let done = unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(app()), &HSTRING::from(name), REG_SZ.0, Some(text.as_ptr() as _), ((text.len() + 1) * 2) as u32) };
+    if done != ERROR_SUCCESS { eprintln!("Goby: {name} wasn't kept: {done:?}"); }
 }
+
+/// How All Notes was, as `Home::keep` kept it.
+pub fn home() -> Option<Value> { serde_json::from_str(&text("AllNotes")?).ok() }
+pub fn keep_home(v: &Value) { keep_text("AllNotes", &v.to_string()); }
 
 const ALL_NOTES: PCWSTR = w!("AllNotesOpen");
 /// Whether All Notes was showing when Goby last ended: yes, unless it was closed by hand.
@@ -61,3 +64,6 @@ pub fn keep_all_notes(open: bool) {
     let done = unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(app()), ALL_NOTES, REG_DWORD.0, Some(&(open as u32) as *const _ as _), 4) };
     if done != ERROR_SUCCESS { eprintln!("Goby: whether All Notes is open wasn't kept: {done:?}"); }
 }
+
+/// Everything the checks kept. Never the app's own.
+pub fn forget_everything() { if app() != r"Software\Goby" { unsafe { let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(app())); } } }

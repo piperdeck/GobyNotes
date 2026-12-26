@@ -7,7 +7,7 @@
 use goby_core::editor::ffi::Bound;
 use goby_core::editor::{Editor, Input, content::Content};
 use goby_core::library::NoteLibrary;
-use goby_win32::{table::Hit, draw::*, files::Files, view::*, window};
+use goby_win32::{table::Hit, draw::*, files::Files, prefs, view::*, window};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -39,7 +39,7 @@ const BOTH: Mods = Mods { ctrl: true, shift: true, alt: false };
 
 fn note(text: &str, extra: &str) -> String { format!(r#"{{"id":"{ID}","formatVersion":2,"text":"{text}"{extra}}}"#) }
 fn trial() -> String { include_str!("../../trial/note.json").into() }
-fn editor(file: &str) -> Editor { Editor::new(Content::from_note(goby_core::note::load(file).map_err(|e| e.0).unwrap()), window::settings()) }
+fn editor(file: &str) -> Editor { Editor::new(Content::from_note(goby_core::note::load(file).map_err(|e| e.0).unwrap()), prefs::editor()) }
 fn view(gfx: &Rc<Gfx>, file: &str, width: i32, height: i32, scale: f32, dark: bool) -> windows::core::Result<View> {
     let ed = editor(file);
     let look = window::look(&ed, dark);
@@ -98,7 +98,7 @@ fn a_librarys_note_keeps_whats_typed(_: &Rc<Gfx>) -> Done {
     std::fs::write(folder.join(format!("{ID}.json")), note("one", r#","mystery":{"kept":[1,2.5]}"#))?;
     let library = NoteLibrary::new(Arc::new(Files::new(folder.clone())));
     library.load();
-    let (ed, bound) = Bound::open(&library, ID.into(), window::settings())?;
+    let (ed, bound) = Bound::open(&library, ID.into(), prefs::editor())?;
     let look = window::look(&ed, false);
     let mut v = View::new(ed, Some(bound), gfx, look, 1.0, HWND::default(), window::text_area(460, 640, 1.0))?;
     v.select(3, 3)?;
@@ -1295,7 +1295,7 @@ fn perf(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
         library.load();
         library.save(file);
         let clock = Instant::now();
-        let (ed, bound) = Bound::open(&library, ID.into(), window::settings())?;
+        let (ed, bound) = Bound::open(&library, ID.into(), prefs::editor())?;
         let w = window::NoteWindow::open(ed, Some(bound), gfx.clone(), Some(false), (460.0, 640.0))?;
         window::settle();
         w.borrow_mut().paint()?;

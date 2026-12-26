@@ -114,7 +114,7 @@ impl App {
         home::reopen(self.home, were);
         if !what.is_empty() { self.ask(what); }
     }
-    /// Opens what's asked for: a note by its ID, a note file, `new`, `quit`, or nothing for All Notes.
+    /// Opens what's asked for: a note by its ID, a note file, `new`, `settings`, `quit`, or nothing for All Notes.
     pub fn ask(&self, what: &str) {
         self.asked.borrow_mut().push(what.into());
         unsafe { let _ = PostMessageW(Some(self.handle), ASKED, WPARAM(0), LPARAM(0)); }
@@ -123,6 +123,7 @@ impl App {
         match what {
             "" => home::bring(self.home),
             "new" => home::new_note(self.home),
+            "settings" => home::settings(self.home),
             "quit" => self.quit(),
             file if Path::new(file).is_file() => {
                 let read = std::fs::read_to_string(file).ok().and_then(|n| Some((serde_json::from_str::<serde_json::Value>(&n).ok()?["id"].as_str()?.to_uppercase(), n)));
@@ -138,14 +139,14 @@ impl App {
     fn menu(&self, x: i32, y: i32) -> Result<()> {
         unsafe {
             let menu = CreatePopupMenu()?;
-            for (n, name) in [(1, w!("All Notes")), (2, w!("New Note"))] { AppendMenuW(menu, MF_STRING, n, name)?; }
+            for (n, name) in [(1, w!("All Notes")), (2, w!("New Note")), (4, w!("Settings"))] { AppendMenuW(menu, MF_STRING, n, name)?; }
             AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
             AppendMenuW(menu, MF_STRING, 3, w!("Quit Goby"))?;
             // (In front, or a click elsewhere doesn't close it.)
             let _ = SetForegroundWindow(self.handle);
             let picked = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, None, self.handle, None).0;
             let _ = DestroyMenu(menu);
-            match picked { 1 => self.open(""), 2 => self.open("new"), 3 => self.quit(), _ => {} }
+            match picked { 1 => self.open(""), 2 => self.open("new"), 4 => self.open("settings"), 3 => self.quit(), _ => {} }
             Ok(())
         }
     }

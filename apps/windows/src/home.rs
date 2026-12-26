@@ -1,7 +1,8 @@
-//! All Notes (specs/features/all-notes.md), a trial: an ordinary window, with everything inside its frame drawn here.
+//! All Notes (specs/features/all-notes.md): an ordinary window, with everything inside its frame drawn here.
 //! What's in it is one list of parts, each with its place and name: what's drawn, pressed, focused and read out.
 use crate::draw::*;
 use crate::elements;
+use crate::theme::{self, Theme};
 use crate::field::Field;
 use crate::host::FOCUS_ME;
 use crate::view::{Mods, View};
@@ -11,12 +12,11 @@ use goby_core::editor::{Editor, content::Content};
 use goby_core::library::NoteLibrary;
 use serde_json::Value as Json;
 use std::cell::{Cell, RefCell};
-use crate::{places, stack};
+use crate::{places, prefs, stack};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
-use windows::UI::ViewManagement::{UIColorType, UISettings};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
@@ -31,6 +31,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
+/// How high the sidebar's foot is, with Settings in it.
+const FOOT: f32 = 46.0;
+
 mod tags;
 pub use tags::{Asking, TagSort};
 use tags::Prompt;
@@ -44,7 +47,8 @@ const GAP: f32 = 10.0;
 const APART: f32 = 16.0;
 const BLINK: usize = 0x60B1;
 const TICK: usize = 0x60B2;
-const NEW_NOTE_SIZE: (f32, f32) = (420.0, 440.0);
+/// How big a new note's window is.
+fn new_note_size() -> (f32, f32) { (prefs::number("newWidth"), prefs::number("newHeight")) }
 const TEXT: PCWSTR = w!("Segoe UI Variable Text");
 const ICONS: PCWSTR = w!("Segoe Fluent Icons");
 
@@ -57,7 +61,7 @@ impl Place {
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Hash)]
-pub enum Part { Place(Place), TagSort, Tag(String), Search, Sort, Layout, New, List, Note(String), /** What a tag's called, while that's asked. */ Name, Yes, No }
+pub enum Part { Place(Place), TagSort, Tag(String), Search, Sort, Layout, New, List, Note(String), Settings, /** What a tag's called, while that's asked. */ Name, Yes, No }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Command { Open, Star, Tag, Color(&'static str), Archive, Unarchive, Trash, PutBack, Delete, Empty }
@@ -67,7 +71,7 @@ pub enum Sort { Changed, Made, Stamp }
 
 /// What's done once the window isn't busy with a message, since each runs messages of its own.
 #[derive(Clone, PartialEq, Debug)]
-pub enum Ask { Menu(i32, i32), SortMenu, TagMenu(String, i32, i32), TagSortMenu, Delete, Empty, Open(Vec<String>) }
+pub enum Ask { Settings, Menu(i32, i32), SortMenu, TagMenu(String, i32, i32), TagSortMenu, Delete, Empty, Open(Vec<String>) }
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Item { pub id: String, pub title: Option<String>, pub tags: Vec<String>, pub preview: String, pub place: Place, pub starred: bool, closed: bool, color: String, changed: String, made: String, trashed: Option<String>, stamp: String }
@@ -101,25 +105,6 @@ fn item(library: &NoteLibrary, id: &str) -> Option<Item> {
         id: id.into(), title: s.explicit_title, tags: s.tags, preview, place, starred: note.get("starred") == Some(&Json::Bool(true)), closed: note.get("closed") == Some(&Json::Bool(true)),
         color: get("color").unwrap_or_default(), changed: get("modifiedAt").unwrap_or_default(), made: get("createdAt").unwrap_or_default(), trashed: get("trashedAt"), stamp: latest(&note, false).into(),
     })
-}
-
-/// The window's colours: Windows 11's own (WinUI's `Common_themeresources`), and the accent the person chose.
-#[derive(Clone, Copy)]
-struct Theme { dark: bool, ink: Rgb, faint: Rgb, accent: Rgb, over: Rgb }
-impl Theme {
-    fn new(dark: bool) -> Theme {
-        let accent = UISettings::new().and_then(|s| s.GetColorValue(if dark { UIColorType::AccentLight2 } else { UIColorType::AccentDark1 }))
-            .map_or(if dark { 0x60CDFF } else { 0x005FB8 }, |c| (c.R as u32) << 16 | (c.G as u32) << 8 | c.B as u32);
-        if dark { Theme { dark, ink: 0xFFFFFF, faint: 0xC5C5C5, accent, over: 0xFFFFFF } } else { Theme { dark, ink: 0x1B1B1B, faint: 0x5D5D5D, accent, over: 0 } }
-    }
-    fn hover(&self) -> (Rgb, f32) { (self.over, if self.dark { 0.06 } else { 0.04 }) }
-    fn chosen(&self) -> (Rgb, f32) { (self.over, if self.dark { 0.09 } else { 0.06 }) }
-    /// What the notes are on, over the window's Mica.
-    fn layer(&self) -> (Rgb, f32) { if self.dark { (0x3A3A3A, 0.3) } else { (0xFFFFFF, 0.5) } }
-    fn control(&self) -> (Rgb, f32) { (0xFFFFFF, if self.dark { 0.06 } else { 0.7 }) }
-    fn edge(&self) -> (Rgb, f32) { (self.over, if self.dark { 0.1 } else { 0.08 }) }
-    /// In place of Mica, where there's none (a picture).
-    fn solid(&self) -> Rgb { if self.dark { 0x202020 } else { 0xF3F3F3 } }
 }
 
 enum Press { Note { at: (f32, f32), id: String, was_chosen: bool, dragging: bool }, Tag { at: (f32, f32), name: String, dragging: bool }, Thumb { from: f32 }, Field }
@@ -182,7 +167,7 @@ fn shrink(r: D2D_RECT_F, by: f32) -> D2D_RECT_F { rect(r.left + by, r.top + by, 
 impl Home {
     /// `size` in points; `handle`: none draws into pictures (the checks).
     pub fn new(library: Arc<NoteLibrary>, gfx: Rc<Gfx>, handle: HWND, size: (f32, f32), scale: f32, dark: Option<bool>) -> Result<Home> {
-        let theme = Theme::new(dark.unwrap_or_else(window::is_dark));
+        let theme = Theme::new(dark.unwrap_or_else(theme::is_dark));
         let items = library.ids().into_iter().filter_map(|id| Some((id.clone(), item(&library, &id)?))).collect();
         let field = Field::new(handle, RECT::default(), 14.0, theme.ink, mix(theme.solid(), theme.accent, 110), scale)?;
         let mut h = Home {
@@ -286,6 +271,7 @@ impl Home {
         out.push((Part::Layout, rect(layout, 12.0, new - 4.0, 44.0), if self.grid { "List" } else { "Grid" }.into()));
         out.push((Part::New, rect(new, 12.0, new + 104.0, 44.0), "New Note".into()));
         out.push((Part::List, l, self.place.name().into()));
+        out.push((Part::Settings, row(self.size.1 - FOOT + 4.0), "Settings".into()));
         out
     }
     pub fn place_of(&self, part: &Part) -> Option<D2D_RECT_F> {
@@ -343,6 +329,7 @@ impl Home {
             Part::Yes | Part::No => self.answer_prompt(*part == Part::Yes),
             Part::Name => {}
             Part::New => self.make(),
+            Part::Settings => self.ask = Some(Ask::Settings),
             Part::Note(id) => self.ask = Some(Ask::Open(vec![id.clone()])),
             Part::Search | Part::List => self.focus_on(part.clone()),
         }
@@ -360,7 +347,7 @@ impl Home {
     fn make(&mut self) {
         let now = now();
         let Ok(id) = GUID::new().map(|g| format!("{g:?}")) else { return };
-        if !self.library.save(serde_json::json!({ "id": id, "formatVersion": 2, "text": "", "color": "yellow", "createdAt": now, "modifiedAt": now }).to_string()) { return; }
+        if !self.library.save(serde_json::json!({ "id": id, "formatVersion": 2, "text": "", "color": prefs::text("defaultColor"), "font": prefs::text("defaultFont"), "fontSize": prefs::get("defaultFontSize"), "createdAt": now, "modifiedAt": now }).to_string()) { return; }
         (self.place, self.tag, self.chosen) = (Place::Active, None, BTreeSet::from([id.clone()]));
         (self.lead, self.anchor) = (Some(id.clone()), Some(id.clone()));
         self.field.set("");
@@ -455,7 +442,7 @@ impl Home {
     // MARK: Keyboard and mouse
 
     pub fn key(&mut self, key: VIRTUAL_KEY, m: &Mods) -> bool {
-        let stops: Vec<Part> = [match &self.focus { p @ (Part::Place(_) | Part::Tag(_)) => p.clone(), _ => Part::Place(self.place) }, Part::TagSort, Part::Search, Part::Sort, Part::Layout, Part::New, Part::List].into_iter().filter(|p| *p != Part::TagSort || !self.tags.is_empty()).collect();
+        let stops: Vec<Part> = [match &self.focus { p @ (Part::Place(_) | Part::Tag(_)) => p.clone(), _ => Part::Place(self.place) }, Part::TagSort, Part::Search, Part::Sort, Part::Layout, Part::New, Part::List, Part::Settings].into_iter().filter(|p| *p != Part::TagSort || !self.tags.is_empty()).collect();
         if key == VK_ESCAPE && matches!(self.press, Some(Press::Tag { .. })) { self.press = None; self.redraw(); return true; }
         let was_by_keyboard = std::mem::replace(&mut self.by_keyboard, true);
         match (key, m.ctrl, m.shift, m.alt) {
@@ -465,6 +452,7 @@ impl Home {
             }
             (VK_F, true, false, false) => { self.focus_on(Part::Search); self.field.send(windows::Win32::UI::Controls::EM_SETSEL, 0, -1); }
             (VK_N, true, false, false) => self.make(),
+            (VK_OEM_COMMA, true, false, false) => self.ask = Some(Ask::Settings),
             (VK_S, true, true, false) => self.command(Command::Star),
             (VK_A, true, true, false) => self.command(if self.place == Place::Archive { Command::Unarchive } else { Command::Archive }),
             _ => {
@@ -632,7 +620,7 @@ impl Home {
         if !self.tags.is_empty() { say("Tags", TEXT, 12.0, 600, 18.0, 142.0, 100.0, t.faint)?; }
         for (part, r, name) in self.all_parts() {
             let tag = matches!(part, Part::Tag(_));
-            if tag && (r.bottom < self.tags_area().top || r.top > self.size.1) { continue; }
+            if tag && (r.bottom < self.tags_area().top || r.top > self.tags_area().bottom) { continue; }
             if tag { unsafe { to.PushAxisAlignedClip(&self.tags_area(), D2D1_ANTIALIAS_MODE_ALIASED); } }
             let mid = (r.top + r.bottom) / 2.0;
             let hovered = self.hover.as_ref() == Some(&part);
@@ -646,7 +634,8 @@ impl Home {
                     let dropping = self.dragging() && hovered && matches!(part, Part::Place(p) if p != self.place);
                     if dropping { pen.round(r, 4.0, (t.accent, 0.35)); } else if on { pen.round(r, 4.0, t.chosen()); } else if hovered { pen.round(r, 4.0, t.hover()); }
                     if on { pen.round(rect(r.left, mid - 8.0, r.left + 3.0, mid + 8.0), 1.5, (t.accent, 1.0)); }
-                    say(icon, ICONS, 16.0, 400, r.left + 12.0, mid, 30.0, t.ink)?;
+                    let shade = match &part { Part::Tag(n) => prefs::tag_color(n).map_or(t.ink, |c| prefs::tag_shade(&c)), _ => t.ink };
+                    say(icon, ICONS, 16.0, 400, r.left + 12.0, mid, 30.0, shade)?;
                     let n = count.to_string();
                     let w = measure(&self.gfx.line(&n, TEXT, 12.0, 400, 80.0)?).0;
                     say(&n, TEXT, 12.0, 400, r.right - 10.0 - w, mid, 80.0, t.faint)?;
@@ -662,6 +651,7 @@ impl Home {
                 }
                 Part::TagSort => { if hovered { pen.round(r, 4.0, t.hover()); } say("\u{E8CB}", ICONS, 13.0, 400, r.left + 10.0, mid, 20.0, t.faint)?; }
                 Part::List => {}
+                Part::Settings => { if hovered { pen.round(r, 4.0, t.hover()); } say("\u{E713}", ICONS, 16.0, 400, r.left + 12.0, mid, 30.0, t.ink)?; say(&name, TEXT, 14.0, 400, r.left + 40.0, mid, 120.0, t.ink)?; }
                 _ => {
                     let accent = part == Part::New;
                     if accent { pen.round(r, 4.0, (t.accent, if hovered { 0.9 } else { 1.0 })); } else { pen.round(r, 4.0, if hovered { t.chosen() } else { t.control() }); pen.ring(r, 4.0, t.edge(), 1.0); }
@@ -739,7 +729,7 @@ impl Home {
             let line = self.gfx.line(tag, TEXT, 12.0, 400, 120.0)?;
             let w = measure(&line).0.min(120.0);
             if x + w + 14.0 > edge - 8.0 { break; }
-            pen.round(rect(x, r.top + 10.0, x + w + 14.0, r.top + 28.0), 9.0, look.chip("tags"));
+            pen.round(rect(x, r.top + 10.0, x + w + 14.0, r.top + 28.0), 9.0, if prefs::tag_color(tag).is_some() { look.tag(tag) } else { look.chip("tags") });
             pen.text(&line, x + 7.0, r.top + 10.5, t.ink);
             x += w + 20.0;
         }
@@ -792,7 +782,7 @@ impl Home {
         let mut note = goby_core::note::load(&self.library.note(id.into()).ok_or_else(missing)?).map_err(|_| missing())?;
         // Only its start: a long note would take as long to lay out as to open. (What's past the end is left out on loading.)
         if let Some(text) = note.get("text").and_then(Json::as_str) && text.len() > 600 { let start: String = text.chars().take(400).collect(); note.insert("text".into(), start.into()); }
-        let ed = Editor::new(Content::from_note(note), window::settings());
+        let ed = Editor::new(Content::from_note(note), prefs::editor());
         let scale = self.scale * 0.72;
         let p = |v: f32| (v * self.scale).round();
         let (w, h) = (p(CARD.0), p(CARD.1));
@@ -942,7 +932,7 @@ impl Home {
             }
             WM_EXITSIZEMOVE => { self.keep(); DONE }
             WM_SETCURSOR if l.0 & 0xFFFF == HTCLIENT as isize => { unsafe { SetCursor(LoadCursorW(None, if self.hover == Some(Part::Search) { IDC_IBEAM } else { IDC_ARROW }).ok()); } Some(LRESULT(1)) }
-            WM_SETTINGCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED => { self.dress(if self.fixed_theme { self.theme.dark } else { window::is_dark() })?; None }
+            WM_SETTINGCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED | prefs::CHANGED => { self.dress(if self.fixed_theme { self.theme.dark } else { theme::is_dark() })?; None }
             // shortcut: moved to a screen with another scale, it keeps its own until it's opened again; so do notes.
             WM_CLOSE if self.stays => { self.keep(); places::keep_all_notes(false); unsafe { let _ = ShowWindow(self.handle, SW_HIDE); } DONE }
             WM_DESTROY => { unsafe { PostQuitMessage(0); } DONE }
@@ -975,19 +965,7 @@ impl Home {
         }
         self.theme = theme;
         self.resize(self.size)?;
-        unsafe {
-            let on = BOOL::from(dark);
-            let _ = DwmSetWindowAttribute(self.handle, DWMWA_USE_IMMERSIVE_DARK_MODE, &on as *const _ as _, 4);
-            let _ = DwmSetWindowAttribute(self.handle, DWMWA_SYSTEMBACKDROP_TYPE, &DWMSBT_MAINWINDOW as *const _ as _, 4);
-            let _ = DwmExtendFrameIntoClientArea(self.handle, &MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 });
-            // Windows has no documented way to ask for dark menus: these are `SetPreferredAppMode` and `FlushMenuThemes`,
-            // which many apps use. Without them the menus are light.
-            if let Ok(dll) = LoadLibraryW(w!("uxtheme.dll")) && let (Some(mode), Some(flush)) = (GetProcAddress(dll, PCSTR(135 as _)), GetProcAddress(dll, PCSTR(136 as _))) {
-                let mode: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(mode);
-                mode(if dark { 2 } else { 3 });
-                flush();
-            }
-        }
+        theme::dress(self.handle, dark);
         Ok(())
     }
 
@@ -1065,6 +1043,7 @@ pub fn open_note(home: &'static RefCell<Home>, id: String) {
     home.borrow_mut().reload(&[id.clone()]);
     answer(home, Ask::Open(vec![id]));
 }
+pub fn settings(home: &'static RefCell<Home>) { answer(home, Ask::Settings); }
 pub fn new_note(home: &'static RefCell<Home>) {
     let ask = { let mut h = home.borrow_mut(); h.make(); h.ask.take() };
     if let Some(ask) = ask { answer(home, ask); }
@@ -1096,6 +1075,7 @@ fn answer(home: &'static RefCell<Home>, ask: Ask) {
     };
     let sure = |text: String| unsafe { MessageBoxW(Some(handle), &HSTRING::from(text), w!("Goby"), MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) } == IDOK;
     match ask {
+        Ask::Settings => { let (gfx, dark) = { let h = home.borrow(); (h.gfx.clone(), h.fixed_theme.then_some(h.theme.dark)) }; if let Err(e) = crate::settings::open(gfx, dark) { eprintln!("Goby: Settings: {e}"); } }
         Ask::Menu(x, y) => {
             let (commands, rows) = {
                 let h = home.borrow();
@@ -1119,14 +1099,20 @@ fn answer(home: &'static RefCell<Home>, ask: Ask) {
             let picked = menu(&TagSort::ALL.map(|s| (s.1.into(), s.0 == sort, false)), under(Part::TagSort));
             if picked > 0 { home.borrow_mut().sort_tags(TagSort::ALL[picked - 1].0); }
         }
-        Ask::TagMenu(tag, x, y) => match menu(&[("Rename…".into(), false, false), ("Delete…".into(), false, false)], POINT { x, y }) {
+        Ask::TagMenu(tag, x, y) => {
+            let now = prefs::tag_color(&tag);
+            let mut rows = vec![("Rename…".to_string(), false, false), ("Delete…".into(), false, false), ("None".into(), now.is_none(), true)];
+            rows.extend(prefs::TAG_COLORS.iter().map(|c| (c.0[..1].to_uppercase() + &c.0[1..], now.as_deref() == Some(c.0), true)));
+            match menu(&rows, POINT { x, y }) {
             1 => if let Err(e) = home.borrow_mut().ask_for(Asking::Rename(tag)) { eprintln!("Goby: renaming a tag: {e}"); },
             2 => {
                 let n = home.borrow().with_tag(&tag).len();
                 if sure(format!("Delete the tag #{tag}? It's taken out of {}.", if n == 1 { "the note it's in".into() } else { format!("the {n} notes it's in") })) { home.borrow_mut().delete_tag(&tag); }
             }
+            3 => prefs::set_tag_color(&tag, None),
+            n if n > 3 => prefs::set_tag_color(&tag, Some(prefs::TAG_COLORS[n - 4].0)),
             _ => {}
-        },
+        } },
         Ask::Delete => {
             let n = home.borrow().chosen.len();
             let text = if n == 1 { "Delete this note forever?".into() } else { format!("Delete these {n} notes forever?") };
@@ -1145,8 +1131,8 @@ fn answer(home: &'static RefCell<Home>, ask: Ask) {
 fn open_window(home: &'static RefCell<Home>, id: String, front: bool) -> Option<&'static RefCell<NoteWindow>> {
     let (library, gfx, dark, already) = { let h = home.borrow(); (h.library.clone(), h.gfx.clone(), h.fixed_theme.then_some(h.theme.dark), h.window_of(&id)) };
     if let Some(w) = already { unsafe { if IsIconic(w).as_bool() { let _ = ShowWindow(w, SW_RESTORE); } let _ = SetForegroundWindow(w); } return window::of(w); }
-    let made = Bound::open(&library, id.clone(), window::settings()).map_err(|e| e.to_string())
-        .and_then(|(ed, bound)| NoteWindow::hidden(ed, Some(bound), gfx, dark, places::read(&id).unwrap_or(NEW_NOTE_SIZE.into())).map_err(|e| e.to_string()));
+    let made = Bound::open(&library, id.clone(), prefs::editor()).map_err(|e| e.to_string())
+        .and_then(|(ed, bound)| NoteWindow::hidden(ed, Some(bound), gfx, dark, places::read(&id).unwrap_or(new_note_size().into())).map_err(|e| e.to_string()));
     let w = match made { Ok(w) => w, Err(e) => { crate::app::tell(&format!("This note didn't open.\n\n{e}")); return None; } };
     change_note(&library, &id, |n| { n.remove("closed"); });
     let (note, id_too) = (w.borrow().handle, id.clone());

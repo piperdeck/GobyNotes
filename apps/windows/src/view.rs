@@ -7,6 +7,7 @@
 use crate::draw::*;
 use crate::host::{Shared, services};
 use crate::list::List;
+use crate::stamps;
 use crate::pointer::{Ends, Press, span};
 use crate::cells::{Cell, Chosen};
 use crate::checklist::{Checklist, is_checklist};
@@ -14,7 +15,7 @@ use crate::table::{Drawn, Hit};
 use goby_core::editor::content::{Change, LINE_BREAK, NEWLINE, Placed};
 use goby_core::editor::ffi::{Bound, structure};
 use goby_core::open_note::WidgetDisplay;
-use goby_core::editor::{CellCursor, Copied, Edit, Editor, Input, markdown};
+use goby_core::editor::{CellCursor, Copied, Edit, Editor, Input, Settings};
 use goby_core::parse::Span;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
@@ -426,6 +427,12 @@ impl View {
         self.changing(&[])?;
         self.select(from, to)
     }
+    /// Settings changed: what's typed from here on goes by them.
+    pub fn obey(&mut self, settings: &Settings) {
+        self.ed.settings = settings.clone();
+        if let Some(c) = &mut self.cell { c.view.obey(settings); }
+        for l in self.checklists.values_mut() { l.list.obey(settings); if let Some(d) = &mut l.done { d.obey(settings); } }
+    }
     pub fn paint_with(&mut self, look: Look) -> Result<()> {
         let was = std::mem::replace(&mut self.look, look);
         self.shared.cf.set(Shared::format(look.size, look.ink(), look.face));
@@ -744,9 +751,8 @@ impl View {
         if let Some(a) = self.answer_chosen.and_then(|at| self.answers.get(&at)) { return Some(Copied { note: Default::default(), markdown: a.text.clone(), plain: a.text.clone() }); }
         let all: Vec<Span> = self.cursors().into_iter().map(|e| span(self.whole(e))).collect();
         if all.iter().all(|s| s.length == 0) { return None; }
-        let (note, offset) = (self.ed.content.to_note(), self.ed.settings.utc_offset_minutes);
-        // shortcut: stamps in ISO format, until the stamp format setting reaches Windows.
-        Some(self.ed.copy(&all, note.get("id").and_then(|i| i.as_str()).unwrap_or(""), &|s| markdown::iso_stamp_text_at(s, offset), &|_| None))
+        let note = self.ed.content.to_note();
+        Some(self.ed.copy(&all, note.get("id").and_then(|i| i.as_str()).unwrap_or(""), &stamps::written, &|_| None))
     }
     /// `note`: Goby's own format, everything kept. Otherwise the text, its Markdown made structure unless it's `plain`.
     pub fn paste(&mut self, note: Option<&str>, text: Option<String>, plain: bool) -> Result<()> {
@@ -1007,7 +1013,7 @@ impl View {
                     let (t, w, h, ascent) = self.chip(*at)?;
                     if is_rule(o) { let m = y - size * 0.27; pen.line(&[(x, m), (x + w, m)], faint, 1.0); continue; }
                     if is_faded(o) { pen.text(&t, x, y - ascent, faint); continue; }
-                    pen.pill(rect(x + 1.0, y - ascent + 0.5, x + w - 1.0, y - ascent + h - 0.5), self.look.chip(&o.list));
+                    pen.pill(rect(x + 1.0, y - ascent + 0.5, x + w - 1.0, y - ascent + h - 0.5), self.look.chip_of(o));
                     pen.text(&t, x + 7.0, y - ascent, ink);
                 }
             }

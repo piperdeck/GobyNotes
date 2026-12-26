@@ -322,7 +322,7 @@ impl Drawn {
                 for b in self.boxes(row, column, *at, 1) {
                     let text = gfx.line(&chip_text(o), w!("Segoe UI"), self.look.size, 400, b.right - b.left - 13.0)?;
                     let top = b.bottom - measure(&text).1;
-                    pen.pill(rect(b.left + 1.0, top + 0.5, b.right - 1.0, b.bottom - 0.5), self.look.chip(&o.list));
+                    pen.pill(rect(b.left + 1.0, top + 0.5, b.right - 1.0, b.bottom - 0.5), self.look.chip_of(o));
                     pen.text(&text, b.left + 7.0, top, if t.done { faint } else { ink });
                 }
             }

@@ -39,6 +39,8 @@ impl Field {
         let bits = TXTBIT_CLIENTRECTCHANGE | TXTBIT_EXTENTCHANGE;
         unsafe { self.services.OnTxPropertyBitsChange(bits, bits) }
     }
+    /// For a password: what's typed doesn't show, and can't be copied.
+    pub fn hide(&self) { self.shared.secret.set(true); unsafe { let _ = self.services.OnTxPropertyBitsChange(TXTBIT_USEPASSWORD, TXTBIT_USEPASSWORD); } }
     pub fn focus(&mut self, on: bool) {
         if self.focused == on { return; }
         (self.focused, self.lit) = (on, true);

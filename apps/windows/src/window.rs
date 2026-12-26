@@ -6,10 +6,12 @@ use crate::clip;
 use crate::field::Field;
 use crate::host::FOCUS_ME;
 use crate::places::{self, Kept};
+use crate::prefs;
 use crate::stack;
+use crate::theme;
 use crate::view::{MARGIN, Mods, View};
 use goby_core::editor::ffi::Bound;
-use goby_core::editor::{ChecklistOp, Editor, Input, Settings};
+use goby_core::editor::{ChecklistOp, Editor, Input};
 use std::cell::RefCell;
 use goby_core::library::NoteLibrary;
 use std::rc::Rc;
@@ -22,8 +24,6 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Registry::*;
-use windows::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows::Win32::UI::HiDpi::*;
@@ -44,14 +44,6 @@ const REST: usize = 0x60B3;
 /// How long the pointer rests on a strip before it opens, and is off it before it shuts, in ms.
 const OPENS: u32 = 150;
 const SHUTS: u32 = 350;
-
-/// shortcut: the defaults, until there are settings.
-pub fn settings() -> Settings {
-    let mut zone = TIME_ZONE_INFORMATION::default();
-    // 2: it's summer time.
-    let extra = if unsafe { GetTimeZoneInformation(&mut zone) } == 2 { zone.DaylightBias } else { zone.StandardBias };
-    Settings { utc_offset_minutes: -(zone.Bias + extra), auto_checklist_widgets: true, ..Default::default() }
-}
 
 /// What the box at the top of the note asks for.
 #[derive(Clone, Copy, PartialEq)]
@@ -101,18 +93,12 @@ pub fn icon(small: bool) -> HICON {
     unsafe { GetModuleHandleW(None).and_then(|m| LoadImageW(Some(m.into()), PCWSTR(1 as _), IMAGE_ICON, GetSystemMetrics(w), GetSystemMetrics(h), LR_SHARED)).map_or(HICON::default(), |i| HICON(i.0)) }
 }
 
-pub fn is_dark() -> bool {
-    let (mut light, mut size) = (1u32, 4u32);
-    unsafe { let _ = RegGetValueW(HKEY_CURRENT_USER, w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"), w!("AppsUseLightTheme"), RRF_RT_REG_DWORD, None, Some(&mut light as *mut _ as _), Some(&mut size)); }
-    light == 0
-}
-
 /// The note's own paper and size.
 pub fn look(ed: &Editor, dark: bool) -> Look { look_of(&ed.content.to_note(), dark) }
 fn look_of(note: &Keys, dark: bool) -> Look {
     let get = |key: &str| note.get(key).and_then(|v| v.as_str()).unwrap_or("");
     let size = note.get("fontSize").and_then(|v| v.as_f64()).filter(|s| *s >= 1.0).unwrap_or(14.0) as f32;
-    Look { face: FONTS.iter().find(|f| f.0 == get("font")).unwrap_or(&FONTS[0]).2, ..Look::new(get("color"), size, dark) }
+    Look { face: prefs::face(get("font")), ..Look::new(get("color"), size, dark) }
 }
 type Keys = serde_json::Map<String, serde_json::Value>;
 
@@ -185,7 +171,7 @@ impl NoteWindow {
             let handle = CreateWindowExW(WINDOW_EX_STYLE(0), w!("GobyNote"), w!("Goby"), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 460, 640, None, None, Some(module.into()), None)?;
             let scale = GetDpiForWindow(handle) as f32 / 96.0;
             let keys = ed.content.to_note();
-            let look = look_of(&keys, dark.unwrap_or_else(is_dark));
+            let look = look_of(&keys, dark.unwrap_or_else(theme::is_dark));
             let view = View::new(ed, bound, gfx.clone(), look, scale, handle, text_area(460, 640, scale))?;
             // shortcut: never freed; the window lives as long as the app, or a check.
             let it: &'static RefCell<NoteWindow> = Box::leak(Box::new(RefCell::new(NoteWindow { view, handle, gfx, scale, target: None, high: None, access: None, link: None, question: Question::Link, double: None, fixed_theme: dark.is_some(), name: String::new(), kept, peeking: false, held: false, shut_under: false, inside: false, moving: false, menu: false, open_height: (kept.size.1 * scale) as i32, strip_top: None, wanted: None, glide: None, library: None, keys, over_bar: false, hover: None, pressed: None, bar_focus: None, closing: None })));
@@ -268,7 +254,7 @@ impl NoteWindow {
         }
     }
     pub fn style_name(&self) -> String { let s = self.view.line_style(); bar::STYLES.iter().find(|x| x.0 == s).map_or("Body", |x| x.1).into() }
-    pub fn bar_shows(&self) -> bool { self.over_bar || self.bar_focus.is_some() }
+    pub fn bar_shows(&self) -> bool { !prefs::on("autoHideBars") || self.over_bar || self.bar_focus.is_some() }
     fn width(&self) -> f32 { self.size().0 as f32 / self.scale }
     /// The bar's buttons there are now, and where.
     fn buttons(&self) -> Vec<(Button, D2D_RECT_F)> { bar::places(self.width()).into_iter().filter(|p| !(self.strip() && p.0.is_for_text())).collect() }
@@ -423,7 +409,7 @@ impl NoteWindow {
         // (What the taskbar and Alt+Tab call it.)
         self.name = name.unwrap_or_else(|| "New Note".into()).chars().take(100).collect();
         unsafe { SetWindowTextW(self.handle, &HSTRING::from(&self.name))?; }
-        let now = look_of(&self.keys, if self.fixed_theme { self.view.look.dark } else { is_dark() });
+        let now = look_of(&self.keys, if self.fixed_theme { self.view.look.dark } else { theme::is_dark() });
         if now != self.view.look { self.view.paint_with(now)?; self.view.show_caret(); self.frame(); }
         self.redraw();
         Ok(())
@@ -525,7 +511,7 @@ impl NoteWindow {
             Row::Line, row("Clear Formatting\tCtrl+\\", Command::Act(Input::ClearFormatting), true, false),
         ];
         let key = |k: &str, or: &'static str| self.keys.get(k).and_then(|v| v.as_str()).unwrap_or(or).to_string();
-        let fonts = || { let now = key("font", "sans"); FONTS.iter().map(|(f, name, _)| row(name, Command::Key("font", f.to_string()), true, *f == now)).collect::<Vec<_>>() };
+        let fonts = || { let now = key("font", "sans"); FONTS.iter().map(|(f, name)| row(name, Command::Key("font", f.to_string()), true, *f == now)).collect::<Vec<_>>() };
         let colors = || { let now = key("color", "yellow"); COLORS.iter().map(|c| row(&(c[..1].to_uppercase() + &c[1..]), Command::Key("color", c.to_string()), true, *c == now)).collect::<Vec<_>>() };
         let checklist = |at: usize| {
             let on = v.has_done(at);
@@ -823,8 +809,9 @@ impl NoteWindow {
                 }
                 Some(LRESULT(1))
             }
+            prefs::CHANGED => { self.view.obey(&prefs::editor()); self.refresh()?; Some(LRESULT(0)) }
             WM_SETTINGCHANGE if !self.fixed_theme => {
-                let now = look_of(&self.keys, is_dark());
+                let now = look_of(&self.keys, theme::is_dark());
                 if now != self.view.look { self.view.paint_with(now)?; self.frame(); self.redraw(); }
                 None
             }

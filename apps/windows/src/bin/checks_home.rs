@@ -5,7 +5,7 @@
 //!   checks_home live LOG   real keys, the mouse and a screen reader's view (needs a desktop: takes both for some
 //!                          seconds), with pictures of the screen beside LOG
 use goby_core::library::{LibraryHost, NoteLibrary};
-use goby_win32::{draw::*, files::Files, home::*, samples, view::Mods, window};
+use goby_win32::{draw::*, files::Files, home::*, prefs, samples, view::Mods, window};
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -456,7 +456,7 @@ fn the_bar_changes_the_note(g: &Rc<Gfx>) -> Done {
     }
     let f = Folder::new("bar", vec![note(1, "one 日本 👍", ""), note(2, "", "")]);
     let open = |n: usize| -> std::result::Result<_, Box<dyn std::error::Error>> {
-        let (ed, bound) = goby_core::editor::ffi::Bound::open(&f.1, id(n), window::settings())?;
+        let (ed, bound) = goby_core::editor::ffi::Bound::open(&f.1, id(n), prefs::editor())?;
         let w = NoteWindow::open(ed, Some(bound), g.clone(), Some(false), (420.0, 400.0))?;
         w.borrow_mut().belongs_to(f.1.clone(), id(n))?;
         Ok(w)
@@ -920,7 +920,7 @@ fn live(g: &Rc<Gfx>, log: &str, ime: bool, out: &mut Vec<String>) -> Done {
         check("a screen reader", match reader.join().map_err(|_| "panicked")? { Ok(s) => s, Err(e) => e.to_string() }, &format!("{notes} notes, {side} in the sidebar, Sort tags/Sort/Show as a grid/New Note, search true, chosen true, focused true, unnamed 0"));
 
         // A note's window, as it's seen: each line has its text where RichEdit says it is.
-        let (ed, bound) = goby_core::editor::ffi::Bound::open(&f.1, "7B1D0C52-3E0A-4C55-9A53-0F2C5E6D7A10".into(), window::settings())?;
+        let (ed, bound) = goby_core::editor::ffi::Bound::open(&f.1, "7B1D0C52-3E0A-4C55-9A53-0F2C5E6D7A10".into(), prefs::editor())?;
         let w = window::NoteWindow::open(ed, Some(bound), g.clone(), Some(false), (460.0, 640.0))?;
         let n = w.borrow().handle;
         unsafe { let _ = SetWindowPos(n, Some(HWND_TOPMOST), 200, 60, 0, 0, SWP_NOSIZE); }
