@@ -187,7 +187,7 @@ impl View {
         self.reveal(at, row, column)?;
         self.place_cell()
     }
-    fn table_op(&mut self, at: usize, op: TableOp) -> Result<()> {
+    pub(crate) fn table_op(&mut self, at: usize, op: TableOp) -> Result<()> {
         let edit = self.ed.input(Input::Table { at, op }, &[Span::new(at, 0)]);
         self.apply_and(edit, false)?;
         self.show_cell()
@@ -553,6 +553,7 @@ impl View {
             more: cell.map_or(&[], |c| &c.more),
             chosen: self.chosen.filter(|c| c.at == at).map(|c| c.range()),
             whole: s.location <= at && s.location + s.length > at,
+            window: self.shared.window.get(),
             drag: match self.press { Press::Table { at: t, hit, dragged: true, drop, size, .. } if t == at => Some((hit, drop, size)), _ => None },
         }
     }

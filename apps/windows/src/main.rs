@@ -24,11 +24,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let name = app::name(&folder)?;
     if !app::first(&name, &what)? { return Ok(()); }
 
+    let notes = folder.clone();
     let files = Arc::new(Files::new(folder));
     let library = NoteLibrary::new(files.clone());
     goby_win32::links::know(&library);
+    goby_win32::images::know(files.clone(), &notes);
     let unreadable = library.load();
     if !files.unread().is_empty() { return Err("Another program is using some of your notes, so they can't be read. Nothing was changed. Try again in a moment.".into()); }
+    // (Not when some notes couldn't be read: their images would seem to be nobody's.)
+    if unreadable.is_empty() { goby_win32::images::tidy(&library); }
     if samples && library.ids().is_empty() { for n in samples::notes(60) { library.save(n); } }
     let home = Home::hidden(library.clone(), window::start()?, theme, (980.0, 680.0))?;
     let app = App::start(&name, library.clone(), files, home)?;

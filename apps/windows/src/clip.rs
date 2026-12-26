@@ -15,12 +15,12 @@ fn html() -> u32 { unsafe { RegisterClipboardFormatW(w!("HTML Format")) } }
 pub struct Held { pub note: Option<String>, pub html: Option<String>, pub text: Option<String> }
 
 /// Whether there's something to paste.
-pub fn has() -> bool { unsafe { IsClipboardFormatAvailable(own()).is_ok() || IsClipboardFormatAvailable(CF_UNICODETEXT.0 as u32).is_ok() } }
+pub fn has() -> bool { unsafe { IsClipboardFormatAvailable(own()).is_ok() || IsClipboardFormatAvailable(CF_UNICODETEXT.0 as u32).is_ok() } || crate::image_clip::has() }
 
 /// Puts text there, with nothing else.
-pub fn put(window: HWND, text: &str) -> Result<()> { put_all(window, None, None, text) }
-/// Puts text there, with the note it came from and what it is as HTML.
-pub fn put_all(window: HWND, note: Option<&str>, rich: Option<&str>, text: &str) -> Result<()> {
+pub fn put(window: HWND, text: &str) -> Result<()> { put_all(window, None, None, text, &[]) }
+/// Puts text there, with the note it came from, what it is as HTML, and `more`, in formats of their own.
+pub fn put_all(window: HWND, note: Option<&str>, rich: Option<&str>, text: &str, more: &[(u32, Vec<u8>)]) -> Result<()> {
     let text: Vec<u8> = text.replace("\r\n", "\n").replace('\n', "\r\n").encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
     unsafe {
         OpenClipboard(Some(window))?;
@@ -34,22 +34,28 @@ pub fn put_all(window: HWND, note: Option<&str>, rich: Option<&str>, text: &str)
             };
             if let Some(note) = note { set(own(), note.as_bytes())?; }
             if let Some(rich) = rich { set(html(), &[as_format(rich).as_bytes(), &[0]].concat())?; }
-            set(CF_UNICODETEXT.0 as u32, &text)
+            for (format, bytes) in more { set(*format, bytes)?; }
+            // (An image alone has no text to paste.)
+            if more.is_empty() || text.len() > 2 { set(CF_UNICODETEXT.0 as u32, &text)?; }
+            Ok(())
         })();
         let _ = CloseClipboard();
         done
     }
 }
 
-pub fn get(window: HWND) -> Held {
-    let read = |format: u32| unsafe {
+/// A format's bytes, with the clipboard open.
+pub(crate) fn read(format: u32) -> Option<Vec<u8>> {
+    unsafe {
         let h = HGLOBAL(GetClipboardData(format).ok()?.0);
         let p = GlobalLock(h) as *const u8;
         if p.is_null() { return None; }
         let bytes = std::slice::from_raw_parts(p, GlobalSize(h)).to_vec();
         let _ = GlobalUnlock(h);
         Some(bytes)
-    };
+    }
+}
+pub fn get(window: HWND) -> Held {
     unsafe {
         if OpenClipboard(Some(window)).is_err() { return Held::default(); }
         // (What Windows gives back can be longer than what was put there.)

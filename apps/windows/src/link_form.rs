@@ -84,7 +84,8 @@ impl LinkForm {
         if let Some(a) = choice.heading.as_ref().and_then(|h| h.anchor.clone()) { return Some(a); }
         let library = links::library()?;
         let (mut ed, bound) = Bound::open(&library, choice.note.clone(), prefs::editor()).ok()?;
-        ed.input(Input::SetAnchor { at, id: new_anchor() }, &[]);
+        // (With no cursor, the core does nothing.)
+        ed.input(Input::SetAnchor { at, id: new_anchor() }, &[goby_core::parse::Span::new(at, 0)]);
         bound.write(&mut ed);
         library.ids();
         Some(ed.content.lines[ed.content.line_of(at)].anchor.as_ref()?.get("id")?.as_str()?.to_string())

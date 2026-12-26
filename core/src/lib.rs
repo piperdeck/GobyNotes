@@ -6,6 +6,7 @@ use automerge::{AutoCommit, ObjType, ReadDoc, ROOT};
 
 uniffi::setup_scaffolding!();
 
+pub mod crop;
 pub mod display;
 pub mod editor;
 #[cfg(not(target_arch = "wasm32"))]

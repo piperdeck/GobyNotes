@@ -1,8 +1,10 @@
 //! A table, drawn in the room RichEdit keeps for its one character: its cells, the handles beside its rows and columns, and
 //! what's where in it. Places are in points, from the corner of that room. What's done to one is in `cells.rs`.
 use crate::draw::*;
+use crate::images;
 use crate::links;
 use crate::pointer::span;
+use goby_core::crop;
 use goby_core::editor::content::Placed;
 use goby_core::editor::{Cell as Held, CellRange, Table};
 use serde_json::Value as Json;
@@ -41,6 +43,8 @@ pub struct Shown<'a> {
     pub chosen: Option<CellRange>,
     /// The whole table's selected, as a character of the note.
     pub whole: bool,
+    /// What's told when an image is ready to draw.
+    pub window: windows::Win32::Foundation::HWND,
     /// Where what's dragged would go, or how big it would be.
     pub drag: Option<(Hit, Option<usize>, Option<f32>)>,
 }
@@ -96,11 +100,10 @@ impl Text {
         let content = cell.content();
         let line = &content.lines[0];
         let size = look.at(line.heading());
-        let image = cell.image.as_ref().map(|i| format!("Image: {}", i.get("file").and_then(Json::as_str).unwrap_or("")));
+        let image = cell.image.as_ref();
         let indent = if line.has_marker() && image.is_none() { MARKER } else { 0.0 };
         let width = (most - 2.0 * PAD.0 - indent).max(20.0);
-        // shortcut: an image in a cell is its file's name until images are drawn.
-        let text = image.as_ref().map_or(content.text.clone(), |t| t.encode_utf16().collect());
+        let text = if image.is_some() { vec![] } else { content.text.clone() };
         let layout = gfx.text(&text, look.face, size, line.heading() > 0, width)?;
         let (mut inks, mut chips) = (vec![], vec![]);
         if image.is_none() {
@@ -125,7 +128,9 @@ impl Text {
                 chips.push((*at, o.clone()));
             }
         }
-        let (w, h, _) = measure(&layout);
+        let (w, mut h, _) = measure(&layout);
+        // An image fills its cell from edge to edge, so its column's width is what makes it bigger.
+        if let Some(i) = image { let (iw, ih) = images::shown_size(i, crop::of(i)); h = (most.ceil() * ih / iw - 2.0 * PAD.1).max(1.0); }
         let done = line.is_checkbox() && line.style.as_ref().and_then(|s| s.get("checked")).and_then(Json::as_bool) == Some(true);
         Ok(Text { layout, size: (if image.is_some() { MOST } else { w + indent }, h), most, indent, marker: line.name().to_string(), done: done || image.is_some(), image: image.is_some(), inks, chips })
     }
@@ -314,7 +319,13 @@ impl Drawn {
         let chosen = s.whole || s.chosen.is_some_and(|s| row >= s.rows.0 && row <= s.rows.1 && column >= s.columns.0 && column <= s.columns.1);
         pen.fill(r, if chosen { self.look.selected() } else { self.look.paper });
         // (The one being edited has its own text over it.)
-        if s.active != Some((row, column)) || t.image {
+        if t.image && let Some(i) = &self.table.cells[row][column].image {
+            let (w, h) = images::shown_size(i, crop::of(i));
+            unsafe { pen.to.PushAxisAlignedClip(&r, D2D1_ANTIALIAS_MODE_ALIASED); }
+            images::draw(gfx, pen, i, crop::of(i), rect(r.left, r.top, r.right, r.top + (r.right - r.left) * h / w), 1.0, s.window, faint);
+            if chosen { pen.round(r, 0.0, (self.look.answer(), 0.3)); }
+            unsafe { pen.to.PopAxisAlignedClip(); }
+        } else if s.active != Some((row, column)) {
             unsafe { pen.to.PushAxisAlignedClip(&r, D2D1_ANTIALIAS_MODE_ALIASED); }
             let (x, y) = self.text_at(row, column);
             for (range, ink) in &t.inks { for b in self.boxes(row, column, range.startPosition as usize, range.length as usize) { pen.fill(b, *ink); } }

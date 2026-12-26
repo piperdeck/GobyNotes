@@ -227,84 +227,50 @@ fn links_are_made_and_changed(g: &Rc<Gfx>) -> Done {
 
 fn links_to_notes_and_headings(g: &Rc<Gfx>) -> Done {
     let body = "body\n".repeat(60);
-    eprintln!("TRACE 1");
     let heading = |line: usize, level: u32| json!({"line": line, "style": "heading", "level": level});
-    eprintln!("TRACE 2");
     let f = Folder::new("notes", &[full(A, json!({"text": "Start\n", "styles": [heading(0, 1)]})), full(B, json!({"text": format!("Trip plans\n{body}Packing list\nsocks"), "styles": [heading(0, 1), heading(61, 2)], "collapsed": [61]}))]);
-    eprintln!("TRACE 3");
-    let (a, b) = (f.open(g, A, false)?, f.open(g, B, false)?);
-    eprintln!("TRACE 4");
+    let a = f.open(g, A, false)?;
     // Typing lists what matches; Enter takes the first, and Down goes on to the next.
     a.borrow_mut().view.set_cursors(&[(6, 6)])?;
-    eprintln!("TRACE 6");
     goby_win32::clip::put(a.borrow().handle, "")?;
-    eprintln!("TRACE 7");
     let form = new_link(a)?;
-    eprintln!("TRACE 8");
     form.borrow_mut().fill("address", "pack");
-    eprintln!("TRACE 9");
     settle(&form);
-    eprintln!("TRACE 10");
     let listed = |f: &Rc<RefCell<Form>>| f.borrow().rows.iter().flat_map(|r| &r.parts).filter(|p| p.id.starts_with("to ")).map(|p| p.name.clone()).collect::<Vec<_>>();
-    eprintln!("TRACE 11");
     same!(listed(&form), ["Trip plans", "Packing list"], "what matches");
-    eprintln!("TRACE 12");
     { let mut f = form.borrow_mut(); f.focus_on(Some(part("address"))); f.key(VK_DOWN, &NONE); f.key(VK_DOWN, &NONE); f.key(VK_RETURN, &NONE); }
     settle(&form);
-    eprintln!("TRACE 14");
     let address = form.borrow().typed("address").unwrap_or_default();
-    eprintln!("TRACE 15");
     yes!(address.starts_with(&format!("goby://note/{B}#h")) && listed(&form).is_empty(), "the heading's address: {address}");
-    eprintln!("TRACE 16");
     close(form, true);
-    eprintln!("TRACE 17");
     same!(said(a, 6), "Trip plans # Packing list".to_string(), "what the chip says");
-    eprintln!("TRACE 18");
     // It follows what it goes to.
     f.library.ids();
-    eprintln!("TRACE 20");
     let kept: Json = serde_json::from_str(&f.library.note(B.into()).ok_or("B is gone")?)?;
-    eprintln!("TRACE 21");
     yes!(address.ends_with(kept["anchors"][0]["id"].as_str().unwrap_or("none")), "the anchor's in its note: {}", kept["anchors"]);
-    eprintln!("TRACE 22");
     window::settle();
-    eprintln!("TRACE 23");
+    let b = f.open(g, B, false)?;
     { let mut b = b.borrow_mut(); let at = b.view.own_headings()[1].location; b.view.set_cursors(&[(at, at + 7)])?; b.view.typed("Shopping")?; }
     f.library.ids();
-    eprintln!("TRACE 25");
     window::settle();
-    eprintln!("TRACE 26");
     same!(said(a, 6), "Trip plans # Shopping list".to_string(), "once the heading's changed");
-    eprintln!("TRACE 27");
     // Followed: its section opens, and it's near the top.
     let heading = address.split('#').nth(1).unwrap().to_string();
-    eprintln!("TRACE 29");
     b.borrow_mut().go_to_heading(&heading);
-    eprintln!("TRACE 30");
     { let b = b.borrow(); let h = b.view.own_headings()[1].clone(); same!((b.view.ends().1, b.view.ed.content.lines[61].folded), (h.location + 13, false), "followed"); yes!(b.view.point(h.location).is_some_and(|p| p.1 < 150.0), "it's far from the top"); }
     // In the trash, it's missing; put back, it isn't.
     let trash = |on: bool| { goby_win32::home::change_note(&f.library, B, |n| { if on { n.insert("trashedAt".into(), "2026-12-25T10:00:00Z".into()); } else { n.remove("trashedAt"); } }); f.library.ids(); window::settle(); };
-    eprintln!("TRACE 33");
     trash(true);
-    eprintln!("TRACE 34");
     same!(said(a, 6), "Missing Heading".to_string(), "in the trash");
-    eprintln!("TRACE 35");
     trash(false);
-    eprintln!("TRACE 36");
     same!(said(a, 6), "Trip plans # Shopping list".to_string(), "put back");
-    eprintln!("TRACE 37");
     // Copied from the note's menu, and pasted: a chip.
     b.borrow_mut().command(window::Command::CopyLink { heading: false })?;
-    eprintln!("TRACE 39");
     let copied = goby_win32::clip::get(a.borrow().handle).text.unwrap_or_default();
-    eprintln!("TRACE 40");
     same!(copied, format!("goby://note/{B}"), "a note's link");
-    eprintln!("TRACE 41");
     { let mut a = a.borrow_mut(); let end = a.view.ed.content.text.len(); a.view.set_cursors(&[(end, end)])?; a.view.paste(None, Some(copied), false)?; }
     same!(said(a, 7), "Trip plans".to_string(), "pasted");
-    eprintln!("TRACE 43");
     done(a); done(b);
-    eprintln!("TRACE 44");
     Ok(())
 }
 

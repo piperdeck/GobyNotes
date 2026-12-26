@@ -1,5 +1,6 @@
 //! All Notes (specs/features/all-notes.md): an ordinary window, with everything inside its frame drawn here.
 //! What's in it is one list of parts, each with its place and name: what's drawn, pressed, focused and read out.
+use crate::images;
 use crate::draw::*;
 use crate::elements;
 use crate::theme::{self, Theme};
@@ -72,7 +73,7 @@ pub enum Sort { Changed, Made, Stamp }
 pub enum Ask { Settings, Export(Vec<String>), Menu(i32, i32), SortMenu, TagMenu(String, i32, i32), TagSortMenu, Delete, Empty, Open(Vec<String>) }
 
 #[derive(Clone, PartialEq, Debug)]
-pub struct Item { pub id: String, pub title: Option<String>, pub tags: Vec<String>, pub preview: String, pub place: Place, pub starred: bool, closed: bool, color: String, changed: String, made: String, trashed: Option<String>, stamp: String }
+pub struct Item { pub id: String, pub title: Option<String>, pub tags: Vec<String>, pub preview: String, pub place: Place, pub starred: bool, closed: bool, color: String, changed: String, made: String, trashed: Option<String>, stamp: String, /** Its first few images. */ images: Vec<goby_core::note::Note> }
 
 /// The latest of a note's date stamps, those in its tables and checklists too, or "".
 fn latest(v: &Json, stamps: bool) -> &str {
@@ -81,6 +82,16 @@ fn latest(v: &Json, stamps: bool) -> &str {
         Json::Array(a) => a.iter().map(|v| latest(v, stamps)).max().unwrap_or(""),
         _ => "",
     }
+}
+
+/// A note's images, in the order they're kept, those in its tables and checklists too, up to what a row has room for.
+fn pictures(v: &Json, out: &mut Vec<goby_core::note::Note>) {
+    match v {
+        Json::Object(o) => for (k, v) in o { if k == "images" { out.extend(v.as_array().into_iter().flatten().filter_map(|i| i.as_object().cloned())); } else { pictures(v, out); } },
+        Json::Array(a) => for v in a { pictures(v, out); },
+        _ => {}
+    }
+    out.truncate(3);
 }
 
 /// Changes what a note is besides its text, whether or not it's open: the library keeps an open note's text its editor's.
@@ -97,11 +108,12 @@ fn item(library: &NoteLibrary, id: &str) -> Option<Item> {
     let s = library.summary(id.into())?;
     let get = |key: &str| note.get(key).and_then(Json::as_str).map(String::from);
     let place = if get("trashedAt").is_some() { Place::Trash } else if get("archivedAt").is_some() { Place::Archive } else { Place::Active };
-    let mut preview = String::new();
+    let (mut preview, mut images) = (String::new(), vec![]);
+    pictures(&note, &mut images);
     for l in &s.preview_lines { if preview.len() > 400 { break; } if !preview.is_empty() { preview.push_str("   "); } preview.push_str(l); }
     Some(Item {
         id: id.into(), title: s.explicit_title, tags: s.tags, preview, place, starred: note.get("starred") == Some(&Json::Bool(true)), closed: note.get("closed") == Some(&Json::Bool(true)),
-        color: get("color").unwrap_or_default(), changed: get("modifiedAt").unwrap_or_default(), made: get("createdAt").unwrap_or_default(), trashed: get("trashedAt"), stamp: latest(&note, false).into(),
+        color: get("color").unwrap_or_default(), changed: get("modifiedAt").unwrap_or_default(), made: get("createdAt").unwrap_or_default(), trashed: get("trashedAt"), images, stamp: latest(&note, false).into(),
     })
 }
 
@@ -585,7 +597,7 @@ impl Home {
         }
         let to = self.target.clone().unwrap();
         let done = self.draw(&to, false);
-        if done.is_err() { self.target = None; }
+        if done.is_err() && let Some(t) = self.target.take() { images::forget(&t); }
         if !done? { self.redraw(); }
         Ok(())
     }
@@ -714,7 +726,16 @@ impl Home {
         let look = Look::new(&i.color, 14.0, t.dark);
         pen.round(rect(r.left + 10.0, r.top + 12.0, r.left + 16.0, r.bottom - 12.0), 3.0, (look.paper, 1.0));
         pen.ring(rect(r.left + 10.0, r.top + 12.0, r.left + 16.0, r.bottom - 12.0), 3.0, (t.over, 0.18), 0.8);
-        let (left, right) = (r.left + 28.0, r.right - 12.0);
+        let (left, mut right) = (r.left + 28.0, r.right - 12.0);
+        // Its images, each a square of its middle.
+        let side = r.bottom - r.top - 16.0;
+        for i in i.images.iter().rev() {
+            let at = rect(right - side, r.top + 8.0, right, r.top + 8.0 + side);
+            images::draw(&self.gfx, pen, i, Some(images::square(i)), at, 1.0, self.handle, t.faint);
+            pen.ring(at, 0.0, (t.over, 0.15), 0.8);
+            right -= side + 6.0;
+        }
+        if !i.images.is_empty() { right -= 6.0; }
         let when = self.gfx.line(&self.when(i), TEXT, 12.0, 400, 120.0)?;
         let mut edge = right - measure(&when).0;
         pen.text(&when, edge, r.top + 11.0, t.faint);
@@ -800,6 +821,7 @@ impl Home {
             room.Clear(Some(&color(look.paper, 1.0)));
             let done = view.draw(&room);
             room.EndDraw(None, None)?;
+            images::forget(&room);
             done?;
             to.CreateBitmapFromWicBitmap(&picture, None)
         }
@@ -837,11 +859,12 @@ impl Home {
                 self.paint()?;
                 DONE
             }
+            images::READY => { self.redraw(); Some(LRESULT(0)) }
             WM_ERASEBKGND => Some(LRESULT(1)),
             WM_SIZE => {
                 let size = ((l.0 & 0xFFFF) as u32, (l.0 >> 16 & 0xFFFF) as u32);
                 if size.0 == 0 || size.1 == 0 { return Ok(DONE); }
-                if let Some(t) = &self.target { unsafe { if t.Resize(&D2D_SIZE_U { width: size.0, height: size.1 }).is_err() { self.target = None; } } }
+                if let Some(t) = &self.target { unsafe { if t.Resize(&D2D_SIZE_U { width: size.0, height: size.1 }).is_err() && let Some(t) = self.target.take() { images::forget(&t); } } }
                 self.resize((size.0 as f32 / self.scale, size.1 as f32 / self.scale))?;
                 DONE
             }
@@ -1085,7 +1108,7 @@ fn answer(home: &'static RefCell<Home>, ask: Ask) {
     let sure = |text: String| unsafe { MessageBoxW(Some(handle), &HSTRING::from(text), w!("Goby"), MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) } == IDOK;
     match ask {
         Ask::Settings => { let (gfx, dark) = { let h = home.borrow(); (h.gfx.clone(), h.fixed_theme.then_some(h.theme.dark)) }; if let Err(e) = crate::settings::open(gfx, dark) { eprintln!("Goby: Settings: {e}"); } }
-        Ask::Export(ids) => { let library = home.borrow().library.clone(); crate::export::ask(handle, &library, &ids); }
+        Ask::Export(ids) => { let (library, gfx) = { let h = home.borrow(); (h.library.clone(), h.gfx.clone()) }; crate::export::ask(&gfx, handle, &library, &ids); }
         Ask::Menu(x, y) => {
             let (commands, rows) = {
                 let h = home.borrow();

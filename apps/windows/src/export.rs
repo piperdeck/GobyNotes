@@ -1,10 +1,10 @@
 //! Notes as files other apps read (specs/features/export.md): Markdown, plain text and HTML, one with a save dialog or
 //! several into a folder. And the HTML a copy gives other apps, which is made the same way.
 //! shortcut: no PDF yet; it needs a browser to set the HTML out in pages (WebView2, decision 16).
-use crate::draw::paper;
-use crate::{links, prefs, stamps};
+use crate::draw::{Gfx, paper};
+use crate::{images, links, prefs, stamps};
 use goby_core::editor::content::{Content, Placed};
-use goby_core::editor::html::{self, HtmlOptions};
+use goby_core::editor::html::{self, HtmlOptions, Picture};
 use goby_core::editor::markdown::{self, MarkdownOptions};
 use goby_core::editor::Editor;
 use goby_core::library::NoteLibrary;
@@ -30,13 +30,20 @@ fn shown(o: &Placed) -> String {
     match o.list.as_str() { "links" => links::text(o), "stamps" => stamps::stamp(o.json.get("date").and_then(|d| d.as_str()).unwrap_or(""), o.json.get("kind").is_some_and(|k| k == "today")).unwrap_or_default(), _ => String::new() }
 }
 
+/// An image as a page has it: whole, in its own format, or a PNG if it's cropped or browsers don't read that.
+fn picture(gfx: &Gfx, image: &Note) -> Option<Picture> {
+    let (bytes, _, kind) = images::given(gfx, image, true)?;
+    let (w, h) = images::shown_size(image, goby_core::crop::of(image));
+    Some(Picture { kind: kind.into(), data: goby_core::note::to_base64(&bytes), width: w.round() as u32, height: h.round() as u32 })
+}
+
 /// What was copied, as other apps take it with its formatting.
-pub fn copied_html(note: &Note) -> String {
-    html::fragment(&Content::from_note(note.clone()), &prefs::editor(), &HtmlOptions { note_id: String::new(), shown: &shown, picture: &|_| None, bare: true })
+pub fn copied_html(gfx: &Gfx, note: &Note) -> String {
+    html::fragment(&Content::from_note(note.clone()), &prefs::editor(), &HtmlOptions { note_id: String::new(), shown: &shown, picture: &|i| picture(gfx, i), bare: true })
 }
 
 /// A note as a file's text. None: there's no such note.
-pub fn written(library: &NoteLibrary, id: &str, format: Format, styles: &[String]) -> Option<String> {
+pub fn written(gfx: &Gfx, library: &NoteLibrary, id: &str, format: Format, styles: &[String]) -> Option<String> {
     let serde_json::Value::Object(note) = serde_json::from_str(&library.note(id.into())?).ok()? else { return None };
     let content = Content::from_note(note.clone());
     if format != Format::Html {
@@ -47,8 +54,7 @@ pub fn written(library: &NoteLibrary, id: &str, format: Format, styles: &[String
     let title = library.summary(id.into()).map(|s| s.title).unwrap_or_default();
     let color = format!("#{:06X}", paper(note.get("color").and_then(|c| c.as_str()).unwrap_or("yellow"), false));
     let styles: Vec<&str> = styles.iter().map(String::as_str).collect();
-    // shortcut: images are left out until notes on Windows have them.
-    let o = HtmlOptions { note_id: id.into(), shown: &shown, picture: &|_| None, bare: false };
+    let o = HtmlOptions { note_id: id.into(), shown: &shown, picture: &|i| picture(gfx, i), bare: false };
     Some(html::document(&Editor::new(content, prefs::editor()), &note, &title, &language(), &color, &styles, &o))
 }
 fn language() -> String {
@@ -103,13 +109,13 @@ pub fn names(all: &[(String, String)], ending: &str, there: &[String]) -> Vec<St
     }).collect()
 }
 /// Writes notes into a folder. What was already there stays.
-pub fn write_all(library: &NoteLibrary, ids: &[String], format: Format, folder: &Path) -> std::io::Result<Vec<PathBuf>> {
+pub fn write_all(gfx: &Gfx, library: &NoteLibrary, ids: &[String], format: Format, folder: &Path) -> std::io::Result<Vec<PathBuf>> {
     let there: Vec<String> = std::fs::read_dir(folder)?.flatten().map(|f| f.file_name().to_string_lossy().into()).collect();
     let titled: Vec<(String, String)> = ids.iter().map(|id| (library.summary(id.clone()).map(|s| s.title).unwrap_or_default(), id.clone())).collect();
     let styles = if format == Format::Html { styles() } else { vec![] };
     let mut out = vec![];
     for (name, id) in names(&titled, format.ending(), &there).into_iter().zip(ids) {
-        let Some(text) = written(library, id, format, &styles) else { continue };
+        let Some(text) = written(gfx, library, id, format, &styles) else { continue };
         let path = folder.join(name);
         // (Never over a file that's come since.)
         std::io::Write::write_all(&mut std::fs::File::options().write(true).create_new(true).open(&path)?, text.as_bytes())?;
@@ -122,12 +128,12 @@ pub fn write_all(library: &NoteLibrary, ids: &[String], format: Format, folder: 
 
 const FORMAT: u32 = 100;
 /// Asks where the notes go, and as what, then writes them.
-pub fn ask(window: HWND, library: &NoteLibrary, ids: &[String]) {
-    let done = match ids { [] => return, [id] => one(window, library, id), _ => several(window, library, ids) };
+pub fn ask(gfx: &Gfx, window: HWND, library: &NoteLibrary, ids: &[String]) {
+    let done = match ids { [] => return, [id] => one(gfx, window, library, id), _ => several(gfx, window, library, ids) };
     if let Err(e) = done { unsafe { MessageBoxW(Some(window), &HSTRING::from(format!("That couldn't be exported.\n\n{e}")), w!("Goby"), MB_OK | MB_ICONWARNING); } }
 }
 type Done = std::result::Result<(), Box<dyn std::error::Error>>;
-fn one(window: HWND, library: &NoteLibrary, id: &str) -> Done {
+fn one(gfx: &Gfx, window: HWND, library: &NoteLibrary, id: &str) -> Done {
     let title = library.summary(id.into()).map(|s| s.title).unwrap_or_default();
     let texts: Vec<(HSTRING, HSTRING)> = Format::ALL.iter().map(|f| (f.name().into(), format!("*.{}", f.ending()).into())).collect();
     let types: Vec<COMDLG_FILTERSPEC> = texts.iter().map(|t| COMDLG_FILTERSPEC { pszName: PCWSTR(t.0.as_ptr()), pszSpec: PCWSTR(t.1.as_ptr()) }).collect();
@@ -141,10 +147,10 @@ fn one(window: HWND, library: &NoteLibrary, id: &str) -> Done {
         (chosen(&ask.GetResult()?)?, Format::ALL[(ask.GetFileTypeIndex()? as usize - 1).min(2)])
     };
     let styles = if format == Format::Html { styles() } else { vec![] };
-    std::fs::write(path, written(library, id, format, &styles).ok_or("The note is gone.")?)?;
+    std::fs::write(path, written(gfx, library, id, format, &styles).ok_or("The note is gone.")?)?;
     Ok(())
 }
-fn several(window: HWND, library: &NoteLibrary, ids: &[String]) -> Done {
+fn several(gfx: &Gfx, window: HWND, library: &NoteLibrary, ids: &[String]) -> Done {
     let (folder, format) = unsafe {
         let ask: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
         ask.SetTitle(&HSTRING::from(format!("Export {} Notes", ids.len())))?;
@@ -159,8 +165,26 @@ fn several(window: HWND, library: &NoteLibrary, ids: &[String]) -> Done {
         if ask.Show(Some(window)).is_err() { return Ok(()); }
         (chosen(&ask.GetResult()?)?, Format::ALL[(more.GetSelectedControlItem(FORMAT)? as usize).min(2)])
     };
-    write_all(library, ids, format, &folder)?;
+    write_all(gfx, library, ids, format, &folder)?;
     Ok(())
+}
+/// Saves an image as a file, exactly as it was added, or only the part that shows if it's cropped.
+pub fn save_image(gfx: &Gfx, window: HWND, image: &Note) {
+    let done = || -> Done {
+        let (bytes, kind, _) = images::given(gfx, image, false).ok_or("Its file isn't here.")?;
+        let path = unsafe {
+            let ask: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
+            let (name, spec) = (HSTRING::from(format!("{} image", kind.to_uppercase())), HSTRING::from(format!("*.{kind}")));
+            ask.SetTitle(w!("Save Image"))?;
+            ask.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: PCWSTR(spec.as_ptr()) }])?;
+            ask.SetDefaultExtension(&HSTRING::from(kind))?;
+            ask.SetFileName(w!("Image"))?;
+            if ask.Show(Some(window)).is_err() { return Ok(()); }
+            chosen(&ask.GetResult()?)?
+        };
+        Ok(std::fs::write(path, bytes)?)
+    }();
+    if let Err(e) = done { unsafe { MessageBoxW(Some(window), &HSTRING::from(format!("That image couldn't be saved.\n\n{e}")), w!("Goby"), MB_OK | MB_ICONWARNING); } }
 }
 pub(crate) fn chosen(item: &IShellItem) -> Result<PathBuf> {
     unsafe {

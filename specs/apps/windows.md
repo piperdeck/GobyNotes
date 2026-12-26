@@ -8,22 +8,23 @@
 
 `CLAUDE.md` there says how to build it. It's installed in the VM as "Goby", on the notes in `%LOCALAPPDATA%\Goby\Notes`. What it has:
 
-- **The note:** every text feature (lists, checklists, headings, folding, quotes, code, formatting, several cursors, copy and paste), tags, stamps, links (an address only), widgets with their values, math, and tables, with the shortcuts below; and input methods, screen readers, light and dark, in a frameless window that snaps. **Missing:** images, code colouring, clicking chips, find, HTML on the clipboard.
+- **The note:** every text feature (lists, checklists, headings, folding, quotes, code, formatting, several cursors, copy and paste), tags, stamps, links, widgets with their values, math, and tables, with the shortcuts below; and input methods, screen readers, light and dark, in a frameless window that snaps. Images too, with cropping. Clicking a chip opens its form, its colors or its link, and find, HTML on the clipboard and exporting (but for PDF) work: see [long/2026-12-26-win32-chips-find-html-images.md](../long/2026-12-26-win32-chips-find-html-images.md). **Missing:** code colouring, sticky headings, spelling, dragging, reader layout, break-out.
 - **All Notes:** the sidebar with tags, search, sorting, list and grid, choosing several, the right-click menu, dragging onto Archive and Trash, opening and making notes; tags sorted, dragged into an order, renamed and deleted in every note; Add Tag and Color on notes; sorting by date stamp; Empty Trash and the 30-day purge; and its place, layout and orders come back.
 - **The note window's bar and menus:** formatting, text style, font, color, text size, title, star, archive and trash: see [long/2026-12-24-win32-note-bar.md](../long/2026-12-24-win32-note-bar.md).
 - **Pinning, collapsing and window places**, kept on the device: see [long/2026-12-24-win32-pins-and-collapsing.md](../long/2026-12-24-win32-pins-and-collapsing.md).
+- **Settings:** a window of its own; what's in it, and where they're kept, is in the same write-up.
 - **The program:** one running copy, the icon, and a tray icon that keeps it running: see [long/2026-12-23-win32-app-itself.md](../long/2026-12-23-win32-app-itself.md).
 
 **Next, in this order** (*Claude's suggestion*):
 
 1. ~~What the Qt editor did and this didn't.~~ **Done 2026-12-23:** see [long/2026-12-23-win32-editor-matches-qt.md](../long/2026-12-23-win32-editor-matches-qt.md).
 2. **The app itself:** **done:** built 2026-12-23; the real library and the name `Goby` since 2026-12-25. The notes in the VM are only scratch ones, for testing (Piper, 2026-12-25).
-3. ~~The note window's bar and menus~~ (decisions 10–12), **done 2026-12-24.** Pinning, collapsing and window places (decision 15) too, and notes that were open coming back at start. The rest of All Notes too, 2026-12-25, but for tag colors, which wait for the settings (they're a synced one).
-4. **Settings, sync**, and what's left of the first tester build (decision 22).
+3. ~~The note window's bar and menus~~ (decisions 10–12), **done 2026-12-24.** Pinning, collapsing and window places (decision 15) too, and notes that were open coming back at start. The rest of All Notes too, 2026-12-25, and tag colors with the settings.
+4. ~~Settings~~ (2026-12-25). **Sync**, and what's left of the first tester build (decision 22).
 
 **Still to check:** a real PC (typing speed, Mica, x64). **Known faults:** ⭐, ✅, ⚡ and other emoji below U+3000 are black; in a long note or a big table, some presses take over 8 ms (the median is 3–5); high contrast, Windows' text size and moving between screens of different scales aren't handled.
 
-**Shortcuts built:** those proposed under Formatting, Highlights (yellow), Headings, Lists, Quotes, Code (inline), Checklists, Indentation (Alt+↑/↓, Ctrl+]/[), Copy and paste, Links (Ctrl+K, an address only), Editing (Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z, Ctrl+Shift+K, Ctrl+Backspace/Delete for words), plus clicks on checklist circles, fold chevrons and ⋯.
+**Shortcuts built:** those proposed under Formatting, Highlights (yellow), Headings, Lists, Quotes, Code (inline), Checklists, Indentation (Alt+↑/↓, Ctrl+]/[), Copy and paste, Links (Ctrl+K), Find (Ctrl+F), Export (Ctrl+E), Ctrl+Tab between windows, Editing (Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z, Ctrl+Shift+K, Ctrl+Backspace/Delete for words), plus clicks on checklist circles, fold chevrons and ⋯.
 
 Notes are windows, as on the Mac, with All Notes as the home window. Notes **behave** exactly as the features describe (they hold the same things, compute the same answers, and round-trip byte for byte), and **look and handle** like a Windows 11 app. Wherever the Mac follows a macOS convention, Windows follows Windows'.
 
@@ -92,7 +93,7 @@ Grouped by when they're needed, and numbered so the sections below can refer to 
 
 - The library in `%LOCALAPPDATA%\Goby\Notes\`, laid out as on the Mac (`format/NoteFormat.md`, "Files"): each note's Automerge documents in `docs\`, images in `Images\`, sync's state in `sync\`. Local rather than Roaming: a roaming profile would copy the documents between PCs behind the core's back.
 - The core keeps it: the app calls its `NoteLibrary` directly, with a `LibraryHost` that keeps each key as a file, written beside and moved over it (`files.rs`).
-- Note files from before the library (`<id>.json`) are taken into it at first launch and backed up in `json-backup\`. *Shortcuts: `changed` and `links_changed` do nothing until Windows syncs and has note chips, and stamps are searched as ISO dates.*
+- Note files from before the library (`<id>.json`) are taken into it at first launch and backed up in `json-backup\`. *Shortcuts: `changed` does nothing until Windows syncs, and stamps are searched as ISO dates.*
 - `GOBY_NOTES_DIR` points the app elsewhere, for tests, as on the Mac.
 - Window places and pins are kept per device in the app's settings, by note ID (decision 15).
 
@@ -105,7 +106,7 @@ Code is written on the Mac; Windows only pulls and builds. Never commit or push 
 - **Parallels pauses the VM** when no Windows app is active ("Pause idle"), and SSH sessions don't count, so a long install or build over SSH stops halfway. Turn it off in the VM's Configure ▸ Options ▸ Optimization. `prlctl resume` needs Parallels' Pro edition, so a paused VM is resumed from its window.
 - **Tools:** `apps/windows/scripts/setup-windows.ps1` installs everything and clones the Mac's checkout into `C:\src\stickler` (run it as an administrator; safe to run again, skipping what's installed): Git for Windows, LLVM (clang, which `ring` needs for ARM64), Rust (`rustup`, with the `aarch64-pc-windows-msvc` and `x86_64-pc-windows-msvc` targets), Visual Studio Build Tools 2022 (C++ for ARM64 and x64, and the Windows SDK). On a fresh VM, copy the script across with `scp` first, since there's no Git to clone with.
 - **The app:** a program started over SSH runs in a session with no desktop, so `apps\windows\scripts\build.cmd` builds and checks it over SSH (and runs the core's `cargo test`, in the environment that needs), `live.cmd` runs the checks that need the desktop (real keys, the mouse, screen readers, pictures of the screen, speed), and `try.cmd` opens it there on sample notes. `install.cmd` installs it as "Goby", and quits and starts it through scheduled tasks in the signed-in session. **Pictures made over SSH are always at 100% scale**, so how it looks is judged from `live.cmd`'s.
-- **Checks:** the core's own tests, the format fixtures loaded and saved byte for byte among them; `checks.exe` (the editor) and `checks_home.exe` (All Notes and the app). Typing speed measured as on the Mac (a 44,000-character note, 8 ms a keystroke).
+- **Checks:** the core's own tests, the format fixtures loaded and saved byte for byte among them; `checks.exe` (the editor), `checks_home.exe` (All Notes and the app), `checks_forms.exe` (settings and forms), `checks_chips.exe` (chips, links, find), `checks_share.exe` (the clipboard and exports) and `checks_images.exe`. Typing speed measured as on the Mac (a 44,000-character note, 8 ms a keystroke).
 
 ## Features
 
@@ -235,11 +236,13 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 
 **Design.** Paste, or drag from File Explorer or a browser. Drag an edge or corner to set the maximum width; double-click to fill the width. Click selects (Delete removes, Ctrl+C copies). Right-click: maximum width, fill width, crop, alignment, background, Copy Image, Save Image As…. Formats: decision 20.
 
-**Implementation.** Decoded images in a size-limited cache, drawn from copies decoded at about the size they're shown, as the Mac learned to ([macos.md](macos.md), "Images"). Animated GIF and WebP frame by frame through WIC (*proposed*, in place of Qt's `QMovie`).
+**Implementation.** Built 2026-12-26, but for dropping: `images.rs`, `image_view.rs`, `image_clip.rs`. See [long/2026-12-26-win32-chips-find-html-images.md](../long/2026-12-26-win32-chips-find-html-images.md), "Images". Animated GIFs play; animated PNGs and WebPs show their first picture.
 
 ### Image cropping ([features/image-cropping.md](../features/image-cropping.md))
 
-**Design.** Right-click ▸ Crop; Enter keeps, Escape cancels; Shift keeps the shape. Not in the first build, which shows crops made elsewhere and keeps them.
+**Design.** Right-click ▸ Crop; Enter keeps, Escape cancels; Shift keeps the shape, Alt the center. Ctrl and dragging an edge crops in one go; Ctrl and a double-click removes the crop.
+
+**Implementation.** Built 2026-12-26: `image_view.rs`, on the core's `crop.rs`.
 
 ### Date stamps ([features/date-stamps.md](../features/date-stamps.md))
 
@@ -346,3 +349,4 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 - 2026-12-25 — The feature sections' implementation notes describe the Win32 app; the last ones that named Qt classes are rewritten.
 - 2026-12-25 — The Qt app and its bridge (`apps/desktop/`, `core/cxx/`) deleted from the repository (Piper). `files.rs` and `setup-windows.ps1` (without Qt, CMake, Ninja and Python) moved to `apps/windows/`, whose `build.cmd` now runs the core's tests too. The installed app, its tasks and `C:\Qt` are gone from the VM.
 - 2026-12-25 — The Windows app is installed as `Goby`, on the real library (Piper); "Goby-test" and its copy of the notes are gone.
+- 2026-12-26 — Settings, clicking chips, links to notes and headings, tag colors, find, Ctrl+Tab, highlight colors, HTML on the clipboard, exporting, and images with cropping. See [long/2026-12-26-win32-chips-find-html-images.md](../long/2026-12-26-win32-chips-find-html-images.md).

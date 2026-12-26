@@ -45,8 +45,13 @@ pub fn notes_folder() -> std::io::Result<PathBuf> {
 /// What the copy for a folder (which is there) goes by.
 pub fn name(folder: &Path) -> std::io::Result<String> { Ok(folder.canonicalize()?.to_string_lossy().to_lowercase()) }
 
+/// Set by the checks, where there's nobody to press OK.
+pub static QUIET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Says something that can't wait to be noticed.
-pub fn tell(text: &str) { unsafe { MessageBoxW(None, &HSTRING::from(text), w!("Goby"), MB_OK | MB_ICONWARNING | MB_SETFOREGROUND); } }
+pub fn tell(text: &str) {
+    if QUIET.load(std::sync::atomic::Ordering::Relaxed) { return eprintln!("Goby would say: {text}"); }
+    unsafe { MessageBoxW(None, &HSTRING::from(text), w!("Goby"), MB_OK | MB_ICONWARNING | MB_SETFOREGROUND); }
+}
 
 /// Whether this is the folder's only copy. If not, the one that's running is asked for `what` instead: two would each
 /// write over what the other did.

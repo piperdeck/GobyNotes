@@ -42,6 +42,8 @@ pub struct Shared {
     pub plain: bool,
     /// Dots show in place of what's typed.
     pub secret: Cell<bool>,
+    /// An image that plays was drawn: when it shows its next picture, in milliseconds.
+    pub playing: Cell<Option<u32>>,
     pub cf: Cell<CHARFORMATW>,
     pub pf: PARAFORMAT,
 }

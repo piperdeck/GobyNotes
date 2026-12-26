@@ -596,7 +596,7 @@ async fn watch(weak: Weak<Inner>, id: String, mut changes: impl futures::Stream 
 }
 
 /// The images a note uses, its tables' cells' and checklist widgets' included.
-fn images(n: &Note) -> Vec<String> {
+pub fn images(n: &Note) -> Vec<String> {
     let files = |v: Option<&serde_json::Value>| v.and_then(|v| v.as_array()).into_iter().flatten()
         .filter_map(|i| i.get("file")?.as_str().map(String::from)).collect::<Vec<_>>();
     let mut out = files(n.get("images"));

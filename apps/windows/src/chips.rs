@@ -143,6 +143,7 @@ impl View {
         let c = &self.ed.content;
         let n = self.numbers.get(&k)?;
         let (x, y) = self.point(c.content_start(k))?;
+        let y = self.marker_y(k, y);
         let boxed = n.format.background || matches!(n.format.punctuation.as_str(), "circle" | "square");
         let size = if boxed { (self.look.size * 0.82).round() } else { self.look.size };
         let t = self.gfx.text(&n.label.encode_utf16().collect::<Vec<_>>(), self.look.face, size, false, 1e6).ok()?;

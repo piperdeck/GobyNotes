@@ -39,6 +39,8 @@ pub enum Press {
     Text { before: Ends, term: Option<Span> },
     /// On a chip, or a numbered item's number: clicked, if it's let go there; from here, selecting, if it's dragged.
     Chip { on: Clicked, from: (f32, f32) },
+    /// On an image's edge, making it another width: from where, and how big it was.
+    Image { at: usize, edge: goby_core::crop::Edge, from: (f32, f32), size: (f32, f32) },
     /// Alt: another cursor from here, with those there were. None: only waiting for the button.
     Adding { from: Option<usize>, before: Vec<Ends>, dragged: bool },
     /// In a table: on a cell, or dragging cells, a handle or its edge. Where a row or column would go, or how big it would be.
@@ -110,12 +112,14 @@ impl View {
         let c = &self.ed.content;
         if !c.lines[line].is_checkbox() { return None; }
         let (x, y) = self.point(c.content_start(line))?;
+        let y = self.marker_y(line, y);
         let (x, y) = (x - MARKER / 2.0 - 1.0, y - self.look.size * 0.27);
         Some(rect(x - 11.0, y - 10.0, x + 11.0, y + 10.0))
     }
 
     /// The button going down at a point. `clicks`: 2 for a double-click, 3 for a triple.
     pub fn down(&mut self, x: f32, y: f32, clicks: u32, m: &Mods) -> Result<()> {
+        if self.crop_down(x, y, clicks, m)? { return Ok(()); }
         let frame = self.bounds();
         if let Some(row) = self.list_hit(frame, x, y) { return self.choose(row); }
         if let Some(c) = &mut self.cell && let Some(row) = c.view.list_hit(frame, x, y) { c.view.choose(row)?; return self.put_cell(); }
@@ -127,6 +131,7 @@ impl View {
         let plain = Mods { alt: m.alt && self.inside.is_none(), ..m.clone() };
         if !self.is_cell && (self.table_down(x, y, clicks, m)? || self.checklist_down(x, y, clicks, m)?) { return Ok(()); }
         let m = &plain;
+        if !m.alt && self.image_down(x, y, clicks, m)? { return Ok(()); }
         let at = self.character(x, y);
         // Below a checklist that ends the note: into it, as there's no place for a cursor beside it.
         if !m.shift && let Some((list, before)) = self.beside_checklist(at) { return self.enter_checklist(list, before, None); }
@@ -159,8 +164,10 @@ impl View {
     /// The right button: the caret goes where it's clicked, unless that's in what's selected.
     pub fn right_down(&mut self, x: f32, y: f32) -> Result<()> {
         self.close_list();
+        self.end_crop(true)?;
         if !self.is_cell && (self.table_right_down(x, y)? || self.checklist_right_down(x, y)?) { return Ok(()); }
-        // A chip's selected, so the menu's about it.
+        // A chip's or an image is selected, so the menu's about it.
+        if self.image_right_down(x, y)? { return Ok(()); }
         if let Some(Clicked::Chip(at)) = self.clickable(x, y) && !self.spans().iter().any(|s| at >= s.location && at < s.location + s.length) { return self.set_cursors(&[(at, at + 1)]); }
         let at = self.character(x, y);
         if self.spans().iter().any(|s| at >= s.location && at <= s.location + s.length) || self.answer_chosen.is_some() { return Ok(()); }
@@ -168,9 +175,15 @@ impl View {
         self.set_cursors(&[(at, at)])
     }
     pub fn moved(&mut self, x: f32, y: f32, m: &Mods) -> Result<()> {
-        match self.press { Press::Table { .. } => return self.table_moved(x, y), Press::Spots { .. } => return self.spots_moved(x, y), _ => {} }
+        if self.crop_moved(x, y, m)? { return Ok(()); }
+        match self.press { Press::Image { .. } => return self.image_moved(x, y), Press::Table { .. } => return self.table_moved(x, y), Press::Spots { .. } => return self.spots_moved(x, y), _ => {} }
         if self.cell.as_ref().is_some_and(|c| c.view.press != Press::None) { return self.in_cell(|v| v.moved(x, y, m)); }
-        if self.list_pressed() { return self.inner_mut().unwrap().moved(x, y, m); }
+        if self.list_pressed() {
+            let v = self.inner_mut().unwrap();
+            v.moved(x, y, m)?;
+            // (The note makes room for one of its images that's another size.)
+            return if v.sizing.is_some() { self.changing(&[]) } else { Ok(()) };
+        }
         match self.press.clone() {
             Press::Adding { from: Some(from), before, dragged } => {
                 let to = self.settled(self.character(x, y), from, false);
@@ -194,7 +207,8 @@ impl View {
         self.hover_done(x, y)
     }
     pub fn up(&mut self, x: f32, y: f32, m: &Mods) -> Result<()> {
-        match self.press { Press::Table { .. } => return self.table_up(m), Press::Spots { .. } => return self.spots_up(), _ => {} }
+        if self.crop_up()? { return Ok(()); }
+        match self.press { Press::Image { .. } => return self.image_up(), Press::Table { .. } => return self.table_up(m), Press::Spots { .. } => return self.spots_up(), _ => {} }
         if self.cell.as_ref().is_some_and(|c| c.view.press != Press::None) { return self.in_cell(|v| v.up(x, y, m)); }
         if self.list_pressed() { return self.list_up(x, y, m); }
         match std::mem::take(&mut self.press) {

@@ -38,12 +38,19 @@ pub fn picture(g: &Gfx, w: f32, h: f32, scale: f32, mut draw: impl FnMut(&ID2D1R
 pub fn run(g: &std::rc::Rc<Gfx>, key: &'static str, checks: &[(&str, fn(&std::rc::Rc<Gfx>) -> std::result::Result<(), Box<dyn std::error::Error>>)]) {
     use goby_win32::{places, prefs};
     let _ = places::KEY.set(key);
+    goby_win32::app::QUIET.store(true, std::sync::atomic::Ordering::Relaxed);
     let only = std::env::args().nth(1).unwrap_or_default();
     let mut failed = 0;
     for (name, check) in checks.iter().filter(|c| c.0.contains(&only)) {
         places::forget_everything();
         prefs::read_again();
-        match check(g) { Ok(()) => println!("ok    {name}"), Err(e) => { failed += 1; println!("FAIL  {name}: {e}"); } }
+        // A check that waits for something that never comes fails, rather than holding up everything after it.
+        let (done, waiting) = std::sync::mpsc::channel::<()>();
+        let what = name.to_string();
+        std::thread::spawn(move || if waiting.recv_timeout(std::time::Duration::from_secs(120)) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) { println!("FAIL  {what}: still going after 2 minutes"); std::process::exit(1); });
+        let went = check(g);
+        drop(done);
+        match went { Ok(()) => println!("ok    {name}"), Err(e) => { failed += 1; println!("FAIL  {name}: {e}"); } }
     }
     places::forget_everything();
     println!("{}", if failed == 0 { "All passed.".into() } else { format!("{failed} failed.") });
@@ -90,6 +97,7 @@ impl Folder {
         library.load();
         for n in notes { library.save(n.to_string()); }
         links::know(&library);
+        goby_win32::images::know(Arc::new(Files::new(path.clone())), &path);
         Folder { path, library }
     }
     pub fn open(&self, g: &Rc<Gfx>, id: &str, dark: bool) -> std::result::Result<Window, Box<dyn std::error::Error>> {

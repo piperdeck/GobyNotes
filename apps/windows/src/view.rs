@@ -104,6 +104,8 @@ pub struct View {
     pub(crate) summed: Vec<WidgetHighlight>, pub(crate) summed_inside: Vec<WidgetTableHighlight>, pub(crate) over_sum: Option<usize>,
     /// The chip or line a form was opened about.
     pub asked: Option<usize>,
+    /// An image being cropped, and one being made another width: where it is, and how wide it is now.
+    pub(crate) cropping: Option<crate::image_view::Cropping>, pub(crate) sizing: Option<(usize, f32)>,
     pub(crate) widgets: HashMap<usize, WidgetDisplay>,
     pub(crate) tables: BTreeMap<usize, Drawn>,
     /// A table's cells that are selected, and what in one the right button went down on.
@@ -149,7 +151,7 @@ impl View {
         let mut v = View {
             services, _host: host, shared, doc, selection, ed, bound, gfx, look, scale, zoom: 1.0, is_cell, is_list: false, wanted: vec![], rows: vec![], within: None, focused: false, lit: true, composing: false, by_emoji: false,
             faces: HashMap::new(), places: HashMap::new(), sizes: BTreeMap::new(), folds: vec![], foldable: BTreeSet::new(),
-            numbers: HashMap::new(), found: Default::default(), headings: vec![], summed: vec![], summed_inside: vec![], over_sum: None, asked: None, widgets: HashMap::new(), tables: BTreeMap::new(), chosen: None, menu_for: None, cell: None, checklists: BTreeMap::new(), inside: None, held: None,
+            numbers: HashMap::new(), found: Default::default(), headings: vec![], summed: vec![], summed_inside: vec![], over_sum: None, asked: None, cropping: None, sizing: None, widgets: HashMap::new(), tables: BTreeMap::new(), chosen: None, menu_for: None, cell: None, checklists: BTreeMap::new(), inside: None, held: None,
             extra: vec![], goals: vec![], press: Press::None, hovered: None, answers: BTreeMap::new(), terms: vec![], answer_chosen: None, list: List::default(), ask: None, say: None,
         };
         v.send(EM_SETUNDOLIMIT, 0, 0);
@@ -211,6 +213,8 @@ impl View {
         if !edit.changes.is_empty() {
             self.changing(&edit.changes)?;
             self.extra = self.extra.iter().map(|c| edit.changes.iter().fold(*c, |c, e| (e.map(c.0), e.map(c.1)))).collect();
+            // (The note changed under an image being cropped, or sized: that's given up.)
+            (self.cropping, self.sizing) = (None, None);
         }
         if !edit.selection.is_empty() {
             let all: Vec<Ends> = edit.selection.iter().map(|s| (s.location, s.location + s.length)).collect();
@@ -307,6 +311,7 @@ impl View {
                     (w, h, h)
                 }
                 None if is_checklist(&self.ed.content.objects[&at]) => { let (w, h) = self.fit_checklist(at)?; (w, h, h) }
+                None if self.is_image_at(at) => { let (w, h) = self.fit_image(at); (w, h, h) }
                 None => { let (_, w, h, ascent) = self.chip(at)?; (w, h, ascent) }
             };
             let size = (w.ceil() as i32, h.ceil() as i32);
@@ -602,6 +607,7 @@ impl View {
     /// True when the key was Goby's to act on. RichEdit gets only what moves and selects; the rest does nothing.
     pub fn key(&mut self, key: VIRTUAL_KEY, m: &Mods) -> Result<bool> {
         if matches!(key, VK_CONTROL | VK_SHIFT | VK_MENU | VK_LWIN | VK_RWIN) { return Ok(false); }
+        if self.crop_key(key, m)? { return Ok(true); }
         if let Some(c) = &mut self.cell && !m.ctrl && !m.alt && !c.view.list.rows.is_empty() && c.view.list_key(key)? { self.put_cell()?; return Ok(true); }
         if self.cell.is_some() && self.cell_key(key, m)? { return Ok(true); }
         if self.inside.is_some() {
@@ -994,12 +1000,12 @@ impl View {
             let (own, all) = (self.ends(), self.whole(self.ends()));
             if own != all { let s = span(all); pen.points(true); for r in self.boxes(s.location, s.location + s.length) { pen.fill(r, self.look.selected()); } pen.points(false); }
         }
-        // What's beside checklists: what RichEdit keeps their room with is slow to draw when it's tall, and would get its
-        // handles for resizing it when it's selected.
+        // What's beside checklists and images: what RichEdit keeps their room with is slow to draw when it's tall, and would
+        // get its handles for resizing it when it's selected.
         let mut bands = vec![];
         let mut top = self.within.map(|w| w.0);
-        for at in self.checklists.keys().copied() {
-            if self.checklist_parts(at).is_none() { continue; }
+        for at in c.objects.keys().copied().filter(|at| self.checklists.contains_key(at) || self.is_image_at(*at)) {
+            if self.checklist_parts(at).is_none() && self.image_place(at).is_none() { continue; }
             let (Some(above), Some(below)) = (self.top(at), self.bottom(at)) else { continue };
             if below < b.top || above > b.bottom { continue; }
             bands.push(Some((top.unwrap_or(b.top), above)));
@@ -1015,6 +1021,7 @@ impl View {
         pen.points(true);
         let mut boxes = vec![];
         for &(k, x, y) in &lines {
+            let y = self.marker_y(k, y);
             let mid = (x - MARKER / 2.0 - 1.0, y - size * 0.27);
             match c.lines[k].name() {
                 "bullet" => pen.dot(mid.0, mid.1, 2.6, ink, true),
@@ -1054,6 +1061,7 @@ impl View {
             }
             for (at, o) in c.objects.range(c.start(k)..=c.end(k)) {
                 if self.checklists.contains_key(at) { boxes.push(*at); continue; }
+                if o.list == "images" { self.draw_image(&pen, *at); continue; }
                 let Some((x, y)) = self.point(*at) else { continue };
                 if let Some(d) = self.tables.get(at) {
                     if let Some((x, y)) = self.table_place(*at) { pen.from(x, y); d.draw(&self.gfx, &pen, &self.shown(*at))?; pen.points(true); }
@@ -1107,7 +1115,7 @@ impl View {
         // Over everything else, a cell's too.
         if self.is_cell { return Ok(()); }
         pen.points(true);
-        let done = self.inner().unwrap_or(&*self).draw_list(&pen, self.bounds());
+        let done = self.inner().unwrap_or(&*self).draw_list(&pen, self.bounds()).and_then(|_| self.cropper().map_or(Ok(()), |v| v.draw_crop(&pen, self.bounds())));
         pen.points(false);
         done
     }

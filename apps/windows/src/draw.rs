@@ -210,7 +210,7 @@ pub fn label(o: &Placed, widget: Option<&WidgetDisplay>) -> String {
         "links" => crate::links::text(o),
         // (An old Done section's marks, in a note that can only be read.)
         "checklist" => (if get("kind") == "done" { "Done" } else { get("text") }).into(),
-        "images" => format!("Image: {}", get("file")),
+        "images" => "Image".into(),
         "widgets" => match widget {
             None => get("kind").into(),
             Some(w) if !w.known => format!("Unknown Widget: {}", w.kind),

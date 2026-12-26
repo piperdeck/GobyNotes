@@ -2,6 +2,9 @@
 #![cfg(windows)]
 pub mod export;
 pub mod files;
+pub mod image_clip;
+pub mod image_view;
+pub mod images;
 pub mod app;
 mod access;
 pub mod bar;
