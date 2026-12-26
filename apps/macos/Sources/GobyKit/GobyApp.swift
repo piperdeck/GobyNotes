@@ -44,7 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        notes.saveAll()
+        notes.finishSaving()
     }
 
     func applicationDidResignActive(_ notification: Notification) {

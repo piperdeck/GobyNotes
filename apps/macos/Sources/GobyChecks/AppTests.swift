@@ -86,7 +86,7 @@ struct AppTests {
         type("unsaved thought", into: controller.textView)
         controller.textView.setSelectedRange(NSRange(location: 0, length: 7))
         controller.textView.toggleBold(nil)
-        notes.saveAll()  // what quitting does
+        notes.finishSaving()  // what quitting does
         let saved = savedNote(controller.note.id)
         expect(saved?.text == "unsaved thought")
         expect(saved?.bold == [Span(0, 7)])
