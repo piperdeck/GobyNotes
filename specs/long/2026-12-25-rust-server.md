@@ -12,8 +12,16 @@ Same protocol (4), API, admin panel, settings, commands, volume and database ver
 - **The core's own devices** (`core/tests/server_sync.rs`, 10) sync through the Rust server.
 - **One folder under Node, then Rust, then Node:** every sync fixture as a note, shared with a second person as viewer and editor, and edited under Rust. What the API, sync (each document's heads), the admin panel and `export` say was compared at each change of server: 139 things, all the same. (Done once, by a test that wasn't kept, since it needs both servers.)
 - **By eye:** the admin panel, and that Bonjour announces the server.
+- **The apps' own sync tests**, the Mac's (`GobyChecks server-sync`) and Android's (`SyncTest`, 7), pass through the Rust server.
+- **The Docker image** (arm64), on a data volume made by the Node server: signing in with a password Node hashed, the health check, `backup`, `export` and a clean stop.
 
-CHECKS
+| | Node | Rust |
+| --- | --- | --- |
+| Memory with 400 test notes loaded | about 120 MB | about 25 MB (a debug build) |
+| Starting again on that folder | 0.20 s | 0.01 s |
+| Docker image, on disk | not measured | 26 MB (8 MB to download) |
+
+**Not checked:** a copy of real data, an amd64 image, and speed under load (the test client was the slow part).
 
 ## Choices made on the way
 

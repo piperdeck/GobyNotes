@@ -19,7 +19,9 @@
 
 Part A ships by itself and is worth having without Part B. Steps 5–8 land on `main` only when they can be released together, since protocol 5 cuts older apps off.
 
-**State (2026-12-25):** the Rust server is written and tested, on `server/rust-server/changes`; nothing is deployed ([long/2026-12-25-rust-server.md](../long/2026-12-25-rust-server.md)). **Next:** step 3's trial on a copy of a real server's data, which needs Piper. Step 4 can be done at any time, and its open questions are Piper's.
+**State (2026-12-25):** the Rust server is written and tested, on `server/rust-server/changes`; nothing is deployed ([long/2026-12-25-rust-server.md](../long/2026-12-25-rust-server.md)).
+
+**On hold until Piper decides the encryption design** (`encrypted-sync-design.md`, on `cross-platform/encrypted-sync/design`): anything more on what it replaces, which is syncing with Automerge (`SyncServer`, `sync.rs`), how notes are stored and read (`documents.rs`, titles, images' notes, `export`), and trying the server on a copy of real data. **Going on:** accounts, devices, sign-in, the admin panel, and the program itself (settings, starting, packaging).
 
 ## Goal
 
@@ -225,3 +227,4 @@ Read 2026-12-25: [Keyhive](https://github.com/inkandswitch/keyhive) and its [des
 - 2026-12-25 — Added: a new snapshot under the new key when someone's removed, and sharing only with people who've set up encryption.
 - 2026-12-25 — Storage rules: devices compact by size and at quiet moments, only one old snapshot is kept beside the latest, and entries may later cover a range.
 - 2026-12-25 — Steps 1 and 2 done, and step 3 started.
+- 2026-12-25 — Work on the parts the encryption design replaces is on hold until it's decided.
