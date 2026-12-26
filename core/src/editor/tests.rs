@@ -2094,3 +2094,16 @@ fn tags_are_added_renamed_and_deleted_across_a_note() {
     run("a\n\u{FFFC}\n\u{FFFC} c", keys, add("x"), at(0), "a\n[#x\nb #x]\n#x c", at(0));
     for (text, name) in [("#to-buy", Some("to-buy")), (" café ", Some("café")), ("a b", None), ("12", None), ("", None), ("a#b", None)] { assert_eq!(tag_name(text).as_deref(), name, "{text:?}"); }
 }
+
+#[test]
+fn breaking_out_leaves_a_link() {
+    let link: Note = serde_json::from_str(r#"{"url": "goby://note/A"}"#).unwrap();
+    let mut e = editor(Content::plain("keep one two three"));
+    let edit = e.input(Input::BreakOut { link: link.clone() }, &[Span::new(13, 5), Span::new(5, 3)]);
+    assert_eq!(e.content.to_note()["text"], "keep  two \u{FFFC}");
+    assert_eq!((e.content.objects[&10].list.as_str(), &e.content.objects[&10].json), ("links", &link));
+    assert_eq!(edit.selection, [Span::new(11, 0), Span::new(5, 0)]);
+    assert!(!e.undo().changes.is_empty());
+    assert_eq!(e.content.to_note()["text"], "keep one two three");
+    assert!(e.input(Input::BreakOut { link }, &[Span::new(3, 0)]).changes.is_empty());
+}

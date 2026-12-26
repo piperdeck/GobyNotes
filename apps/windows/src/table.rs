@@ -64,10 +64,10 @@ impl IDWriteInlineObject_Impl for Room_Impl {
 }
 
 #[derive(Clone)]
-struct Text {
+pub(crate) struct Text {
     layout: IDWriteTextLayout,
     /// As wide as it wants to be, up to the most its column was.
-    size: (f32, f32),
+    pub(crate) size: (f32, f32),
     most: f32,
     /// Where it starts, past its marker.
     indent: f32,
@@ -97,7 +97,7 @@ pub struct Drawn {
 fn chip_text(o: &Placed) -> String { if o.list == "widgets" { "Paste".into() } else { label(o, None) } }
 
 impl Text {
-    fn new(gfx: &Gfx, look: Look, cell: &Held, most: f32) -> Result<Text> {
+    pub(crate) fn new(gfx: &Gfx, look: Look, cell: &Held, most: f32) -> Result<Text> {
         let content = cell.content();
         let line = &content.lines[0];
         let size = look.at(line.heading());
@@ -140,6 +140,31 @@ impl Text {
         let done = line.is_checkbox() && line.style.as_ref().and_then(|s| s.get("checked")).and_then(Json::as_bool) == Some(true);
         Ok(Text { layout, size: (if image.is_some() { MOST } else { w + indent }, h), most, indent, marker: line.name().to_string(), done: done || image.is_some(), image: image.is_some(), inks, chips })
     }
+    fn boxes(&self, from: usize, length: usize, (l, t): (f32, f32)) -> Vec<D2D_RECT_F> {
+        let mut found = [DWRITE_HIT_TEST_METRICS::default(); 32];
+        let mut n = 0;
+        unsafe { let _ = self.layout.HitTestTextRange(from as u32, length as u32, l, t, Some(&mut found), &mut n); }
+        found.iter().take(n as usize).map(|b| rect(b.left, b.top, b.left + b.width, b.top + b.height)).collect()
+    }
+    pub(crate) fn baseline(&self) -> f32 { measure(&self.layout).2 }
+    /// Highlights and code's background, which go under what's selected.
+    fn draw_behind(&self, pen: &Pen, at: (f32, f32)) {
+        for (range, ink) in &self.inks { for b in self.boxes(range.startPosition as usize, range.length as usize, at) { pen.fill(b, *ink); } }
+    }
+    fn draw_text(&self, gfx: &Gfx, pen: &Pen, at: (f32, f32), look: Look) -> Result<()> {
+        let ink = if self.done { look.faint() } else { look.ink() };
+        pen.text(&self.layout, at.0, at.1, ink);
+        for (o_at, o) in &self.chips {
+            for b in self.boxes(*o_at, 1, at) {
+                let text = gfx.line(&chip_text(o), w!("Segoe UI"), look.size, 400, b.right - b.left - 13.0 - links::room(o, look))?;
+                let top = b.bottom - measure(&text).1;
+                pen.pill(rect(b.left + 1.0, top + 0.5, b.right - 1.0, b.bottom - 0.5), look.chip_of(o));
+                links::draw(gfx, pen, o, &text, (b.left + 7.0, top), look, ink);
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn draw(&self, gfx: &Gfx, pen: &Pen, at: (f32, f32), look: Look) -> Result<()> { self.draw_behind(pen, at); self.draw_text(gfx, pen, at, look) }
 }
 
 impl Drawn {
@@ -173,6 +198,8 @@ impl Drawn {
 
     // MARK: Places
 
+    /// How wide it shows.
+    pub fn room(&self) -> f32 { self.room }
     fn full(&self) -> f32 { LEFT + self.xs.last().unwrap() + 1.0 }
     /// How much of `most` it takes up, and its height.
     pub fn fit(&mut self, most: f32) -> (f32, f32) {
@@ -256,11 +283,7 @@ impl Drawn {
     // MARK: Drawing
 
     fn boxes(&self, row: usize, column: usize, from: usize, length: usize) -> Vec<D2D_RECT_F> {
-        let (l, t) = self.text_at(row, column);
-        let mut found = [DWRITE_HIT_TEST_METRICS::default(); 32];
-        let mut n = 0;
-        unsafe { let _ = self.cells[row][column].layout.HitTestTextRange(from as u32, length as u32, l, t, Some(&mut found), &mut n); }
-        found.iter().take(n as usize).map(|b| rect(b.left, b.top, b.left + b.width, b.top + b.height)).collect()
+        self.cells[row][column].boxes(from, length, self.text_at(row, column))
     }
     /// In points, from the corner of the table's room.
     pub fn draw(&self, gfx: &Gfx, pen: &Pen, s: &Shown) -> Result<()> {
@@ -334,19 +357,11 @@ impl Drawn {
         } else if s.active != Some((row, column)) {
             unsafe { pen.to.PushAxisAlignedClip(&r, D2D1_ANTIALIAS_MODE_ALIASED); }
             let (x, y) = self.text_at(row, column);
-            for (range, ink) in &t.inks { for b in self.boxes(row, column, range.startPosition as usize, range.length as usize) { pen.fill(b, *ink); } }
+            t.draw_behind(pen, (x, y));
             let here = || s.more.iter().filter(|m| (m.0, m.1) == (row, column)).map(|m| m.2);
             for ends in here() { let s = span(ends); if s.length > 0 { for b in self.boxes(row, column, s.location, s.length) { pen.fill(b, self.look.selected()); } } }
-            pen.text(&t.layout, x, y, if t.done { faint } else { ink });
-            let base = measure(&t.layout).2;
-            for (at, o) in &t.chips {
-                for b in self.boxes(row, column, *at, 1) {
-                    let text = gfx.line(&chip_text(o), w!("Segoe UI"), self.look.size, 400, b.right - b.left - 13.0 - links::room(o, self.look))?;
-                    let top = b.bottom - measure(&text).1;
-                    pen.pill(rect(b.left + 1.0, top + 0.5, b.right - 1.0, b.bottom - 0.5), self.look.chip_of(o));
-                    links::draw(gfx, pen, o, &text, (b.left + 7.0, top), self.look, if t.done { faint } else { ink });
-                }
-            }
+            t.draw_text(gfx, pen, (x, y), self.look)?;
+            let base = t.baseline();
             if t.indent > 0.0 {
                 let mid = x - MARKER / 2.0 - 1.0;
                 if t.marker == "checklist" { circle(pen, mid, y + base - self.look.size * 0.27, t.done, self.look); } else { pen.fill(rect(mid - 0.5, y, mid + 2.5, y + t.size.1), faint); }

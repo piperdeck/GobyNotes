@@ -489,7 +489,7 @@ impl View {
 
     /// Room for the caret between two heights on the screen.
     pub(crate) fn show_between(&self, top: f32, bottom: f32) {
-        let b = self.bounds();
+        let b = rect(0.0, self.under_stuck(), 0.0, self.bounds().bottom);
         let by = if bottom + 4.0 > b.bottom && top - 4.0 > b.top { (bottom + 4.0 - b.bottom).min(top - 4.0 - b.top) } else if top - 4.0 < b.top && bottom < b.bottom { top - 4.0 - b.top } else { return };
         let mut p = self.scroll_at();
         p.y = (p.y + (by * self.scale).round() as i32).max(0);

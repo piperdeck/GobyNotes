@@ -92,7 +92,7 @@ pub enum Ask {
 }
 
 #[derive(Clone, PartialEq, Debug)]
-pub enum Command { Table(TableAct), Chip(ChipAct), Act(Input), Image(ImageAct), Export, Reveal, Highlight(Option<&'static str>), Rehighlight(usize, Option<&'static str>), Find, FindNext { back: bool }, Link, CopyLink { heading: bool }, Key(&'static str, String), Resize(i32), Title, New, AllNotes, Star, Pin, Collapse, Archive, Trash, Close, Undo, Redo, Cut, Copy, Paste, SelectAll, MakeChecklist, Checklist(usize, Input) }
+pub enum Command { Table(TableAct), Chip(ChipAct), Act(Input), Image(ImageAct), Export, Reveal, Highlight(Option<&'static str>), Rehighlight(usize, Option<&'static str>), Find, FindNext { back: bool }, BreakOut, Contents, Link, CopyLink { heading: bool }, Key(&'static str, String), Resize(i32), Title, New, AllNotes, Star, Pin, Collapse, Archive, Trash, Close, Undo, Redo, Cut, Copy, Paste, SelectAll, MakeChecklist, Checklist(usize, Input) }
 
 /// Something a menu does with the chip there.
 #[derive(Clone, PartialEq, Debug)]
@@ -537,7 +537,8 @@ impl NoteWindow {
     fn resized(&mut self) -> Result<()> {
         let (w, h) = self.size();
         if let Some(t) = &self.target { unsafe { if t.Resize(&D2D_SIZE_U { width: w as u32, height: h as u32 }).is_err() { self.forget_target(); } } }
-        self.view.place(text_area(w, h, self.scale))?;
+        self.view.reader.hidden = self.kept.no_contents;
+        self.view.place_in(text_area(w, h, self.scale))?;
         if let Some(link) = &self.link { link.place(self.link_area())?; }
         self.redraw();
         Ok(())
@@ -563,6 +564,19 @@ impl NoteWindow {
         let images = crate::image_clip::given(&self.gfx, &only_images(&c.note));
         clip::put_all(self.handle, Some(&serde_json::Value::Object(c.note).to_string()), Some(&rich), if images.is_empty() { &c.markdown } else { "" }, &images)?;
         Ok(true)
+    }
+    /// What's selected goes into a note of its own, which opens, with a link to it left in its place.
+    fn break_out(&mut self) -> Result<()> {
+        let (Some((library, _)), Some(note)) = (self.library.clone(), self.view.breaks_out()) else { unsafe { let _ = MessageBeep(MB_OK); } return Ok(()) };
+        let id = format!("{:?}", GUID::new()?);
+        let mut made = crate::home::blank(&id);
+        for (key, value) in note { if key == "text" || !made.contains_key(&key) { made.insert(key, value); } }
+        // (Before it's taken from here, so it's always somewhere.)
+        if !library.save(serde_json::Value::Object(made).to_string()) { return Err(Error::new(E_FAIL, "the new note wasn't saved")); }
+        let link = serde_json::json!({ "url": goby_core::link_targets::address(&id, None) }).as_object().unwrap().clone();
+        self.view.act(Input::BreakOut { link })?;
+        crate::app::please(&id);
+        Ok(())
     }
     fn cut(&mut self) -> Result<()> { if self.view.answer_chosen.is_none() && self.copy(false)? { self.view.act(Input::DeleteSelection)?; } Ok(()) }
 
@@ -605,7 +619,7 @@ impl NoteWindow {
                     row("New Note\tCtrl+N", Command::New, true, false), row("All Notes", Command::AllNotes, true, false), Row::Line,
                     row("Set Title…\tF2", Command::Title, true, false), Row::More("Text Style", styles()), Row::More("Format", formats()), Row::More("Font", fonts()),
                     Row::More("Text Size", vec![row("Bigger\tCtrl+=", Command::Resize(1), true, false), row("Smaller\tCtrl+-", Command::Resize(-1), true, false), row("Reset\tCtrl+0", Command::Resize(0), true, false)]),
-                    Row::More("Color", colors()), Row::Line,
+                    Row::More("Color", colors()), row("Contents in the Margin", Command::Contents, prefs::on("readerLayout") && prefs::on("readerContents"), !self.kept.no_contents), Row::Line,
                     row("Copy Link to This Note", Command::CopyLink { heading: false }, self.library.is_some(), false), row("Export…\tCtrl+E", Command::Export, self.library.is_some(), false), row("Show in File Explorer", Command::Reveal, self.library.is_some(), false), row("Star\tCtrl+Shift+S", Command::Star, !archived, self.has_key("starred")), row("Pin\tCtrl+Shift+P", Command::Pin, true, self.kept.pinned), row("Collapse\tCtrl+Shift+M", Command::Collapse, true, self.kept.collapsed), row("Archive\tCtrl+Shift+A", Command::Archive, true, archived), row("Move to Trash", Command::Trash, true, false), Row::Line,
                     row("Close\tCtrl+W", Command::Close, true, false),
                 ]
@@ -624,6 +638,7 @@ impl NoteWindow {
                     inks.extend([Row::Line, row("Remove Highlight", Command::Rehighlight(span.location, None), true, false)]);
                     rows.push(Row::More("This Highlight", inks));
                 }
+                if self.library.is_some() && v.breaks_out().is_some() { rows.insert(0, row("Break Out to New Note", Command::BreakOut, true, false)); }
                 if !rows.is_empty() { rows.push(Row::Line); }
                 rows.extend([
                     row("Undo\tCtrl+Z", Command::Undo, v.ed.can_undo(), false), row("Redo\tCtrl+Y", Command::Redo, v.ed.can_redo(), false), Row::Line,
@@ -696,6 +711,8 @@ impl NoteWindow {
             Command::Undo => self.view.undo()?,
             Command::Redo => self.view.redo()?,
             Command::Cut => self.cut()?,
+            Command::BreakOut => self.break_out()?,
+            Command::Contents => { self.kept.no_contents = !self.kept.no_contents; self.keep(); self.resized()?; }
             Command::Copy => { self.copy(false)?; }
             Command::Paste => self.paste(false)?,
             Command::SelectAll => { self.view.key(VK_A, &Mods { ctrl: true, ..Default::default() })?; }
@@ -980,6 +997,7 @@ impl NoteWindow {
                 DONE
             }
             WM_MOUSEWHEEL if held(VK_CONTROL) => { self.command(Command::Resize(if (w.0 >> 16) as i16 > 0 { 1 } else { -1 }))?; DONE }
+            WM_MOUSEWHEEL if { let (x, y) = at(); let mut p = POINT { x, y }; unsafe { let _ = ScreenToClient(self.handle, &mut p); } self.view.scroll_contents(p.x as f32 / self.scale, p.y as f32 / self.scale, -((w.0 >> 16) as i16 as f32) / 120.0 * 44.0) } => { self.redraw(); DONE }
             WM_MOUSEWHEEL | WM_TIMER | WM_CAPTURECHANGED => { self.view.send(message, w.0, l.0); self.redraw(); DONE }
             WM_SETCURSOR if l.0 & 0xFFFF == HTCLIENT as isize => {
                 let mut p = POINT::default();
@@ -987,7 +1005,7 @@ impl NoteWindow {
                     GetCursorPos(&mut p)?;
                     let _ = ScreenToClient(self.handle, &mut p);
                     let (x, y) = (p.x as f32 / self.scale, p.y as f32 / self.scale);
-                    SetCursor(LoadCursorW(None, if y < BAR { IDC_ARROW } else if let Some(c) = self.view.image_cursor(x, y) { c } else if self.view.is_link(x, y) { IDC_HAND } else { self.view.table_cursor(x, y).unwrap_or(if self.view.is_text(x, y) { IDC_IBEAM } else { IDC_ARROW }) }).ok());
+                    SetCursor(LoadCursorW(None, if y < BAR { IDC_ARROW } else if self.view.contents_row(x, y).is_some() { IDC_HAND } else if self.view.stuck_at(y).is_some() { IDC_ARROW } else if let Some(c) = self.view.image_cursor(x, y) { c } else if self.view.is_link(x, y) { IDC_HAND } else { self.view.table_cursor(x, y).unwrap_or(if self.view.is_text(x, y) { IDC_IBEAM } else { IDC_ARROW }) }).ok());
                 }
                 Some(LRESULT(1))
             }
@@ -997,7 +1015,7 @@ impl NoteWindow {
                 self.redraw();
                 Some(LRESULT(0))
             }
-            prefs::CHANGED => { self.view.obey(&prefs::editor()); self.refresh()?; Some(LRESULT(0)) }
+            prefs::CHANGED => { self.view.obey(&prefs::editor()); self.refresh()?; self.resized()?; Some(LRESULT(0)) }
             WM_SETTINGCHANGE if !self.fixed_theme => {
                 let now = look_of(&self.keys, theme::is_dark());
                 if now != self.view.look { self.view.paint_with(now)?; self.frame(); self.redraw(); }

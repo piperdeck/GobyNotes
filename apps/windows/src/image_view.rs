@@ -90,6 +90,8 @@ impl View {
         let b = self.bounds();
         (b.right - b.left - 8.0 - self.left(self.place_of(line))).max(LEAST + 2.0 * PAD.0)
     }
+    /// The most an image can be made: as wide as the note, whatever its text's column.
+    fn image_most(&self, at: usize) -> f32 { let p = self.page(); (p.right - p.left - 8.0).max(self.image_line(at)) - 2.0 * PAD.0 }
     /// An image's own size on the note, as wide as it's being made or cropped.
     fn image_size(&self, at: usize) -> (f32, f32) {
         let i = &self.ed.content.objects[&at].json;
@@ -97,7 +99,7 @@ impl View {
         let cropping = self.cropping.as_ref().filter(|c| c.spot == Spot { at, cell: None });
         let crop = cropping.map(|c| c.crop).or_else(|| crop::of(i));
         let most = match (cropping, self.sizing) { (_, Some((s, w))) if s == at => Some(w), (Some(c), _) if width_of(i).is_some() => Some((c.wide * c.crop.width) as f32), _ => width_of(i) };
-        let wide = most.unwrap_or(room).min(room).max(LEAST).round();
+        let wide = most.map_or(room, |w| w.min(self.image_most(at))).max(LEAST).round();
         let (w, h) = images::shown_size(i, crop);
         (wide, (wide * h / w).round().max(1.0))
     }
@@ -108,7 +110,9 @@ impl View {
         if !self.is_image_at(at) || self.folds.iter().any(|f| at > f.0 && at < f.1) { return None; }
         let (x, y) = self.point(at)?;
         let (line, (w, h)) = (self.image_line(at), self.image_size(at));
-        let x = x + match text(&self.ed.content.objects[&at].json, "alignment") { "center" => (line - w) / 2.0, "right" => line - PAD.0 - w, _ => PAD.0 };
+        let page = self.page();
+        // One wider than the text's column is in the middle of the note.
+        let x = if w > line - 2.0 * PAD.0 { (page.left + page.right - w) / 2.0 } else { x + match text(&self.ed.content.objects[&at].json, "alignment") { "center" => (line - w) / 2.0, "right" => line - PAD.0 - w, _ => PAD.0 } };
         let top = y - self.sizes.get(&at)?.1 as f32 + PAD.1;
         Some(rect(x.round(), top, x.round() + w, top + h))
     }
@@ -177,7 +181,7 @@ impl View {
         let twice = if text(&self.ed.content.objects[&at].json, "alignment") == "center" { 2.0 } else { 1.0 };
         let (across, down) = (w + edge.x as f32 * dx * twice, (h + edge.y as f32 * dy) * w / h);
         let wide = if edge.y == 0 { across } else if edge.x == 0 { down } else if (across - w).abs() > (down - w).abs() { across } else { down };
-        self.sizing = Some((at, wide.clamp(LEAST, self.image_line(at) - 2.0 * PAD.0).round()));
+        self.sizing = Some((at, wide.clamp(LEAST, self.image_most(at)).round()));
         self.lay_out()
     }
     pub(crate) fn image_up(&mut self) -> Result<()> {

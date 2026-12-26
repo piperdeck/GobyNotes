@@ -49,10 +49,10 @@ pub const SIZES: [f32; 20] = [9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 18.
 pub const FONTS: [(&str, &str); 3] = [("sans", "Sans"), ("serif", "Serif"), ("mono", "Mono")];
 
 #[derive(Clone, Copy, PartialEq)]
-pub struct Look { pub size: f32, pub dark: bool, pub paper: Rgb, pub face: &'static str, /** Code's font, and whether its lines are numbered. */ pub code: &'static str, pub numbered: bool }
+pub struct Look { pub size: f32, pub dark: bool, pub paper: Rgb, pub face: &'static str, /** Code's font, and whether its lines are numbered. */ pub code: &'static str, pub numbered: bool, /** Headings stick at the top. */ pub sticks: bool }
 
 impl Look {
-    pub fn new(name: &str, size: f32, dark: bool) -> Look { Look { size, dark, paper: paper(name, dark), face: prefs::face("sans"), code: prefs::face("code"), numbered: prefs::on("codeLineNumbers") } }
+    pub fn new(name: &str, size: f32, dark: bool) -> Look { Look { size, dark, paper: paper(name, dark), face: prefs::face("sans"), code: prefs::face("code"), numbered: prefs::on("codeLineNumbers"), sticks: prefs::on("stickyHeadings") } }
     fn against(&self) -> Rgb { if self.dark { 0xFFFFFF } else { 0 } }
     pub fn ink(&self) -> Rgb { mix(self.paper, self.against(), if self.dark { 235 } else { 225 }) }
     pub fn faint(&self) -> Rgb { mix(self.paper, self.against(), if self.dark { 120 } else { 115 }) }

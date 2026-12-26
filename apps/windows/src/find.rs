@@ -61,6 +61,7 @@ impl View {
         // Clear of the box it's typed in, and of the window's foot.
         let (b, y) = (self.bounds(), self.top(m.location).unwrap_or(0.0));
         if y < b.top + 70.0 || y > b.bottom - 40.0 { self.scroll_by(y - b.top - (b.bottom - b.top) / 3.0); }
+        self.uncover(m.location);
         self.say = Some(format!("{}, {}", self.found_count(), String::from_utf16_lossy(&self.ed.content.text[self.line_around(m.location)])));
         Ok(())
     }
@@ -91,7 +92,7 @@ impl View {
         pen.points(false);
     }
     /// Scrolls down by so many points.
-    pub(crate) fn scroll_by(&self, by: f32) {
+    pub fn scroll_by(&self, by: f32) {
         use windows::Win32::UI::Controls::RichEdit::*;
         let mut to = windows::Win32::Foundation::POINT::default();
         self.send(EM_GETSCROLLPOS, 0, &mut to as *mut _ as isize);

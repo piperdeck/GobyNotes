@@ -103,6 +103,9 @@ pub struct View {
     pub foldable: BTreeSet<usize>,
     pub numbers: HashMap<usize, NumberedItem>,
     pub headings: Vec<TocEntry>,
+    pub reader: crate::reader::Reader,
+    /// Where the headings stuck at the top ended, when it was last drawn.
+    pub(crate) stuck_to: std::cell::Cell<f32>,
     /// The numbers sums add up, and the sum the pointer's on.
     pub found: crate::find::Found,
     pub(crate) summed: Vec<WidgetHighlight>, pub(crate) summed_inside: Vec<WidgetTableHighlight>, pub(crate) over_sum: Option<usize>,
@@ -111,7 +114,7 @@ pub struct View {
     /// An image being cropped, and one being made another width: where it is, and how wide it is now.
     pub(crate) cropping: Option<crate::image_view::Cropping>, pub(crate) sizing: Option<(usize, f32)>,
     pub(crate) widgets: HashMap<usize, WidgetDisplay>,
-    pub(crate) tables: BTreeMap<usize, Drawn>,
+    pub tables: BTreeMap<usize, Drawn>,
     /// A table's cells that are selected, and what in one the right button went down on.
     pub chosen: Option<Chosen>,
     pub(crate) menu_for: Option<(usize, Hit)>,
@@ -155,7 +158,7 @@ impl View {
         let mut v = View {
             services, _host: host, shared, doc, selection, ed, bound, gfx, look, scale, zoom: 1.0, is_cell, is_list: false, wanted: vec![], rows: vec![], within: None, focused: false, lit: true, composing: false, by_emoji: false,
             code: Code::default(), faces: HashMap::new(), places: HashMap::new(), sizes: BTreeMap::new(), folds: vec![], foldable: BTreeSet::new(),
-            numbers: HashMap::new(), found: Default::default(), headings: vec![], summed: vec![], summed_inside: vec![], over_sum: None, asked: None, cropping: None, sizing: None, widgets: HashMap::new(), tables: BTreeMap::new(), chosen: None, menu_for: None, cell: None, checklists: BTreeMap::new(), inside: None, held: None,
+            numbers: HashMap::new(), found: Default::default(), headings: vec![], reader: Default::default(), stuck_to: Default::default(), summed: vec![], summed_inside: vec![], over_sum: None, asked: None, cropping: None, sizing: None, widgets: HashMap::new(), tables: BTreeMap::new(), chosen: None, menu_for: None, cell: None, checklists: BTreeMap::new(), inside: None, held: None,
             extra: vec![], goals: vec![], press: Press::None, hovered: None, answers: BTreeMap::new(), terms: vec![], answer_chosen: None, list: List::default(), ask: None, say: None,
         };
         v.send(EM_SETUNDOLIMIT, 0, 0);
@@ -227,7 +230,7 @@ impl View {
             // (Not only when it's elsewhere: RichEdit's may have been left anywhere in what changed.)
             self.select(all[0].0, all[0].1)?;
             self.set_cursors(&all)?;
-            match was { Some(was) => self.scroll_to(was), None => if scroll { self.send(EM_SCROLLCARET, 0, 0); } }
+            match was { Some(was) => self.scroll_to(was), None => if scroll { self.show_caret(); } }
             self.settle_beside()?;
         }
         if !edit.changes.is_empty() { self.find_again(); }
@@ -314,9 +317,10 @@ impl View {
                 Some(t) => {
                     if self.tables.get(&at).is_none_or(|d| d.table != t || d.look != self.look || d.stale) { let d = Drawn::new(&self.gfx, self.look, t, self.tables.get(&at))?; self.tables.insert(at, d); }
                     // (A little under, so it always fits on its line.)
-                    let most = (self.bounds().right - self.bounds().left - 8.0).max(60.0);
-                    let (w, h) = self.tables.get_mut(&at).unwrap().fit(most);
-                    (w, h, h)
+                    let (b, page) = (self.bounds(), self.page());
+                    let (w, h) = self.tables.get_mut(&at).unwrap().fit((page.right - page.left - 8.0).max(60.0));
+                    // (One wider than the column is drawn over the margins.)
+                    (w.min((b.right - b.left - 8.0).max(60.0)), h, h)
                 }
                 None if is_checklist(&self.ed.content.objects[&at]) => { let (w, h) = self.fit_checklist(at)?; (w, h, h) }
                 None if self.is_image_at(at) => { let (w, h) = self.fit_image(at); (w, h, h) }
@@ -737,7 +741,7 @@ impl View {
         now
     }
 
-    pub(crate) fn show_caret(&self) { self.send(EM_SCROLLCARET, 0, 0); }
+    pub fn show_caret(&self) { self.send(EM_SCROLLCARET, 0, 0); self.uncover(self.ends().1); }
 
     /// The nearest place to `at` a caret can be, coming from `was`: past a line's tabs, and beside what a fold hides.
     pub(crate) fn settled(&self, at: usize, was: usize, left: bool) -> usize {
@@ -816,6 +820,11 @@ impl View {
         let note = self.ed.content.to_note();
         Some(self.ed.copy(&all, note.get("id").and_then(|i| i.as_str()).unwrap_or(""), &stamps::written, &|id| crate::links::library()?.summary(id.into()).map(|s| s.title)))
     }
+    /// What's selected, to go in a note of its own; none with nothing selected, or (they don't come apart as text) cells.
+    pub fn breaks_out(&self) -> Option<goby_core::note::Note> {
+        if self.chosen.is_some() || self.several() || self.inner().unwrap_or(self).answer_chosen.is_some() || !self.rows.is_empty() { return None; }
+        self.copied().map(|c| c.note)
+    }
     /// What another app copied with its formatting; `text`, the same without.
     pub fn paste_rich(&mut self, note: goby_core::note::Note, text: Option<String>) -> Result<()> {
         if (self.chosen.is_some() || (self.cell.is_some() && !self.several())) && let Some(cells) = self.ed.pasted_cells(note.clone(), true) { return self.put_cells(cells); }
@@ -891,7 +900,7 @@ impl View {
         unsafe { self.range(at, at).ok()?.GetPoint(how, &mut x, &mut y).ok()?; }
         Some((x as f32 / self.scale, y as f32 / self.scale))
     }
-    pub(crate) fn top(&self, at: usize) -> Option<f32> {
+    pub fn top(&self, at: usize) -> Option<f32> {
         let (mut x, mut y) = (0, 0);
         unsafe { self.range(at, at).ok()?.GetPoint(tomConstants(tomStart.0 | tomClientCoord.0 | tomAllowOffClient.0), &mut x, &mut y).ok()?; }
         Some(y as f32 / self.scale)
@@ -983,9 +992,13 @@ impl View {
     // MARK: Drawing
 
     pub fn draw(&mut self, to: &ID2D1RenderTarget) -> Result<()> {
+        // (First, as tables' frozen rows go below them.)
+        let stuck = self.stuck();
+        self.stuck_to.set(stuck.last().map_or(0.0, |s| s.top + s.height));
         self.place_cell()?;
         self.place_checklists()?;
         let pen = Pen::new(to, self.scale)?;
+        let page = self.page();
         let c = &self.ed.content;
         let b = self.showing();
         if b.bottom <= b.top { return Ok(()); }
@@ -1003,7 +1016,7 @@ impl View {
             k += 1;
         }
         pen.points(true);
-        unsafe { to.PushAxisAlignedClip(&rect(b.left - MARGIN, b.top, b.right + 14.0, b.bottom), D2D1_ANTIALIAS_MODE_ALIASED); }
+        unsafe { to.PushAxisAlignedClip(&rect(page.left - MARGIN, b.top, page.right + 14.0, b.bottom), D2D1_ANTIALIAS_MODE_ALIASED); }
         for (k, x, _) in lines.iter().filter(|l| c.lines[l.0].name() == "quote") {
             let bottom = if k + 1 < c.line_count() { self.top(c.start(k + 1)) } else { self.point(c.end(*k)).map(|p| p.1 + size * 0.4) };
             if let (Some(top), Some(bottom)) = (self.top(c.content_start(*k)), bottom) { pen.fill(rect(x - MARKER / 2.0 - 1.5, top, x - MARKER / 2.0 + 1.5, bottom), faint); }
@@ -1108,7 +1121,7 @@ impl View {
             let (at, all, page) = self.scrolled();
             if all > page && page > 0.0 {
                 let h = b.bottom - b.top;
-                pen.fill(rect(b.right + 9.0, b.top + h * at / all, b.right + 11.0, b.top + h * (at + page) / all), faint);
+                pen.fill(rect(page.right + 9.0, b.top + h * at / all, page.right + 11.0, b.top + h * (at + page) / all), faint);
             }
         }
         pen.points(false);
@@ -1133,7 +1146,11 @@ impl View {
         // Over everything else, a cell's too.
         if self.is_cell { return Ok(()); }
         pen.points(true);
-        let done = self.inner().unwrap_or(&*self).draw_list(&pen, self.bounds()).and_then(|_| self.cropper().map_or(Ok(()), |v| v.draw_crop(&pen, self.bounds())));
+        unsafe { to.PushAxisAlignedClip(&rect(page.left - MARGIN, b.top, page.right + 14.0, b.bottom), D2D1_ANTIALIAS_MODE_ALIASED); }
+        let drawn = self.draw_stuck(&pen, &stuck).and_then(|_| self.draw_margin(&pen));
+        unsafe { to.PopAxisAlignedClip(); }
+        drawn?;
+        let done = self.inner().unwrap_or(&*self).draw_list(&pen, self.bounds()).and_then(|_| self.cropper().map_or(Ok(()), |v| v.draw_crop(&pen, self.page())));
         pen.points(false);
         done
     }

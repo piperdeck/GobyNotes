@@ -103,6 +103,12 @@ pub fn change_note(library: &NoteLibrary, id: &str, how: impl Fn(&mut serde_json
     saved
 }
 
+/// A new note with nothing in it, as Settings has new ones.
+pub fn blank(id: &str) -> serde_json::Map<String, Json> {
+    let now = now();
+    serde_json::json!({ "id": id, "formatVersion": 2, "text": "", "color": prefs::text("defaultColor"), "font": prefs::text("defaultFont"), "fontSize": prefs::get("defaultFontSize"), "createdAt": now, "modifiedAt": now }).as_object().unwrap().clone()
+}
+
 fn item(library: &NoteLibrary, id: &str) -> Option<Item> {
     let note: Json = serde_json::from_str(&library.note(id.into())?).ok()?;
     let s = library.summary(id.into())?;
@@ -355,9 +361,8 @@ impl Home {
     pub fn focused(&self) -> Part { if self.prompt.is_some() { return Part::Name; } match (&self.focus, &self.lead) { (Part::List, Some(l)) => Part::Note(l.clone()), (p, _) => p.clone() } }
 
     fn make(&mut self) {
-        let now = now();
         let Ok(id) = GUID::new().map(|g| format!("{g:?}")) else { return };
-        if !self.library.save(serde_json::json!({ "id": id, "formatVersion": 2, "text": "", "color": prefs::text("defaultColor"), "font": prefs::text("defaultFont"), "fontSize": prefs::get("defaultFontSize"), "createdAt": now, "modifiedAt": now }).to_string()) { return; }
+        if !self.library.save(Json::Object(blank(&id)).to_string()) { return; }
         (self.place, self.tag, self.chosen) = (Place::Active, None, BTreeSet::from([id.clone()]));
         (self.lead, self.anchor) = (Some(id.clone()), Some(id.clone()));
         self.field.set("");

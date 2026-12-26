@@ -96,6 +96,7 @@ impl View {
         self.set_cursors(&[(end, end)])?;
         let Some(top) = self.top(start) else { return Ok(()) };
         self.scroll_by(top - self.bounds().top - 12.0);
+        self.uncover(start);
         self.say = Some(String::from_utf16_lossy(&self.ed.content.text[self.ed.content.content_start(line)..end]));
         Ok(())
     }

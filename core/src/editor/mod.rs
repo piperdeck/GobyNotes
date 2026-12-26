@@ -159,6 +159,9 @@ pub enum Input {
     /// Puts an object (its list, `links`, `images`, `stamps`, `widgets`…, and its JSON without `location`) in place of
     /// the selection.
     InsertObject { list: String, json: Note },
+    /// Break Out to New Note: what's selected, at every cursor, goes, and `link` (to the note it went to) takes the main
+    /// one's place. Nothing with nothing selected.
+    BreakOut { link: Note },
     /// Gives the object at `at` this JSON, in place of what it had (a widget's options, a link's title). What it is stays
     /// the same, and so does the selection.
     SetObject { at: usize, json: Note },
@@ -450,6 +453,7 @@ impl Editor {
             Input::Complete { name } => self.complete(&name, sel),
             Input::InsertOperation { name } => self.insert_operation(&name, sel, true),
             Input::InsertObject { list, json } => self.insert_object(&list, json, sel),
+            Input::BreakOut { link } => if sel.length > 0 { self.insert_object("links", link, sel) } else { None },
             Input::Paste { text, plain } => {
                 let kinds = typing.unwrap_or_else(|| self.kinds_before(sel.location));
                 self.paste_text(&text, plain, sel, kinds)

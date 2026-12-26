@@ -492,8 +492,11 @@ impl View {
         if self.folds.iter().any(|f| at > f.0 && at < f.1) { return None; }
         let (x, y) = self.point(at)?;
         let y = y - self.sizes.get(&at)?.1 as f32;
-        d.stick(self.bounds().top - y);
-        Some((x, y))
+        let (b, page) = (self.bounds(), self.page());
+        d.stick(self.stuck_to.get().max(b.top) - y);
+        // One wider than the text's column is in the middle of the note.
+        let wide = d.room();
+        Some((if wide > b.right - b.left { ((page.left + page.right - wide) / 2.0).round() } else { x }, y))
     }
     /// A cell's place on the note, in points.
     pub fn cell_rect(&self, at: usize, row: usize, column: usize) -> Option<D2D_RECT_F> {

@@ -587,7 +587,7 @@ fn open_notes_come_back(g: &Rc<Gfx>) -> Done {
     use goby_win32::places::{self, Kept};
     let archived = r#","archivedAt":"2026-02-05T00:00:00Z""#;
     let f = Folder::new("back", vec![note(1, "one", ""), note(2, "two", SHUT), note(3, "three", archived), note(4, "", ""), note(5, "five", ""), note(6, "gone", &format!(r#","trashedAt":"{}""#, now()))]);
-    places::write(&id(5), &Kept { at: Some((100, 100)), size: (300.0, 300.0), pinned: false, collapsed: true });
+    places::write(&id(5), &Kept { at: Some((100, 100)), collapsed: true, ..(300.0, 300.0).into() });
     let key = |n: usize, k: &str| serde_json::from_str::<serde_json::Value>(&f.1.note(id(n)).unwrap_or("null".into())).unwrap()[k].clone();
     let start = || Home::hidden(f.1.clone(), g.clone(), Some(false), (980.0, 640.0));
     let close = |it: &std::cell::RefCell<Home>| { let all = it.borrow().open_notes(); for w in all { unsafe { SendMessageW(w, WM_CLOSE, None, None); } } };
@@ -762,7 +762,7 @@ mod ime;
 fn live_back(g: &Rc<Gfx>) -> std::result::Result<(String, String), Box<dyn std::error::Error>> {
     use goby_win32::places::{self, Kept};
     let f = Folder::new("live-back", vec![note(1, "one", ""), note(2, "two", ""), note(3, "three", "")]);
-    for n in 1..=3 { places::write(&id(n), &Kept { at: Some((100 + 330 * n as i32, 120)), size: (300.0, 300.0), pinned: false, collapsed: n != 2 }); }
+    for n in 1..=3 { places::write(&id(n), &Kept { at: Some((100 + 330 * n as i32, 120)), collapsed: n != 2, ..(300.0, 300.0).into() }); }
     let it = Home::hidden(f.1.clone(), g.clone(), Some(false), (980.0, 640.0))?;
     reopen(it, were_open(it));
     wait(900);

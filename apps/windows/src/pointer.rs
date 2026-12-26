@@ -1,14 +1,13 @@
 //! The mouse in a note's text, and its several cursors.
 use crate::chips::Clicked;
 use crate::draw::*;
-use crate::view::{Mods, View};
+use crate::view::{MARGIN, Mods, View};
 use crate::table::{Hit, Spot};
 use goby_core::editor::content::Content;
 use goby_core::editor::merged;
 use goby_core::editor::Input;
 use goby_core::parse::Span;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
-use windows::Win32::UI::Controls::EM_SCROLLCARET;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::Result;
@@ -85,7 +84,7 @@ impl View {
         let n = next.len();
         self.set_cursors(&next)?;
         if vertical && self.extra.len() + 1 == n { self.goals = goals; }
-        self.send(EM_SCROLLCARET, 0, 0);
+        self.show_caret();
         Ok(())
     }
 
@@ -127,6 +126,8 @@ impl View {
         self.close_list();
         self.answer_chosen = None;
         self.press = Press::None;
+        if let Some(n) = self.contents_row(x, y) { return self.go_to(self.headings[n].location as usize); }
+        if self.stuck_down(x, y, m.shift)? { return Ok(()); }
         // (From in a checklist, the note has no cursor of its own for Alt to add to.)
         let plain = Mods { alt: m.alt && self.inside.is_none(), ..m.clone() };
         if !self.is_cell && (self.table_down(x, y, clicks, m)? || self.checklist_down(x, y, clicks, m)?) { return Ok(()); }
@@ -140,7 +141,7 @@ impl View {
         let start = self.ed.content.start(k);
         let on = |r: Option<D2D_RECT_F>, much: f32| r.is_some_and(|r| x >= r.left - much && x < r.right + much && y >= r.top - much && y < r.bottom + much);
         let folded = self.folds.iter().any(|f| self.ed.content.line_of(f.0) == k);
-        let beside = x < self.bounds().left && self.dots(k).is_some_and(|r| y >= r.top - 6.0 && y < r.bottom + 6.0);
+        let beside = x < self.bounds().left && x >= self.bounds().left - MARGIN && self.dots(k).is_some_and(|r| y >= r.top - 6.0 && y < r.bottom + 6.0);
         if self.foldable.contains(&k) && (beside || (folded && on(self.dots(k), 3.0))) { return self.toggle_fold(k, m.shift); }
         if on(self.circle(k), 0.0) { return self.act(Input::ToggleChecked { nested: m.shift, at: Some(start) }); }
         if clicks == 1 && !m.shift && let Some(on) = self.clickable(x, y) { self.press = Press::Chip { on, from: (x, y) }; return Ok(()); }
@@ -242,7 +243,9 @@ impl View {
     }
     /// Passes the mouse on to RichEdit.
     fn mouse(&self, message: u32, x: f32, y: f32, down: bool, m: &Mods) {
-        let (x, y) = ((x * self.scale).round() as i32, (y * self.scale).round() as i32);
+        // (From out in a wide note's margins, the line beside it.)
+        let b = self.bounds();
+        let (x, y) = ((x.clamp(b.left - MARGIN, b.right + MARGIN) * self.scale).round() as i32, (y * self.scale).round() as i32);
         // MK_LBUTTON, MK_SHIFT, MK_CONTROL
         let keys = down as usize | (m.shift as usize) << 2 | (m.ctrl as usize) << 3;
         self.send(message, keys, ((y as u32) << 16 | (x as u32 & 0xFFFF)) as isize);
@@ -278,7 +281,7 @@ impl View {
         if let Some(is) = self.is_list_text(x, y) { return is; }
         let k = self.line_at(x, y);
         let on = |r: Option<D2D_RECT_F>| r.is_some_and(|r| x >= r.left && x < r.right && y >= r.top && y < r.bottom);
-        if self.clickable(x, y).is_some() { return false; }
+        if self.clickable(x, y).is_some() || self.contents_row(x, y).is_some() || self.stuck_at(y).is_some() { return false; }
         x >= self.bounds().left && self.list_hit(self.bounds(), x, y).is_none() && !on(self.circle(k)) && !on(self.cross(k))
             && !(self.folds.iter().any(|f| self.ed.content.line_of(f.0) == k) && on(self.dots(k)))
     }

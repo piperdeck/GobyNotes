@@ -1,4 +1,4 @@
-//! The checks of how a note's page looks: code.
+//! The checks of a note's page: code, sticky headings, reader layout, breaking out.
 //!   checks_page [NAME]      the checks, or the ones with NAME in their name
 //!   checks_page shots DIR   pictures
 //!   checks_page speed       typing in a long code block, in milliseconds a key
@@ -8,6 +8,7 @@ use goby_win32::{draw::*, prefs, window};
 use serde_json::json;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
+use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[path = "../checks_kit.rs"]
 #[macro_use]
@@ -70,6 +71,116 @@ fn blocks_have_their_looks(g: &Rc<Gfx>) -> Done {
     Ok(())
 }
 
+fn size(w: Window, wide: i32, high: i32) -> Done {
+    let h = w.borrow().handle;
+    unsafe { SetWindowPos(h, None, 0, 0, wide, high, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)?; }
+    Ok(())
+}
+/// The headings stuck: each one's line, and how far down the note's top it is.
+fn stuck(w: Window) -> Vec<(usize, i32)> { let mut w = w.borrow_mut(); let _ = w.picture(); let top = w.view.page().top; w.view.stuck().iter().map(|s| (s.line, (s.top - top).round() as i32)).collect() }
+/// Lines 0 (a level 1 heading), 10 (level 2), 20 (level 2), 30 (level 1), with text between, and a table under the last.
+fn headed() -> serde_json::Value {
+    let text = (0..80).map(|n| match n { 0 | 10 | 20 | 30 => format!("Heading {n}"), 35 => "\u{FFFC}".into(), _ => format!("line {n}") }).collect::<Vec<_>>().join("\n");
+    let at = |n: usize| wide(&text.split('\n').take(n).map(|l| format!("{l}\n")).collect::<String>()).len();
+    let line = |n: usize, level: usize| json!({"line": n, "style": "heading", "level": level});
+    json!({"text": text, "styles": [line(0, 1), line(10, 2), line(20, 2), line(30, 1)], "tables": [{"location": at(35), "frozenRows": 1, "cells": (0..30).map(|r| json!([format!("row {r}"), "b"])).collect::<Vec<_>>()}]})
+}
+
+fn headings_stick(g: &Rc<Gfx>) -> Done {
+    let w = note(headed(), g, false)?;
+    size(w, 460, 400)?;
+    let levels: Vec<usize> = { let w = w.borrow(); [0, 10, 20, 30].iter().map(|k| w.view.ed.content.lines[*k].heading()).collect() };
+    same!(levels, [1, 2, 2, 1], "the note's headings");
+    same!(stuck(w), [], "at the note's top");
+    let to = |line: usize, more: f32| { let w = w.borrow(); let v = &w.view; let y = v.top(v.ed.content.start(line)).unwrap() - v.page().top; v.scroll_by(y + more); };
+    to(5, 0.0);
+    same!(stuck(w), [(0, 0)], "in the first section");
+    to(15, 0.0);
+    let two = stuck(w);
+    yes!(two.len() == 2 && two[0] == (0, 0) && two[1].0 == 10 && two[1].1 > 10, "one under another: {two:?}");
+    // The next section's heading pushes the one before it up.
+    to(20, -(two[1].1 as f32) - 6.0);
+    let pushed = stuck(w);
+    yes!(pushed.len() == 2 && pushed[0] == (0, 0) && pushed[1].0 == 10 && pushed[1].1 < two[1].1, "pushed up: {pushed:?}, after {two:?}");
+    to(30, -10.0);
+    let all = stuck(w);
+    yes!(all.iter().all(|s| s.0 < 30) && all[0].1 < 0, "the first, on its way out: {all:?}");
+    // A table's frozen rows go under them.
+    to(35, 150.0);
+    same!(stuck(w).iter().map(|s| s.0).collect::<Vec<_>>(), [30], "over the table");
+    let (cell, foot) = { let w = w.borrow(); let v = &w.view; let at = *v.ed.content.objects.keys().next().unwrap(); (v.cell_rect(at, 0, 0).unwrap().top, v.stuck().last().map(|s| s.top + s.height).unwrap()) };
+    yes!(cell >= foot, "the frozen row is at {cell}, over the heading's end at {foot}");
+    // A click on one does nothing but at its chevron, which folds it where it is.
+    to(15, 0.0);
+    let (was, page) = { let _ = stuck(w); let w = w.borrow(); (w.view.ends(), w.view.page()) };
+    click(w, (page.left + 30.0, page.top + 8.0));
+    same!((w.borrow().view.ends(), stuck(w)), (was, two.clone()), "a click on it");
+    click(w, (page.left - 9.0, page.top + two[1].1 as f32 + 8.0));
+    let y = { let w = w.borrow(); let v = &w.view; (v.ed.content.lines[10].folded, v.top(v.ed.content.start(10)).unwrap() - v.page().top) };
+    yes!(y.0 && (y.1 - two[1].1 as f32).abs() <= 8.0, "folded in place: {y:?}, was at {}", two[1].1);
+    same!(stuck(w), [(0, 0)], "a folded one doesn't");
+    // The caret isn't left under them.
+    w.borrow_mut().view.toggle_fold(10, false)?;
+    to(18, 0.0);
+    let at = { let w = w.borrow(); w.view.ed.content.start(16) };
+    w.borrow_mut().view.set_cursors(&[(at, at)])?;
+    w.borrow().view.show_caret();
+    let _ = stuck(w);
+    let (caret, foot) = { let w = w.borrow(); (w.view.top(at).unwrap(), w.view.stuck().last().map_or(0.0, |s| s.top + s.height)) };
+    yes!(caret >= foot - 1.0, "the caret's at {caret}, under headings to {foot}");
+    prefs::set("stickyHeadings", json!(false));
+    window::settle();
+    let look = w.borrow().view.look;
+    w.borrow_mut().view.paint_with(Look { sticks: prefs::on("stickyHeadings"), ..look })?;
+    same!(stuck(w), [], "turned off");
+    Ok(())
+}
+
+fn wide_notes_have_a_column(g: &Rc<Gfx>) -> Done {
+    let mut n = headed();
+    n["tables"][0]["cells"] = json!([(0..12).map(|c| format!("a wide column {c}")).collect::<Vec<_>>()]);
+    let w = note(n, g, false)?;
+    let column = || { let w = w.borrow(); let b = w.view.shared.area.get(); ((b.right - b.left) as f32 / w.view.scale, w.view.contents_place().is_some()) };
+    size(w, 600, 500)?;
+    let narrow = column();
+    yes!(narrow.0 > 500.0 && !narrow.1, "a narrow note is filled: {narrow:?}");
+    size(w, 1300, 500)?;
+    let wide = column();
+    yes!((wide.0 - 680.0).abs() <= 1.0 && wide.1, "a wide one has a column, and its headings beside it: {wide:?}");
+    // The table's as wide as the note lets it be, in its middle.
+    let (left, right, page) = { let w = w.borrow(); let v = &w.view; let at = *v.ed.content.objects.keys().next().unwrap(); let x = v.table_place(at).unwrap().0; (x, x + v.tables[&at].room(), v.page()) };
+    yes!(right - left > 700.0 && ((left - page.left) - (page.right - right)).abs() <= 2.0, "the table's from {left} to {right}, in {} to {}", page.left, page.right);
+    // Choosing a heading goes to it.
+    let r = w.borrow().view.contents_place().unwrap();
+    click(w, (r.left + 20.0, r.top + 22.0 * 3.0 + 8.0));
+    let (line, now) = { let w = w.borrow(); (w.view.ed.content.line_of(w.view.ends().1), w.view.heading_at_middle()) };
+    same!((line, now), (30, Some(3)), "the heading clicked, and the one marked");
+    w.borrow_mut().command(window::Command::Contents)?;
+    yes!(w.borrow().kept.no_contents && !column().1, "hidden in this note");
+    prefs::set("readerLayout", json!(false));
+    size(w, 1301, 500)?;
+    yes!(column().0 > 1200.0, "turned off: {:?}", column());
+    Ok(())
+}
+
+fn breaking_out_makes_a_note(g: &Rc<Gfx>) -> Done {
+    let f = Folder::new("break-out", &[json!({"id": A, "formatVersion": 2, "text": "keep one two three", "bold": [{"location": 13, "length": 5}], "color": "blue"})]);
+    let w = f.open(g, A, false)?;
+    w.borrow_mut().command(window::Command::BreakOut)?;
+    same!(f.library.ids().len(), 1, "with nothing selected");
+    w.borrow_mut().view.set_cursors(&[(13, 18), (5, 8)])?;
+    w.borrow_mut().command(window::Command::BreakOut)?;
+    let id = f.library.ids().into_iter().find(|id| id != A).ok_or("no note was made")?;
+    let made: serde_json::Value = serde_json::from_str(&f.library.note(id.clone()).ok_or("it isn't there")?)?;
+    same!((&made["text"], &made["color"], &made["bold"]), (&json!("one\nthree"), &json!("yellow"), &json!([{"location": 4, "length": 5}])), "the new note");
+    let c = w.borrow().view.ed.content.to_note();
+    same!((&c["text"], &c["links"][0]["url"]), (&json!("keep  two \u{FFFC}"), &json!(goby_core::link_targets::address(&id, None))), "the one it came from");
+    w.borrow_mut().view.undo()?;
+    same!((&w.borrow().view.ed.content.to_note()["text"], f.library.ids().len()), (&json!("keep one two three"), 2), "undone: the new one stays");
+    done(w);
+    Ok(())
+}
+
 fn shots(g: &Rc<Gfx>, dir: &str) -> Done {
     std::fs::create_dir_all(dir)?;
     let code = "// Adds up what's there\nfn sum(all: &[u32]) -> u32 {\n\tlet mut out = 0;\n\tfor n in all { out += n; } // a long comment, which goes on past the end of its line\n\tprintln!(\"{out}\");\n\tout\n}\n";
@@ -77,6 +188,10 @@ fn shots(g: &Rc<Gfx>, dir: &str) -> Done {
     for dark in [false, true] {
         let w = note(json!({"text": format!("Some `inline code` here\n```rust\n{code}```\nThe end\n\u{FFFC}"), "tables": [{"location": 27 + wide(code).len() + 20, "cells": [["a `b c` d", "two"]]}]}), g, dark)?;
         save(g, &w.borrow_mut().picture()?, &format!(r"{dir}\code-{}.png", if dark { "dark" } else { "light" }))?;
+        let w = note(headed(), g, dark)?;
+        size(w, 1200, 460)?;
+        { let w = w.borrow(); let v = &w.view; v.scroll_by(v.top(v.ed.content.start(14)).unwrap() - v.page().top); }
+        save(g, &w.borrow_mut().picture()?, &format!(r"{dir}\reader-{}.png", if dark { "dark" } else { "light" }))?;
     }
     Ok(())
 }
@@ -104,6 +219,6 @@ fn speed(g: &Rc<Gfx>) -> Done {
 fn main() -> Done {
     let g = window::start()?;
     match &std::env::args().skip(1).collect::<Vec<_>>()[..] { [what, dir] if what == "shots" => return shots(&g, dir), [what] if what == "speed" => return speed(&g), _ => {} }
-    checks_kit::run(&g, "Goby-checks-page", &[("code_is_read", code_is_read), ("blocks_have_their_looks", blocks_have_their_looks)]);
+    checks_kit::run(&g, "Goby-checks-page", &[("code_is_read", code_is_read), ("blocks_have_their_looks", blocks_have_their_looks), ("headings_stick", headings_stick), ("wide_notes_have_a_column", wide_notes_have_a_column), ("breaking_out_makes_a_note", breaking_out_makes_a_note)]);
     Ok(())
 }

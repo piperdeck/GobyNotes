@@ -56,6 +56,7 @@ impl Settings {
             Row::new("Smart quotes").help("Straight quotation marks become curly ones as you type.").switch("smartQuotes", prefs::on("smartQuotes")),
             Row::new("Automatically create checklist widgets").help("Making a line a checklist, or pasting one, makes a checklist widget, which puts checked items away under Done.").switch("autoChecklistWidgets", prefs::on("autoChecklistWidgets")),
             Row::new("Number the lines of code blocks").switch("codeLineNumbers", prefs::on("codeLineNumbers")),
+            Row::new("Sticky headings").help("The headings of what's showing stay at the top of the note as it scrolls.").switch("stickyHeadings", prefs::on("stickyHeadings")),
             Row::new("Tab key").choice("tabTypesTab", "", vec!["Tab and Shift+Tab indent and outdent".into(), "Tab types a tab".into()], prefs::on("tabTypesTab") as usize),
         ]);
         out
@@ -74,7 +75,15 @@ impl Settings {
             Row::new("Text size").choice("defaultFontSize", "", self.sizes().iter().map(f32::to_string).collect(), self.sizes().iter().position(|s| *s == prefs::number("defaultFontSize")).unwrap_or(0)),
             Row::new("Color").with("defaultColor", "", Control::Choice { all: COLORS.iter().map(|c| (titled(c), Some(paper(c, dark)))).collect(), at: COLORS.iter().position(|c| *c == color).unwrap_or(0) }),
             Row::new("Size").number("newWidth", "Width", prefs::number("newWidth"), (120.0, 4000.0, 10.0)).said("×").number("newHeight", "Height", prefs::number("newHeight"), (120.0, 4000.0, 10.0)),
+            Row::heading("Reader layout"),
+            Row::new("Keep lines short in wide notes").help("The text keeps to a column in the middle of the note.").switch("readerLayout", prefs::on("readerLayout")),
         ]);
+        if prefs::on("readerLayout") {
+            out.extend([
+                Row::new("Maximum line length").inner().number("readerWidth", "Maximum line length", prefs::number("readerWidth"), (400.0, 1200.0, 20.0)),
+                Row::new("List the headings in the margin").inner().switch("readerContents", prefs::on("readerContents")),
+            ]);
+        }
         out
     }
     /// The sizes to choose from, with the one that's set (another device's may be in between).
@@ -183,6 +192,7 @@ impl Source for Settings {
             ("stampFormat", Value::At(n)) => prefs::set(id, prefs::STAMP_FORMATS[n].into()),
             (_, Value::At(n)) => prefs::set(id, n.checked_sub(1).map_or(json!(""), |n| self.fonts(id)[n].clone().into())),
             // (A size still being typed is set once it's one that can be.)
+            ("readerWidth", Value::Text(t)) => if let Some(n) = t.trim().parse::<f64>().ok().filter(|n| (400.0..=1200.0).contains(n)) { prefs::set(id, json!(n)); },
             ("newWidth" | "newHeight", Value::Text(t)) => if let Some(n) = t.trim().parse::<f64>().ok().filter(|n| (120.0..=4000.0).contains(n)) { prefs::set(id, json!(n)); },
             ("widgetCharacter", Value::Text(t)) => if let Some(c) = t.chars().last().map(String::from).filter(|c| prefs::is_widget_character(c)) { prefs::set(id, c.into()); },
             (_, Value::Text(t)) => prefs::set(id, t.into()),
