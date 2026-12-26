@@ -2,7 +2,7 @@
 
 **Goal:** a release reaches every tester without them having to do anything. Each app updates through its platform's own channel, and an app the server has left behind says so and offers the update. This has to be done **before the first beta tester**: an updater only reaches people whose installed build already has one, so anyone who installs earlier has to reinstall by hand.
 
-**State (2026-12-23):** the Mac's part (steps 2–3 and 6) is done; 0.8, 0.8.1 and 0.9 were released through it. What's left there is the end-to-end test: watch a copy installed from a release update itself to the next (0.9 is the first a 0.8.x tester can be offered). On Android (2026-12-26), 0.10 is the first release cut for Play and its bundle is built, but nothing is uploaded yet. Step 5 isn't started. Step 5 matters now: 0.9 is protocol 3, so a device still on 0.8 just shows a sync error until it's updated.
+**State (2026-12-23):** the Mac's part (steps 2–3 and 6) is done; 0.8, 0.8.1, 0.9 and 0.10.1 were released through it. What's left there is the end-to-end test: watch a copy installed from a release update itself to the next (0.9 is the first a 0.8.x tester can be offered). On Android (2026-12-26), 0.10.1 is the first build meant for Play and its bundle is built, but nothing is uploaded yet. Step 5 isn't started. Step 5 matters now: 0.9 is protocol 3, so a device still on 0.8 just shows a sync error until it's updated.
 
 ## Where things stand
 
@@ -65,3 +65,4 @@ Steps 2–3 and 4 don't depend on each other. Once step 1's accounts exist, eith
 - 2026-12-23 — State: the Mac has released 0.8, 0.8.1 and 0.9 through Sparkle; the end-to-end test can be done with 0.8.x testers, and step 5 matters now that 0.9 cuts 0.8 off.
 - 2026-12-25 — Step 4's build: release signing with the upload key, `versionCode` from the version (two digits a part), debug builds as Goby Testing beside the Play copy. Nothing uploaded yet.
 - 2026-12-26 — 0.10 cut, the first release for Play. Its bundle (`versionCode` 1000) is built and its release build tried on the emulator; not uploaded yet. 0.10 is protocol 4, so the server and every device move to it together.
+- 2026-12-26 — 0.10.1 for the Mac (released through Sparkle) and Android (its bundle, `versionCode` 1001, replaces 0.10's for the first upload), with the fixes of `cross-platform/various/improvements`. The server is on 0.10.
