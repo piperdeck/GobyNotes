@@ -64,10 +64,11 @@ impl Shared {
     }
 }
 
-pub fn send(to: &ITextServices2, message: u32, w: usize, l: isize) -> (HRESULT, LRESULT) {
+/// Whether RichEdit did something with it, and its answer.
+pub fn send(to: &ITextServices2, message: u32, w: usize, l: isize) -> (bool, LRESULT) {
     let mut out = LRESULT(0);
     let how = unsafe { (Interface::vtable(to).base__.TxSendMessage)(to.as_raw(), message, WPARAM(w), LPARAM(l), &mut out) };
-    (how, out)
+    (how == S_OK, out)
 }
 
 /// Draws RichEdit in its `area`. It lays text out in the screen's pixels, but draws it in the target's units, so the two

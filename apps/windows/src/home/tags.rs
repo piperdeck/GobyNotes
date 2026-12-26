@@ -201,7 +201,7 @@ impl Home {
         let outside = !inside(&self.prompt_box(), at);
         let around = inside(&rect(text.left - 10.0, text.top - 8.0, text.right + 10.0, text.bottom + 8.0), at);
         let field = &mut self.prompt.as_mut()?.field;
-        let pass = |f: &mut Field| { f.lit = true; let (how, out) = f.send(message, w.0, l.0); (how == S_OK).then_some(out) };
+        let pass = |f: &mut Field| { f.lit = true; let (how, out) = f.send(message, w.0, l.0); how.then_some(out) };
         let out = match message {
             WM_KEYDOWN => {
                 if let Some(accent) = window::waiting(self.handle, VIRTUAL_KEY(w.0 as u16), &mods) { field.send(WM_CHAR, accent as usize, 0); }

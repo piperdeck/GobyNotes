@@ -244,8 +244,8 @@ fn everything_has_the_keyboard(g: &Rc<Gfx>) -> Done {
     let f = Folder::new("tab", few());
     let h = &mut home(&f, g, false)?;
     let mut seen = vec![];
-    for _ in 0..7 { h.key(VK_TAB, &NONE); seen.push(h.focus.clone()); }
-    same!(seen, [Part::Place(Place::Active), Part::TagSort, Part::Search, Part::Sort, Part::Layout, Part::New, Part::List], "Tab");
+    for _ in 0..8 { h.key(VK_TAB, &NONE); seen.push(h.focus.clone()); }
+    same!(seen, [Part::Settings, Part::Place(Place::Active), Part::TagSort, Part::Search, Part::Sort, Part::Layout, Part::New, Part::List], "Tab");
     h.key(VK_TAB, &SHIFT);
     same!(h.focus, Part::New, "Shift+Tab");
     h.focus_on(Part::Place(Place::Active));

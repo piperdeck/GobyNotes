@@ -150,7 +150,7 @@ impl View {
         Ok(v)
     }
 
-    pub fn send(&self, message: u32, w: usize, l: isize) -> (HRESULT, LRESULT) { crate::host::send(&self.services, message, w, l) }
+    pub fn send(&self, message: u32, w: usize, l: isize) -> (bool, LRESULT) { crate::host::send(&self.services, message, w, l) }
 
     fn range(&self, a: usize, b: usize) -> Result<ITextRange2> { unsafe { self.doc.Range2(a as i32, b as i32) } }
 
@@ -719,7 +719,7 @@ impl View {
         // (It doesn't tell of everything it changes.)
         if message == WM_IME_ENDCOMPOSITION { self.shared.strayed.set(true); }
         let (how, out) = self.send(message, w.0, l.0);
-        Ok((how == S_OK).then_some(out))
+        Ok(how.then_some(out))
     }
 
     pub fn automation(&self) -> Result<IRawElementProviderSimple> { crate::access::root(self.shared.window.get(), &self.services, true) }

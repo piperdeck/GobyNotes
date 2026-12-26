@@ -73,7 +73,8 @@ fn stamps_are_written_in_every_format(_: &Rc<Gfx>) -> Done {
 fn every_section_has_room(g: &Rc<Gfx>) -> Done {
     for width in [560.0, 760.0, 1200.0] {
         let f = form(g, settings::source(g)?, (width, 500.0), false)?;
-        for section in 0..f.borrow().sections().len() {
+        let sections = f.borrow().sections().len();
+        for section in 0..sections {
             f.borrow_mut().go(section);
             let f = f.borrow();
             let mut bottom = 0.0;

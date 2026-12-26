@@ -700,7 +700,7 @@ impl NoteWindow {
             WM_IME_STARTCOMPOSITION..=WM_IME_KEYLAST | WM_IME_SETCONTEXT..=WM_IME_KEYUP if self.link.is_some() => {
                 let (how, out) = self.link.as_ref().unwrap().send(message, w.0, l.0);
                 self.redraw();
-                (how == S_OK).then_some(out)
+                how.then_some(out)
             }
             WM_IME_STARTCOMPOSITION..=WM_IME_KEYLAST | WM_IME_SETCONTEXT..=WM_IME_KEYUP => { let out = self.view.message(message, w, l)?; self.redraw(); out }
             WM_SETFOCUS | WM_KILLFOCUS => {

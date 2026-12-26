@@ -9,7 +9,7 @@ use windows::Win32::UI::Controls::RichEdit::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
 
-pub struct Field { services: ITextServices2, _host: ITextHost2, shared: Rc<Shared>, pub focused: bool, pub lit: bool }
+pub struct Field { services: ITextServices2, _host: ITextHost2, shared: Rc<Shared>, scale: f32, pub focused: bool, pub lit: bool }
 
 impl Field {
     /// `area` in pixels.
@@ -21,10 +21,11 @@ impl Field {
         shared.selected.set(crate::draw::bgr(selected));
         let (services, host) = services(shared.clone())?;
         unsafe { services.OnTxInPlaceActivate(&mut { area })?; services.OnTxUIActivate()?; }
-        zoom(&services, scale);
-        Ok(Field { services, _host: host, shared, focused: false, lit: true })
+        let field = Field { services, _host: host, shared, scale, focused: false, lit: true };
+        field.place(area)?;
+        Ok(field)
     }
-    pub fn send(&self, message: u32, w: usize, l: isize) -> (HRESULT, LRESULT) { send(&self.services, message, w, l) }
+    pub fn send(&self, message: u32, w: usize, l: isize) -> (bool, LRESULT) { send(&self.services, message, w, l) }
     pub fn text(&self) -> String {
         let mut out = vec![0u16; self.send(WM_GETTEXTLENGTH, 0, 0).1.0 as usize + 1];
         let n = self.send(WM_GETTEXT, out.len(), out.as_mut_ptr() as isize).1.0 as usize;
@@ -37,7 +38,10 @@ impl Field {
     pub fn place(&self, area: RECT) -> Result<()> {
         self.shared.area.set(area);
         let bits = TXTBIT_CLIENTRECTCHANGE | TXTBIT_EXTENTCHANGE;
-        unsafe { self.services.OnTxPropertyBitsChange(bits, bits) }
+        unsafe { self.services.OnTxPropertyBitsChange(bits, bits)?; }
+        // (It forgets this while it has no room.)
+        zoom(&self.services, self.scale);
+        Ok(())
     }
     /// For a password: what's typed doesn't show, and can't be copied.
     pub fn hide(&self) { self.shared.secret.set(true); unsafe { let _ = self.services.OnTxPropertyBitsChange(TXTBIT_USEPASSWORD, TXTBIT_USEPASSWORD); } }

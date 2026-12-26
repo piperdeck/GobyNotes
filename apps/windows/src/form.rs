@@ -411,7 +411,7 @@ impl Form {
         let after = b.field.text();
         if after != before { self.act(&id, Value::Text(after)); }
         self.redraw();
-        (how == S_OK).then_some(out)
+        how.then_some(out)
     }
     fn typing(&self) -> bool { matches!(&self.focus, Some(Spot::Part(id)) if self.boxes.contains_key(id)) }
 
