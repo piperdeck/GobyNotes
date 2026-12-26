@@ -32,7 +32,6 @@ struct ShareView: View {
     @State private var suggestions: [ServerAPI.Profile] = []
     @State private var newRole = "editor"
     @State private var problem: String?
-    @State private var loaded = false
 
     private var isOwner: Bool { session.notes[note]?.role == "owner" }
 
@@ -54,7 +53,8 @@ struct ShareView: View {
         }
         .padding()
         .frame(minWidth: 340, minHeight: 240)
-        .task { await load() }
+        // Again once the note reaches the server, if it hadn't when the panel opened.
+        .task(id: session.notes[note] != nil) { await load() }
     }
 
     private var addField: some View {

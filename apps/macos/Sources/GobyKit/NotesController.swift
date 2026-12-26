@@ -12,6 +12,7 @@ public final class NotesController {
     private var peersWatch: AnyCancellable?
     private var notesWatch: AnyCancellable?
     private var settingsWatch: NSObjectProtocol?
+    private var storeWatch: NSObjectProtocol?
     /// The synced settings as last sent or taken, to send only what changes (`format/Settings.md`).
     private var lastSettings: [String: Any] = [:]
     private var applyingSettings = false
@@ -19,7 +20,13 @@ public final class NotesController {
     public init(store: NoteStore) {
         self.store = store
         NoteTextView.noteLinks = self
+        storeWatch = NotificationCenter.default.addObserver(forName: .noteStoreDidChange, object: store, queue: nil) { [weak self] n in
+            guard let id = n.userInfo?["id"] as? UUID, n.userInfo?["fromCore"] as? Bool == true else { return }
+            self?.closeIfDeleted(id)
+        }
     }
+
+    deinit { if let storeWatch { NotificationCenter.default.removeObserver(storeWatch) } }
 
     public var hasOpenNotes: Bool { !controllers.isEmpty }
 
@@ -255,9 +262,7 @@ public final class NotesController {
 
     func deletePermanently(_ ids: [UUID]) {
         for id in ids {
-            _ = controllers[id]?.finalNote() // cancels a pending autosave, which would write the note back
-            controllers[id]?.window?.close()
-            controllers[id] = nil
+            if let controller = controllers[id] { closeWithoutSaving(controller) }
             store.delete(id)
         }
     }
@@ -463,13 +468,23 @@ extension NotesController: SyncSessionDelegate {
             if note.state == .windowed || (note.isArchived && controller.note.isArchived) {
                 controller.receive(note)
             } else {
-                controllers[note.id] = nil
-                _ = controller.finalNote()  // cancels a pending autosave, which would write the old note back
-                controller.window?.close()
+                closeWithoutSaving(controller)
             }
         } else if note.state == .windowed {
             show(note, makeKey: false)
         }
+    }
+
+    /// A note deleted on another device: its window goes too.
+    private func closeIfDeleted(_ id: UUID) {
+        guard store.note(id) == nil, let controller = controllers[id] else { return }
+        closeWithoutSaving(controller)
+    }
+
+    private func closeWithoutSaving(_ controller: NoteWindowController) {
+        controllers[controller.note.id] = nil
+        _ = controller.finalNote()  // cancels a pending autosave, which would write the note back
+        controller.window?.close()
     }
 
     public func syncedSettings() -> String { SyncedSettings.string(SyncedSettings.json()) }

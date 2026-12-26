@@ -231,6 +231,8 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
                                                name: .noteStoreDidChange, object: store)
         NotificationCenter.default.addObserver(self, selector: #selector(storeChanged(_:)),
                                                name: .tagColorsDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(imageArrived(_:)),
+                                               name: .noteImageDidArrive, object: nil)
         reload()
         sectionTable.selectRowIndexes([section.rawValue], byExtendingSelection: false)
     }
@@ -703,7 +705,7 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
         case .grid:
             layout.sectionInset = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
             layout.minimumInteritemSpacing = 16
-            layout.minimumLineSpacing = 00
+            layout.minimumLineSpacing = 0
         case .list:
             layout.sectionInset = NSEdgeInsets(top: 8, left: 12, bottom: 12, right: 12)
             layout.minimumInteritemSpacing = 0
@@ -832,6 +834,15 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
             self?.reloadPending = false
             self?.reload()
         }
+    }
+
+    /// An image's file came through sync: the notes with it are drawn again, with it.
+    @objc private func imageArrived(_ notification: Notification) {
+        guard let file = notification.object as? String else { return }
+        let notes = store.notes.values.filter { $0.imageFiles.contains(file) }
+        guard !notes.isEmpty else { return }
+        notes.forEach { NotePreviewRenderer.shared.forget($0.id) }
+        storeChanged(notification)
     }
 
     func reload() {
@@ -1062,12 +1073,13 @@ final class AllNotesWindowController: NSWindowController, NSWindowDelegate, NSTo
         }
     }
 
-    /// ⌘E: one note to a file, several into a folder, named by their titles.
+    /// Share…: who the note is shared with, through Goby Server.
     @objc func shareNote(_ sender: Any?) {
         guard let note = targetNotes.first else { return NSSound.beep() }
         MainActor.assumeIsolated { SharePanel.show(note: note.id, title: note.title) }
     }
 
+    /// ⌘E: one note to a file, several into a folder, named by their titles.
     @objc func exportNote(_ sender: Any?) {
         let targets = targetNotes
         guard !targets.isEmpty else { return NSSound.beep() }
@@ -2135,6 +2147,11 @@ final class NotePreviewRenderer {
 
     private func key(_ note: Note, dark: Bool) -> String {
         "\(note.id)|\(TagColors.version)|\(note.modifiedAt.timeIntervalSinceReferenceDate)|\(note.color.rawValue)|\(note.font.rawValue)|\(note.fontSize)|\(note.text.hashValue)|\(dark)"
+    }
+
+    /// Drops a note's pictures, for a change its key doesn't show.
+    func forget(_ note: UUID) {
+        for dark in [true, false] { previews.removeObject(forKey: "\(note)|\(dark)" as NSString) }
     }
 
     func image(of note: Note, appearance: NSAppearance) -> NSImage? {

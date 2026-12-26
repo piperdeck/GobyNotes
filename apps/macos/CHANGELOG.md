@@ -13,6 +13,11 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 - An edit made the moment a note first arrived from another device could wait to reach the others until the note changed again.
 - Someone who'd just closed a note, or paused syncing it, could still be shown as being in it.
+- A note deleted on another device kept its window open here, and editing it could bring it back.
+- All Notes kept showing a note without its image when the image arrived after the note.
+- The Share panel didn't list anyone if the note reached the server while the panel was open.
+- Signing out while Goby was still connecting could leave the old account's sync status showing.
+- A person's photo that failed to load wasn't tried again until Goby was reopened.
 
 ### Tweaks
 
