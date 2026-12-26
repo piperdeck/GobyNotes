@@ -369,7 +369,7 @@ class ChecklistView(val span: ObjectSpan, val note: NoteEditText, editor: NoteEd
             val cy = height / 2f
             canvas.drawText("Done  $count", margin.toFloat() + density * 4, cy - (label.ascent() + label.descent()) / 2, label)
             muted.apply { style = Paint.Style.STROKE; strokeWidth = density * 2; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
-            NoteEditText.drawChevron(canvas, density * 14, cy, density, folded, muted)
+            drawChevron(canvas, density * 14, cy, density, folded, muted)
         }
     }
 }

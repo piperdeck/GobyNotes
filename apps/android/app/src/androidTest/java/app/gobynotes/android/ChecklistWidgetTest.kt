@@ -8,6 +8,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.gobynotes.android.editor.ChecklistView
 import app.gobynotes.android.editor.NoteEditText
+import app.gobynotes.android.editor.boxAt
 import app.gobynotes.android.editor.NoteScroller
 import app.gobynotes.android.editor.ObjectSpan
 import app.gobynotes.android.format.Note

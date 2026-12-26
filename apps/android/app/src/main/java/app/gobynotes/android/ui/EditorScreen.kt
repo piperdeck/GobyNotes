@@ -123,6 +123,8 @@ import app.gobynotes.android.editor.NoteContent
 import app.gobynotes.android.editor.NoteEditText
 import app.gobynotes.android.editor.NoteScroller
 import app.gobynotes.android.editor.ObjectSpan
+import app.gobynotes.android.editor.RemoteCursor
+import app.gobynotes.android.editor.checkClipboard
 import app.gobynotes.android.format.Macro
 import app.gobynotes.android.format.keptOffset
 import app.gobynotes.android.format.Markdown
@@ -276,7 +278,7 @@ fun EditorScreen(id: String, back: () -> Unit, open: (String) -> Unit) {
         fun at(i: UInt) = keptOffset(synced, now, i.toInt())
         editor.remoteCursors = peers.flatMap { p ->
             val color = runCatching { android.graphics.Color.parseColor(p.user.color) }.getOrDefault(android.graphics.Color.GRAY)
-            p.ranges.map { r -> at(r.location).let { a -> NoteEditText.RemoteCursor(a, at(r.location + r.length) - a, color) } }
+            p.ranges.map { r -> at(r.location).let { a -> RemoteCursor(a, at(r.location + r.length) - a, color) } }
         }
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle

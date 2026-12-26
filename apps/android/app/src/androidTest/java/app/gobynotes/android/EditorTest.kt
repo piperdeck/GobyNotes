@@ -5,6 +5,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.gobynotes.android.editor.NoteContent
 import app.gobynotes.android.editor.NoteEditText
+import app.gobynotes.android.editor.StickyHeading
+import app.gobynotes.android.editor.stickyHeadingsNow
+import app.gobynotes.android.editor.writeCopied
 import app.gobynotes.android.format.Note
 import app.gobynotes.android.format.NumberedLists
 import app.gobynotes.android.format.int
@@ -323,7 +326,7 @@ class EditorTest {
             val l = e.layout!!
             fun top(i: Int) = l.getLineTop(l.getLineForOffset(i)) + e.totalPaddingTop
             val b = s.indexOf("\nB\n") + 1; val c = s.indexOf("\nC\n") + 1
-            fun stuck(y: Int): List<NoteEditText.Sticky> { e.scrollTo(0, y); return e.stickyHeadingsNow() }
+            fun stuck(y: Int): List<StickyHeading> { e.scrollTo(0, y); return e.stickyHeadingsNow() }
 
             assertTrue(stuck(0).isEmpty())
             assertEquals(listOf(0), stuck((top(0) + top(b)) / 2).map { it.start })
