@@ -1,6 +1,10 @@
 package app.gobynotes.android
 
+import android.graphics.Bitmap
 import android.text.Spanned
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.gobynotes.android.editor.NoteContent
@@ -10,6 +14,8 @@ import app.gobynotes.android.editor.stickyHeadingsNow
 import app.gobynotes.android.editor.writeCopied
 import app.gobynotes.android.format.Note
 import app.gobynotes.android.format.NumberedLists
+import app.gobynotes.android.format.Obj
+import app.gobynotes.android.format.double
 import app.gobynotes.android.format.int
 import app.gobynotes.android.format.bool
 import app.gobynotes.android.format.str
@@ -311,6 +317,55 @@ class EditorTest {
             e.toggleCode()
             assertTrue(e.text.toString().startsWith("```\nTitle\n```\n```\ncode"))
             assertEquals(emptyList<Pair<Int, String>>(), styles(e))
+        }
+    }
+
+    /** Dragging the handle of the image beside the caret sets its width when the finger lifts; dragged past the edge, it fills the note. */
+    @Test fun draggingAnImagesHandleResizesIt() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val e = editor(Note.new())
+            e.layoutParams = android.view.ViewGroup.LayoutParams(1080, 1500)
+            e.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1500, View.MeasureSpec.EXACTLY))
+            e.layout(0, 0, 1080, 1500)
+            Library.shared.imageFile("resized.png").apply { parentFile?.mkdirs() }.outputStream().use {
+                Bitmap.createBitmap(200, 100, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) }
+            val span = e.insertObject(Obj.Image(JsonObject(mapOf("file" to JsonPrimitive("resized.png"), "maxWidth" to JsonPrimitive(100)))))!!
+            val at = e.text!!.getSpanStart(span)
+            val density = context.resources.displayMetrics.density
+            fun drag(from: Float, to: Float) {
+                e.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1500, View.MeasureSpec.EXACTLY))
+                e.layout(0, 0, 1080, 1500)
+                e.setSelection(at)
+                val left = e.totalPaddingLeft + e.layout!!.getPrimaryHorizontal(at)
+                val y = (e.totalPaddingTop + e.layout!!.getLineBaseline(e.layout!!.getLineForOffset(at))).toFloat()
+                for ((action, x) in listOf(MotionEvent.ACTION_DOWN to from, MotionEvent.ACTION_MOVE to to, MotionEvent.ACTION_UP to to))
+                    MotionEvent.obtain(0, 0, action, left + x * density, y, 0).let { e.onTouchEvent(it); it.recycle() }
+            }
+            drag(100f, 150f)
+            assertEquals(150.0, span.obj.json.double("maxWidth")!!, 1.0)
+            drag(150f, 5000f)
+            assertEquals(null, span.obj.json["maxWidth"])
+            Library.shared.imageFile("resized.png").delete()
+        }
+    }
+
+    /** Ctrl's shortcuts do what the Mac's ⌘ ones do, and nothing in a note that's read only. */
+    @Test fun ctrlShortcuts() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val e = editor(note("one\ntwo"))
+            fun ctrl(key: Int, more: Int = 0) = e.onKeyShortcut(key, KeyEvent(0, 0, KeyEvent.ACTION_DOWN, key, 0, KeyEvent.META_CTRL_ON or more))
+            e.setSelection(0, 3)
+            assertTrue(ctrl(KeyEvent.KEYCODE_B))
+            assertTrue(e.isOn("bold"))
+            assertTrue(ctrl(KeyEvent.KEYCODE_2, KeyEvent.META_ALT_ON))
+            assertEquals(listOf(0 to "heading2"), styles(e))
+            ctrl(KeyEvent.KEYCODE_Z); ctrl(KeyEvent.KEYCODE_Z)
+            assertTrue(styles(e).isEmpty() && !e.isOn("bold"))
+            ctrl(KeyEvent.KEYCODE_Z, KeyEvent.META_SHIFT_ON)
+            assertTrue(e.isOn("bold"))
+            e.readOnly = true
+            ctrl(KeyEvent.KEYCODE_B)
+            assertTrue(e.isOn("bold"))
         }
     }
 
