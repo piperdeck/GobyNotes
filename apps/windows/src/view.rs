@@ -794,7 +794,7 @@ impl View {
         Some(self.ed.copy(&all, note.get("id").and_then(|i| i.as_str()).unwrap_or(""), &stamps::written, &|id| crate::links::library()?.summary(id.into()).map(|s| s.title)))
     }
     /// What another app copied with its formatting; `text`, the same without.
-    pub fn paste_rich(&mut self, note: Note, text: Option<String>) -> Result<()> {
+    pub fn paste_rich(&mut self, note: goby_core::note::Note, text: Option<String>) -> Result<()> {
         if (self.chosen.is_some() || (self.cell.is_some() && !self.several())) && let Some(cells) = self.ed.pasted_cells(note.clone(), true) { return self.put_cells(cells); }
         // (Into code, exactly as it is.)
         let v = self.inner().unwrap_or(self);
