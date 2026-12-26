@@ -76,14 +76,19 @@ impl App {
     /// Checks a username and password, and that neither they nor this address have been wrong too often.
     pub async fn check_password(&self, username: &str, password: &str, address: &str) -> Result<User, NotSignedIn> {
         let key = username.to_lowercase();
+        let allowed = |server: &mut Server| match server.failures_by_username.wait(&key).max(server.failures_by_address.wait(address)) {
+            0 => Ok(()),
+            wait => Err(NotSignedIn::Wait(wait)),
+        };
         let stored = {
             let mut server = self.server();
-            let wait = server.failures_by_username.wait(&key).max(server.failures_by_address.wait(address));
-            if wait > 0 { return Err(NotSignedIn::Wait(wait)); }
+            allowed(&mut server)?;
             server.store.user_named(username)?.map(|u| u.password)
         };
         let right = passwords::verify(password, stored.as_deref()).await;
         let mut server = self.server();
+        // Again, or many guesses sent at once would all be answered before the first counted.
+        allowed(&mut server)?;
         // As they are now: they may have been deleted, or their password reset, while it was checked.
         let user = server.store.user_named(username)?.filter(|u| right && stored.as_ref() == Some(&u.password));
         let Some(user) = user else {
@@ -112,13 +117,13 @@ impl Server {
 
     /// A device's `/api/ws`, now open: its number, or none if it's been signed out since it asked.
     pub fn open_sync(&mut self, token: &str, outbox: Outbox) -> Option<u32> {
-        let device = self.store.device_with_token(token).ok()??;
+        let device = self.signed_in(token).ok()??.device;
         Some(self.sync.open(&device, outbox))
     }
 
     /// A device's `/api/live`, now open, and greeted with its user's profile.
     pub fn open_live(&mut self, token: &str, outbox: Outbox) -> Option<(Device, u32)> {
-        let device = self.store.device_with_token(token).ok()??;
+        let device = self.signed_in(token).ok()??.device;
         let mut hello = self.who(&device).ok()??;
         hello["type"] = "hello".into();
         outbox.send(hello.to_string());

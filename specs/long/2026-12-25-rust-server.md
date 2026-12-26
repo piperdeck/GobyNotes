@@ -28,5 +28,6 @@ CHECKS
 ## Bugs found in the Node server, fixed in both unless said
 
 - A deleted user's note going to someone who could only look at it: their devices couldn't change it until they reconnected.
+- The limit on password guesses was checked only before each guess, so many sent at once all got an answer; and `POST /api/password` counted wrong guesses but never refused any.
 - `backup` to a folder that doesn't exist failed, though the admin panel suggests one.
 - *Rust only:* `export` failed on an upgraded note's folds; a change that couldn't be stored stayed in memory and was lost at the next restart; a backup could stop at half a file.

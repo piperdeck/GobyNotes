@@ -72,16 +72,20 @@ fn too_many_attempts(seconds: u64) -> HttpError {
     HttpError::new(StatusCode::TOO_MANY_REQUESTS, "too_many_attempts", "Too many attempts. Try again in a few minutes.").with("retryAfter", seconds)
 }
 
+fn refused(why: NotSignedIn, wrong: &str) -> HttpError {
+    match why {
+        NotSignedIn::Wait(seconds) => too_many_attempts(seconds),
+        NotSignedIn::Wrong => HttpError::new(StatusCode::UNAUTHORIZED, "wrong_password", wrong),
+        NotSignedIn::Failed(e) => e.into(),
+    }
+}
+
 async fn sign_in(State(app): State<Shared>, Extension(origin): Extension<Origin>, request: Request) -> Result {
     let body = json_body(request, JSON_LIMIT).await?;
     let username = text(&body, "username", 40)?;
     let device = new_device(&body)?;
     let password = body.get("password").and_then(Json::as_str).unwrap_or("");
-    let user = app.check_password(username, password, &origin.address).await.map_err(|e| match e {
-        NotSignedIn::Wait(seconds) => too_many_attempts(seconds),
-        NotSignedIn::Wrong => HttpError::new(StatusCode::UNAUTHORIZED, "wrong_password", "The username or password is wrong."),
-        NotSignedIn::Failed(e) => e.into(),
-    })?;
+    let user = app.check_password(username, password, &origin.address).await.map_err(|e| refused(e, "The username or password is wrong."))?;
     if user.is_locked() { return Err(HttpError::new(StatusCode::FORBIDDEN, "locked", "This account is locked.").with("until", user.locked_until)); }
     Ok(reply(StatusCode::CREATED, signed_in(&app, &app.server(), user.id, &device)?))
 }
@@ -159,13 +163,10 @@ fn image_type(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") { Some("image/png") } else if bytes.starts_with(b"\xff\xd8\xff") { Some("image/jpeg") } else { None }
 }
 
-async fn change_password(State(app): State<Shared>, AnySignedIn(Signed { user, .. }): AnySignedIn, request: Request) -> Result {
+async fn change_password(State(app): State<Shared>, AnySignedIn(Signed { user, .. }): AnySignedIn, Extension(origin): Extension<Origin>, request: Request) -> Result {
     let body = json_body(request, JSON_LIMIT).await?;
     let field = |name| body.get(name).and_then(Json::as_str).unwrap_or("");
-    if !passwords::verify(field("current"), Some(&user.password)).await {
-        app.server().failures_by_username.fail(&user.username.to_lowercase());
-        return Err(HttpError::new(StatusCode::UNAUTHORIZED, "wrong_password", "The current password is wrong."));
-    }
+    let user = app.check_password(&user.username, field("current"), &origin.address).await.map_err(|e| refused(e, "The current password is wrong."))?;
     if let Some(problem) = passwords::password_problem(field("new")) { return Err(HttpError::bad_request(problem)); }
     let hash = passwords::hash(field("new")).await;
     let server = app.server();

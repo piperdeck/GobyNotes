@@ -18,6 +18,19 @@ async fn wrong_passwords_are_refused_and_then_limited() {
 }
 
 #[tokio::test]
+async fn guesses_sent_at_once_or_from_a_signed_in_device_are_limited_too() {
+    let server = Server::start().await;
+    let ann = server.account("ann").await;
+    let guesses = futures::future::join_all((0..20).map(|_| server.try_sign_in("ann", "wrong-password"))).await;
+    assert_eq!(guesses.iter().filter(|r| r.error() == "wrong_password").count(), 5);
+    let bea = server.account("bea").await;
+    let change = |current: String| server.call("POST", "/api/password", &bea.token, json!({ "current": current, "new": "another-password" }));
+    for _ in 0..5 { assert_eq!(change("wrong-password".into()).await.error(), "wrong_password"); }
+    assert_eq!(change(bea.password.clone()).await.error(), "too_many_attempts");
+    assert_eq!(server.get("/api/me", &ann.token).await.status, 200, "devices already signed in go on");
+}
+
+#[tokio::test]
 async fn signing_in_works_whatever_the_names_case() {
     let server = Server::start().await;
     let ann = server.account("Ann").await;

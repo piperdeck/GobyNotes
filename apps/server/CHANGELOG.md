@@ -12,6 +12,7 @@ Goby Server (called Stickler Server until 2026-12-21) shares its version line wi
 ### Bugs
 
 - When a deleted user's note goes to someone who could only look at it, their devices can change it at once, not only after reconnecting.
+- Guessing passwords is limited when many guesses are sent at once, and when changing a password from a signed-in device.
 - `goby-server backup /data/backups/goby.tar`, as the admin panel suggests, works on a server without a `backups` folder, and a backup that's interrupted never leaves half a file under that name.
 - `goby-server export` no longer fails on a note with folds from before it was moved to a newer format.
 - A change that can't be stored (a full disk) is sent again by the device that made it, rather than lost when the server restarts.
