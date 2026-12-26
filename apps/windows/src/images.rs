@@ -235,12 +235,14 @@ fn svg(wic: &IWICImagingFactory, bytes: &[u8], longest: u32) -> Result<Decoded> 
 /// too big to keep whole. Read those files' own frames, and decode a GIF's as they show, when someone misses it.
 fn gif(wic: &IWICImagingFactory, all: &IWICBitmapDecoder, longest: u32) -> Result<Decoded> {
     unsafe {
-        let number = |m: &IWICMetadataQueryReader, name: PCWSTR| -> Option<u32> { let mut v = Default::default(); m.GetMetadataByName(name, &mut v).ok()?; u16::try_from(&v).map(u32::from).or_else(|_| u8::try_from(&v).map(u32::from)).ok() };
+        let number = |m: &IWICMetadataQueryReader, name: PCWSTR| -> Option<u32> { let mut v = Default::default(); m.GetMetadataByName(name, &mut v).ok()?; u32::try_from(&v).ok() };
         let whole = all.GetMetadataQueryReader()?;
         let (w, h) = (number(&whole, w!("/logscrdesc/Width")).ok_or(E_FAIL)?, number(&whole, w!("/logscrdesc/Height")).ok_or(E_FAIL)?);
         let count = all.GetFrameCount()?;
         let by = (longest as f64 / w.max(h) as f64).min(1.0);
         if (w as f64 * by * h as f64 * by * 4.0 * count as f64) as usize > KEPT / 2 { return Err(E_OUTOFMEMORY.into()); }
+        // (A file can claim any size.)
+        if w as usize * h as usize * 4 > KEPT { return Err(E_OUTOFMEMORY.into()); }
         let (row, mut canvas) = (w as usize * 4, vec![0u8; w as usize * h as usize * 4]);
         let (mut frames, mut ends, mut size) = (vec![], 0, (0, 0));
         for n in 0..count {

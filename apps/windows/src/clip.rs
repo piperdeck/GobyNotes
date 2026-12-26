@@ -15,7 +15,7 @@ fn html() -> u32 { unsafe { RegisterClipboardFormatW(w!("HTML Format")) } }
 pub struct Held { pub note: Option<String>, pub html: Option<String>, pub text: Option<String> }
 
 /// Whether there's something to paste.
-pub fn has() -> bool { unsafe { IsClipboardFormatAvailable(own()).is_ok() || IsClipboardFormatAvailable(CF_UNICODETEXT.0 as u32).is_ok() } || crate::image_clip::has() }
+pub fn has() -> bool { crate::image_clip::has() || unsafe { IsClipboardFormatAvailable(own()).is_ok() || IsClipboardFormatAvailable(CF_UNICODETEXT.0 as u32).is_ok() } }
 
 /// Puts text there, with nothing else.
 pub fn put(window: HWND, text: &str) -> Result<()> { put_all(window, None, None, text, &[]) }
