@@ -7,6 +7,14 @@ Goby Server (called Stickler Server until 2026-12-21) shares its version line wi
 ### Changes
 
 - Sync protocol 4, for checklist widgets. Goby 0.9 and earlier can't sync with this server and are told to update: sync every device first, then update the server and every device together.
+- The server is one small program, written in Rust, instead of running on Node. Nothing about using it changes: the same image name, settings, commands, admin panel and `/data` volume.
+
+### Bugs
+
+- When a deleted user's note goes to someone who could only look at it, their devices can change it at once, not only after reconnecting.
+- `goby-server backup /data/backups/goby.tar`, as the admin panel suggests, works on a server without a `backups` folder, and a backup that's interrupted never leaves half a file under that name.
+- `goby-server export` no longer fails on a note with folds from before it was moved to a newer format.
+- A change that can't be stored (a full disk) is sent again by the device that made it, rather than lost when the server restarts.
 
 ## 0.9 - 2026-12-23
 

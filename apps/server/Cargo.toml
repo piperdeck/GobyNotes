@@ -9,6 +9,7 @@ publish = false
 goby-core = { path = "../../core" }
 # The core's version and features: its documents are passed straight in.
 automerge = { version = "0.12", features = ["utf16-indexing"] }
+http-body = "1"
 axum = { version = "0.8", features = ["ws"] }
 tokio = { version = "1", features = ["fs", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 # SQLite is built in, so the server needs nothing installed.

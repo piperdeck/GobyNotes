@@ -13,6 +13,8 @@ run() {  # run <name> <command…>
 export PATH="/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:$PATH"
 if command -v cargo >/dev/null; then
     run "Rust core" bash -c 'cd core && cargo test -q -p goby-core && scripts/build.sh mac wasm && node scripts/check-wasm.mjs'
+    run "Server tests" bash -c 'cd apps/server && cargo test -q'
+    run "Rust core syncing through a server" bash -c 'cd core && cargo test -q --test server_sync -- --ignored'
 else
     echo "▸ Skipping the Rust core: cargo isn't installed"
 fi
@@ -31,12 +33,10 @@ else
 fi
 
 if command -v node >/dev/null && node -e 'const [a,b]=process.versions.node.split(".").map(Number); process.exit(a>24||(a==24&&b>=7)?0:1)'; then
-    run "Server tests" bash -c 'cd apps/server && npm install --silent --no-audit --no-fund && npm test --silent && npm run --silent typecheck'
-    if command -v cargo >/dev/null; then
-        run "Rust core syncing through a server" bash -c 'cd core && cargo test -q --test server_sync -- --ignored'
-    fi
+    # The server before the Rust one, until it's deleted (specs/initiatives/encrypted-sync.md, step 3).
+    run "Node server tests" bash -c 'cd apps/server && npm install --silent --no-audit --no-fund && npm test --silent && npm run --silent typecheck'
 else
-    echo "▸ Skipping the server tests: Node 24.7 or later isn't installed"
+    echo "▸ Skipping the Node server's tests: Node 24.7 or later isn't installed"
 fi
 
 if command -v node >/dev/null; then

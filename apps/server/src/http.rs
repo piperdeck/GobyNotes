@@ -3,14 +3,19 @@
 use crate::config::Config;
 use crate::server::Shared;
 use crate::{admin, api, sockets};
-use axum::body::{Body, Bytes};
+use axum::body::{Body, Bytes, HttpBody};
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
-use axum::{Json as JsonResponse, Router};
+use axum::Router;
+use http_body::{Frame, SizeHint};
 use serde_json::{Map, Value as Json, json};
+use std::future::poll_fn;
 use std::net::SocketAddr;
+use std::pin::Pin;
+use std::task::{Context, Poll};
+use std::time::Duration;
 
 /// Everything the server answers.
 pub fn routes(app: Shared) -> Router {
@@ -32,7 +37,8 @@ pub struct Origin {
 }
 
 /// Works out where a request came from, and refuses it if it wasn't encrypted (unless that's allowed).
-async fn gate(State(app): State<Shared>, ConnectInfo(remote): ConnectInfo<SocketAddr>, mut request: Request, next: Next) -> Response {
+async fn gate(State(app): State<Shared>, ConnectInfo(remote): ConnectInfo<SocketAddr>, request: Request, next: Next) -> Response {
+    let mut request = request.map(|body| Body::new(ReadToTheEnd(body)));
     let origin = origin(&app.config, remote, request.headers());
     let path = request.uri().path();
     if !origin.https && !app.config.allow_http && path != "/api/info" {
@@ -45,6 +51,29 @@ async fn gate(State(app): State<Shared>, ConnectInfo(remote): ConnectInfo<Socket
     }
     request.extensions_mut().insert(origin);
     next.run(request).await
+}
+
+/// A request's body, whose unread rest is read and thrown away. Closing the connection on a device that's still
+/// sending would lose it the answer, such as that its image is too large.
+struct ReadToTheEnd(Body);
+
+impl HttpBody for ReadToTheEnd {
+    type Data = Bytes;
+    type Error = axum::Error;
+    fn poll_frame(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Result<Frame<Bytes>, axum::Error>>> { Pin::new(&mut self.0).poll_frame(cx) }
+    fn is_end_stream(&self) -> bool { self.0.is_end_stream() }
+    fn size_hint(&self) -> SizeHint { self.0.size_hint() }
+}
+
+impl Drop for ReadToTheEnd {
+    fn drop(&mut self) {
+        if self.0.is_end_stream() { return; }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+        let mut rest = std::mem::take(&mut self.0);
+        runtime.spawn(tokio::time::timeout(Duration::from_secs(60), async move {
+            while let Some(Ok(_)) = poll_fn(|cx| Pin::new(&mut rest).poll_frame(cx)).await {}
+        }));
+    }
 }
 
 /// `X-Forwarded-*` count only from a proxy the settings trust: anybody can send them.
@@ -101,7 +130,9 @@ fn refusal(path: &str, e: HttpError) -> Response {
     if path == "/admin" || path.starts_with("/admin/") { (e.status, e.message).into_response() } else { e.into_response() }
 }
 
-pub fn reply(status: StatusCode, body: Json) -> Response { (status, [(header::CACHE_CONTROL, "no-store")], JsonResponse(body)).into_response() }
+pub fn reply(status: StatusCode, body: Json) -> Response {
+    (status, [(header::CONTENT_TYPE, "application/json; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], body.to_string()).into_response()
+}
 pub fn ok(body: Json) -> Response { reply(StatusCode::OK, body) }
 pub fn done() -> Response { (StatusCode::NO_CONTENT, [(header::CACHE_CONTROL, "no-store")]).into_response() }
 

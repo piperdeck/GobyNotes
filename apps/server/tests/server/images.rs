@@ -29,6 +29,10 @@ async fn an_images_name_is_its_hash_and_its_size_is_limited() {
     assert_eq!(upload(&server, &ann, &gif, data).await.status, 204, "it has it already");
     let big = vec![0; 1024 * 1024 + 1];
     assert_eq!(upload(&server, &ann, &name(&big, "png"), &big).await.error(), "too_large");
+    // Refused before it's all sent, and still told why.
+    let huge = vec![0; 20 * 1024 * 1024];
+    assert_eq!(upload(&server, &ann, &name(&huge, "png"), &huge).await.error(), "too_large");
+    assert_eq!(upload(&server, &ann, "x.png", &huge).await.error(), "bad_name");
     let largest = &big[1..];
     assert_eq!(upload(&server, &ann, &name(largest, "png"), largest).await.status, 201);
 

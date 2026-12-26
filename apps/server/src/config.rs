@@ -36,9 +36,11 @@ impl Config {
             env.get(&format!("GOBY_{name}")).or_else(|| env.get(&format!("STICKLER_{name}"))).map(|v| v.trim()).filter(|v| !v.is_empty())
         };
         let flag = |name, fallback| get(name).map_or(fallback, |v| ["1", "true", "yes"].contains(&v.to_lowercase().as_str()));
-        let number = |name| match get(name) {
-            None => Ok(None),
-            Some(v) => v.parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.0).map(Some).ok_or(format!("GOBY_{name}: “{v}” isn't a number")),
+        // One that isn't a number above 0 has never stopped the server: it's as if it weren't set.
+        let number = |name| {
+            let n = get(name)?.parse::<f64>().ok().filter(|n| n.is_finite() && *n > 0.0);
+            if n.is_none() { println!("Ignoring GOBY_{name}, which isn't a number above 0."); }
+            n
         };
         let port = env.get("PORT").map_or("8080", |p| p.trim());
         Ok(Config {
@@ -48,8 +50,8 @@ impl Config {
             public_url: get("PUBLIC_URL").map(|u| u.trim_end_matches('/').to_string()),
             trusted_proxies: proxies(get("TRUSTED_PROXIES").unwrap_or(""))?,
             allow_http: flag("ALLOW_HTTP", false),
-            max_image_bytes: (number("MAX_IMAGE_MB")?.filter(|n| *n > 0.0).unwrap_or(25.0) * 1024.0 * 1024.0) as usize,
-            user_quota: number("USER_QUOTA_GB")?.filter(|n| *n > 0.0).map(gigabytes),
+            max_image_bytes: (number("MAX_IMAGE_MB").unwrap_or(25.0) * 1024.0 * 1024.0) as usize,
+            user_quota: number("USER_QUOTA_GB").map(gigabytes),
             advertise: flag("ADVERTISE", true),
         })
     }
@@ -84,10 +86,11 @@ mod tests {
     }
 
     #[test]
-    fn settings_that_make_no_sense_stop_the_server_rather_than_being_guessed() {
-        for bad in [("PORT", "http"), ("GOBY_TRUSTED_PROXIES", "10.0.0.0/8, proxy"), ("GOBY_USER_QUOTA_GB", "lots")] {
+    fn a_port_or_proxy_that_makes_no_sense_stops_the_server_and_a_number_is_ignored() {
+        for bad in [("PORT", "http"), ("GOBY_TRUSTED_PROXIES", "10.0.0.0/8, proxy")] {
             assert!(config(&[bad]).is_err(), "{bad:?}");
         }
+        assert_eq!(config(&[("GOBY_USER_QUOTA_GB", "none"), ("GOBY_MAX_IMAGE_MB", "-1")]).unwrap().user_quota, None);
         let c = config(&[("GOBY_TRUSTED_PROXIES", " 10.0.0.0/8,::1 "), ("GOBY_PUBLIC_URL", "https://goby.example//"), ("GOBY_USER_QUOTA_GB", "0.5")]).unwrap();
         assert_eq!((c.trusted_proxies.len(), c.public_url.as_deref(), c.user_quota), (2, Some("https://goby.example"), Some(1 << 29)));
     }

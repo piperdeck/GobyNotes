@@ -20,7 +20,12 @@ pub fn backup(config: &Config, file: &Path) -> Result<(), Box<dyn Error>> {
         let mut tar = tar::Builder::new(fs::File::create(&part)?);
         tar.append_path_with_name(&copy, "goby.db")?;
         // Listed after the database was copied, so every image it knows of is there.
-        tar.append_dir_all("images", config.images())?;
+        tar.append_dir("images", config.images())?;
+        for image in fs::read_dir(config.images())? {
+            let name = image?.file_name();
+            // Not one still being uploaded, which may be gone before it's read.
+            if name.to_str().is_some_and(is_image_name) { tar.append_path_with_name(config.images().join(&name), Path::new("images").join(&name))?; }
+        }
         tar.into_inner()?.sync_all()?;
         // Last, so there's never half a backup under its name, nor one lost to a worse one.
         fs::rename(&part, file)?;

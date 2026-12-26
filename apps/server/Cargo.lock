@@ -792,6 +792,7 @@ dependencies = [
  "futures",
  "getrandom 0.4.4",
  "goby-core",
+ "http-body",
  "ipnet",
  "mdns-sd",
  "reqwest",

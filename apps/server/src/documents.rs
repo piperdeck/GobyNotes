@@ -3,7 +3,7 @@
 //! they hold, which the server only ever reads: for titles in the admin panel, image access, and export.
 
 use automerge::transaction::CommitOptions;
-use automerge::{Automerge, ReadDoc};
+use automerge::Automerge;
 use goby_core::note::Note;
 use goby_core::sync_server::{SyncServer, Write};
 use rusqlite::{Connection, Result, params};
@@ -51,7 +51,7 @@ pub fn new_personal() -> Vec<u8> {
 }
 
 /// The note a shared document holds, with someone's personal document if they have one; none if it isn't a note.
-pub fn note(shared: &impl ReadDoc, personal: Option<&Automerge>) -> Option<Note> { goby_core::sync::read(shared, personal, None).ok() }
+pub fn note(shared: &Automerge, personal: Option<&Automerge>) -> Option<Note> { goby_core::sync::read(shared, personal, None).ok() }
 
 /// A note's title, as All Notes shows it: its custom title, or its first line.
 pub fn title(note: &Note) -> String {

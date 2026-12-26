@@ -121,7 +121,7 @@ format/               the data contracts every app and the server follow, with t
 apps/
   macos/              the Mac app (Swift, AppKit)
   android/            the Android app (Kotlin, Compose, a custom EditText)
-  server/             Goby Server (TypeScript on Node, in Docker)
+  server/             Goby Server (Rust, on the core, in Docker)
   ios/, windows/, linux/, web/, monitor/   later
 core/                 the Rust core every app is built on (core/README.md)
 spikes/automerge/     the Automerge spike and the multi-client sync simulation
@@ -144,7 +144,7 @@ One Rust core in `core/` for every app, holding a note's logic: loading and writ
 
 - **One version line for every platform, the server included.** A release (any version that changes the first or second digit) is cut for every platform at once, even one it didn't change, on the same commit: branches `macos/vX.Y`, `android/vX.Y`, `server/vX.Y`. So Goby 0.5 and Goby Server 0.5 are the same release.
 - A bug fix for one platform only bumps the third digit on that platform alone (`macos/v0.5.1` while Android stays on 0.5).
-- Cutting a release: on `main`, move each changelog's `## Unreleased` entries under `## X.Y - <date>`, leaving an empty `## Unreleased`, bump the server's `package.json` to `X.Y.0`, commit "Changelog: X.Y", and make the version branches there. `scripts/check-versions.sh` (run by `check-all.sh`) fails when the platforms disagree.
+- Cutting a release: on `main`, move each changelog's `## Unreleased` entries under `## X.Y - <date>`, leaving an empty `## Unreleased`, bump the server's `Cargo.toml` (and `package.json`, while the Node server is there) to `X.Y.0`, commit "Changelog: X.Y", and make the version branches there. `scripts/check-versions.sh` (run by `check-all.sh`) fails when the platforms disagree.
 - Each app reads its version from the newest of its version branches that HEAD contains (`v*` branches from before the monorepo count as the Mac's).
 - Whether a device and a server can sync is decided by the **protocol version** in `format/SyncFormat.md`, not by app versions.
 
