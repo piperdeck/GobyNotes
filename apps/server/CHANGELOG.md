@@ -4,6 +4,8 @@ Goby Server (called Stickler Server until 2026-12-21) shares its version line wi
 
 ## Unreleased
 
+## 0.10 - 2026-12-26
+
 ### Changes
 
 - Sync protocol 4, for checklist widgets. Goby 0.9 and earlier can't sync with this server and are told to update: sync every device first, then update the server and every device together.
