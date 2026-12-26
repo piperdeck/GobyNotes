@@ -22,7 +22,6 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Accessibility::{IRawElementProviderFragment, UiaReturnRawElementProvider, UiaRootObjectId};
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::*;
@@ -491,7 +490,7 @@ impl Form {
         unsafe {
             to.BeginDraw();
             to.SetTransform(&windows_numerics::Matrix3x2::identity());
-            to.Clear(Some(&color(self.theme.solid(), if solid { 1.0 } else { 0.0 })));
+            to.Clear(Some(&color(self.theme.solid(), if solid || self.theme.contrast.is_some() { 1.0 } else { 0.0 })));
             to.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             let done = self.draw_all(to);
             to.EndDraw(None, None)?;
@@ -620,7 +619,12 @@ impl Form {
 
     fn dress(&mut self, dark: bool) -> Result<()> {
         let theme = Theme::new(dark);
-        if theme.dark != self.theme.dark || theme.accent != self.theme.accent {
+        // (A small one has the scale of what it's about, and isn't there for long.)
+        let scale = if self.small || self.handle.is_invalid() { self.scale } else { theme::scale(self.handle) };
+        if scale != self.scale { self.size = (self.size.0 * self.scale / scale, self.size.1 * self.scale / scale); }
+        if theme != self.theme || scale != self.scale {
+            self.scale = scale;
+            self.target = None;
             // (The boxes' text is in the old colours.)
             let typing = match &self.focus { Some(Spot::Part(id)) => self.typed(id).map(|t| (id.clone(), t)), _ => None };
             self.theme = theme;
@@ -700,7 +704,8 @@ impl Form {
                 unsafe { SetCursor(LoadCursorW(None, if text { IDC_IBEAM } else { IDC_ARROW }).ok()); }
                 Some(LRESULT(1))
             }
-            WM_SETTINGCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED | CHANGED => { self.dress(if self.fixed_theme { self.theme.dark } else { theme::is_dark() })?; self.refresh()?; None }
+            WM_DPICHANGED => { let dark = self.theme.dark; self.dress(dark)?; DONE }
+            WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED | CHANGED => { self.dress(if self.fixed_theme { self.theme.dark } else { theme::is_dark() })?; self.refresh()?; None }
             WM_CLOSE => { self.doing.push(Doing::Close(true)); DONE }
             _ => None,
         })
@@ -720,7 +725,7 @@ pub fn open(source: Rc<dyn Source>, gfx: Rc<Gfx>, place: Where, dark: Option<boo
         let make = |ex, style, over| CreateWindowExW(ex, w!("GobyForm"), &title, style, CW_USEDEFAULT, CW_USEDEFAULT, 400, 300, over, None, Some(module.into()), None);
         let small = matches!(place, Where::Small { .. });
         let handle = match &place { Where::Window(..) => make(WINDOW_EX_STYLE(0), WS_OVERLAPPEDWINDOW, None)?, Where::Small { over, .. } => make(WS_EX_TOOLWINDOW, WS_POPUP, Some(*over))? };
-        let scale = GetDpiForWindow(match &place { Where::Small { over, .. } if !over.is_invalid() => *over, _ => handle }) as f32 / 96.0;
+        let scale = theme::scale(match &place { Where::Small { over, .. } if !over.is_invalid() => *over, _ => handle });
         let size = match &place { Where::Window(w, h) => (*w, *h), Where::Small { width, .. } => (*width, 100.0) };
         let form = Rc::new(RefCell::new(Form::new(source, gfx, handle, size, scale, small, dark)?));
         SetWindowLongPtrW(handle, GWLP_USERDATA, Rc::into_raw(form.clone()) as isize);
@@ -861,6 +866,7 @@ extern "system" fn procedure(handle: HWND, message: u32, w: WPARAM, l: LPARAM) -
         if message == WM_GETOBJECT && l.0 as i32 == UiaRootObjectId { return UiaReturnRawElementProvider(handle, w, l, &form_access::root(&form, handle)); }
         let mut out = None;
         if let Ok(mut f) = form.try_borrow_mut() { match f.message(message, w, l) { Ok(o) => out = o, Err(e) => eprintln!("Goby: a form's message {message:#x}: {e}") } }
+        if message == WM_DPICHANGED { theme::take_place(handle, l); }
         settle(&form);
         if message != WM_PAINT && IsWindow(Some(handle)).as_bool() { TOLD.with(|told| form_access::tell(&form, handle, told)); }
         out.unwrap_or_else(|| DefWindowProcW(handle, message, w, l))

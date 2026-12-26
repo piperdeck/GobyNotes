@@ -1,5 +1,6 @@
 //! Fonts, colours and Direct2D: what a note and its tables' cells share.
-pub use crate::stamps::{days, now, stamp};
+pub use crate::theme::Contrast;
+use crate::stamps::{days, now, stamp};
 use crate::prefs;
 use crate::syntax::{self, Kind};
 use goby_core::editor::content::Placed;
@@ -49,19 +50,23 @@ pub const SIZES: [f32; 20] = [9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 18.
 pub const FONTS: [(&str, &str); 3] = [("sans", "Sans"), ("serif", "Serif"), ("mono", "Mono")];
 
 #[derive(Clone, Copy, PartialEq)]
-pub struct Look { pub size: f32, pub dark: bool, pub paper: Rgb, pub face: &'static str, /** Code's font, and whether its lines are numbered. */ pub code: &'static str, pub numbered: bool, /** Headings stick at the top. */ pub sticks: bool, /** Words that aren't known are marked. */ pub spells: bool }
+pub struct Look { pub size: f32, pub dark: bool, pub paper: Rgb, pub face: &'static str, /** Code's font, and whether its lines are numbered. */ pub code: &'static str, pub numbered: bool, /** Headings stick at the top. */ pub sticks: bool, /** Words that aren't known are marked. */ pub spells: bool, /** The colors of Windows' contrast theme, if one's on. */ pub contrast: Option<Contrast> }
 
 impl Look {
-    pub fn new(name: &str, size: f32, dark: bool) -> Look { Look { size, dark, paper: paper(name, dark), face: prefs::face("sans"), code: prefs::face("code"), numbered: prefs::on("codeLineNumbers"), sticks: prefs::on("stickyHeadings"), spells: prefs::on("spellChecking") } }
+    pub fn new(name: &str, size: f32, dark: bool) -> Look {
+        let contrast = Contrast::now();
+        let (dark, paper) = contrast.map_or((dark, paper(name, dark)), |c| (c.is_dark(), c.paper));
+        Look { size, dark, paper, contrast, face: prefs::face("sans"), code: prefs::face("code"), numbered: prefs::on("codeLineNumbers"), sticks: prefs::on("stickyHeadings"), spells: prefs::on("spellChecking") }
+    }
     fn against(&self) -> Rgb { if self.dark { 0xFFFFFF } else { 0 } }
-    pub fn ink(&self) -> Rgb { mix(self.paper, self.against(), if self.dark { 235 } else { 225 }) }
-    pub fn faint(&self) -> Rgb { mix(self.paper, self.against(), if self.dark { 120 } else { 115 }) }
+    pub fn ink(&self) -> Rgb { if let Some(c) = self.contrast { return c.ink; } mix(self.paper, self.against(), if self.dark { 235 } else { 225 }) }
+    pub fn faint(&self) -> Rgb { if let Some(c) = self.contrast { return c.ink; } mix(self.paper, self.against(), if self.dark { 120 } else { 115 }) }
     /// Behind inline code.
     pub fn behind_code(&self) -> Rgb { mix(self.paper, self.against(), if self.dark { 30 } else { 18 }) }
-    pub fn code(&self, kind: Kind) -> Rgb { syntax::color(kind, self.dark).unwrap_or_else(|much| mix(self.paper, self.against(), much)) }
+    pub fn code(&self, kind: Kind) -> Rgb { if let Some(c) = self.contrast { return c.ink; } syntax::color(kind, self.dark).unwrap_or_else(|much| mix(self.paper, self.against(), much)) }
     /// What math comes to: Windows' blue, dark or light enough to read on the paper.
-    pub fn answer(&self) -> Rgb { if self.dark { 0x7CC4FF } else { 0x004E8C } }
-    pub fn selected(&self) -> Rgb { mix(self.paper, 0x3D7DD8, 90) }
+    pub fn answer(&self) -> Rgb { if let Some(c) = self.contrast { c.link } else if self.dark { 0x7CC4FF } else { 0x004E8C } }
+    pub fn selected(&self) -> Rgb { mix(self.paper, self.contrast.map_or(0x3D7DD8, |c| c.chosen), 90) }
     pub fn at(&self, level: usize) -> f32 { if level > 0 { self.size * SCALE[level - 1] } else { self.size } }
     pub fn highlight(&self, kind: &str) -> Option<Rgb> {
         let c = match kind.strip_prefix("highlight-")? { "green" => 0x8FDC82, "blue" => 0x8FC1FF, "pink" => 0xFF9CC6, "purple" => 0xC9A6FF, _ => 0xFFD21F };

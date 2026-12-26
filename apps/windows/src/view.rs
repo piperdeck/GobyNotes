@@ -498,6 +498,18 @@ impl View {
         let edit = self.ed.input(input, &self.spans());
         self.apply_and(edit, false)
     }
+    /// On a screen with another scale, or with Windows' text another size: everything's laid out again.
+    pub fn rescale(&mut self, scale: f32) -> Result<()> {
+        self.leave_checklist()?;
+        self.leave_table()?;
+        self.scale = scale;
+        self.zoom = crate::host::zoom(&self.services, scale);
+        // (They're made again, at the new scale.)
+        self.checklists.clear();
+        let (from, to) = self.ends();
+        self.reload()?;
+        self.select(from, to)
+    }
     pub fn paint_with(&mut self, look: Look) -> Result<()> {
         let was = std::mem::replace(&mut self.look, look);
         self.shared.cf.set(Shared::format(look.size, look.ink(), look.face));
@@ -1031,6 +1043,7 @@ impl View {
         pen.points(true);
         self.draw_misspelled(&pen, lines.iter().map(|l| l.0));
         self.draw_drop(&pen);
+        self.draw_emoji(&pen, lines.iter().map(|l| l.0))?;
         pen.points(false);
         // Of a selection from one item to another, what RichEdit doesn't show of the lines it takes whole.
         if self.is_list && self.focused {
@@ -1160,6 +1173,24 @@ impl View {
         pen.points(false);
         done
     }
+    fn draw_emoji(&self, pen: &Pen, lines: impl Iterator<Item = usize>) -> Result<()> {
+        let c = &self.ed.content;
+        let chosen = self.spans();
+        for k in lines {
+            for at in (c.content_start(k)..c.end(k)).filter(|at| is_low_emoji(&c.text, *at)) {
+                let [r] = self.boxes(at, at + 1)[..] else { continue };
+                let on = chosen.iter().any(|s| at >= s.location && at < s.location + s.length);
+                // shortcut: a highlight behind one isn't seen; mix it in here if that's noticed.
+                pen.fill(r, if on { self.look.selected() } else { self.look.paper });
+                // (As wide as its line has room for.)
+                let size = self.look.at(c.lines[k].heading()).min((r.right - r.left) / 1.25);
+                let t = self.gfx.text(&c.text[at..at + 1], "Segoe UI Emoji", size, false, 1e4)?;
+                let (w, h, _) = measure(&t);
+                pen.text(&t, (r.left + r.right - w) / 2.0, (r.top + r.bottom - h) / 2.0, self.look.ink());
+            }
+        }
+        Ok(())
+    }
 }
 
 /// A line across the note.
@@ -1168,8 +1199,13 @@ fn is_rule(o: &Placed) -> bool { o.list == "widgets" && o.json.get("kind").and_t
 fn is_faded(o: &Placed) -> bool { o.list == "checklist" }
 
 /// Whether the character there is part of an emoji: U+1F000 to U+1FBFF, one asked for with U+FE0F after it, or what joins them.
-/// shortcut: ⭐, ✅, ⚡ and the other emoji below U+3000 without U+FE0F are black, as RichEdit won't have the font with colours
-/// for them; draw those over it, as chips are.
+/// The emoji below U+3000 that are in color without U+FE0F. RichEdit won't have the font with colors for them, so they're
+/// drawn over its own.
+fn is_low_emoji(text: &[u16], at: usize) -> bool {
+    matches!(text[at], 0x231A | 0x231B | 0x23E9..=0x23EC | 0x23F0 | 0x23F3 | 0x25FD | 0x25FE | 0x2614 | 0x2615 | 0x2648..=0x2653 | 0x267F | 0x2693 | 0x26A1 | 0x26AA | 0x26AB | 0x26BD | 0x26BE
+        | 0x26C4 | 0x26C5 | 0x26CE | 0x26D4 | 0x26EA | 0x26F2 | 0x26F3 | 0x26F5 | 0x26FA | 0x26FD | 0x2705 | 0x270A | 0x270B | 0x2728 | 0x274C | 0x274E | 0x2753..=0x2755 | 0x2757 | 0x2795..=0x2797
+        | 0x27B0 | 0x27BF | 0x2B1B | 0x2B1C | 0x2B50 | 0x2B55) && !matches!(text.get(at + 1), Some(0xFE0E | 0xFE0F))
+}
 pub(crate) fn is_emoji(text: &[u16], at: usize) -> bool {
     match text[at] {
         0xD83C..=0xD83E | 0xDB40 | 0x200D | 0x20E3 | 0xFE0F => true,
@@ -1178,3 +1214,12 @@ pub(crate) fn is_emoji(text: &[u16], at: usize) -> bool {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn low_emoji_are_told_from_signs() {
+        let is = |t: &str| super::is_low_emoji(&t.encode_utf16().collect::<Vec<_>>(), 0);
+        assert!(is("⭐") && is("✅") && is("⚡"));
+        assert!(!is("✓") && !is("☺") && !is("a") && !is("⭐\u{FE0E}") && !is("⭐\u{FE0F}"));
+    }
+}

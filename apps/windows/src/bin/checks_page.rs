@@ -8,6 +8,7 @@ use goby_win32::{draw::*, prefs, window};
 use serde_json::json;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
+use windows::Win32::Foundation::RECT;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[path = "../checks_kit.rs"]
@@ -244,6 +245,33 @@ fn text_is_dragged(g: &Rc<Gfx>) -> Done {
     Ok(())
 }
 
+fn scales_and_contrast_change(g: &Rc<Gfx>) -> Done {
+    use goby_win32::theme::{Contrast, PRETEND};
+    let n = json!({"text": "# not a heading ⭐ and some text that goes on past the end of its line\n\u{FFFC}\n\u{FFFC}\nend", "widgets": [{"location": 70, "kind": "checklist", "content": {"text": "one\ntwo", "styles": [{"line": 0, "style": "checklist", "id": "a"}, {"line": 1, "style": "checklist", "id": "b"}]}}], "tables": [{"location": 72, "cells": [["a", "b"]]}]});
+    let w = note(n.clone(), g, false)?;
+    let where_ = |w: Window| { let w = w.borrow(); let v = &w.view; let c = &v.ed.content; (0..c.line_count()).map(|k| v.top(c.start(k)).unwrap() - v.page().top).collect::<Vec<_>>() };
+    let was = where_(w);
+    // Twice the scale, in twice the room, everything's where it was.
+    let area = w.borrow().view.shared.area.get();
+    let double = |r: RECT| RECT { left: r.left * 2, top: r.top * 2, right: r.right * 2, bottom: r.bottom * 2 };
+    let scale = w.borrow().view.scale;
+    w.borrow_mut().view.place(double(area))?;
+    w.borrow_mut().view.rescale(scale * 2.0)?;
+    let now = where_(w);
+    yes!(was.iter().zip(&now).all(|(a, b)| (a - b).abs() <= 3.0), "at twice the scale, lines are at {now:?}, not {was:?}");
+    w.borrow_mut().view.rescale(scale)?;
+    w.borrow_mut().view.place(area)?;
+    same!(where_(w), was, "and back");
+    PRETEND.set(Some(Contrast { paper: 0, ink: 0xFFFF00, chosen: 0x00FFFF, link: 0x00FF00 }));
+    let look = Look::new("coral", 14.0, false);
+    let theme = goby_win32::theme::Theme::new(false);
+    PRETEND.set(None);
+    same!((look.paper, look.ink(), look.faint(), look.dark), (0, 0xFFFF00, 0xFFFF00, true), "a note's colors");
+    same!((theme.solid(), theme.ink, theme.dark), (0, 0xFFFF00, true), "a window's");
+    same!(Look::new("coral", 14.0, false).paper, 0xFAAFA8, "without it");
+    Ok(())
+}
+
 fn shots(g: &Rc<Gfx>, dir: &str) -> Done {
     std::fs::create_dir_all(dir)?;
     let code = "// Adds up what's there\nfn sum(all: &[u32]) -> u32 {\n\tlet mut out = 0;\n\tfor n in all { out += n; } // a long comment, which goes on past the end of its line\n\tprintln!(\"{out}\");\n\tout\n}\n";
@@ -251,6 +279,10 @@ fn shots(g: &Rc<Gfx>, dir: &str) -> Done {
     for dark in [false, true] {
         let w = note(json!({"text": format!("Some `inline code` here\n```rust\n{code}```\nThe end\n\u{FFFC}"), "tables": [{"location": 27 + wide(code).len() + 20, "cells": [["a `b c` d", "two"]]}]}), g, dark)?;
         save(g, &w.borrow_mut().picture()?, &format!(r"{dir}\code-{}.png", if dark { "dark" } else { "light" }))?;
+        let w = note(json!({"text": "A star ⭐, a tick ✅ and ⚡\n# ✅\nTeh wrod is worng", "bold": []}), g, dark)?;
+        let end = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < end && w.borrow().view.misspelled(2).is_empty() { std::thread::sleep(Duration::from_millis(20)); }
+        save(g, &w.borrow_mut().picture()?, &format!(r"{dir}\emoji-{}.png", if dark { "dark" } else { "light" }))?;
         let w = note(headed(), g, dark)?;
         size(w, 1200, 460)?;
         { let w = w.borrow(); let v = &w.view; v.scroll_by(v.top(v.ed.content.start(14)).unwrap() - v.page().top); }
@@ -282,6 +314,6 @@ fn speed(g: &Rc<Gfx>) -> Done {
 fn main() -> Done {
     let g = window::start()?;
     match &std::env::args().skip(1).collect::<Vec<_>>()[..] { [what, dir] if what == "shots" => return shots(&g, dir), [what] if what == "speed" => return speed(&g), _ => {} }
-    checks_kit::run(&g, "Goby-checks-page", &[("code_is_read", code_is_read), ("blocks_have_their_looks", blocks_have_their_looks), ("headings_stick", headings_stick), ("wide_notes_have_a_column", wide_notes_have_a_column), ("breaking_out_makes_a_note", breaking_out_makes_a_note), ("words_are_spelled", words_are_spelled), ("text_is_dragged", text_is_dragged)]);
+    checks_kit::run(&g, "Goby-checks-page", &[("code_is_read", code_is_read), ("blocks_have_their_looks", blocks_have_their_looks), ("headings_stick", headings_stick), ("wide_notes_have_a_column", wide_notes_have_a_column), ("breaking_out_makes_a_note", breaking_out_makes_a_note), ("words_are_spelled", words_are_spelled), ("text_is_dragged", text_is_dragged), ("scales_and_contrast_change", scales_and_contrast_change)]);
     Ok(())
 }

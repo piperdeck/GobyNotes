@@ -613,7 +613,7 @@ impl Home {
         unsafe {
             to.BeginDraw();
             to.SetTransform(&windows_numerics::Matrix3x2::identity());
-            to.Clear(Some(&color(self.theme.solid(), if solid { 1.0 } else { 0.0 })));
+            to.Clear(Some(&color(self.theme.solid(), if solid || self.theme.contrast.is_some() { 1.0 } else { 0.0 })));
             // (ClearType needs to know what's behind it.)
             to.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             let done = self.draw_all(to);
@@ -962,8 +962,8 @@ impl Home {
             }
             WM_EXITSIZEMOVE => { self.keep(); DONE }
             WM_SETCURSOR if l.0 & 0xFFFF == HTCLIENT as isize => { unsafe { SetCursor(LoadCursorW(None, if self.hover == Some(Part::Search) { IDC_IBEAM } else { IDC_ARROW }).ok()); } Some(LRESULT(1)) }
-            WM_SETTINGCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED | prefs::CHANGED => { self.dress(if self.fixed_theme { self.theme.dark } else { theme::is_dark() })?; None }
-            // shortcut: moved to a screen with another scale, it keeps its own until it's opened again; so do notes.
+            WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED | prefs::CHANGED => { self.dress(if self.fixed_theme { self.theme.dark } else { theme::is_dark() })?; None }
+            WM_DPICHANGED => { let dark = self.theme.dark; self.dress(dark)?; DONE }
             WM_CLOSE if self.stays => { self.keep(); places::keep_all_notes(false); unsafe { let _ = ShowWindow(self.handle, SW_HIDE); } DONE }
             WM_DESTROY => { unsafe { PostQuitMessage(0); } DONE }
             _ => None,
@@ -983,7 +983,12 @@ impl Home {
     /// Light or dark: the frame, its Mica, the menus and everything drawn.
     fn dress(&mut self, dark: bool) -> Result<()> {
         let theme = Theme::new(dark);
-        if theme.dark != self.theme.dark {
+        let scale = if self.handle.is_invalid() { self.scale } else { theme::scale(self.handle) };
+        // (Its size is in points, and the window's still as many pixels.)
+        if scale != self.scale { self.size = (self.size.0 * self.scale / scale, self.size.1 * self.scale / scale); }
+        if theme != self.theme || scale != self.scale {
+            self.scale = scale;
+            self.target = None;
             let (text, focused) = (self.field.text(), self.field.focused);
             self.field = Field::new(self.handle, RECT::default(), 14.0, theme.ink, mix(theme.solid(), theme.accent, 110), self.scale)?;
             self.field.set(&text);
@@ -1013,7 +1018,7 @@ impl Home {
             let class = WNDCLASSW { lpfnWndProc: Some(procedure), hInstance: module.into(), lpszClassName: w!("GobyHome"), style: CS_DBLCLKS, hIcon: window::icon(false), ..Default::default() };
             RegisterClassW(&class);
             let handle = CreateWindowExW(WINDOW_EX_STYLE(0), w!("GobyHome"), w!("Goby"), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 400, 300, None, None, Some(module.into()), None)?;
-            let scale = GetDpiForWindow(handle) as f32 / 96.0;
+            let scale = theme::scale(handle);
             let home = Home::new(library, gfx, handle, size, scale, dark)?;
             // shortcut: never freed; it lives as long as the app, or a check.
             let it: &'static RefCell<Home> = Box::leak(Box::new(RefCell::new(home)));
@@ -1221,6 +1226,7 @@ extern "system" fn procedure(handle: HWND, message: u32, w: WPARAM, l: LPARAM) -
             match h.message(message, w, l) { Ok(o) => out = o, Err(e) => eprintln!("Goby: message {message:#x}: {e}") }
             ask = h.ask.take();
         }
+        if message == WM_DPICHANGED { theme::take_place(handle, l); }
         if let Some(ask) = ask { answer(it, ask); }
         if message != WM_PAINT { TOLD.with(|told| elements::tell(it, told)); }
         out.unwrap_or_else(|| DefWindowProcW(handle, message, w, l))

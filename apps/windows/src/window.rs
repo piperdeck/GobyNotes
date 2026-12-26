@@ -199,7 +199,7 @@ impl NoteWindow {
             let class = WNDCLASSW { lpfnWndProc: Some(procedure), hInstance: module.into(), lpszClassName: w!("GobyNote"), style: CS_DBLCLKS, hIcon: icon(false), ..Default::default() };
             RegisterClassW(&class);
             let handle = CreateWindowExW(WINDOW_EX_STYLE(0), w!("GobyNote"), w!("Goby"), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 460, 640, None, None, Some(module.into()), None)?;
-            let scale = GetDpiForWindow(handle) as f32 / 96.0;
+            let scale = theme::scale(handle);
             let keys = ed.content.to_note();
             let look = look_of(&keys, dark.unwrap_or_else(theme::is_dark));
             let view = View::new(ed, bound, gfx.clone(), look, scale, handle, text_area(460, 640, scale))?;
@@ -539,6 +539,18 @@ impl NoteWindow {
         Ok(())
     }
 
+    /// The window's scale is another: its screen's changed, or Windows' text size.
+    fn rescale(&mut self) -> Result<()> {
+        let (was, now) = (self.scale, theme::scale(self.handle));
+        if was == now { return Ok(()); }
+        if self.link.is_some() { self.end_link(false)?; }
+        self.scale = now;
+        self.open_height = (self.open_height as f32 * now / was).round() as i32;
+        self.view.rescale(now)?;
+        self.forget_target();
+        self.redraw();
+        Ok(())
+    }
     fn resized(&mut self) -> Result<()> {
         let (w, h) = self.size();
         if let Some(t) = &self.target { unsafe { if t.Resize(&D2D_SIZE_U { width: w as u32, height: h as u32 }).is_err() { self.forget_target(); } } }
@@ -1041,7 +1053,9 @@ impl NoteWindow {
                 Some(LRESULT(0))
             }
             prefs::CHANGED => { self.view.obey(&prefs::editor()); self.refresh()?; self.resized()?; Some(LRESULT(0)) }
-            WM_SETTINGCHANGE if !self.fixed_theme => {
+            WM_DPICHANGED => { self.rescale()?; DONE }
+            WM_SETTINGCHANGE | WM_SYSCOLORCHANGE if !self.fixed_theme => {
+                if theme::scale(self.handle) != self.scale { self.rescale()?; self.resized()?; }
                 let now = look_of(&self.keys, theme::is_dark());
                 if now != self.view.look { self.view.paint_with(now)?; self.frame(); self.redraw(); }
                 None
@@ -1318,6 +1332,7 @@ extern "system" fn procedure(handle: HWND, message: u32, w: WPARAM, l: LPARAM) -
                 let _ = UiaRaiseNotificationEvent(from, NotificationKind_Other, NotificationProcessing_MostRecent, &BSTR::from(text), &BSTR::from("Goby"));
             }
         }
+        if message == WM_DPICHANGED { theme::take_place(handle, l); }
         while let Some(now) = ask {
             if let Err(e) = answer(&*it, now) { eprintln!("Goby: a menu: {e}"); }
             // (What was picked may ask something more.)
