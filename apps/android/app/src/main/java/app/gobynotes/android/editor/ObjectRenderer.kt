@@ -3,23 +3,26 @@ package app.gobynotes.android.editor
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
-import android.graphics.ImageDecoder
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
-import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.style.ReplacementSpan
 import android.util.Base64
 import android.util.LruCache
+import app.gobynotes.android.Images
 import app.gobynotes.android.Library
 import app.gobynotes.android.format.Links
 import app.gobynotes.android.format.Markdown
 import app.gobynotes.android.format.Note
 import app.gobynotes.android.format.Obj
+import app.gobynotes.android.format.Span
+import app.gobynotes.android.format.TableModel
 import app.gobynotes.android.format.WidgetEngine
 import app.gobynotes.android.format.array
 import app.gobynotes.android.format.double
@@ -29,14 +32,13 @@ import app.gobynotes.android.format.objects
 import app.gobynotes.android.format.parseDate
 import app.gobynotes.android.format.stampDisplay
 import app.gobynotes.android.format.str
-import kotlinx.serialization.json.JsonArray
+import java.time.Instant
+import java.util.concurrent.Executors
+import kotlin.math.max
+import kotlin.math.min
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
-import java.time.Instant
-import kotlin.math.max
-import kotlin.math.min
-import kotlin.math.roundToInt
 
 /** An object on a U+FFFC: its saved JSON (so unknown keys survive), drawn by the editor's renderer. */
 class ObjectSpan(var obj: Obj) : ReplacementSpan() {
@@ -63,10 +65,8 @@ data class EditorColors(
 /** Draws the objects in one editor. Sizes are Material's, in dp; a point is a dp. */
 class ObjectRenderer(private val density: Float, private val viewWidth: () -> Int) {
     companion object {
-        /** Image formats Android doesn't show: kept as they are, and shown as their type. */
-        private val UNSHOWN = setOf("tiff", "tif", "pdf", "svg")
-        private val decoder = java.util.concurrent.Executors.newSingleThreadExecutor()
-        private val main = android.os.Handler(android.os.Looper.getMainLooper())
+        private val decoder = Executors.newSingleThreadExecutor()
+        private val main = Handler(Looper.getMainLooper())
     }
 
     var colors = EditorColors(0xFF000000.toInt(), 0xFF555555.toInt(), 0xFF888888.toInt(), 0x22000000, 0xFF6750A4.toInt(), 0x14000000, 0x61000000, 0x1F000000)
@@ -83,10 +83,10 @@ class ObjectRenderer(private val density: Float, private val viewWidth: () -> In
     var results = WidgetEngine.Results()
     /** Where paragraphs that can be collapsed start, and the text collapsed sections hide. */
     var foldable: Set<Int> = emptySet()
-    var folded: List<app.gobynotes.android.format.Span> = emptyList()
+    var folded: List<Span> = emptyList()
     var collapsed: Set<Int> = emptySet()
     /** The code blocks, and the text's length, as of the last restyle: what it compares with next time. */
-    var blocks: List<app.gobynotes.android.format.Span> = emptyList()
+    var blocks: List<Span> = emptyList()
     var styledLength = -1
     /** The display spans the Styler set for the whole note last time ([Display.whole]). */
     var wholeSpans: List<Display> = emptyList()
@@ -114,8 +114,7 @@ class ObjectRenderer(private val density: Float, private val viewWidth: () -> In
         val kind = d?.kind ?: w.str("kind") ?: "?"
         if (d?.known == false || kind !in Note.WIDGET_KINDS) return "Unknown Widget: $kind" to ""
         val direction = d?.direction
-        val arrow = if (direction == null || direction == (if (kind == "paste") "down" else "both")) "" else
-            when (direction) { "up" -> "↑"; "left" -> "←"; "right" -> "→"; "both" -> "↕"; else -> "↓" }
+        val arrow = if (direction == null || direction == (if (kind == "paste") "down" else "both")) "" else Markdown.arrow(direction)
         val detail = d?.detail ?: ""
         val value = if (kind == "paste") detail else d?.value ?: ""
         return when (kind) {
@@ -163,6 +162,7 @@ class ObjectRenderer(private val density: Float, private val viewWidth: () -> In
     /** A chip's width: what it holds, but never wider than the note's line (a long link's title is cut short). */
     private fun chipWidth(o: Obj, paint: Paint, start: Int): Float {
         label.textSize = paint.textSize * 0.9f
+        label.typeface = paint.typeface
         val iconWidth = if (icon(o) != null) dp(18f) + dp(6f) else 0f
         return min(dp(12f) * 2 + iconWidth + label.measureText(chipText(o)) + valueWidth(o, start), blockWidth() - dp(4f))
     }
@@ -272,37 +272,14 @@ class ObjectRenderer(private val density: Float, private val viewWidth: () -> In
     /** Whether an image's picture is decoded (for tests). */
     internal fun decoded(file: String) = cache.get(file) != null
 
-    /** The image's width and height, upright, from its file's header: a few bytes read, not the picture decoded. */
-    private fun header(file: String): Pair<Int, Int>? = sizes.getOrPut(file) {
-        val f = Library.shared.imageFile(file)
-        if (!f.exists() || file.substringAfterLast('.', "").lowercase() in UNSHOWN) return@getOrPut null
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        runCatching { BitmapFactory.decodeFile(f.path, bounds) }
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@getOrPut null
-        // ImageDecoder turns a photo upright from its orientation; the header's size doesn't.
-        val turned = runCatching { android.media.ExifInterface(f.path).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1) }.getOrDefault(1) in 5..8
-        if (turned) bounds.outHeight to bounds.outWidth else bounds.outWidth to bounds.outHeight
-    }
+    /** The image's width and height, upright, from its file's header. */
+    private fun header(file: String): Pair<Int, Int>? = sizes.getOrPut(file) { Images.size(Library.shared.imageFile(file)) }
 
-    private fun decode(file: String, width: Int): Bitmap? {
-        val f = Library.shared.imageFile(file)
-        val ext = file.substringAfterLast('.', "").lowercase()
-        return if (!f.exists() || ext in UNSHOWN) null else runCatching {
-            if (Build.VERSION.SDK_INT >= 28) {
-                ImageDecoder.decodeBitmap(ImageDecoder.createSource(f)) { d, info, _ ->
-                    val scale = min(1f, width.toFloat() * 1.5f / info.size.width)
-                    d.setTargetSize(max(1, (info.size.width * scale).roundToInt()), max(1, (info.size.height * scale).roundToInt()))
-                    d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                }
-            } else {
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(f.path, bounds)
-                var sample = 1
-                while (bounds.outWidth / (sample * 2) >= width) sample *= 2
-                BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = sample })
-            }
-        }.getOrNull()?.also { it.prepareToDraw() }
-    }
+    /** The picture, with room to spare for a wider view (the phone turned, say). */
+    private fun decode(file: String, width: Int): Bitmap? = Images.decode(Library.shared.imageFile(file), (width * 1.5f).toInt())
+
+    /** An image's file has come, for one that was drawn without it. */
+    fun imageArrived(file: String) { failed -= file; sizes -= file }
 
     private fun crop(image: JsonObject): RectF {
         val c = image.obj("crop") ?: return RectF(0f, 0f, 1f, 1f)
@@ -354,8 +331,9 @@ class ObjectRenderer(private val density: Float, private val viewWidth: () -> In
     private class TableLayout(val columns: List<Float>, val rows: List<Float>, val cells: List<List<StaticLayout>>, val frozenRows: Int, val frozenColumns: Int) {
         val height get() = rows.sum().toInt() + 2
     }
-    /** Tables laid out, by their JSON and the width they fit in. */
-    private val tables = LruCache<Pair<JsonObject, Int>, TableLayout>(16)
+    /** What a table's layout is worked out from. */
+    private data class TableKey(val table: JsonObject, val width: Int, val textSize: Float, val typeface: Typeface?)
+    private val tables = LruCache<TableKey, TableLayout>(16)
 
     private fun cellText(t: JsonObject, r: Int, col: Int, text: String): String {
         if ('\uFFFC' !in text) return text
@@ -369,15 +347,16 @@ class ObjectRenderer(private val density: Float, private val viewWidth: () -> In
         return out.toString()
     }
 
-    private fun table(t: JsonObject, paint: Paint): TableLayout = tables.get(t to blockWidth()) ?: run {
-        val cells = t.array("cells")?.map { row -> (row as? JsonArray)?.map { (it as? JsonPrimitive)?.content ?: "" } ?: emptyList() }
-            ?.takeIf { it.isNotEmpty() && it[0].isNotEmpty() } ?: listOf(listOf(""))
+    private fun table(t: JsonObject, paint: Paint): TableLayout {
+        val key = TableKey(t, blockWidth(), paint.textSize, paint.typeface)
+        tables.get(key)?.let { return it }
+        val cells = TableModel.cells(t)
         val p = TextPaint(paint).apply { textSize = paint.textSize * 0.95f }
         val pad = dp(12f)
         val columnWidths = t.array("columnWidths")
         val natural = cells[0].indices.map { col ->
             ((columnWidths?.getOrNull(col) as? JsonPrimitive)?.doubleOrNull?.let { dp(it.toFloat()) }
-                ?: cells.maxOf { row -> cellText(t, 0, col, row.getOrElse(col) { "" }).lines().maxOf { p.measureText(it) } }.coerceIn(dp(48f), dp(240f))) + pad * 2
+                ?: cells.withIndex().maxOf { (r, row) -> cellText(t, r, col, row.getOrElse(col) { "" }).lines().maxOf { p.measureText(it) } }.coerceIn(dp(48f), dp(240f))) + pad * 2
         }
         // Wider than the note: every column narrows alike to fit, its text wrapping, down to a cell's padding and a little.
         val fit = blockWidth().toFloat() / natural.sum()
@@ -393,7 +372,7 @@ class ObjectRenderer(private val density: Float, private val viewWidth: () -> In
         val rows = layouts.mapIndexed { r, row ->
             (rowHeights?.getOrNull(r) as? JsonPrimitive)?.doubleOrNull?.let { dp(it.toFloat()) } ?: (row.maxOf { it.height }.toFloat() + dp(16f)).coerceAtLeast(dp(40f))
         }
-        TableLayout(columns, rows, layouts, t.int("frozenRows") ?: 0, t.int("frozenColumns") ?: 0).also { tables.put(t to blockWidth(), it) }
+        return TableLayout(columns, rows, layouts, t.int("frozenRows") ?: 0, t.int("frozenColumns") ?: 0).also { tables.put(key, it) }
     }
 
     // shortcut: a table with too many columns to fit even narrowed is clipped at the note's edge; the table editor scrolls it.

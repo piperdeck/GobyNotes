@@ -1,11 +1,21 @@
 package app.gobynotes.android
 
+import android.graphics.Bitmap
 import android.text.Spanned
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.gobynotes.android.editor.NoteContent
 import app.gobynotes.android.editor.NoteEditText
+import app.gobynotes.android.editor.StickyHeading
+import app.gobynotes.android.editor.stickyHeadingsNow
+import app.gobynotes.android.editor.writeCopied
 import app.gobynotes.android.format.Note
+import app.gobynotes.android.format.NumberedLists
+import app.gobynotes.android.format.Obj
+import app.gobynotes.android.format.double
 import app.gobynotes.android.format.int
 import app.gobynotes.android.format.bool
 import app.gobynotes.android.format.str
@@ -101,6 +111,54 @@ class EditorTest {
             // Twice as wide as tall, at the line's width.
             assertEquals(e.renderer.blockWidth() / 2f, e.renderer.imageRect(image, e.renderer.blockWidth()).height(), 1f)
         }
+        f.delete()
+    }
+
+    /** A note can come through sync before its image: the image shows once its file is here, on a line as tall as it. */
+    @Test fun anImageShowsWhenItsFileArrives() {
+        val file = "arrives${System.nanoTime()}.png"
+        Library.init(context)
+        val f = Library.shared.imageFile(file).apply { parentFile?.mkdirs() }
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        lateinit var e: NoteEditText
+        fun layOut() {
+            e.measure(android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY), android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED))
+            e.layout(0, 0, 1080, e.measuredHeight)
+        }
+        var before = 0
+        val image = JsonObject(mapOf("file" to JsonPrimitive(file), "location" to JsonPrimitive(1), "alignment" to JsonPrimitive("left")))
+        instrumentation.runOnMainSync {
+            e = editor(Note.new().with("text" to JsonPrimitive("a\uFFFC\nb"), "images" to JsonArray(listOf(image))))
+            e.layoutParams = android.view.ViewGroup.LayoutParams(1080, android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
+            layOut()
+            before = e.layout.height
+        }
+        f.outputStream().use { android.graphics.Bitmap.createBitmap(400, 400, android.graphics.Bitmap.Config.ARGB_8888).compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        instrumentation.runOnMainSync {
+            e.imageArrived(file)
+            layOut()
+            val width = e.renderer.blockWidth()
+            assertEquals(width.toFloat(), e.renderer.imageRect(image, width).height(), 1f)
+            assertTrue("${e.layout.height} from $before", e.layout.height > before + width / 2)
+        }
+        val until = android.os.SystemClock.uptimeMillis() + 5000
+        var decoded = false
+        while (!decoded && android.os.SystemClock.uptimeMillis() < until) {
+            instrumentation.runOnMainSync { decoded = e.renderer.decoded(file) }
+            Thread.sleep(20)
+        }
+        assertTrue(decoded)
+        f.delete()
+    }
+
+    /** A photo taken on its side is the same way up everywhere: in a note, on a card, in a table and as it's cropped. */
+    @Test fun photosAreUpright() {
+        val f = java.io.File(context.cacheDir, "turned.jpeg")
+        f.outputStream().use { android.graphics.Bitmap.createBitmap(400, 200, android.graphics.Bitmap.Config.ARGB_8888).compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
+        android.media.ExifInterface(f.path).apply { setAttribute(android.media.ExifInterface.TAG_ORIENTATION, "6"); saveAttributes() }
+        assertEquals(200 to 400, Images.size(f))
+        val picture = Images.decode(f, 100)!!
+        assertEquals(100 to 200, picture.width to picture.height)
         f.delete()
     }
 
@@ -262,6 +320,55 @@ class EditorTest {
         }
     }
 
+    /** Dragging the handle of the image beside the caret sets its width when the finger lifts; dragged past the edge, it fills the note. */
+    @Test fun draggingAnImagesHandleResizesIt() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val e = editor(Note.new())
+            e.layoutParams = android.view.ViewGroup.LayoutParams(1080, 1500)
+            e.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1500, View.MeasureSpec.EXACTLY))
+            e.layout(0, 0, 1080, 1500)
+            Library.shared.imageFile("resized.png").apply { parentFile?.mkdirs() }.outputStream().use {
+                Bitmap.createBitmap(200, 100, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) }
+            val span = e.insertObject(Obj.Image(JsonObject(mapOf("file" to JsonPrimitive("resized.png"), "maxWidth" to JsonPrimitive(100)))))!!
+            val at = e.text!!.getSpanStart(span)
+            val density = context.resources.displayMetrics.density
+            fun drag(from: Float, to: Float) {
+                e.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1500, View.MeasureSpec.EXACTLY))
+                e.layout(0, 0, 1080, 1500)
+                e.setSelection(at)
+                val left = e.totalPaddingLeft + e.layout!!.getPrimaryHorizontal(at)
+                val y = (e.totalPaddingTop + e.layout!!.getLineBaseline(e.layout!!.getLineForOffset(at))).toFloat()
+                for ((action, x) in listOf(MotionEvent.ACTION_DOWN to from, MotionEvent.ACTION_MOVE to to, MotionEvent.ACTION_UP to to))
+                    MotionEvent.obtain(0, 0, action, left + x * density, y, 0).let { e.onTouchEvent(it); it.recycle() }
+            }
+            drag(100f, 150f)
+            assertEquals(150.0, span.obj.json.double("maxWidth")!!, 1.0)
+            drag(150f, 5000f)
+            assertEquals(null, span.obj.json["maxWidth"])
+            Library.shared.imageFile("resized.png").delete()
+        }
+    }
+
+    /** Ctrl's shortcuts do what the Mac's ⌘ ones do, and nothing in a note that's read only. */
+    @Test fun ctrlShortcuts() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val e = editor(note("one\ntwo"))
+            fun ctrl(key: Int, more: Int = 0) = e.onKeyShortcut(key, KeyEvent(0, 0, KeyEvent.ACTION_DOWN, key, 0, KeyEvent.META_CTRL_ON or more))
+            e.setSelection(0, 3)
+            assertTrue(ctrl(KeyEvent.KEYCODE_B))
+            assertTrue(e.isOn("bold"))
+            assertTrue(ctrl(KeyEvent.KEYCODE_2, KeyEvent.META_ALT_ON))
+            assertEquals(listOf(0 to "heading2"), styles(e))
+            ctrl(KeyEvent.KEYCODE_Z); ctrl(KeyEvent.KEYCODE_Z)
+            assertTrue(styles(e).isEmpty() && !e.isOn("bold"))
+            ctrl(KeyEvent.KEYCODE_Z, KeyEvent.META_SHIFT_ON)
+            assertTrue(e.isOn("bold"))
+            e.readOnly = true
+            ctrl(KeyEvent.KEYCODE_B)
+            assertTrue(e.isOn("bold"))
+        }
+    }
+
     /** Headings stick under each other at the top while their section shows, and the next one pushes them up; a stuck heading folded stays put. */
     @Test fun stickyHeadings() {
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
@@ -274,7 +381,7 @@ class EditorTest {
             val l = e.layout!!
             fun top(i: Int) = l.getLineTop(l.getLineForOffset(i)) + e.totalPaddingTop
             val b = s.indexOf("\nB\n") + 1; val c = s.indexOf("\nC\n") + 1
-            fun stuck(y: Int): List<NoteEditText.Sticky> { e.scrollTo(0, y); return e.stickyHeadingsNow() }
+            fun stuck(y: Int): List<StickyHeading> { e.scrollTo(0, y); return e.stickyHeadingsNow() }
 
             assertTrue(stuck(0).isEmpty())
             assertEquals(listOf(0), stuck((top(0) + top(b)) / 2).map { it.start })
@@ -314,7 +421,7 @@ class EditorTest {
             type(e, "1. one\ntwo\n\n```\ncode\n```\n> said\n# Head\nbody")
             assertEquals(e.text.toString(), e.core.text())
             assertEquals(1, e.core.fencedBlocks().size)
-            assertEquals(listOf("1.", "2."), e.core.numbering(NoteContent.numberDefaults, emptyList()).map { it.label })
+            assertEquals(listOf("1.", "2."), e.core.numbering(NumberedLists.coreDefaults, emptyList()).map { it.label })
             assertEquals(1, e.core.quoteRuns(0u, e.text!!.length.toUInt()).size)
             e.undo(); e.undo()
             assertEquals(e.text.toString(), e.core.text())

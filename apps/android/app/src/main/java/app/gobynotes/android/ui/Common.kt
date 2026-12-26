@@ -1,9 +1,7 @@
 package app.gobynotes.android.ui
 
-import androidx.compose.runtime.collectAsState
-import app.gobynotes.android.sync.Sync
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
+import android.util.LruCache
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
@@ -38,31 +36,42 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.gobynotes.android.Images
 import app.gobynotes.android.Library
 import app.gobynotes.android.format.Note
 import app.gobynotes.android.format.str
 import app.gobynotes.android.format.title
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import app.gobynotes.android.sync.Sync
 import java.time.Duration
 import java.time.Instant
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onSubscription
+import kotlinx.coroutines.withContext
 
 /** The screen transition the note cards and the editor take part in, set by `App`; null where there's none. */
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -137,7 +146,7 @@ fun NoteCard(note: Note, selected: Boolean = false, onClick: () -> Unit, onLongC
 
 /** Cards' images, decoded once: a card scrolled back into view shows its image at once, so the grid doesn't move
  * under the finger as it arrives. */
-private val thumbnails = object : android.util.LruCache<String, Bitmap>(32 * 1024 * 1024) {
+private val thumbnails = object : LruCache<String, Bitmap>(32 * 1024 * 1024) {
     override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
 }
 
@@ -145,17 +154,11 @@ private val thumbnails = object : android.util.LruCache<String, Bitmap>(32 * 102
 private fun Thumbnail(file: String) {
     val bitmap by produceState(thumbnails.get(file), file) {
         if (value != null) return@produceState
-        value = withContext(Dispatchers.IO) {
-            runCatching {
-                val f = Library.shared.imageFile(file)
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(f.path, bounds)
-                var sample = 1
-                while (bounds.outWidth / (sample * 2) >= 480) sample *= 2
-                // Uploaded to the GPU here rather than on the frame that first draws it.
-                BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = sample })?.also { it.prepareToDraw(); thumbnails.put(file, it) }
-            }.getOrNull()
-        }
+        val library = Library.shared
+        // Tried again when its file comes, for a note that came before its image.
+        value = library.imagesArrived.onSubscription { emit(file) }.filter { it == file }
+            .map { withContext(Dispatchers.IO) { Images.decode(library.imageFile(file), 720) } }.filterNotNull().first()
+            .also { thumbnails.put(file, it) }
     }
     bitmap?.let {
         Image(it.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().heightIn(max = 160.dp))
@@ -196,3 +199,8 @@ fun SearchField(query: String, change: (String) -> Unit, modifier: Modifier = Mo
     OutlinedTextField(query, change, placeholder = { Text("Search, or #tag") }, singleLine = true,
         shape = RoundedCornerShape(28.dp), modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
 }
+
+/** A thing to do, in a bottom sheet. */
+@Composable
+fun SheetItem(label: String, action: () -> Unit) = ListItem(headlineContent = { Text(label) },
+    colors = ListItemDefaults.colors(containerColor = Color.Transparent), modifier = Modifier.clickable(onClick = action))

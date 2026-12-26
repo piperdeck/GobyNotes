@@ -4,6 +4,20 @@ Goby for Android (called Stickler until 2026-12-21) shares its version line with
 
 ## Unreleased
 
+### Bugs
+
+- An image that arrived after its note didn't show, in the note or on its card, until Goby was reopened.
+- Photos taken on their side showed sideways on cards, in tables and in the crop editor, where a crop then cut the wrong part.
+- A note shared by someone else could name an image so that Goby read or wrote a file outside its images.
+- Undo after archiving, deleting or recoloring notes in the list also undid changes that had arrived in them since.
+- Tables kept the size they had before the note's font or text size changed.
+- Signing in crashed Goby if the backup made first failed. Now it says so, and nothing changes.
+- Signing in twice within a second crashed Goby, because both backups wanted the same folder.
+- Signing out while Goby was still connecting could leave it syncing.
+- Settings changed while Goby was still connecting didn't reach the account.
+- Sharing an image whose file is missing, and exporting to a folder that can't be written to, crashed Goby.
+- A widget's other names in Settings could show as empty.
+
 ## 0.10 - 2026-12-26
 
 ### Changes

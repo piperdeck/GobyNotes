@@ -1,5 +1,8 @@
 package app.gobynotes.android.format
 
+import uniffi.goby_core.OpenNote
+import uniffi.goby_core.ParagraphStyle
+
 // Ports of the Mac's LineParser, CodeParser, HeadingParser and TagParser
 // (apps/macos/Sources/GobyCore), with the same names, so the two can be read side by side. What they answer about
 // a whole text (fenced code blocks) is the Rust core's; what they answer about one line stays here, where it costs less
@@ -149,10 +152,7 @@ object CodeParser {
 object HeadingParser {
     const val MAX_LEVEL = 6
 
-    /** The heading level (1…6) of a paragraph, or 0. List items are never headings. */
-    @Suppress("UNUSED_PARAMETER")
-    fun level(s: CharSequence, prefix: LinePrefix): Int = prefix.heading
-
+    /** The heading level (1…6) that the marks at the start of `start until end` spell, or 0. */
     fun level(s: CharSequence, start: Int, end: Int): Int {
         var i = start
         while (i < end && s[i] == '#') i++
@@ -179,7 +179,7 @@ object TagParser {
  * the text, or spelled by its marker or heading marks), as the Mac's `coreNote(lines:)`. A whole note has a fuller one
  * (`Note.coreNote`, `NoteContent.coreNote`). Close it when done.
  */
-fun coreNote(s: CharSequence): uniffi.goby_core.OpenNote {
+fun coreNote(s: CharSequence): OpenNote {
     val styles = paragraphs(s).map { para ->
         val p = LineParser.parse(s, para)
         val name = when (p.marker) {
@@ -189,7 +189,7 @@ fun coreNote(s: CharSequence): uniffi.goby_core.OpenNote {
             Marker.NUMBERED -> "numbered"
             null -> if (p.heading > 0) "heading" else "body"
         }
-        uniffi.goby_core.ParagraphStyle(para.location.toUInt(), name, p.heading.toUInt(), null, false)
+        ParagraphStyle(para.location.toUInt(), name, p.heading.toUInt(), null, false)
     }
-    return uniffi.goby_core.OpenNote(s.toString(), styles)
+    return OpenNote(s.toString(), styles)
 }

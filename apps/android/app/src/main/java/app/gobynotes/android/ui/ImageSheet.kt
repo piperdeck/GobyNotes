@@ -2,31 +2,24 @@ package app.gobynotes.android.ui
 
 import android.content.ContentValues
 import android.content.Context
-import android.content.Intent
-import android.graphics.BitmapFactory
 import android.os.Build
 import android.provider.MediaStore
 import android.widget.Toast
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SegmentedButton
@@ -54,7 +47,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.core.content.FileProvider
+import app.gobynotes.android.Images
 import app.gobynotes.android.Library
 import app.gobynotes.android.editor.NoteEditText
 import app.gobynotes.android.editor.ObjectSpan
@@ -65,7 +58,6 @@ import app.gobynotes.android.format.obj
 import app.gobynotes.android.format.str
 import app.gobynotes.android.format.with
 import kotlinx.serialization.json.JsonObject
-import java.io.File
 
 /** What a long-pressed image can do. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -84,9 +76,7 @@ fun ImageSheet(editor: NoteEditText, span: ObjectSpan, dismiss: () -> Unit) {
     ModalBottomSheet(dismiss) {
         Column(Modifier.padding(bottom = 24.dp)) {
             Text("Image", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
-            @Composable fun item(label: String, action: () -> Unit) = ListItem(headlineContent = { Text(label) },
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent), modifier = Modifier.clickable(onClick = action))
-            if (image.double("maxWidth") != null) item("Fill width") { change(image.with("maxWidth" to null)) }
+            if (image.double("maxWidth") != null) SheetItem("Fill width") { change(image.with("maxWidth" to null)) }
             Text("Alignment", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 24.dp, top = 8.dp, bottom = 8.dp))
             val alignments = listOf("left" to "Left", "center" to "Center", "right" to "Right")
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
@@ -103,11 +93,11 @@ fun ImageSheet(editor: NoteEditText, span: ObjectSpan, dismiss: () -> Unit) {
                 }
             }
             HorizontalDivider(Modifier.padding(top = 8.dp))
-            item("Crop…") { cropping = true }
-            if (image.obj("crop") != null) item("Remove crop") { change(image.with("crop" to null)) }
-            item("Share") { shareImage(context, file); dismiss() }
-            item("Save to device") { saveImage(context, file); dismiss() }
-            item("Delete") { editor.remove(span); dismiss() }
+            SheetItem("Crop…") { cropping = true }
+            if (image.obj("crop") != null) SheetItem("Remove crop") { change(image.with("crop" to null)) }
+            SheetItem("Share") { shareFile(context, file, mime(file)) { Library.shared.imageFile(file).copyTo(it) }; dismiss() }
+            SheetItem("Save to device") { saveImage(context, file); dismiss() }
+            SheetItem("Delete") { editor.remove(span); dismiss() }
         }
     }
 }
@@ -115,15 +105,6 @@ fun ImageSheet(editor: NoteEditText, span: ObjectSpan, dismiss: () -> Unit) {
 private fun mime(file: String) = when (file.substringAfterLast('.').lowercase()) {
     "jpeg", "jpg" -> "image/jpeg"; "gif" -> "image/gif"; "webp" -> "image/webp"; "heic" -> "image/heic"; "svg" -> "image/svg+xml"
     "tiff", "tif" -> "image/tiff"; "pdf" -> "application/pdf"; else -> "image/png"
-}
-
-/** Hands the image file to another app through the share sheet. */
-private fun shareImage(context: Context, file: String) {
-    val dir = File(context.cacheDir, "exports").apply { deleteRecursively(); mkdirs() }
-    val copy = File(dir, file).also { Library.shared.imageFile(file).copyTo(it, overwrite = true) }
-    val uri = FileProvider.getUriForFile(context, context.packageName + ".files", copy)
-    context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(mime(file)).putExtra(Intent.EXTRA_STREAM, uri)
-        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
 }
 
 /** Saves the image to Pictures/Goby. */
@@ -135,10 +116,11 @@ private fun saveImage(context: Context, file: String) {
         put(MediaStore.Images.Media.MIME_TYPE, mime(file))
         put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Goby")
     }
-    val saved = runCatching {
-        val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)!!
-        context.contentResolver.openOutputStream(uri)!!.use { out -> Library.shared.imageFile(file).inputStream().use { it.copyTo(out) } }
-    }.isSuccess
+    val resolver = context.contentResolver
+    val uri = runCatching { resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) }.getOrNull()
+    val saved = uri != null && runCatching {
+        resolver.openOutputStream(uri)!!.use { out -> Library.shared.imageFile(file).inputStream().use { it.copyTo(out) } }
+    }.onFailure { resolver.delete(uri, null, null) }.isSuccess
     Toast.makeText(context, if (saved) "Saved to Pictures" else "Couldn't save the image", Toast.LENGTH_SHORT).show()
 }
 
@@ -146,14 +128,7 @@ private fun saveImage(context: Context, file: String) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CropEditor(file: String, crop: JsonObject?, cancel: () -> Unit, done: (JsonObject?) -> Unit) {
-    val bitmap = remember(file) {
-        val f = Library.shared.imageFile(file)
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(f.path, bounds)
-        var sample = 1
-        while (bounds.outWidth / (sample * 2) >= 2048) sample *= 2
-        BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = sample })
-    }
+    val bitmap = remember(file) { Images.decode(Library.shared.imageFile(file), 2048) }
     var rect by remember {
         mutableStateOf(crop?.let { Rect((it.double("x") ?: 0.0).toFloat(), (it.double("y") ?: 0.0).toFloat(),
             ((it.double("x") ?: 0.0) + (it.double("width") ?: 1.0)).toFloat(), ((it.double("y") ?: 0.0) + (it.double("height") ?: 1.0)).toFloat()) }
@@ -218,7 +193,6 @@ private fun CropEditor(file: String, crop: JsonObject?, cancel: () -> Unit, done
                         drawLine(Color.White, Offset(x, y), Offset(x, y + c * sy), sw)
                     }
                 }
-                Box(Modifier.size(0.dp))
             }
         }
     }

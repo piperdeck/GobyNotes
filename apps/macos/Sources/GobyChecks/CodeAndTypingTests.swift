@@ -2,10 +2,10 @@ import AppKit
 @testable import GobyCore
 @testable import GobyKit
 
-/// Syntax highlighting, line numbers, the quote and bracket pairs one by one, and smart
-/// checklists for one note.
+/// Code blocks (highlighting, line numbers), pairs, `:=`, scrolling as one types, and cropping with
+/// modifiers held.
 @MainActor
-struct Bugs7Tests {
+struct CodeAndTypingTests {
     let app = AppTests()
     let settings = Settings.shared
 
@@ -366,21 +366,21 @@ struct Bugs7Tests {
 }
 
 @MainActor
-let bugs7Checks: [(String, () throws -> Void)] = [
-    ("Bugs7Tests.namedLanguageIsHighlighted", { Bugs7Tests().namedLanguageIsHighlighted() }),
-    ("Bugs7Tests.unnamedOrUnknownLanguageIsPlain", { Bugs7Tests().unnamedOrUnknownLanguageIsPlain() }),
-    ("Bugs7Tests.editingRecolorsLaterLines", { Bugs7Tests().editingRecolorsLaterLines() }),
-    ("Bugs7Tests.aliasesWork", { Bugs7Tests().aliasesWork() }),
-    ("Bugs7Tests.codeBlocksLeaveRoomForLineNumbers", { Bugs7Tests().codeBlocksLeaveRoomForLineNumbers() }),
-    ("Bugs7Tests.pairsTurnOffOneByOne", { Bugs7Tests().pairsTurnOffOneByOne() }),
-    ("Bugs7Tests.angleBracketsPair", { Bugs7Tests().angleBracketsPair() }),
-    ("Bugs7Tests.mathDeclaresWithColonEquals", { Bugs7Tests().mathDeclaresWithColonEquals() }),
-    ("Bugs7Tests.optionCommandDeleteTakesLineAndChildren", { Bugs7Tests().optionCommandDeleteTakesLineAndChildren() }),
-    ("Bugs7Tests.notesScrollPastTheirEnd", { Bugs7Tests().notesScrollPastTheirEnd() }),
-    ("Bugs7Tests.cropKeepsShapeAndCenterWithModifiers", { Bugs7Tests().cropKeepsShapeAndCenterWithModifiers() }),
-    ("Bugs7Tests.emptyCodeLinesAreNumberedOnTheirBaseline", { Bugs7Tests().emptyCodeLinesAreNumberedOnTheirBaseline() }),
-    ("Bugs7Tests.tabsInCodeLineUpWithTheCode", { Bugs7Tests().tabsInCodeLineUpWithTheCode() }),
-    ("Bugs7Tests.colonEqualsPutsInASlotForEachName", { Bugs7Tests().colonEqualsPutsInASlotForEachName() }),
-    ("Bugs7Tests.commasAmongTheNamesKeepTheValuesInStep", { Bugs7Tests().commasAmongTheNamesKeepTheValuesInStep() }),
-    ("Bugs7Tests.typingScrollsAsArrowKeysDo", { Bugs7Tests().typingScrollsAsArrowKeysDo() }),
+let codeAndTypingChecks: [(String, () throws -> Void)] = [
+    ("CodeAndTypingTests.namedLanguageIsHighlighted", { CodeAndTypingTests().namedLanguageIsHighlighted() }),
+    ("CodeAndTypingTests.unnamedOrUnknownLanguageIsPlain", { CodeAndTypingTests().unnamedOrUnknownLanguageIsPlain() }),
+    ("CodeAndTypingTests.editingRecolorsLaterLines", { CodeAndTypingTests().editingRecolorsLaterLines() }),
+    ("CodeAndTypingTests.aliasesWork", { CodeAndTypingTests().aliasesWork() }),
+    ("CodeAndTypingTests.codeBlocksLeaveRoomForLineNumbers", { CodeAndTypingTests().codeBlocksLeaveRoomForLineNumbers() }),
+    ("CodeAndTypingTests.pairsTurnOffOneByOne", { CodeAndTypingTests().pairsTurnOffOneByOne() }),
+    ("CodeAndTypingTests.angleBracketsPair", { CodeAndTypingTests().angleBracketsPair() }),
+    ("CodeAndTypingTests.mathDeclaresWithColonEquals", { CodeAndTypingTests().mathDeclaresWithColonEquals() }),
+    ("CodeAndTypingTests.optionCommandDeleteTakesLineAndChildren", { CodeAndTypingTests().optionCommandDeleteTakesLineAndChildren() }),
+    ("CodeAndTypingTests.notesScrollPastTheirEnd", { CodeAndTypingTests().notesScrollPastTheirEnd() }),
+    ("CodeAndTypingTests.cropKeepsShapeAndCenterWithModifiers", { CodeAndTypingTests().cropKeepsShapeAndCenterWithModifiers() }),
+    ("CodeAndTypingTests.emptyCodeLinesAreNumberedOnTheirBaseline", { CodeAndTypingTests().emptyCodeLinesAreNumberedOnTheirBaseline() }),
+    ("CodeAndTypingTests.tabsInCodeLineUpWithTheCode", { CodeAndTypingTests().tabsInCodeLineUpWithTheCode() }),
+    ("CodeAndTypingTests.colonEqualsPutsInASlotForEachName", { CodeAndTypingTests().colonEqualsPutsInASlotForEachName() }),
+    ("CodeAndTypingTests.commasAmongTheNamesKeepTheValuesInStep", { CodeAndTypingTests().commasAmongTheNamesKeepTheValuesInStep() }),
+    ("CodeAndTypingTests.typingScrollsAsArrowKeysDo", { CodeAndTypingTests().typingScrollsAsArrowKeysDo() }),
 ]

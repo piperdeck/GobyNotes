@@ -1,16 +1,9 @@
 package app.gobynotes.android.ui
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import app.gobynotes.android.format.Macro
-
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.selection.selectable
@@ -21,6 +14,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -33,24 +27,29 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import app.gobynotes.android.AppSettings
 import app.gobynotes.android.Prefs
-import app.gobynotes.android.sync.Sync
+import app.gobynotes.android.format.Macro
 import app.gobynotes.android.format.StampFormat
-import kotlinx.coroutines.launch
+import app.gobynotes.android.sync.Sync
 import java.time.Instant
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(back: () -> Unit, openSync: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val s by Prefs.settings(context).collectAsState(AppSettings())
+    val loaded by Prefs.settings(context).collectAsState(null)
+    val s = loaded ?: AppSettings()
     fun update(change: (AppSettings) -> AppSettings) {
         scope.launch { Prefs.update(context, change).let { (old, new) -> Sync.settingsChanged(old, new) } }
     }
@@ -113,7 +112,7 @@ fun SettingsScreen(back: () -> Unit, openSync: () -> Unit) {
             item { Header("Widgets") }
             item { Text("Other names to type a widget by, separated by commas or spaces.", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp)) }
             for (macro in Macro.all) item(key = "alias-" + macro.name) {
-                var value by remember { mutableStateOf(s.widgetAliases[macro.name] ?: "") }
+                var value by remember(loaded == null) { mutableStateOf(s.widgetAliases[macro.name] ?: "") }
                 OutlinedTextField(value, { v -> value = v; update { it.copy(widgetAliases = it.widgetAliases + (macro.name to v)) } },
                     label = { Text(":" + macro.name) }, placeholder = { Text("Aliases") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))

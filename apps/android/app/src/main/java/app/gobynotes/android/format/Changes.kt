@@ -6,12 +6,7 @@ package app.gobynotes.android.format
  * it goes to the change's start.
  */
 fun keptOffset(old: String, new: String, offset: Int): Int {
-    val prefix = old.commonPrefixWith(new).length
-    val suffix = minOf(old.length, new.length).minus(prefix).coerceAtLeast(0).let { room ->
-        var n = 0
-        while (n < room && old[old.length - 1 - n] == new[new.length - 1 - n]) n++
-        n
-    }
+    val (prefix, suffix) = commonEnds(old, new)
     return when {
         offset <= prefix -> offset
         offset >= old.length - suffix -> offset + new.length - old.length
@@ -27,9 +22,7 @@ fun keptOffset(old: String, new: String, offset: Int): Int {
 data class Retype(val start: Int, val end: Int, val text: String)
 
 fun retype(saved: String, typed: String, incoming: String): Retype? {
-    val prefix = saved.commonPrefixWith(typed).length
-    var suffix = 0
-    while (suffix < minOf(saved.length, typed.length) - prefix && saved[saved.length - 1 - suffix] == typed[typed.length - 1 - suffix]) suffix++
+    val (prefix, suffix) = commonEnds(saved, typed)
     val text = typed.substring(prefix, typed.length - suffix)
     // An object's character stands for a span the text alone can't carry.
     if (text.contains('￼') || (text.isEmpty() && prefix == saved.length - suffix)) return null
@@ -43,4 +36,17 @@ fun shiftedOffset(offset: Int, start: Int, before: Int, count: Int): Int = when 
     offset <= start -> offset
     offset >= start + before -> offset + count - before
     else -> start
+}
+
+/** How many characters `old` and `new` share at their start, and at their end past those: what's between is what changed.
+ * Never half a surrogate pair. */
+fun commonEnds(old: String, new: String): Pair<Int, Int> {
+    val room = minOf(old.length, new.length)
+    var a = 0
+    while (a < room && old[a] == new[a]) a++
+    var z = 0
+    while (z < room - a && old[old.length - 1 - z] == new[new.length - 1 - z]) z++
+    if (a > 0 && old[a - 1].isHighSurrogate()) a--
+    if (z > 0 && old[old.length - z].isLowSurrogate()) z--
+    return a to z
 }

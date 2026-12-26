@@ -72,7 +72,9 @@ struct AppTests {
         notes.store.load()
         let controller = notes.newNote()
         type("* milk\neggs", into: controller.textView)
-        // Each edit is in the note's documents as it's made (rust-core step 7.5), with no save to wait for.
+        // Each edit goes to the note's documents as it's made (rust-core step 7.5), written on the core's own thread.
+        let deadline = Date().addingTimeInterval(2)
+        while savedNote(controller.note.id)?.version1.text != "• milk\n• eggs", Date() < deadline { wait(0.02) }
         expect(savedNote(controller.note.id)?.version1.text == "• milk\n• eggs")
     }
 
@@ -269,6 +271,44 @@ struct AppTests {
         _ = controller.windowShouldClose(controller.window!)
         controller.window?.close()
         expect(notes.store.notes.isEmpty)
+    }
+
+    /// A note open here and deleted on another device: its window goes, and closing it doesn't write the note back.
+    func aNoteDeletedElsewhereStaysDeleted() {
+        defer { cleanUp() }
+        let notes = makeNotes()
+        notes.store.load()
+        let controller = notes.newNote()
+        type("gone", into: controller.textView)
+        controller.saveNow()
+        let id = controller.note.id
+        notes.store.library.delete(id: id.uuidString)
+        notes.store.files.changed(id: id.uuidString, note: nil)
+        wait(0.1)
+        expect(!notes.hasOpenNotes)
+        expect(controller.window?.isVisible == false)
+        wait(0.5)  // longer than a pending save waits
+        expect(notes.store.note(id) == nil)
+        expect(savedNote(id) == nil)
+    }
+
+    /// A card drawn before an image's file came through sync is drawn again once it has.
+    func gridCardsShowImagesThatArriveLater() throws {
+        defer { cleanUp() }
+        let notes = makeNotes()
+        notes.store.load()
+        let file = "\(UUID().uuidString).png"
+        let note = Note(text: "\u{FFFC}", images: [NoteImage(location: 0, file: file)])
+        notes.store.save(note)
+        notes.showAllNotes()
+        let light = NSAppearance(named: .aqua)!
+        let before = try require(NotePreviewRenderer.shared.image(of: note, appearance: light))
+        expect(NotePreviewRenderer.shared.image(of: note, appearance: light) === before)
+        try FileManager.default.createDirectory(at: ImageStore.shared.directory, withIntermediateDirectories: true)
+        try ImageTests.png(width: 40, height: 30).write(to: ImageStore.shared.url(for: file))
+        NotificationCenter.default.post(name: .noteImageDidArrive, object: file)
+        expect(NotePreviewRenderer.shared.image(of: note, appearance: light) !== before)
+        notes.allNotes?.close()
     }
 
     func fontSizeIsPerNoteAndPersists() {
@@ -880,6 +920,8 @@ let appChecks: [(String, () throws -> Void)] = [
     ("AppTests.trashEmptiesItselfAfterThirtyDays", { AppTests().trashEmptiesItselfAfterThirtyDays() }),
     ("AppTests.oldNotesKeepTheirState", { try AppTests().oldNotesKeepTheirState() }),
     ("AppTests.closingBlankNoteDiscardsIt", { AppTests().closingBlankNoteDiscardsIt() }),
+    ("AppTests.aNoteDeletedElsewhereStaysDeleted", { AppTests().aNoteDeletedElsewhereStaysDeleted() }),
+    ("AppTests.gridCardsShowImagesThatArriveLater", { try AppTests().gridCardsShowImagesThatArriveLater() }),
     ("AppTests.fontSizeIsPerNoteAndPersists", { AppTests().fontSizeIsPerNoteAndPersists() }),
     ("AppTests.notesReopenWhereTheyWere", { AppTests().notesReopenWhereTheyWere() }),
     ("AppTests.shortcutsReachTheRightActions", { AppTests().shortcutsReachTheRightActions() }),

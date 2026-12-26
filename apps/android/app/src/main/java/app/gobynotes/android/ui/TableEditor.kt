@@ -65,6 +65,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.gobynotes.android.AppSettings
+import app.gobynotes.android.Images
 import app.gobynotes.android.Library
 import app.gobynotes.android.editor.NoteEditText
 import app.gobynotes.android.editor.ObjectSpan
@@ -77,6 +78,7 @@ import app.gobynotes.android.format.Span
 import app.gobynotes.android.format.Styled
 import app.gobynotes.android.format.TableModel
 import app.gobynotes.android.format.double
+import app.gobynotes.android.format.int
 import app.gobynotes.android.format.json
 import app.gobynotes.android.format.str
 import kotlinx.serialization.json.JsonArray
@@ -185,8 +187,8 @@ fun TableEditor(note: NoteEditText, span: ObjectSpan, settings: AppSettings, don
                         item("Move column left", column > 0) { change(TableEdit.MoveColumn(column.toUInt(), (column - 1).toUInt()), c = column - 1) }
                         item("Move column right", column < columns - 1) { change(TableEdit.MoveColumn(column.toUInt(), (column + 1).toUInt()), c = column + 1) }
                         HorizontalDivider()
-                        val frozenRows = (table["frozenRows"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
-                        val frozenColumns = (table["frozenColumns"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
+                        val frozenRows = table.int("frozenRows") ?: 0
+                        val frozenColumns = table.int("frozenColumns") ?: 0
                         if (frozenRows > 0) item("Unfreeze rows") { change(TableEdit.FreezeRows(0u)) }
                         if (row < 3 && row < rows - 1) item("Freeze rows up to this one") { change(TableEdit.FreezeRows((row + 1).toUInt())) }
                         if (frozenColumns > 0) item("Unfreeze columns") { change(TableEdit.FreezeColumns(0u)) }
@@ -209,8 +211,8 @@ fun TableEditor(note: NoteEditText, span: ObjectSpan, settings: AppSettings, don
                 val cells = TableModel.cells(table)
                 val widths = table["columnWidths"] as? JsonArray
                 val heights = table["rowHeights"] as? JsonArray
-                val frozenRows = (table["frozenRows"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
-                val frozenColumns = (table["frozenColumns"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
+                val frozenRows = table.int("frozenRows") ?: 0
+                val frozenColumns = table.int("frozenColumns") ?: 0
                 Column(Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
                     cells.forEachIndexed { r, cellsInRow ->
                         // Every cell in a row as tall as the tallest.
@@ -273,7 +275,7 @@ private fun cellText(table: JsonObject, r: Int, c: Int, markdown: Markdown, dark
 /** An image a cell holds instead of text: it fills the cell. */
 @Composable
 private fun CellImage(file: String) {
-    val bitmap = remember(file) { runCatching { android.graphics.BitmapFactory.decodeFile(Library.shared.imageFile(file).path) }.getOrNull() }
+    val bitmap = remember(file) { Images.decode(Library.shared.imageFile(file), 1024) }
     if (bitmap == null) Text(file.substringAfterLast('.').uppercase() + " image", style = MaterialTheme.typography.bodySmall)
     else Image(bitmap.asImageBitmap(), null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().heightIn(max = 160.dp))
 }
@@ -288,5 +290,5 @@ private fun SizeDialog(column: Boolean, current: Double?, dismiss: () -> Unit, s
             Slider(value, { value = it }, valueRange = if (column) 40f..480f else 24f..320f)
         }
     }, confirmButton = { TextButton({ set(value.toInt().toDouble()); dismiss() }) { Text("Set") } },
-        dismissButton = { TextButton({ set(null); dismiss() }) { Text(if (column) "Fit the text" else "Fit the text") } })
+        dismissButton = { TextButton({ set(null); dismiss() }) { Text("Fit the text") } })
 }

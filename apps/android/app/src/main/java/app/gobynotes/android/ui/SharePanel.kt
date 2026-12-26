@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import app.gobynotes.android.sync.Sync
+import app.gobynotes.android.sync.words
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import uniffi.goby_core.Profile

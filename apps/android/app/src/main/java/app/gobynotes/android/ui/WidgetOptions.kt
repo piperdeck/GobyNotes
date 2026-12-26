@@ -14,7 +14,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
-import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -25,11 +24,13 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.IntState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
@@ -37,25 +38,23 @@ import androidx.compose.ui.unit.dp
 import app.gobynotes.android.editor.ChecklistView
 import app.gobynotes.android.editor.NoteEditText
 import app.gobynotes.android.editor.ObjectSpan
-import app.gobynotes.android.format.Macro
 import app.gobynotes.android.format.CountOptions
+import app.gobynotes.android.format.Macro
 import app.gobynotes.android.format.MathOptions
 import app.gobynotes.android.format.Obj
-import app.gobynotes.android.format.Span
 import app.gobynotes.android.format.SumOptions
 import app.gobynotes.android.format.json
 import app.gobynotes.android.format.obj
 import app.gobynotes.android.format.str
-import app.gobynotes.android.format.with
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 
 /** Widgets, stamps, math operations or variables on offer at the caret, else the tags; tapping one puts it in. */
 @Composable
-fun Suggestions(editor: NoteEditText, selection: androidx.compose.runtime.IntState, tags: @Composable () -> Unit) {
+fun Suggestions(editor: NoteEditText, selection: IntState, tags: @Composable () -> Unit) {
     // Compose only recomposes for what's read: `selection` counts changes to the editor's selection.
     if (selection.intValue < 0) return
     val text = editor.text ?: return

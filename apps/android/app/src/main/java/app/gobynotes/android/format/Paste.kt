@@ -9,6 +9,11 @@ import kotlinx.serialization.json.JsonObject
  * own. Pasting itself is the core's (`EditInput.Paste`); `:paste`'s writes move there with its `imported`.
  */
 object Paste {
+    private val webAddress = Regex("""(?i)https?://\S+""")
+
+    /** The address if `text` is nothing but one web address. */
+    fun webURL(text: String): String? = text.trim().takeIf(webAddress::matches)
+
     enum class FirstLine { CONVERT, STRIP }
 
     /** Line breaks made plain, and characters a note can't hold dropped. */
@@ -21,7 +26,7 @@ object Paste {
     fun makeChips(s: Styled): List<Obj.Link> {
         val text = s.toString()
         val trimmed = text.trim()
-        if (Regex("""(?i)https?://\S+""").matches(trimmed) || NoteLinkTarget.parse(trimmed) != null) {
+        if (webURL(trimmed) != null || NoteLinkTarget.parse(trimmed) != null) {
             val link = Obj.Link(JsonObject(mapOf("url" to json(trimmed), "title" to json(""))))
             s.replace(0, s.length, "\uFFFC", (s.attrs.firstOrNull() ?: Styled.Attr()).copy(obj = link))
             return if (NoteLinkTarget.parse(trimmed) != null) emptyList() else listOf(link)

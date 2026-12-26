@@ -4,49 +4,47 @@ import android.content.Context
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
-import androidx.work.Constraints
-import androidx.work.CoroutineWorker
-import androidx.work.ExistingPeriodicWorkPolicy
-import androidx.work.NetworkType
-import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
-import androidx.work.WorkerParameters
 import app.gobynotes.android.AppSettings
 import app.gobynotes.android.Library
 import app.gobynotes.android.Prefs
-import app.gobynotes.android.ui.words
+import java.io.File
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
-import uniffi.goby_core.SyncEvent
 import uniffi.goby_core.FoundServer
 import uniffi.goby_core.Me
 import uniffi.goby_core.NoteEntry
 import uniffi.goby_core.Peer
 import uniffi.goby_core.Plan
 import uniffi.goby_core.Profile
-import uniffi.goby_core.TextRange
 import uniffi.goby_core.Server
-import uniffi.goby_core.SyncStatus
 import uniffi.goby_core.SyncClient
+import uniffi.goby_core.SyncEvent
 import uniffi.goby_core.SyncFailure
+import uniffi.goby_core.SyncStatus
+import uniffi.goby_core.TextRange
 import uniffi.goby_core.startSync
-import java.io.File
-import java.time.Instant
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
 
 /**
  * This device's account on a Goby Server and its sync (specs/features/sync.md), on the Rust core's
@@ -80,7 +78,10 @@ object Sync {
     /** The API, signed in as this device. */
     @Volatile var server: Server? = null
         private set
-    private var client = CompletableDeferred<SyncClient>()
+    /** The core's sync, once it has started: null signed out, or when it couldn't start. */
+    @Volatile private var client: Deferred<SyncClient?> = CompletableDeferred(null)
+    /** The paths of the profile photos being fetched. */
+    private val fetchingPhotos: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /** Each open editor's save, run before a change from elsewhere goes into its note. */
     val flushers = ConcurrentHashMap<String, () -> Unit>()
@@ -133,8 +134,17 @@ object Sync {
 
     private fun settings(): AppSettings = runBlocking { Prefs.settings(context).first() }
 
-    private fun host() = LibraryHost(
-        Library.shared, ::received,
+    /** Shows what came from `server`, unless this device has signed out of it (or in again) since. */
+    @Synchronized private fun ifCurrent(server: Server, show: () -> Unit) { if (this.server === server) show() }
+
+    /** Runs `work` with the core's sync once it has started (straight away, usually), if this device is signed in. */
+    private fun withClient(work: suspend (SyncClient) -> Unit) {
+        val client = client
+        scope.launch { client.await()?.let { c -> runCatching { work(c) }.onFailure { Log.w("Goby", "Sync failed", it) } } }
+    }
+
+    private fun host(server: Server) = LibraryHost(
+        Library.shared, { event -> ifCurrent(server) { received(event) } },
         settings = { SyncedSettings.json(settings()).toString() },
         applySettings = { json -> runBlocking { Prefs.update(context) { SyncedSettings.apply(Json.parseToJsonElement(json).jsonObject) } } },
         flush = { id -> flushers[id]?.let { save -> runBlocking(Dispatchers.Main) { save() } } },
@@ -148,7 +158,7 @@ object Sync {
                 lastError.value = event.lastError
                 status.value = event.status
             }
-            is SyncEvent.Peers -> peers.value = if (event.peers.isEmpty()) peers.value - event.note else peers.value + (event.note to event.peers)
+            is SyncEvent.Peers -> peers.update { if (event.peers.isEmpty()) it - event.note else it + (event.note to event.peers) }
             is SyncEvent.Profile -> profile.value = event.profile
             is SyncEvent.Notes -> notes.value = event.notes.associateBy { it.id.uppercase() }
         }
@@ -186,11 +196,18 @@ object Sync {
     fun cancel(pending: Pending) { scope.launch { runCatching { pending.server.signOut("current") } } }
 
     /** The first sync (spec, "Connecting", steps 4 and 5): backs up the notes, then uploads and downloads. `replace`
-     * starts this device afresh with the server's notes. */
-    fun begin(pending: Pending, replace: Boolean) {
+     * starts this device afresh with the server's notes. When the backup fails, nothing changes on this device. */
+    suspend fun begin(pending: Pending, replace: Boolean) = withContext(NonCancellable + Dispatchers.IO) {
         val library = Library.shared
         val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH.mm.ss"))
-        library.notesDir.copyRecursively(File(library.notesDir.parentFile, "Backups/Notes $stamp"))
+        // A folder of its own, even for two in one second: no backup is ever written over, or taken away with a failed one.
+        val backup = generateSequence(1) { it + 1 }.map { File(library.notesDir.parentFile, "Backups/Notes $stamp" + if (it > 1) " $it" else "") }
+            .first { !it.exists() }
+        try { library.notesDir.copyRecursively(backup) } catch (e: Exception) {
+            backup.deleteRecursively()
+            cancel(pending)
+            throw e
+        }
         if (replace) for (id in library.notes.value.keys.toList()) library.delete(id, fromSync = true)
         tokens.token = pending.server.token()
         prefs.edit().putString("account", encode(pending.account)).apply()
@@ -199,24 +216,27 @@ object Sync {
 
     // The connection
 
-    private fun start(account: Account, token: String) {
+    @Synchronized private fun start(account: Account, token: String) {
         this.account.value = account
         Tls.start(context)
         val server = Server(account.server, token)
         this.server = server
         status.value = SyncStatus.Connecting
-        val ready = CompletableDeferred<SyncClient>().also { client = it }
-        // Saves made while it starts wait for it.
-        Library.shared.changed = { id -> scope.launch { runCatching { ready.await().noteChanged(id) }.onFailure { Log.w("Goby", "Note $id not synced", it) } } }
-        scope.launch {
-            val c = try { startSync(host(), Library.shared.core, server, account.username, account.deviceId) } catch (e: SyncFailure) {
-                lastError.value = e.words()
-                status.value = SyncStatus.Offline
-                return@launch
+        client = scope.async {
+            try { startSync(host(server), Library.shared.core, server, account.username, account.deviceId) }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                Log.w("Goby", "Sync didn't start", e)
+                ifCurrent(server) { lastError.value = e.words(); status.value = SyncStatus.Offline }
+                null
             }
-            ready.complete(c)
-            paused.value = c.paused().toSet()
-            notes.value = c.notes().associateBy { it.id.uppercase() }
+        }
+        // Saves made while it starts wait for it.
+        Library.shared.changed = { id -> withClient { it.noteChanged(id) } }
+        withClient { c ->
+            val pausedNotes = c.paused().toSet()
+            val entries = c.notes().associateBy { it.id.uppercase() }
+            ifCurrent(server) { paused.value = pausedNotes; notes.value = entries }
             refreshAccount()
         }
         SyncWorker.schedule(context)
@@ -225,12 +245,12 @@ object Sync {
     /** Catches up now (Sync Now, coming back to the app). */
     fun syncNow() {
         if (account.value == null || !client.isCompleted) return
-        scope.launch { client.await().syncNow(); refreshAccount() }
+        withClient { it.syncNow(); refreshAccount() }
     }
 
     /** For the background worker: catches up, then gives the documents a moment to arrive. */
     internal suspend fun catchUp() {
-        val c = if (account.value != null) client.await() else return
+        val c = client.await() ?: return
         c.syncNow()
         delay(5_000)
     }
@@ -240,36 +260,36 @@ object Sync {
     /** This device is in the note, with its cursors and selections at these UTF-16 ranges of its saved text. */
     fun present(note: String, ranges: List<IntRange>) {
         if (!client.isCompleted) return
-        client.getCompleted().present(note, ranges.map { TextRange(it.first.toUInt(), (it.last - it.first + 1).toUInt()) })
+        client.getCompleted()?.present(note, ranges.map { TextRange(it.first.toUInt(), (it.last - it.first + 1).toUInt()) })
     }
 
     fun leave(note: String) {
         if (!client.isCompleted) return
-        scope.launch { client.await().leave(note) }
+        withClient { it.leave(note) }
     }
 
     /** Pauses or resumes syncing a note on this device. While paused, others just see this device leave it. */
     fun setPaused(note: String, pause: Boolean) {
-        scope.launch {
-            val c = client.await()
-            runCatching { c.setPaused(note, pause) }.onFailure { lastError.value = it.words() }
-            paused.value = c.paused().toSet()
+        val server = server ?: return
+        withClient { c ->
+            runCatching { c.setPaused(note, pause) }.onFailure { e -> ifCurrent(server) { lastError.value = e.words() } }
+            val pausedNotes = c.paused().toSet()
+            ifCurrent(server) { paused.value = pausedNotes }
         }
     }
 
     /** The person changed settings here: the synced ones that changed go up (format/Settings.md). */
     fun settingsChanged(old: AppSettings, new: AppSettings) {
         val changes = SyncedSettings.changes(old, new)
-        if (changes.isEmpty() || !client.isCompleted) return
-        scope.launch { runCatching { client.await().settingsChanged(changes.toString()) } }
+        if (changes.isNotEmpty()) withClient { it.settingsChanged(changes.toString()) }
     }
 
     // The account
 
     suspend fun refreshAccount() {
-        val me = runCatching { server?.me() }.getOrNull() ?: return
-        this.me.value = me
-        profile.value = me.profile
+        val server = server ?: return
+        val me = runCatching { server.me() }.getOrNull() ?: return
+        ifCurrent(server) { this.me.value = me; profile.value = me.profile }
     }
 
     suspend fun changePassword(current: String, new: String) {
@@ -290,7 +310,11 @@ object Sync {
     fun photo(profile: Profile): ByteArray? {
         val path = profile.photo ?: return null
         photos.value[path]?.let { return it }
-        scope.launch { runCatching { server?.data(path) }.getOrNull()?.let { photos.value = photos.value + (path to it) } }
+        if (fetchingPhotos.add(path)) scope.launch {
+            runCatching { server?.data(path) }.getOrNull()?.let { data -> photos.update { it + (path to data) } }
+            // One that didn't come is asked for again the next time it's shown.
+            fetchingPhotos -= path
+        }
         return null
     }
 
@@ -299,14 +323,18 @@ object Sync {
 
     /** Keeps every note this person owns, removes the ones shared with them, and revokes this device's token
      * (spec, "Signing out"). */
-    fun signOut() {
-        val c = client
+    @Synchronized fun signOut() {
+        val old = client; val oldServer = server
         Library.shared.changed = null
-        scope.launch { if (c.isCompleted) c.await().signOut() else runCatching { server?.signOut("current") } }
+        // One that's still starting is waited for, so it doesn't go on syncing.
+        scope.launch {
+            runCatching { old.await().let { if (it != null) it.signOut() else oldServer?.signOut("current") } }
+                .onFailure { Log.w("Goby", "Signing out failed", it) }
+        }
         WorkManager.getInstance(context).cancelUniqueWork(SyncWorker.NAME)
         tokens.token = null
         prefs.edit().remove("account").apply()
-        client = CompletableDeferred()
+        client = CompletableDeferred(null)
         server = null
         account.value = null
         status.value = SyncStatus.Offline
@@ -315,22 +343,9 @@ object Sync {
     }
 }
 
-/** Catches up in the background, at most every 15 minutes, when there's a network. */
-class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result {
-        Library.init(applicationContext)
-        Sync.init(applicationContext)
-        Sync.catchUp()
-        return Result.success()
-    }
-
-    companion object {
-        const val NAME = "sync"
-
-        fun schedule(context: Context) {
-            val request = PeriodicWorkRequestBuilder<SyncWorker>(15, TimeUnit.MINUTES)
-                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build()
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork(NAME, ExistingPeriodicWorkPolicy.KEEP, request)
-        }
-    }
+/** A failure in words to show. */
+fun Throwable.words(): String = when (this) {
+    is SyncFailure.Server -> detail
+    is SyncFailure.Other -> detail
+    else -> message ?: "Something went wrong."
 }
