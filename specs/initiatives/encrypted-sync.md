@@ -5,9 +5,9 @@
 | # | Step | Done when | State |
 | --- | --- | --- | --- |
 | | **Part A: the server as one Rust program** | | |
-| 1 | **Tests from outside:** the server's tests, in Rust, driving any `goby-server` over HTTP and WebSockets | They pass against the Node server | Not started |
-| 2 | **The Rust server:** same protocol, database, settings and commands | Step 1's tests pass against it too | Not started |
-| 3 | **Switch over:** try it on a copy of real data, change the Docker image, publish the program by itself, delete the Node server | A deployment updates by pulling the image, and no device notices | Not started |
+| 1 | **Tests from outside:** the server's tests, in Rust, driving any `goby-server` over HTTP and WebSockets | They pass against the Node server | **Done** |
+| 2 | **The Rust server:** same protocol, database, settings and commands | Step 1's tests pass against it too | **Done** |
+| 3 | **Switch over:** try it on a copy of real data, change the Docker image, publish the program by itself, delete the Node server | A deployment updates by pulling the image, and no device notices | Started: the image is the Rust server's. Left: a copy of real data, publishing, deleting the Node server |
 | | **Part B: end-to-end encryption** | | |
 | 4 | **Decide the design:** Keyhive or our own keys, the open questions below, and the format written down | `format/SyncFormat.md` has a reviewed draft of protocol 5 | Not started |
 | 5 | **Keys in the core:** account and note keys, the recovery key, adding a device, codes to compare | Core tests cover them; no app uses them yet | Not started |
@@ -19,7 +19,7 @@
 
 Part A ships by itself and is worth having without Part B. Steps 5–8 land on `main` only when they can be released together, since protocol 5 cuts older apps off.
 
-**State (2026-12-25):** written; nothing built. **Next:** step 1. Step 4 can be done at any time, and its open questions are Piper's.
+**State (2026-12-25):** the Rust server is written and tested, on `server/rust-server/changes`; nothing is deployed ([long/2026-12-25-rust-server.md](../long/2026-12-25-rust-server.md)). **Next:** step 3's trial on a copy of a real server's data, which needs Piper. Step 4 can be done at any time, and its open questions are Piper's.
 
 ## Goal
 
@@ -41,7 +41,7 @@ Sync, sharing, live editing and offline use keep working as they do. They're one
 - WebAssembly can't catch a panic. That's the known `goby-server export` bug ([server.md](../apps/server.md), "Known bugs"). By reading the code, a panic while receiving a message could also leave `SyncServer` unusable until a restart; this hasn't been reproduced.
 - One toolchain, and a program that runs without Docker.
 
-Devices see no difference. Memory, speed and image size haven't been measured: measure both servers in step 3.
+Devices see no difference. Measurements are in [long/2026-12-25-rust-server.md](../long/2026-12-25-rust-server.md).
 
 ## Step 1: tests from outside
 
@@ -69,7 +69,7 @@ What has to stay exactly the same, and is easy to get wrong:
 - **Password hashes** are PHC strings with base64**url** salts and hashes, which a PHC parser may refuse. Read them by hand, as `auth.ts` does, or everybody is locked out.
 - **One thing at a time.** Node runs each request's database work without interruption, and the code relies on it (checking a permission, then applying a message). Keep the database and `SyncServer` behind one lock, never held while waiting on the network. Hash passwords outside it.
 - **Stored before sent:** a change is in SQLite before anyone is sent it.
-- **A caught panic** drops that document from memory, so it's loaded again from storage, and closes only that connection.
+- **A caught panic** drops that document from memory, so it's loaded again from storage, and disconnects the devices syncing it, which then send what's missing.
 - **Limits:** 64 MB for a sync message, 64 KB for a live one, `GOBY_MAX_IMAGE_MB`, and the sign-in limits. A wrong username takes as long as a wrong password.
 - **The user in the container** is `node`, uid 1000, which owns `/data` in existing volumes. The new image runs as uid 1000 too.
 - **Old data:** `STICKLER_*` settings, `stickler.db`, and the migration from automerge-repo's `chunks` all still work.
@@ -224,3 +224,4 @@ Read 2026-12-25: [Keyhive](https://github.com/inkandswitch/keyhive) and its [des
 - 2026-12-25 — Initiative written: the server as one Rust program, then end-to-end encryption. It replaces the design that was under "Later" in [sync.md](../features/sync.md).
 - 2026-12-25 — Added: a new snapshot under the new key when someone's removed, and sharing only with people who've set up encryption.
 - 2026-12-25 — Storage rules: devices compact by size and at quiet moments, only one old snapshot is kept beside the latest, and entries may later cover a range.
+- 2026-12-25 — Steps 1 and 2 done, and step 3 started.
