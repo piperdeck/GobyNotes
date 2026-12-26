@@ -82,6 +82,8 @@ struct Inner {
     engine: Engine,
     username: String,
     state: Mutex<State>,
+    /// Held while presence is sent, taken in or cleared, so that no "here" already on its way comes after a "left".
+    presence: tokio::sync::Mutex<()>,
 }
 
 #[derive(Clone)]
@@ -124,7 +126,7 @@ impl Session {
     /// Starts syncing as a signed-in device (`api` has its token), and keeps at it until `stop` or `sign_out`.
     pub async fn start(host: Arc<dyn SyncHost>, library: Arc<crate::library::NoteLibrary>, api: Api, username: &str, device: &str) -> Result<Session, EngineError> {
         let engine = Engine::start(host.clone(), library, api.clone(), username, device).await?;
-        let session = Session(Arc::new(Inner { host, engine: engine.clone(), username: username.into(), state: Mutex::default() }));
+        let session = Session(Arc::new(Inner { host, engine: engine.clone(), username: username.into(), state: Mutex::default(), presence: Default::default() }));
         session.set_status(SyncStatus::Connecting);
 
         let mut connections = engine.connect()?;
@@ -147,7 +149,7 @@ impl Session {
                         let here: Vec<_> = session.0.state.lock().unwrap().here.clone().into_iter().collect();
                         for (note, ranges) in here { session.send_presence(&note, &ranges).await; }
                     }
-                    LiveEvent::Connected(false) => session.clear_peers(),
+                    LiveEvent::Connected(false) => session.clear_peers().await,
                     LiveEvent::Message(m) => session.received(m).await,
                 }
             }
@@ -216,6 +218,7 @@ impl Session {
             Some("presence") => {
                 let Some(note) = note else { return };
                 let (Ok(user), Some(device)) = (serde_json::from_value::<Profile>(m["user"].clone()), m["device"]["id"].as_str()) else { return };
+                let _turn = self.0.presence.lock().await;
                 if !self.0.state.lock().unwrap().here.contains_key(&note) || self.0.engine.paused().await.contains(&note) { return; }
                 let ranges: Vec<TextRange> = m["ranges"].as_array().into_iter().flatten().filter_map(|r| {
                     Some(TextRange { location: r.get(0)?.as_u64()? as u32, length: r.get(1)?.as_u64()? as u32 })
@@ -240,6 +243,7 @@ impl Session {
             }
             Some("left") => {
                 let (Some(note), Some(device)) = (note, m["device"].as_str()) else { return };
+                let _turn = self.0.presence.lock().await;
                 let peers = {
                     let mut s = self.0.state.lock().unwrap();
                     s.sent.remove(&(note.clone(), device.to_string()));
@@ -288,16 +292,16 @@ impl Session {
     /// This device closed `note`.
     pub async fn leave(&self, note: &str) {
         let note = note.to_uppercase();
-        {
-            let mut s = self.0.state.lock().unwrap();
-            if s.here.remove(&note).is_none() { return; }
-            s.peers.remove(&note);
-            s.sent.retain(|(n, _), _| n != &note);
-        }
+        if self.0.state.lock().unwrap().here.remove(&note).is_none() { return; }
+        let _turn = self.0.presence.lock().await;
         self.send_leave(&note).await;
+        self.forget_peers(&note);
     }
 
     async fn send_presence(&self, note: &str, ranges: &[TextRange]) {
+        let _turn = self.0.presence.lock().await;
+        // Closed while this waited its turn.
+        if !self.0.state.lock().unwrap().here.contains_key(note) { return; }
         // A note the server doesn't have yet has nobody else in it; a paused one is left.
         if self.0.engine.role(note).await.is_none() || self.0.engine.paused().await.contains(note) { return; }
         let ranges: Vec<_> = ranges.iter().take(100).map(|r| [r.location, r.length]).collect();
@@ -318,6 +322,7 @@ impl Session {
 
     /// Places others' cursors in `note` again, now that a change from elsewhere is in it here.
     async fn place_peers(&self, note: &str) {
+        let _turn = self.0.presence.lock().await;
         let sent: Vec<_> = self.0.state.lock().unwrap().sent.iter().filter(|((n, _), _)| n == note)
             .map(|((_, d), v)| (d.clone(), v.clone())).collect();
         let mut placed = Vec::new();
@@ -346,7 +351,18 @@ impl Session {
         if let Some(live) = live { live.send(message); }
     }
 
-    fn clear_peers(&self) {
+    /// This device is out of `note`: nobody else shows in it here.
+    fn forget_peers(&self, note: &str) {
+        let had = {
+            let mut s = self.0.state.lock().unwrap();
+            s.sent.retain(|(n, _), _| n != note);
+            s.peers.remove(note).is_some()
+        };
+        if had { self.0.host.event(SyncEvent::Peers { note: note.into(), peers: vec![] }); }
+    }
+
+    async fn clear_peers(&self) {
+        let _turn = self.0.presence.lock().await;
         let notes: Vec<String> = { let mut s = self.0.state.lock().unwrap(); s.sent.clear(); s.peers.drain().map(|(k, _)| k).collect() };
         for note in notes { self.0.host.event(SyncEvent::Peers { note, peers: vec![] }); }
     }
@@ -358,11 +374,11 @@ impl Session {
         let note = note.to_uppercase();
         if paused == self.0.engine.paused().await.contains(&note) { return Ok(()); }
         if paused {
-            self.send_leave(&note).await;
+            // Paused first, so that no presence is sent after the leave.
             self.0.engine.pause(&note).await?;
-            if self.0.state.lock().unwrap().peers.remove(&note).is_some() {
-                self.0.host.event(SyncEvent::Peers { note, peers: vec![] });
-            }
+            let _turn = self.0.presence.lock().await;
+            self.send_leave(&note).await;
+            self.forget_peers(&note);
         } else {
             self.0.engine.resume(&note).await?;
             self.0.host.event(SyncEvent::Notes { notes: self.0.engine.entries().await });
@@ -432,7 +448,7 @@ impl Session {
             s.stopped = true;
             s.live = None;
         }
-        self.clear_peers();
+        self.clear_peers().await;
         self.0.engine.stop().await;
     }
 

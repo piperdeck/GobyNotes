@@ -179,8 +179,9 @@ impl SyncClient {
 
     /// This device is in the note, with its cursors and selections here (UTF-16, in the saved text).
     pub fn present(&self, id: String, ranges: Vec<TextRange>) {
-        let s = self.0.clone();
-        RUNTIME.spawn(async move { s.present(&id, ranges) });
+        // Done now, not in a task, which could come after a `leave` called next.
+        let _runtime = RUNTIME.enter();
+        self.0.present(&id, ranges);
     }
 
     /// This device closed the note.

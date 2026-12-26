@@ -418,6 +418,27 @@ class ChecklistWidgetTest {
         library.delete(saved.id)
     }
 
+    /** A keyboard app sends Return as a key, and the letters after it as text: they go in in that order. */
+    @Test fun returnFromTheKeyboardComesBeforeWhatFollows() {
+        val p = Page(items("milk", "bread", before = "for the week\n"))
+        onMain {
+            for ((view, at) in listOf(p.list to 4, p.e to 12)) {
+                view.setSelection(at)
+                val keyboard = view.onCreateInputConnection(EditorInfo())!!
+                keyboard.commitText(" 2", 1)
+                for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) keyboard.sendKeyEvent(KeyEvent(action, KeyEvent.KEYCODE_ENTER))
+                keyboard.commitText("oats", 1)
+            }
+            assertEquals("milk 2\noats\nbread", p.listed())
+            assertEquals(listOf("for the week 2", "oats"), p.shown().take(2))
+        }
+    }
+
+    /** Waits for the keyboard to show for `view`: until it has connected to it, keys typed can be lost. */
+    private fun awaitKeyboard(view: android.view.View) {
+        for (i in 1..200) if (view.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) != true) Thread.sleep(50)
+    }
+
     /** In a real window: the widget shown with its Done open, below a heading that sticks, for looking at. */
     @Test fun inAWindow() {
         Library.init(context)
@@ -452,12 +473,13 @@ class ChecklistWidgetTest {
             view.focus(listOf(TextSpan(4u, 0u)))
             context.getSystemService(android.view.inputmethod.InputMethodManager::class.java).showSoftInput(view.list, 0)
         }
+        awaitKeyboard(view.list)
         shoot("list2.png")
         // Typed through the system, as a hardware keyboard's.
         instrumentation.sendStringSync(" 2")
         instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_ENTER)
         instrumentation.sendStringSync("oats")
-        // The keyboard hands keys on in its own time.
+        // The keyboard hands keys on in its own time, but in order.
         for (i in 1..40) if (!view.list.text.toString().startsWith("milk 2\noats")) Thread.sleep(50)
         instrumentation.runOnMainSync { assertEquals("milk 2\noats", view.list.text.toString().lines().take(2).joinToString("\n")) }
         shoot("list3.png")
