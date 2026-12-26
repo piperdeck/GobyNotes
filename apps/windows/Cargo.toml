@@ -1,4 +1,4 @@
-# A trial of Goby's Windows editor in Win32 with RichEdit, all in Rust (specs/long/2026-12-23-richedit-trial.md).
+# Goby for Windows: Win32 with RichEdit, in Rust, on the core (specs/apps/windows.md).
 [package]
 name = "goby-win32"
 version = "0.0.1"

@@ -20,7 +20,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         else if Path::new(&what).is_file() { what = Path::new(&what).canonicalize()?.to_string_lossy().into_owned(); trial("goby-richedit-trial") }
         else { app::notes_folder()? };
     std::fs::create_dir_all(&folder)?;
-    if !samples && std::env::var_os("GOBY_NOTES_DIR").is_none() { let _ = places::KEY.set("Goby-test"); }
+    if !samples && std::env::var_os("GOBY_NOTES_DIR").is_none() { let _ = places::KEY.set("Goby"); }
     let name = app::name(&folder)?;
     if !app::first(&name, &what)? { return Ok(()); }
 

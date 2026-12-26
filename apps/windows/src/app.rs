@@ -35,11 +35,10 @@ pub struct App {
 }
 
 /// Where the notes are: `GOBY_NOTES_DIR`, or the app's own folder.
-/// shortcut: a copy of the notes, so the real ones in `Goby\Notes` are never touched; `Goby` once Piper agrees to the switch.
 pub fn notes_folder() -> std::io::Result<PathBuf> {
     if let Some(given) = std::env::var_os("GOBY_NOTES_DIR") { return Ok(given.into()); }
     let local = std::env::var_os("LOCALAPPDATA").ok_or_else(|| std::io::Error::other("LOCALAPPDATA isn't set"))?;
-    Ok(PathBuf::from(local).join("Goby-test").join("Notes"))
+    Ok(PathBuf::from(local).join("Goby").join("Notes"))
 }
 
 /// What the copy for a folder (which is there) goes by.
