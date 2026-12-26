@@ -162,7 +162,7 @@ impl View {
             _ if clicks == 2 => { self.set_cursors(&whole)?; self.change_image(Spot { at, cell: None }, |i| { i.remove("maxWidth"); })?; }
             _ => {
                 self.set_cursors(&whole)?;
-                if let Some(edge) = edge { self.press = Press::Image { at, edge, from: (x, y), size: self.image_size(at) }; }
+                self.press = match edge { Some(edge) => Press::Image { at, edge, from: (x, y), size: self.image_size(at) }, None => Press::Held { from: (x, y) } };
             }
         }
         Ok(true)

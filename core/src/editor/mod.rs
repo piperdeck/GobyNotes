@@ -162,6 +162,8 @@ pub enum Input {
     /// Break Out to New Note: what's selected, at every cursor, goes, and `link` (to the note it went to) takes the main
     /// one's place. Nothing with nothing selected.
     BreakOut { link: Note },
+    /// What's selected, dragged to `to`: it's there, and unless it's a copy, no longer here. Nothing within itself.
+    Drag { to: usize, copy: bool },
     /// Gives the object at `at` this JSON, in place of what it had (a widget's options, a link's title). What it is stays
     /// the same, and so does the selection.
     SetObject { at: usize, json: Note },
@@ -383,6 +385,7 @@ impl Editor {
             Input::ToggleList(ref kind) => { self.unfold_at(&input, &selection); self.toggle_list(kind, &selection) }
             Input::SetTextStyle(ref style) => { self.unfold_at(&input, &selection); self.set_text_style(style, &selection) }
             Input::ToggleChecked { nested, at } => { self.unfold_at(&input, &selection); self.toggle_checked(&selection, nested, at.map(|a| a.min(len))) }
+            Input::Drag { to, copy } => { self.unfold_at(&input, &selection); self.drag(&selection, to.min(len), copy) }
             Input::Table { at, op } => self.change_table(at, op).map(|run| (selection.clone(), run)),
             Input::MakeChecklist => self.make_checklist(&selection),
             Input::DissolveChecklist { at } => self.dissolve_checklist(at),

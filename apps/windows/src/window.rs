@@ -89,10 +89,12 @@ pub enum Ask {
     NewLink,
     Export,
     SaveImage,
+    /// What's selected is dragged.
+    Drag,
 }
 
 #[derive(Clone, PartialEq, Debug)]
-pub enum Command { Table(TableAct), Chip(ChipAct), Act(Input), Image(ImageAct), Export, Reveal, Highlight(Option<&'static str>), Rehighlight(usize, Option<&'static str>), Find, FindNext { back: bool }, BreakOut, Contents, Link, CopyLink { heading: bool }, Key(&'static str, String), Resize(i32), Title, New, AllNotes, Star, Pin, Collapse, Archive, Trash, Close, Undo, Redo, Cut, Copy, Paste, SelectAll, MakeChecklist, Checklist(usize, Input) }
+pub enum Command { Table(TableAct), Chip(ChipAct), Act(Input), Image(ImageAct), Export, Reveal, Highlight(Option<&'static str>), Rehighlight(usize, Option<&'static str>), Find, FindNext { back: bool }, BreakOut, Contents, Respell(goby_core::parse::Span, String), Learn(String), PassOver(String), Link, CopyLink { heading: bool }, Key(&'static str, String), Resize(i32), Title, New, AllNotes, Star, Pin, Collapse, Archive, Trash, Close, Undo, Redo, Cut, Copy, Paste, SelectAll, MakeChecklist, Checklist(usize, Input) }
 
 /// Something a menu does with the chip there.
 #[derive(Clone, PartialEq, Debug)]
@@ -106,7 +108,8 @@ fn row(name: &str, command: Command, can: bool, ticked: bool) -> Row { Row::Do(n
 /// Before anything else on the thread.
 pub fn start() -> Result<Rc<Gfx>> {
     unsafe {
-        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        // (Which dragging needs, as well as COM.)
+        windows::Win32::System::Ole::OleInitialize(None)?;
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
     Ok(Rc::new(Gfx::new()?))
@@ -203,6 +206,8 @@ impl NoteWindow {
             // shortcut: never freed; the window lives as long as the app, or a check.
             let it: &'static RefCell<NoteWindow> = Box::leak(Box::new(RefCell::new(NoteWindow { view, handle, gfx, scale, target: None, high: None, access: None, link: None, question: Question::Title, double: None, fixed_theme: dark.is_some(), name: String::new(), kept, peeking: false, held: false, shut_under: false, inside: false, moving: false, menu: false, asking: false, open_height: (kept.size.1 * scale) as i32, strip_top: None, wanted: None, glide: None, library: None, keys, over_bar: false, hover: None, pressed: None, bar_focus: None, closing: None })));
             SetWindowLongPtrW(handle, GWLP_USERDATA, it as *const _ as isize);
+            let target: windows::Win32::System::Ole::IDropTarget = crate::drag::Target::new(handle).into();
+            if let Err(e) = windows::Win32::System::Ole::RegisterDragDrop(handle, &target) { eprintln!("Goby: nothing can be dropped here: {e}"); }
             it.borrow().frame();
             // Its place, if there's still a screen there.
             let (wide, high) = ((kept.size.0 * scale) as i32, if kept.collapsed { it.borrow().strip_height() } else { it.borrow().open_height });
@@ -545,10 +550,14 @@ impl NoteWindow {
     }
 
     fn paste(&mut self, plain: bool) -> Result<()> {
-        let held = clip::get(self.handle);
+        let (held, handle) = (clip::get(self.handle), self.handle);
+        self.put_in(held, || crate::image_clip::copied(handle), plain)
+    }
+    /// Puts in what was pasted or dropped, at the cursors.
+    pub(crate) fn put_in(&mut self, held: clip::Held, images: impl FnOnce() -> Vec<Vec<u8>>, plain: bool) -> Result<()> {
         // Images, unless there's text with them: what's copied in Word has its picture there too.
         if !plain && held.note.is_none() && held.text.as_ref().is_none_or(|t| t.trim().is_empty()) {
-            let files: Vec<String> = crate::image_clip::copied(self.handle).iter().filter_map(|b| crate::images::add(&self.gfx, b)).collect();
+            let files: Vec<String> = images().iter().filter_map(|b| crate::images::add(&self.gfx, b)).collect();
             if !files.is_empty() { return self.view.insert_images(&files); }
         }
         // (A web address on its own is just that, whatever it was a link in.)
@@ -558,12 +567,18 @@ impl NoteWindow {
     }
     /// False: nothing's selected.
     fn copy(&self, plain: bool) -> Result<bool> {
-        let Some(c) = self.view.copied() else { return Ok(false) };
-        if plain || c.note.is_empty() { clip::put(self.handle, if plain { &c.plain } else { &c.markdown })?; return Ok(true); }
+        if plain && let Some(c) = self.view.copied() { return clip::put(self.handle, &c.plain).map(|_| true); }
+        let Some(all) = self.given() else { return Ok(false) };
+        clip::put_formats(self.handle, &all).map(|_| true)
+    }
+    /// What's selected, in every format it's copied or dragged in.
+    pub(crate) fn given(&self) -> Option<Vec<(u32, Vec<u8>)>> {
+        let c = self.view.copied()?;
+        if c.note.is_empty() { return Some(clip::formats(None, None, &c.markdown, vec![])); }
         let rich = crate::export::copied_html(&self.gfx, &c.note);
         let images = crate::image_clip::given(&self.gfx, &only_images(&c.note));
-        clip::put_all(self.handle, Some(&serde_json::Value::Object(c.note).to_string()), Some(&rich), if images.is_empty() { &c.markdown } else { "" }, &images)?;
-        Ok(true)
+        let text = if images.is_empty() { &c.markdown[..] } else { "" };
+        Some(clip::formats(Some(&serde_json::Value::Object(c.note).to_string()), Some(&rich), text, images))
     }
     /// What's selected goes into a note of its own, which opens, with a link to it left in its place.
     fn break_out(&mut self) -> Result<()> {
@@ -608,7 +623,7 @@ impl NoteWindow {
         match ask {
             Ask::Checklist(at) => checklist(at),
             Ask::ChecklistDone(at) => done(at),
-            Ask::Chip | Ask::Numbers | Ask::Follow | Ask::NewLink | Ask::Export | Ask::SaveImage => v.asked_object().map_or(vec![], |(_, o)| chip_rows(o, true)),
+            Ask::Chip | Ask::Numbers | Ask::Follow | Ask::NewLink | Ask::Export | Ask::SaveImage | Ask::Drag => v.asked_object().map_or(vec![], |(_, o)| chip_rows(o, true)),
             Ask::Bar(Button::Style) => styles(),
             Ask::Bar(Button::Highlight) => inks(),
             Ask::Bar(Button::Font) => fonts(),
@@ -639,6 +654,13 @@ impl NoteWindow {
                     rows.push(Row::More("This Highlight", inks));
                 }
                 if self.library.is_some() && v.breaks_out().is_some() { rows.insert(0, row("Break Out to New Note", Command::BreakOut, true, false)); }
+                if let Some((at, word)) = v.misspelled_here() {
+                    let mut all: Vec<Row> = crate::spell::suggestions(&word).into_iter().map(|s| row(&s, Command::Respell(at, s.clone()), true, false)).collect();
+                    if all.is_empty() { all.push(row("No suggestions", Command::PassOver(word.clone()), false, false)); }
+                    all.extend([row("Add to Dictionary", Command::Learn(word.clone()), true, false), row("Ignore", Command::PassOver(word), true, false)]);
+                    if !rows.is_empty() { all.push(Row::Line); }
+                    rows.splice(0..0, all);
+                }
                 if !rows.is_empty() { rows.push(Row::Line); }
                 rows.extend([
                     row("Undo\tCtrl+Z", Command::Undo, v.ed.can_undo(), false), row("Redo\tCtrl+Y", Command::Redo, v.ed.can_redo(), false), Row::Line,
@@ -712,6 +734,9 @@ impl NoteWindow {
             Command::Redo => self.view.redo()?,
             Command::Cut => self.cut()?,
             Command::BreakOut => self.break_out()?,
+            Command::Respell(at, word) => self.view.respell(at, &word)?,
+            Command::Learn(word) => crate::spell::learn(&word),
+            Command::PassOver(word) => crate::spell::ignore(&word),
             Command::Contents => { self.kept.no_contents = !self.kept.no_contents; self.keep(); self.resized()?; }
             Command::Copy => { self.copy(false)?; }
             Command::Paste => self.paste(false)?,
@@ -792,7 +817,7 @@ impl NoteWindow {
             // From the keyboard: under the caret.
             Ask::Menu(..) => { let (x, y, h) = self.view.caret_place(); POINT { x, y: y + h } }
             Ask::Bar(b) => return self.button_place(b).map_or(POINT::default(), |r| POINT { x: r.left, y: r.bottom + 2 }),
-            Ask::Chip | Ask::Numbers | Ask::Follow | Ask::NewLink | Ask::Export | Ask::SaveImage => self.view.asked_place().map_or(POINT::default(), |r| POINT { x: (r.left * self.scale) as i32, y: ((r.bottom + 2.0) * self.scale) as i32 }),
+            Ask::Chip | Ask::Numbers | Ask::Follow | Ask::NewLink | Ask::Export | Ask::SaveImage | Ask::Drag => self.view.asked_place().map_or(POINT::default(), |r| POINT { x: (r.left * self.scale) as i32, y: ((r.bottom + 2.0) * self.scale) as i32 }),
             Ask::Checklist(at) | Ask::ChecklistDone(at) => self.view.checklist_parts(at).map(|p| if ask == Ask::Checklist(at) { p.dots } else { p.header.map_or(p.dots, |h| h.1) })
                 .map_or(POINT::default(), |r| POINT { x: (r.left * self.scale) as i32, y: ((r.bottom + 2.0) * self.scale) as i32 }),
         };
@@ -831,7 +856,7 @@ impl NoteWindow {
             WM_TIMER if w.0 == REST => { self.rested(); DONE }
             WM_TIMER if w.0 == PLAY => { unsafe { let _ = KillTimer(Some(self.handle), PLAY); } self.redraw(); DONE }
             syntax::READY => { self.view.recolor()?; self.redraw(); Some(LRESULT(0)) }
-            images::READY => { self.redraw(); Some(LRESULT(0)) }
+            images::READY | crate::spell::READY => { self.redraw(); Some(LRESULT(0)) }
             WM_KEYDOWN | WM_SYSKEYDOWN => {
                 let m = mods();
                 let key = VIRTUAL_KEY(w.0 as u16);
@@ -1047,7 +1072,7 @@ impl NoteWindow {
                 if self.access.is_none() { self.access = Some(self.view.automation()?); }
                 Some(unsafe { UiaReturnRawElementProvider(self.handle, w, l, self.access.as_ref()) })
             }
-            WM_DESTROY => { self.keep(); if let Some(f) = self.closing.take() { f(); } self.view.let_go(); self.forget_target(); DONE }
+            WM_DESTROY => { unsafe { let _ = windows::Win32::System::Ole::RevokeDragDrop(self.handle); } self.keep(); if let Some(f) = self.closing.take() { f(); } self.view.let_go(); self.forget_target(); DONE }
             _ => None,
         })
     }
@@ -1149,6 +1174,7 @@ fn answer(it: &'static RefCell<NoteWindow>, ask: Ask) -> Result<()> {
             return Ok(());
         }
         Ask::NewLink => return crate::link_form::open(it).map(|_| ()),
+        Ask::Drag => return crate::drag::drag(it),
         Ask::Follow => { let done = it.borrow_mut().chip_act(ChipAct::Open); it.borrow_mut().view.ask_about(None); return done; }
         Ask::Chip | Ask::Numbers => {
             if crate::options::open(it, ask == Ask::Numbers)?.is_some() { return Ok(()); }

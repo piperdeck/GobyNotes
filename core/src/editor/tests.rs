@@ -2107,3 +2107,35 @@ fn breaking_out_leaves_a_link() {
     assert_eq!(e.content.to_note()["text"], "keep one two three");
     assert!(e.input(Input::BreakOut { link }, &[Span::new(3, 0)]).changes.is_empty());
 }
+
+#[test]
+fn dragging_moves_or_copies() {
+    let drag = |text: &str, sel: &[Span], to: usize, copy: bool| {
+        let mut e = editor(Content::plain(text));
+        let edit = e.input(Input::Drag { to, copy }, sel);
+        let now = String::from_utf16_lossy(&e.content.text);
+        let undone = { e.undo(); String::from_utf16_lossy(&e.content.text) };
+        if !edit.changes.is_empty() { assert_eq!(undone, text, "one step to undo"); }
+        (now, edit.selection)
+    };
+    assert_eq!(drag("one two three", &[Span::new(0, 4)], 8, false), ("two one three".into(), vec![Span::new(4, 4)]));
+    assert_eq!(drag("one two three", &[Span::new(8, 5)], 0, false), ("threeone two ".into(), vec![Span::new(0, 5)]));
+    assert_eq!(drag("one two", &[Span::new(0, 3)], 7, true), ("one twoone".into(), vec![Span::new(7, 3)]));
+    assert_eq!(drag("one two", &[Span::new(0, 3)], 3, false).0, "one two");
+    assert_eq!(drag("one two", &[Span::new(0, 3)], 1, true).0, "one two");
+    assert_eq!(drag("a b c", &[Span::new(4, 1), Span::new(0, 1)], 3, false).0, " ba\nc ");
+}
+
+#[test]
+fn an_image_is_dragged_between_lines() {
+    let image = |line: &str| -> Note { json!({"text": line, "images": [{"location": line.encode_utf16().position(|c| c == 0xFFFC).unwrap(), "file": "a.png", "maxWidth": 90}]}).as_object().unwrap().clone() };
+    for (text, to, after) in [("a\n\u{FFFC}\nb\nc", 6, "a\nb\n\u{FFFC}\nc"), ("a\nb\n\u{FFFC}", 0, "\u{FFFC}\na\nb"), ("a\nb\n\u{FFFC}", 2, "a\n\u{FFFC}\nb")] {
+        let mut e = editor(Content::from_note(image(text)));
+        let at = *e.content.objects.keys().next().unwrap();
+        e.input(Input::Drag { to, copy: false }, &[Span::new(at, 1)]);
+        assert_eq!(String::from_utf16_lossy(&e.content.text).trim_end_matches('\n'), after, "from {text:?}");
+        assert_eq!(e.content.objects.values().next().unwrap().json["maxWidth"], 90);
+        e.undo();
+        assert_eq!(String::from_utf16_lossy(&e.content.text), text);
+    }
+}

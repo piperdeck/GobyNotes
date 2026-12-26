@@ -53,6 +53,7 @@ impl Settings {
             for (key, pair, name) in prefs::PAIRS { out.push(Row::new(&format!("{pair}   {name}")).inner().switch(&format!("pair {key}"), !off.as_array().is_some_and(|all| all.iter().any(|o| o == key)))); }
         }
         out.extend([
+            Row::new("Check spelling").help("Words Windows doesn't know are underlined. Right-click one to correct it.").switch("spellChecking", prefs::on("spellChecking")),
             Row::new("Smart quotes").help("Straight quotation marks become curly ones as you type.").switch("smartQuotes", prefs::on("smartQuotes")),
             Row::new("Automatically create checklist widgets").help("Making a line a checklist, or pasting one, makes a checklist widget, which puts checked items away under Done.").switch("autoChecklistWidgets", prefs::on("autoChecklistWidgets")),
             Row::new("Number the lines of code blocks").switch("codeLineNumbers", prefs::on("codeLineNumbers")),

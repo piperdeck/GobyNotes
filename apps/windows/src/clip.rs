@@ -6,7 +6,7 @@ use windows::Win32::System::Memory::*;
 use windows::Win32::System::Ole::CF_UNICODETEXT;
 use windows::core::*;
 
-fn own() -> u32 { unsafe { RegisterClipboardFormatW(w!("application/x-goby-note")) } }
+pub(crate) fn own() -> u32 { unsafe { RegisterClipboardFormatW(w!("application/x-goby-note")) } }
 
 fn html() -> u32 { unsafe { RegisterClipboardFormatW(w!("HTML Format")) } }
 
@@ -19,9 +19,19 @@ pub fn has() -> bool { crate::image_clip::has() || unsafe { IsClipboardFormatAva
 
 /// Puts text there, with nothing else.
 pub fn put(window: HWND, text: &str) -> Result<()> { put_all(window, None, None, text, &[]) }
-/// Puts text there, with the note it came from, what it is as HTML, and `more`, in formats of their own.
-pub fn put_all(window: HWND, note: Option<&str>, rich: Option<&str>, text: &str, more: &[(u32, Vec<u8>)]) -> Result<()> {
-    let text: Vec<u8> = text.replace("\r\n", "\n").replace('\n', "\r\n").encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
+/// Text in each format there is for it, with the note it came from, what it is as HTML, and `more`, in formats of their own.
+pub fn formats(note: Option<&str>, rich: Option<&str>, text: &str, more: Vec<(u32, Vec<u8>)>) -> Vec<(u32, Vec<u8>)> {
+    let mut out = vec![];
+    if let Some(note) = note { out.push((own(), note.as_bytes().to_vec())); }
+    if let Some(rich) = rich { out.push((html(), [as_format(rich).as_bytes(), &[0]].concat())); }
+    // (An image alone has no text to paste.)
+    let plain = more.is_empty() || !text.is_empty();
+    out.extend(more);
+    if plain { out.push((CF_UNICODETEXT.0 as u32, text.replace("\r\n", "\n").replace('\n', "\r\n").encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect())); }
+    out
+}
+pub fn put_all(window: HWND, note: Option<&str>, rich: Option<&str>, text: &str, more: &[(u32, Vec<u8>)]) -> Result<()> { put_formats(window, &formats(note, rich, text, more.to_vec())) }
+pub(crate) fn put_formats(window: HWND, all: &[(u32, Vec<u8>)]) -> Result<()> {
     unsafe {
         OpenClipboard(Some(window))?;
         let done = (|| {
@@ -32,12 +42,7 @@ pub fn put_all(window: HWND, note: Option<&str>, rich: Option<&str>, text: &str,
                 let _ = GlobalUnlock(h);
                 SetClipboardData(format, Some(HANDLE(h.0))).map(|_| ())
             };
-            if let Some(note) = note { set(own(), note.as_bytes())?; }
-            if let Some(rich) = rich { set(html(), &[as_format(rich).as_bytes(), &[0]].concat())?; }
-            for (format, bytes) in more { set(*format, bytes)?; }
-            // (An image alone has no text to paste.)
-            if more.is_empty() || text.len() > 2 { set(CF_UNICODETEXT.0 as u32, &text)?; }
-            Ok(())
+            all.iter().try_for_each(|(format, bytes)| set(*format, bytes))
         })();
         let _ = CloseClipboard();
         done
@@ -58,15 +63,20 @@ pub(crate) fn read(format: u32) -> Option<Vec<u8>> {
 pub fn get(window: HWND) -> Held {
     unsafe {
         if OpenClipboard(Some(window)).is_err() { return Held::default(); }
-        // (What Windows gives back can be longer than what was put there.)
-        let utf8 = |b: Vec<u8>| String::from_utf8_lossy(&b).trim_end_matches('\0').to_string();
-        let note = read(own()).map(utf8);
-        let html = read(html()).map(utf8).map(|t| copied_part(&t).to_string());
-        let text = read(CF_UNICODETEXT.0 as u32).map(|b| {
-            let t: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect();
-            String::from_utf16_lossy(&t)
-        });
+        let held = held(read);
         let _ = CloseClipboard();
-        Held { note, html, text }
+        held
     }
 }
+/// `read`: a format's bytes, if it's there.
+pub(crate) fn held(read: impl Fn(u32) -> Option<Vec<u8>>) -> Held {
+    let text = read(CF_UNICODETEXT.0 as u32).map(|b| {
+        let t: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect();
+        String::from_utf16_lossy(&t)
+    });
+    Held { note: read(own()).map(utf8), html: read(html()).map(utf8).map(|t| copied_part(&t).to_string()), text }
+}
+/// (What Windows gives back can be longer than what was put there.)
+fn utf8(b: Vec<u8>) -> String { String::from_utf8_lossy(&b).trim_end_matches('\0').to_string() }
+/// Goby's own format, read.
+pub(crate) fn note_in(bytes: &[u8]) -> Option<goby_core::note::Note> { serde_json::from_str(&utf8(bytes.to_vec())).ok() }

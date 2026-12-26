@@ -50,7 +50,7 @@ fn blocks_have_their_looks(g: &Rc<Gfx>) -> Done {
     same!(font(w, at("let"))?.1, ink(look.code(Kind::Keyword)), "a keyword's color");
     // What's typed keeps the colors it's beside, until it's been read again.
     w.borrow_mut().view.set_cursors(&[(at("1;") + 1, at("1;") + 1)])?;
-    w.borrow_mut().view.act(Input::Type { text: "2".into(), kinds: vec![] })?;
+    w.borrow_mut().view.act(Input::Type { text: "2".into(), kinds: None })?;
     same!(font(w, at("let"))?.1, ink(look.code(Kind::Keyword)), "while it's read");
     // Without its first fence, it's text again.
     let from = at("```rust");
@@ -181,6 +181,69 @@ fn breaking_out_makes_a_note(g: &Rc<Gfx>) -> Done {
     Ok(())
 }
 
+fn words_are_spelled(g: &Rc<Gfx>) -> Done {
+    use goby_win32::spell;
+    let text = "This is teh note\nSee https://exampel.com and `teh code`\n```\nteh block\n```\nfine";
+    let w = note(json!({"text": text}), g, false)?;
+    let end = Instant::now() + Duration::from_secs(20);
+    let first = loop {
+        let all = w.borrow().view.misspelled(0);
+        if !all.is_empty() || Instant::now() > end { break all; }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    same!(first.iter().map(|s| (s.location, s.length)).collect::<Vec<_>>(), [(8, 3)], "the word that's wrong");
+    for k in 1..4 { let _ = w.borrow().view.misspelled(k); }
+    std::thread::sleep(Duration::from_millis(500));
+    for k in 1..4 { same!(w.borrow().view.misspelled(k).len(), 0, "line {k}, which is code and an address"); }
+    yes!(spell::suggestions("teh").contains(&"the".to_string()), "suggested: {:?}", spell::suggestions("teh"));
+    w.borrow_mut().view.set_cursors(&[(9, 9)])?;
+    let (at, word) = w.borrow().view.misspelled_here().ok_or("the menu has nothing to spell")?;
+    same!(word, "teh", "the word");
+    w.borrow_mut().command(window::Command::Respell(at, "the".into()))?;
+    yes!(String::from_utf16_lossy(&w.borrow().view.ed.content.text).starts_with("This is the note\n"), "put right");
+    Ok(())
+}
+
+fn text_is_dragged(g: &Rc<Gfx>) -> Done {
+    use goby_win32::drag::{self, Carried};
+    use windows::Win32::System::Com::IDataObject;
+    use windows::Win32::System::Ole::*;
+    let text = |w: Window| String::from_utf16_lossy(&w.borrow().view.ed.content.text);
+    let place = |w: Window, at: usize| { let w = w.borrow(); let (v, s) = (&w.view, w.view.boxes(at, at + 1)); let _ = v; (s[0].left + 1.0, (s[0].top + s[0].bottom) / 2.0) };
+    let (one, two) = (note(json!({"text": "one two three\nfour"}), g, false)?, note(json!({"text": "other note"}), g, false)?);
+    // Pressing on what's selected and moving starts it; letting go puts the caret there.
+    one.borrow_mut().view.set_cursors(&[(0, 4)])?;
+    let from = place(one, 1);
+    one.borrow_mut().view.down(from.0, from.1, 1, &NONE)?;
+    same!(one.borrow().view.ends(), (0, 4), "still selected");
+    one.borrow_mut().view.up(from.0, from.1, &NONE)?;
+    let e = one.borrow().view.ends();
+    yes!(e.0 == e.1 && e.0 <= 2, "clicked: {e:?}");
+    one.borrow_mut().view.set_cursors(&[(0, 4)])?;
+    one.borrow_mut().view.down(from.0, from.1, 1, &NONE)?;
+    one.borrow_mut().view.moved(from.0 + 20.0, from.1, &NONE)?;
+    same!(one.borrow_mut().view.ask.take(), Some(window::Ask::Drag), "dragged");
+    // Within the note, it moves, in one step.
+    let data = |all: &str| -> IDataObject { Carried(goby_win32::clip::formats(Some(&json!({"text": all, "bold": [{"location": 0, "length": 3}]}).to_string()), None, all, vec![])).into() };
+    let handle = one.borrow().handle;
+    let (x, y) = place(one, 8);
+    let went = drag::as_if_dragged(handle, || drag::dropped(&mut one.borrow_mut(), &data("one "), x, y, false));
+    same!((went.0?, went.1, text(one).as_str()), (DROPEFFECT_MOVE, false, "two one three\nfour"), "moved");
+    one.borrow_mut().view.undo()?;
+    same!(text(one), "one two three\nfour", "undone");
+    // Into another, it's taken from the first; with Ctrl it's copied, as from another app.
+    let (x, y) = place(two, 6);
+    let went = drag::as_if_dragged(handle, || drag::dropped(&mut two.borrow_mut(), &data("one "), x, y, false));
+    same!((went.0?, went.1, text(two).as_str()), (DROPEFFECT_MOVE, true, "other one note"), "into another note");
+    same!(two.borrow().view.ed.content.to_note()["bold"], json!([{"location": 6, "length": 3}]), "with its formatting");
+    let went = drag::as_if_dragged(handle, || drag::dropped(&mut two.borrow_mut(), &data("one "), x, y, true));
+    same!((went.0?, went.1), (DROPEFFECT_COPY, false), "a copy");
+    same!(drag::over(&mut two.borrow_mut(), None, x, y, false), DROPEFFECT_NONE, "nothing it takes");
+    same!(drag::over(&mut two.borrow_mut(), Some(true), x, y, false), DROPEFFECT_COPY, "an image");
+    yes!(two.borrow().view.dropping.is_some_and(|p| p.line.is_some()), "goes between lines");
+    Ok(())
+}
+
 fn shots(g: &Rc<Gfx>, dir: &str) -> Done {
     std::fs::create_dir_all(dir)?;
     let code = "// Adds up what's there\nfn sum(all: &[u32]) -> u32 {\n\tlet mut out = 0;\n\tfor n in all { out += n; } // a long comment, which goes on past the end of its line\n\tprintln!(\"{out}\");\n\tout\n}\n";
@@ -206,7 +269,7 @@ fn speed(g: &Rc<Gfx>) -> Done {
     let mut all = vec![];
     for _ in 0..60 {
         let clock = Instant::now();
-        w.borrow_mut().view.act(Input::Type { text: "x".into(), kinds: vec![] })?;
+        w.borrow_mut().view.act(Input::Type { text: "x".into(), kinds: None })?;
         all.push(clock.elapsed().as_secs_f64() * 1000.0);
         std::thread::sleep(Duration::from_millis(30));
         w.borrow_mut().view.recolor()?;
@@ -219,6 +282,6 @@ fn speed(g: &Rc<Gfx>) -> Done {
 fn main() -> Done {
     let g = window::start()?;
     match &std::env::args().skip(1).collect::<Vec<_>>()[..] { [what, dir] if what == "shots" => return shots(&g, dir), [what] if what == "speed" => return speed(&g), _ => {} }
-    checks_kit::run(&g, "Goby-checks-page", &[("code_is_read", code_is_read), ("blocks_have_their_looks", blocks_have_their_looks), ("headings_stick", headings_stick), ("wide_notes_have_a_column", wide_notes_have_a_column), ("breaking_out_makes_a_note", breaking_out_makes_a_note)]);
+    checks_kit::run(&g, "Goby-checks-page", &[("code_is_read", code_is_read), ("blocks_have_their_looks", blocks_have_their_looks), ("headings_stick", headings_stick), ("wide_notes_have_a_column", wide_notes_have_a_column), ("breaking_out_makes_a_note", breaking_out_makes_a_note), ("words_are_spelled", words_are_spelled), ("text_is_dragged", text_is_dragged)]);
     Ok(())
 }

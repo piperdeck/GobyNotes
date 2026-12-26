@@ -106,6 +106,8 @@ pub struct View {
     pub reader: crate::reader::Reader,
     /// Where the headings stuck at the top ended, when it was last drawn.
     pub(crate) stuck_to: std::cell::Cell<f32>,
+    /// Where what's being dragged over it would go.
+    pub dropping: Option<crate::drag::Place>,
     /// The numbers sums add up, and the sum the pointer's on.
     pub found: crate::find::Found,
     pub(crate) summed: Vec<WidgetHighlight>, pub(crate) summed_inside: Vec<WidgetTableHighlight>, pub(crate) over_sum: Option<usize>,
@@ -158,7 +160,7 @@ impl View {
         let mut v = View {
             services, _host: host, shared, doc, selection, ed, bound, gfx, look, scale, zoom: 1.0, is_cell, is_list: false, wanted: vec![], rows: vec![], within: None, focused: false, lit: true, composing: false, by_emoji: false,
             code: Code::default(), faces: HashMap::new(), places: HashMap::new(), sizes: BTreeMap::new(), folds: vec![], foldable: BTreeSet::new(),
-            numbers: HashMap::new(), found: Default::default(), headings: vec![], reader: Default::default(), stuck_to: Default::default(), summed: vec![], summed_inside: vec![], over_sum: None, asked: None, cropping: None, sizing: None, widgets: HashMap::new(), tables: BTreeMap::new(), chosen: None, menu_for: None, cell: None, checklists: BTreeMap::new(), inside: None, held: None,
+            numbers: HashMap::new(), found: Default::default(), headings: vec![], reader: Default::default(), stuck_to: Default::default(), dropping: None, summed: vec![], summed_inside: vec![], over_sum: None, asked: None, cropping: None, sizing: None, widgets: HashMap::new(), tables: BTreeMap::new(), chosen: None, menu_for: None, cell: None, checklists: BTreeMap::new(), inside: None, held: None,
             extra: vec![], goals: vec![], press: Press::None, hovered: None, answers: BTreeMap::new(), terms: vec![], answer_chosen: None, list: List::default(), ask: None, say: None,
         };
         v.send(EM_SETUNDOLIMIT, 0, 0);
@@ -1026,6 +1028,10 @@ impl View {
         pen.points(false);
         self.draw_summed(&pen);
         self.draw_found(&pen);
+        pen.points(true);
+        self.draw_misspelled(&pen, lines.iter().map(|l| l.0));
+        self.draw_drop(&pen);
+        pen.points(false);
         // Of a selection from one item to another, what RichEdit doesn't show of the lines it takes whole.
         if self.is_list && self.focused {
             let (own, all) = (self.ends(), self.whole(self.ends()));

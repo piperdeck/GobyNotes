@@ -17,7 +17,8 @@ const NAMED: [(PCWSTR, &str); 5] = [(w!("image/svg+xml"), "svg"), (w!("GIF"), "g
 const MOST: u64 = 200 << 20;
 
 fn named(name: PCWSTR) -> u32 { unsafe { RegisterClipboardFormatW(name) } }
-pub fn has() -> bool { [CF_HDROP.0 as u32, CF_DIB.0 as u32].into_iter().chain(NAMED.iter().map(|n| named(n.0))).any(|f| unsafe { IsClipboardFormatAvailable(f).is_ok() }) }
+pub fn formats() -> Vec<u32> { [CF_HDROP.0 as u32, CF_DIB.0 as u32].into_iter().chain(NAMED.iter().map(|n| named(n.0))).collect() }
+pub fn has() -> bool { formats().into_iter().any(|f| unsafe { IsClipboardFormatAvailable(f).is_ok() }) }
 
 /// The files' own bytes, of those that are images.
 pub fn of_files(paths: &[PathBuf]) -> Vec<Vec<u8>> {

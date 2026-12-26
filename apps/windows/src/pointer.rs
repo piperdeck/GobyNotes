@@ -42,6 +42,8 @@ pub enum Press {
     Image { at: usize, edge: goby_core::crop::Edge, from: (f32, f32), size: (f32, f32) },
     /// Alt: another cursor from here, with those there were. None: only waiting for the button.
     Adding { from: Option<usize>, before: Vec<Ends>, dragged: bool },
+    /// On what's selected: dragged from here, or if it's let go, clicked.
+    Held { from: (f32, f32) },
     /// In a table: on a cell, or dragging cells, a handle or its edge. Where a row or column would go, or how big it would be.
     Table { at: usize, hit: Hit, from: (f32, f32), dragged: bool, drop: Option<usize>, size: Option<f32> },
     /// Alt in a table's cell: as `Adding`.
@@ -144,6 +146,7 @@ impl View {
         let beside = x < self.bounds().left && x >= self.bounds().left - MARGIN && self.dots(k).is_some_and(|r| y >= r.top - 6.0 && y < r.bottom + 6.0);
         if self.foldable.contains(&k) && (beside || (folded && on(self.dots(k), 3.0))) { return self.toggle_fold(k, m.shift); }
         if on(self.circle(k), 0.0) { return self.act(Input::ToggleChecked { nested: m.shift, at: Some(start) }); }
+        if clicks == 1 && !m.shift && !m.ctrl && self.hold_selected(x, y) { return Ok(()); }
         if clicks == 1 && !m.shift && let Some(on) = self.clickable(x, y) { self.press = Press::Chip { on, from: (x, y) }; return Ok(()); }
         self.extra.clear();
         self.goals.clear();
@@ -199,6 +202,7 @@ impl View {
                 self.press = Press::Adding { from: Some(at), before: vec![], dragged: true };
                 return self.moved(x, y, m);
             }
+            Press::Held { from } => self.held_moved(x, y, from),
             Press::Text { .. } => { self.mouse(WM_MOUSEMOVE, x, y, true, m); self.lit = true; }
             _ => {}
         }
@@ -224,6 +228,7 @@ impl View {
                 Ok(())
             }
             Press::Chip { on, from } => self.clicked(on, from),
+            Press::Held { .. } => self.held_up(x, y, m),
             Press::Text { before, term } => {
                 self.mouse(WM_LBUTTONUP, x, y, false, m);
                 self.settle()?;
