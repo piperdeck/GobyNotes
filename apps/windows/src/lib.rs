@@ -46,3 +46,6 @@ pub mod theme;
 pub mod updates;
 pub mod view;
 pub mod window;
+
+/// `scripts\pack.cmd` says which one it's making.
+pub const VERSION: &str = match option_env!("GOBY_VERSION") { Some(v) => v, None => env!("CARGO_PKG_VERSION") };

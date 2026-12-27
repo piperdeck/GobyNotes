@@ -182,13 +182,13 @@ pub struct Pending { pub account: Account, token: String, pub plan: Plan }
 
 pub fn device_name() -> String { std::env::var("COMPUTERNAME").unwrap_or_else(|_| "PC".into()) }
 fn sign_into(server: &Server, username: &str, password: &str) -> std::result::Result<goby_core::api::SignedIn, SyncFailure> {
-    wait(server.sign_in(username.into(), password.into(), device_name(), "Windows".into(), env!("CARGO_PKG_VERSION").into()))
+    wait(server.sign_in(username.into(), password.into(), device_name(), "Windows".into(), crate::VERSION.into()))
 }
 /// Signs in, or joins with an invite (its code, and what the person's called), and works out what the first sync does.
 pub fn sign_in(address: &str, info: &Info, username: &str, password: &str, invite: Option<(String, String)>) -> std::result::Result<Pending, SyncFailure> {
     let server = Server::new(address.into(), None);
     let signed = match invite {
-        Some((code, name)) => wait(server.accept_invite(code, username.into(), name, password.into(), device_name(), "Windows".into(), env!("CARGO_PKG_VERSION").into()))?,
+        Some((code, name)) => wait(server.accept_invite(code, username.into(), name, password.into(), device_name(), "Windows".into(), crate::VERSION.into()))?,
         None => sign_into(&server, username, password)?,
     };
     let here = shared().files.as_ref().map_or(vec![], |f| f.1.ids());
