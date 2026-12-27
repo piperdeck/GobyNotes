@@ -49,7 +49,8 @@ pub enum EditInput {
     /// `note` is Goby's own format, as `NoteEditor::copy` gives it.
     PasteNote { note: String },
     /// Text from another app with the formatting it came with, as a note: its Markdown is made structure.
-    PasteRich { note: String },
+    /// `plain` is the plain text it's first pasted as, as a note, which undoing the formatting gives back (none: `note`'s text).
+    PasteRich { note: String, plain: Option<String> },
     /// Makes the selected checklist lines a checklist widget (with nothing selected, the list the caret's in).
     MakeChecklist,
     /// Puts the items of the checklist widget at `at` back as ordinary lines.
@@ -858,7 +859,7 @@ impl From<EditInput> for Input {
             EditInput::UncheckChecklistDone { at } => Input::Checklist { at: at as usize, op: ChecklistOp::UncheckDone },
             EditInput::SetChecklistDone { at, on } => Input::Checklist { at: at as usize, op: ChecklistOp::SetDone { on } },
             EditInput::DeleteChecklistDone { at } => Input::Checklist { at: at as usize, op: ChecklistOp::DeleteDone },
-            EditInput::PasteRich { note } => Input::PasteRich { note: object(&note).unwrap_or_default() },
+            EditInput::PasteRich { note, plain } => Input::PasteRich { note: object(&note).unwrap_or_default(), plain: plain.and_then(|p| object(&p)) },
             EditInput::PasteNote { note } => Input::PasteNote {
                 note: serde_json::from_str::<Json>(&note).ok().and_then(|j| j.as_object().cloned()).unwrap_or_default(),
             },

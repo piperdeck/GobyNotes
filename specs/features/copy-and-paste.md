@@ -17,6 +17,8 @@ Copied text goes out as plain text in Markdown and as rich text (and HTML where 
 
 - Markdown becomes structure: headings, lists, checklists, numbered items, quotes, `**bold**`, `*italic*`, `~~strikethrough~~`, `==highlights==`, `[title](url)` links, rules, Markdown tables, and widget names on lines of their own (or a widget's [alias](widgets.md)).
 - A web address becomes a [link chip](links.md), unless it's pasted into code or in the middle of other text. `#tag` text stays text (only typing makes a [tag](tags.md); tags copied within Goby stay tags), and stamp text in any of the formats [settings](settings.md) offer becomes a [date stamp](date-stamps.md).
+- `**`, `*` and `~~` pair up as CommonMark has them, but not when both are inside words, so `2*3*4` and `src/*.js, lib/*.js` stay as they are. So do those after a `\`, in code and in web addresses.
+- A paste that Markdown or its own formatting changed is two undo steps: the first undo leaves the plain text as it was copied, the second takes that back too. A paste with nothing to format, and one copied within Goby, is one. (Several lines or columns filling a table's cells from one cursor are one step too, for now.)
 - Images (screenshots, images copied from a browser, image files) become images.
 - Nothing is converted inside a code block.
 - Pasted lines take the indentation of the line they're pasted on ([indentation](indentation.md)).
@@ -37,3 +39,4 @@ Decided 2026-12-17, not built: Copy and Paste will each offer three choices, as 
 - 2026-12-17 — Pasting on the Mac is the core's, text with formatting included (specs/old/edit-api.md).
 - 2026-12-17 — Planned: copying and pasting as plain text, Markdown or rich text.
 - 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).
+- 2026-12-27 — Pasted `**bold**`, `*italic*` and `~~strikethrough~~` become formatting, as this spec already said, and a paste's formatting is an undo step of its own. In the core, `Input::PasteRich` has a `plain` note: what the first undo leaves (none: the text of `note`).

@@ -477,6 +477,19 @@ class EditorTest {
         }
     }
 
+    /** Undoing a paste takes back its formatting first, then the text (specs/features/copy-and-paste.md). */
+    @Test fun undoingAPasteGivesItsPlainTextFirst() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val e = editor(Note.new())
+            e.perform(uniffi.goby_core.EditInput.Paste("- **one**", false))
+            assertEquals("one", e.text.toString())
+            e.undo()
+            assertEquals("- **one**", e.text.toString())
+            e.undo()
+            assertEquals("", e.text.toString())
+        }
+    }
+
     /** `;` and a widget's name, then a space, makes the widget (specs/features/widgets.md); undo gives the typing back. */
     @Test fun typedWidgetNames() {
         InstrumentationRegistry.getInstrumentation().runOnMainSync {

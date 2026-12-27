@@ -133,20 +133,22 @@ extension NoteTextView {
                 incoming.addAttribute(.stHighlight, value: highlight, range: range)
             }
         }
-        insertPasted(incoming, isNote: type == NoteDocument.noteFragmentType)
+        insertPasted(incoming, isNote: type == NoteDocument.noteFragmentType, isPlain: type == .string)
         return true
     }
 
     /// Pastes at every cursor: Goby's own text as it is (`isNote`), or another app's, whose Markdown the core reads.
-    /// Text of several lines is shared out among several cursors.
-    func insertPasted(_ incoming: NSMutableAttributedString, isNote: Bool = false) {
+    /// Text of several lines is shared out among several cursors. Undo gives the plain text first, with the formatting
+    /// it has already when it came with none of its own (`isPlain`).
+    func insertPasted(_ incoming: NSMutableAttributedString, isNote: Bool = false, isPlain: Bool = false) {
+        let plain = Self.noteJSON(isPlain ? incoming : NSAttributedString(string: incoming.string))
         if !isNote, !isSelectionInCode {
             // Web addresses become chips. (These know the titles of other notes, and the format stamps are shown in.)
             NoteDocument.makeChips(in: incoming)
             NoteDocument.makeStamps(in: incoming)
         }
         let json = Self.noteJSON(incoming)
-        lookingUpNewChips(!isNote) { perform(isNote ? .pasteNote(note: json) : .pasteRich(note: json), name: "Paste") }
+        lookingUpNewChips(!isNote) { perform(isNote ? .pasteNote(note: json) : .pasteRich(note: json, plain: plain), name: "Paste") }
         scrollRangeToVisible(selectedRange())
     }
 

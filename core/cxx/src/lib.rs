@@ -734,7 +734,7 @@ fn core_input(i: &Input) -> Option<CoreInput> {
         InputKind::Paste => CoreInput::Paste { text: i.text.clone(), plain: false },
         InputKind::PastePlain => CoreInput::Paste { text: i.text.clone(), plain: true },
         InputKind::PasteRich => CoreInput::PasteRich {
-            note: serde_json::from_str::<serde_json::Value>(&i.json).ok().and_then(|j| j.as_object().cloned())?,
+            note: serde_json::from_str::<serde_json::Value>(&i.json).ok().and_then(|j| j.as_object().cloned())?, plain: None,
         },
         InputKind::PasteNote => CoreInput::PasteNote {
             note: serde_json::from_str::<serde_json::Value>(&i.json).ok().and_then(|j| j.as_object().cloned())?,

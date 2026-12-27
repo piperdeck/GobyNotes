@@ -77,9 +77,9 @@ final class NoteUndoManager: UndoManager {
         return joins ? .joined : .step
     }
 
-    /// After an edit, when there were `before` steps: one it made is called `name`.
+    /// After an edit, when there were `before` steps: those it made are called `name` (a paste's second is its formatting).
     func edited(from before: Int, name: String) {
-        if count > before { names = names.filter { $0.key <= before }; names[count] = name }
+        if count > before { names = names.filter { $0.key <= before }; (before + 1...count).forEach { names[$0] = $0 > before + 1 && name == "Paste" ? "Paste Formatting" : name } }
         NotificationCenter.default.post(name: .NSUndoManagerDidCloseUndoGroup, object: self)
     }
 
