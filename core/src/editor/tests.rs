@@ -2055,7 +2055,7 @@ fn pasted_emphasis_is_formatting() {
 
 #[test]
 fn undoing_a_paste_gives_its_plain_text_first() {
-    let all = |ed: &Editor| { let mut n = ed.content.to_note(); n.remove("modified"); n };
+    let all = |ed: &Editor| { let mut n = ed.content.to_note(); for k in ["createdAt", "modifiedAt"] { n.remove(k); } n };
     let markdown = "# Trip\n- [ ] **pack**\n[t](https://a.b)";
     let check = |before: &str, input: Input, sels: &[Span], plain: &str| {
         let mut ed = editor(note(before).0);
