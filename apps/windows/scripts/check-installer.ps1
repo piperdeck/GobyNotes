@@ -1,8 +1,8 @@
 # Installs what scripts\pack.cmd made, updates it, and uninstalls it, checking the notes are left alone. Needs the VM's
 # desktop (scripts\check-installer.cmd runs it there). It takes over the goby: links and the Start menu shortcut, and then
 # removes them, so run scripts\install.cmd afterwards.
-#   check-installer.ps1 <folder of the first version> <folder of a later one>
-param($First, $Next)
+#   check-installer.ps1 <arm64 | x64> <folder of a version> <of a later one> <of one later still>
+param($Arch, $First, $Next, $Last)
 $ErrorActionPreference = 'Stop'
 $Dir = "$env:LOCALAPPDATA\app.gobynotes.windows"; $Exe = "$Dir\current\Goby.exe"
 $Trial = "$env:TEMP\goby-installer-check"; $Real = "$env:LOCALAPPDATA\Goby"
@@ -12,6 +12,7 @@ function Running { @(Get-Process Goby -ErrorAction SilentlyContinue | Where-Obje
 function Version { ([xml](Get-Content "$Dir\current\sq.version")).package.metadata.version }
 function Hashes($of) { (Get-ChildItem $of -Recurse -File -ErrorAction SilentlyContinue | Sort-Object FullName | ForEach-Object { "$($_.FullName) $((Get-FileHash $_.FullName).Hash)" }) -join "`n" }
 function Link { (Get-ItemProperty 'HKCU:\Software\Classes\goby\shell\open\command' -ErrorAction SilentlyContinue).'(default)' }
+function Fetched($from) { Test-Path "$Dir\packages\$((Get-ChildItem "$from\*-$Arch-full.nupkg").Name)" }
 function Quit { if (Running) { & $Exe quit | Out-Null }; Until 'it quits' { -not (Running) } }
 
 # Never over a copy somebody uses.
@@ -22,7 +23,7 @@ try {
     $before = Hashes "$Real\Notes"
     $env:GOBY_NOTES_DIR = "$Trial\notes"; $env:GOBY_UPDATES = "$Trial\feed"
 
-    Start-Process (Get-ChildItem "$First\*-Setup.exe").FullName '--silent' -Wait
+    Start-Process (Get-ChildItem "$First\*-$Arch-Setup.exe").FullName '--silent' -Wait
     Check 'it installs' (Test-Path $Exe)
     $old = Version
     Check 'links open in it' ((Link) -eq "`"$Exe`" `"%1`"")
@@ -33,15 +34,26 @@ try {
     Until 'a note is kept' { Get-ChildItem "$Trial\notes" -Recurse -File -ErrorAction SilentlyContinue }
     Start-Sleep 2; Quit
     $notes = Hashes "$Trial\notes\docs"
+    Check 'there are notes to compare' $notes
 
     Copy-Item "$Next\*" "$Trial\feed"
     & $Exe
-    Until 'an update is fetched while it runs' { (Get-ChildItem "$Dir\packages\*-full.nupkg").Count -gt 1 -or -not (Get-ChildItem "$Dir\packages\*$old*-full.nupkg") }
+    Until 'an update is fetched while it runs' { Fetched $Next }
     Check "it isn't put in under a running copy" ((Version) -eq $old)
     # As Restart to Update Goby in the tray menu.
     & $Exe update
     Until 'it goes in' { (Test-Path "$Dir\current\sq.version") -and (Version) -ne $old }
     Until 'and Goby starts again, once' { (Running).Count -eq 1 }
+    Start-Sleep 2; Quit
+
+    $old = Version
+    Copy-Item "$Last\*" "$Trial\feed" -Force
+    & $Exe
+    Until 'the next one is fetched' { Fetched $Last }
+    Quit
+    & $Exe
+    Until 'it goes in when Goby starts' { (Test-Path "$Dir\current\sq.version") -and (Version) -ne $old }
+    Until 'and Goby starts, once' { (Running).Count -eq 1 }
     Start-Sleep 2; Quit
     Check 'links still open in it' ((Link) -eq "`"$Exe`" `"%1`"")
     Check 'the notes came through' ((Hashes "$Trial\notes\docs") -eq $notes)
