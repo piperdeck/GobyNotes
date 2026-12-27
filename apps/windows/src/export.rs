@@ -1,6 +1,6 @@
 //! Notes as files other apps read (specs/features/export.md): Markdown, plain text, PDF and HTML, one with a save dialog or
 //! several into a folder. And the HTML a copy gives other apps, which is made the same way. A PDF is the HTML, set out in
-//! pages by Microsoft Edge, which every Windows 11 has.
+//! pages by WebView2, the web engine that comes with Windows 11.
 use crate::draw::{Gfx, paper};
 use crate::{images, links, prefs, stamps};
 use goby_core::editor::content::{Content, Placed};
@@ -11,6 +11,10 @@ use goby_core::library::NoteLibrary;
 use goby_core::note::Note;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::{Duration, Instant};
+use webview2_com::Microsoft::Web::WebView2::Win32::*;
+use webview2_com::{CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler, NavigationCompletedEventHandler, PrintToPdfCompletedHandler};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
@@ -129,43 +133,78 @@ pub fn write_all(gfx: &Gfx, library: &NoteLibrary, ids: &[String], format: Forma
 // MARK: PDFs
 
 type Done = std::result::Result<(), Box<dyn std::error::Error>>;
-/// Microsoft Edge, where Windows says it is.
-fn edge() -> Option<PathBuf> {
-    use windows::Win32::System::Registry::*;
-    let key = w!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe");
-    let said = [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].into_iter().filter_map(|root| unsafe {
-        let (mut text, mut size) = ([0u16; 1024], 2048u32);
-        (RegGetValueW(root, key, None, RRF_RT_REG_SZ, None, Some(text.as_mut_ptr() as _), Some(&mut size)) == ERROR_SUCCESS).then(|| PathBuf::from(String::from_utf16_lossy(&text[..size as usize / 2]).trim_end_matches('\0')))
-    });
-    said.chain(std::env::var_os("ProgramFiles(x86)").map(|p| PathBuf::from(p).join(r"Microsoft\Edge\Application\msedge.exe"))).find(|p| p.is_file())
+/// Waits for one of WebView2's answers, which come as messages to the thread that asked.
+fn answer<T>(from: &Receiver<T>, until: Instant) -> std::result::Result<T, Box<dyn std::error::Error>> {
+    loop {
+        match from.try_recv() { Ok(v) => return Ok(v), Err(TryRecvError::Disconnected) => return Err("WebView2 stopped.".into()), Err(TryRecvError::Empty) => {} }
+        if Instant::now() > until { return Err("Making the PDF took too long.".into()); }
+        unsafe {
+            MsgWaitForMultipleObjects(None, false, 200, QS_ALLINPUT);
+            let mut m = MSG::default();
+            while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() { let _ = TranslateMessage(&m); DispatchMessageW(&m); }
+        }
+    }
 }
-/// Sets HTML out in pages. It takes Edge a few seconds. `over`: whatever's there already.
+/// Loads a page in a WebView2 nobody sees, and has it write a PDF. Its files go in `folder`.
+fn web_print(page: &Path, made: &Path, folder: &Path) -> Done {
+    let until = Instant::now() + Duration::from_secs(60);
+    unsafe {
+        let (tell, told) = channel();
+        let started = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |r, e| { let _ = tell.send(r.map(|_| e)); Ok(()) }));
+        let missing = |e: Error| -> Box<dyn std::error::Error> { if e.code() == ERROR_FILE_NOT_FOUND.to_hresult() { "Making a PDF needs Microsoft Edge WebView2, which isn't installed.".into() } else { e.into() } };
+        CreateCoreWebView2EnvironmentWithOptions(PCWSTR::null(), &HSTRING::from(folder.join("webview")), None, &started).map_err(missing)?;
+        let web = answer(&told, until)?.map_err(missing)?.ok_or("WebView2 didn't start.")?;
+
+        let (tell, told) = channel();
+        web.CreateCoreWebView2Controller(HWND_MESSAGE, &CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |r, c| { let _ = tell.send(r.map(|_| c)); Ok(()) })))?;
+        let holds = answer(&told, until)??.ok_or("WebView2 didn't start.")?;
+        let done = (|| -> Done {
+            let view = holds.CoreWebView2()?;
+            let (tell, told) = channel();
+            let loaded = NavigationCompletedEventHandler::create(Box::new(move |_, about| {
+                let mut well = BOOL(0);
+                if let Some(a) = about { a.IsSuccess(&mut well)?; }
+                let _ = tell.send(well.as_bool());
+                Ok(())
+            }));
+            view.add_NavigationCompleted(&loaded, &mut 0)?;
+            view.Navigate(&HSTRING::from(format!("file:///{}", page.display().to_string().replace('\\', "/").replace('%', "%25").replace('#', "%23").replace(' ', "%20"))))?;
+            if !answer(&told, until)? { return Err("WebView2 couldn't open the note.".into()); }
+
+            let how = web.cast::<ICoreWebView2Environment6>()?.CreatePrintSettings()?;
+            how.SetShouldPrintBackgrounds(true)?;
+            how.SetShouldPrintHeaderAndFooter(false)?;
+            let (tell, told) = channel();
+            let printed = PrintToPdfCompletedHandler::create(Box::new(move |r, well| { let _ = tell.send(r.map(|_| well)); Ok(()) }));
+            view.cast::<ICoreWebView2_7>()?.PrintToPdf(&HSTRING::from(made), &how, &printed)?;
+            if answer(&told, until)?? { Ok(()) } else { Err("WebView2 didn't make the PDF.".into()) }
+        })();
+        let _ = holds.Close();
+        done
+    }
+}
+/// Sets HTML out in pages. It takes a second or two. `over`: whatever's there already.
 pub fn print(html: &str, to: &Path, over: bool) -> Done {
-    let edge = edge().ok_or("Making a PDF needs Microsoft Edge, which isn't installed.")?;
     let folder = std::env::temp_dir().join(format!("goby-pdf-{:?}", GUID::new()?));
     std::fs::create_dir_all(&folder)?;
     let done = (|| -> Done {
         let (page, made) = (folder.join("note.html"), folder.join("note.pdf"));
-        // (Nothing in a note may run. Edge can't print with scripts turned off altogether.)
+        // (Nothing in a note may run.)
         std::fs::write(&page, html.replacen("<head>", "<head>\n<meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'none'\">", 1))?;
-        // (An Edge of its own, whatever's open.)
-        let mut run = std::process::Command::new(edge)
-            .args(["--headless", "--disable-gpu", "--no-first-run", "--disable-extensions", "--disable-sync", "--no-pdf-header-footer"])
-            .arg(format!("--user-data-dir={}", folder.join("edge").display())).arg(format!("--print-to-pdf={}", made.display()))
-            .arg(format!("file:///{}", page.display().to_string().replace('\\', "/").replace('%', "%25").replace('#', "%23").replace(' ', "%20")))
-            .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn()?;
-        let start = std::time::Instant::now();
-        while run.try_wait()?.is_none() {
-            if start.elapsed().as_secs() > 60 { let _ = run.kill(); let _ = run.wait(); return Err("Microsoft Edge took too long to make the PDF.".into()); }
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-        let pdf = std::fs::read(&made).ok().filter(|b| b.starts_with(b"%PDF")).ok_or("Microsoft Edge didn't make the PDF.")?;
+        // (A thread of its own: WebView2 answers with messages, and the windows' thread has others waiting.)
+        std::thread::scope(|s| s.spawn(|| unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().map_err(|e| e.to_string())?;
+            let done = web_print(&page, &made, &folder).map_err(|e| e.to_string());
+            CoUninitialize();
+            done
+        }).join()).map_err(|_| "Making the PDF failed.")??;
+        let pdf = std::fs::read(&made).ok().filter(|b| b.starts_with(b"%PDF")).ok_or("WebView2 didn't make the PDF.")?;
         let mut how = std::fs::File::options();
         if over { how.create(true).truncate(true) } else { how.create_new(true) };
         Ok(std::io::Write::write_all(&mut how.write(true).open(to)?, &pdf)?)
     })();
-    // (Edge's last programs can hold its folder a moment longer.)
-    for _ in 0..20 { if std::fs::remove_dir_all(&folder).is_ok() { break; } std::thread::sleep(std::time::Duration::from_millis(100)); }
+    // (WebView2's last programs can hold its folder a moment longer.)
+    for _ in 0..50 { if std::fs::remove_dir_all(&folder).is_ok() { break; } std::thread::sleep(Duration::from_millis(100)); }
     done
 }
 /// `print`, for each, while Goby goes on.

@@ -29,6 +29,6 @@ Two sessions share this list. **The first half (1–9)** is the Windows work ses
 | 14 | The paste widget ([spec](../specs/features/paste-widget.md)) | Writing down copies, in text and in tables, and the tray icon saying so | Built, checked; pictures aren't written yet |
 | 15 | Start at sign-in | The setting | Built, checked (not by signing in to Windows) |
 | 16 | Text size and contents for screen readers | Chips and tables' cells have no elements of their own | Chips and cells built, checked; not tried with Narrator. Text size is in 9 |
-| 17 | PDF export ([spec](../specs/features/export.md)) | All of it (decision 16: WebView2 is recommended, not decided) | Built with Microsoft Edge, checked; images wait for 1 |
+| 17 | PDF export ([spec](../specs/features/export.md)) | All of it, with WebView2 (decision 16) | Built with WebView2, images too; not compiled or checked yet |
 
 Not on the list because no app has them yet: finding servers on the local network, trusting a self-signed certificate in the app, and notifications of shared notes.

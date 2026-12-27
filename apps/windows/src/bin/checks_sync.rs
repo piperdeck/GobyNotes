@@ -16,7 +16,9 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
+use windows::Win32::Security::Credentials::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::HSTRING;
 
 #[path = "../checks_kit.rs"]
 #[macro_use]
@@ -91,6 +93,16 @@ fn until(home: &'static RefCell<Home>, what: &str, mut so: impl FnMut() -> bool)
         std::thread::sleep(Duration::from_millis(10));
     }
 }
+/// What's in Credential Manager for a server, as these checks.
+fn credential(server: &str) -> Option<String> {
+    unsafe {
+        let mut found = std::ptr::null_mut();
+        CredReadW(&HSTRING::from(format!("Goby-checks-sync/{server}")), CRED_TYPE_GENERIC, None, &mut found).ok()?;
+        let text = String::from_utf8_lossy(std::slice::from_raw_parts((*found).CredentialBlob, (*found).CredentialBlobSize as usize)).into_owned();
+        CredFree(found as _);
+        Some(text)
+    }
+}
 fn has(rows: &[Row], id: &str) -> bool { rows.iter().flat_map(|r| &r.parts).any(|p| p.id == id) }
 
 /// One account on this PC and another device, and someone else, from the first sync to signing out.
@@ -125,6 +137,14 @@ fn notes_sync_and_are_shared(g: &Rc<Gfx>) -> Done {
     same!(text(&copied, MINE), "from the PC", "in the backup");
     until(home, "connected", || sync::with(|s| s.status == SyncStatus::Connected && s.role(MINE) == Some("owner")))?;
     yes!(places::text("Account").is_some_and(|a| a.contains("piper") && !a.contains("token")), "the account's kept, and not its token");
+    // The device's own token is what's kept, in Credential Manager: never the password.
+    let kept = credential(get(&s, "base")).ok_or("nothing in Credential Manager")?;
+    yes!(!kept.is_empty() && !kept.contains(get(&s, "password")) && !places::text("Account").unwrap_or_default().contains(get(&s, "password")), "what's kept");
+    // Started again, Goby goes on with it, and nobody's asked for the password.
+    let first = sync::number();
+    sync::resume();
+    yes!(sync::number() > first, "a session of its own");
+    until(home, "connected again", || sync::with(|s| s.status == SyncStatus::Connected && s.role(MINE) == Some("owner")))?;
 
     // Another device of the same account.
     let other = Other::new("piper", get(&s, "password"))?;
@@ -215,6 +235,21 @@ fn notes_sync_and_are_shared(g: &Rc<Gfx>) -> Done {
     let typed = |id: &str| sync_form::rows().into_iter().flat_map(|r| r.parts).find(|p| p.id == id).and_then(|p| match p.control { Control::Text(t) => Some(t.text), _ => None });
     same!((typed("sync username").as_deref(), typed("sync password").as_deref()), (Some("piper"), Some("")), "the form after signing out");
     sync_form::closed();
+    yes!(credential(get(&s, "base")).is_none(), "the token's gone");
+
+    // This PC, taken off the list on another device, can't go on with its token.
+    let pending = sync::sign_in(&found.address, &found.info, "piper", get(&s, "password"), None)?;
+    let device = pending.account.device.clone();
+    sync::begin(&pending, false)?;
+    until(home, "signed in again", || sync::with(|s| s.status == SyncStatus::Connected))?;
+    yes!(wait(other.server.devices())?.iter().any(|d| d.id == device), "it's in Devices");
+    wait(other.server.sign_out(device.clone()))?;
+    let out = || sync::with(|s| matches!(&s.status, SyncStatus::Failed { message } if message.starts_with("Signed out")));
+    until(home, "it's signed out", out)?;
+    yes!(!wait(other.server.devices())?.iter().any(|d| d.id == device), "it's not in Devices any more");
+    sync::resume();
+    until(home, "nor after starting again", out)?;
+    sync::sign_out();
     library.ids();
     let _ = std::fs::remove_dir_all(&folder);
     Ok(())
