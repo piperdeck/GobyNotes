@@ -1,13 +1,13 @@
 //! The mouse in a note's text, and its several cursors.
+use crate::chips::Clicked;
 use crate::draw::*;
-use crate::view::{Mods, View};
+use crate::view::{MARGIN, Mods, View};
 use crate::table::{Hit, Spot};
 use goby_core::editor::content::Content;
 use goby_core::editor::merged;
 use goby_core::editor::Input;
 use goby_core::parse::Span;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
-use windows::Win32::UI::Controls::EM_SCROLLCARET;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::Result;
@@ -36,8 +36,14 @@ pub enum Press {
     None,
     /// Selecting, as RichEdit does it: what was selected before, and the number or name of math's that was clicked.
     Text { before: Ends, term: Option<Span> },
+    /// On a chip, or a numbered item's number: clicked, if it's let go there; from here, selecting, if it's dragged.
+    Chip { on: Clicked, from: (f32, f32) },
+    /// On an image's edge, making it another width: from where, and how big it was.
+    Image { at: usize, edge: goby_core::crop::Edge, from: (f32, f32), size: (f32, f32) },
     /// Alt: another cursor from here, with those there were. None: only waiting for the button.
     Adding { from: Option<usize>, before: Vec<Ends>, dragged: bool },
+    /// On what's selected: dragged from here, or if it's let go, clicked.
+    Held { from: (f32, f32) },
     /// In a table: on a cell, or dragging cells, a handle or its edge. Where a row or column would go, or how big it would be.
     Table { at: usize, hit: Hit, from: (f32, f32), dragged: bool, drop: Option<usize>, size: Option<f32> },
     /// Alt in a table's cell: as `Adding`.
@@ -80,7 +86,7 @@ impl View {
         let n = next.len();
         self.set_cursors(&next)?;
         if vertical && self.extra.len() + 1 == n { self.goals = goals; }
-        self.send(EM_SCROLLCARET, 0, 0);
+        self.show_caret();
         Ok(())
     }
 
@@ -107,12 +113,14 @@ impl View {
         let c = &self.ed.content;
         if !c.lines[line].is_checkbox() { return None; }
         let (x, y) = self.point(c.content_start(line))?;
+        let y = self.marker_y(line, y);
         let (x, y) = (x - MARKER / 2.0 - 1.0, y - self.look.size * 0.27);
         Some(rect(x - 11.0, y - 10.0, x + 11.0, y + 10.0))
     }
 
     /// The button going down at a point. `clicks`: 2 for a double-click, 3 for a triple.
     pub fn down(&mut self, x: f32, y: f32, clicks: u32, m: &Mods) -> Result<()> {
+        if self.crop_down(x, y, clicks, m)? { return Ok(()); }
         let frame = self.bounds();
         if let Some(row) = self.list_hit(frame, x, y) { return self.choose(row); }
         if let Some(c) = &mut self.cell && let Some(row) = c.view.list_hit(frame, x, y) { c.view.choose(row)?; return self.put_cell(); }
@@ -120,10 +128,13 @@ impl View {
         self.close_list();
         self.answer_chosen = None;
         self.press = Press::None;
+        if let Some(n) = self.contents_row(x, y) { return self.go_to(self.headings[n].location as usize); }
+        if self.stuck_down(x, y, m.shift)? { return Ok(()); }
         // (From in a checklist, the note has no cursor of its own for Alt to add to.)
         let plain = Mods { alt: m.alt && self.inside.is_none(), ..m.clone() };
         if !self.is_cell && (self.table_down(x, y, clicks, m)? || self.checklist_down(x, y, clicks, m)?) { return Ok(()); }
         let m = &plain;
+        if !m.alt && self.image_down(x, y, clicks, m)? { return Ok(()); }
         let at = self.character(x, y);
         // Below a checklist that ends the note: into it, as there's no place for a cursor beside it.
         if !m.shift && let Some((list, before)) = self.beside_checklist(at) { return self.enter_checklist(list, before, None); }
@@ -132,9 +143,11 @@ impl View {
         let start = self.ed.content.start(k);
         let on = |r: Option<D2D_RECT_F>, much: f32| r.is_some_and(|r| x >= r.left - much && x < r.right + much && y >= r.top - much && y < r.bottom + much);
         let folded = self.folds.iter().any(|f| self.ed.content.line_of(f.0) == k);
-        let beside = x < self.bounds().left && self.dots(k).is_some_and(|r| y >= r.top - 6.0 && y < r.bottom + 6.0);
+        let beside = x < self.bounds().left && x >= self.bounds().left - MARGIN && self.dots(k).is_some_and(|r| y >= r.top - 6.0 && y < r.bottom + 6.0);
         if self.foldable.contains(&k) && (beside || (folded && on(self.dots(k), 3.0))) { return self.toggle_fold(k, m.shift); }
         if on(self.circle(k), 0.0) { return self.act(Input::ToggleChecked { nested: m.shift, at: Some(start) }); }
+        if clicks == 1 && !m.shift && !m.ctrl && self.hold_selected(x, y) { return Ok(()); }
+        if clicks == 1 && !m.shift && let Some(on) = self.clickable(x, y) { self.press = Press::Chip { on, from: (x, y) }; return Ok(()); }
         self.extra.clear();
         self.goals.clear();
         // An answer is selected as one piece, the caret waiting at the end of its line.
@@ -155,31 +168,52 @@ impl View {
     /// The right button: the caret goes where it's clicked, unless that's in what's selected.
     pub fn right_down(&mut self, x: f32, y: f32) -> Result<()> {
         self.close_list();
+        self.end_crop(true)?;
         if !self.is_cell && (self.table_right_down(x, y)? || self.checklist_right_down(x, y)?) { return Ok(()); }
+        // A chip's or an image is selected, so the menu's about it.
+        if self.image_right_down(x, y)? { return Ok(()); }
+        if let Some(Clicked::Chip(at)) = self.clickable(x, y) && !self.spans().iter().any(|s| at >= s.location && at < s.location + s.length) { return self.set_cursors(&[(at, at + 1)]); }
         let at = self.character(x, y);
         if self.spans().iter().any(|s| at >= s.location && at <= s.location + s.length) || self.answer_chosen.is_some() { return Ok(()); }
         let at = self.settled(at, at, false);
         self.set_cursors(&[(at, at)])
     }
     pub fn moved(&mut self, x: f32, y: f32, m: &Mods) -> Result<()> {
-        match self.press { Press::Table { .. } => return self.table_moved(x, y), Press::Spots { .. } => return self.spots_moved(x, y), _ => {} }
+        if self.crop_moved(x, y, m)? { return Ok(()); }
+        match self.press { Press::Image { .. } => return self.image_moved(x, y), Press::Table { .. } => return self.table_moved(x, y), Press::Spots { .. } => return self.spots_moved(x, y), _ => {} }
         if self.cell.as_ref().is_some_and(|c| c.view.press != Press::None) { return self.in_cell(|v| v.moved(x, y, m)); }
-        if self.list_pressed() { return self.inner_mut().unwrap().moved(x, y, m); }
+        if self.list_pressed() {
+            let v = self.inner_mut().unwrap();
+            v.moved(x, y, m)?;
+            // (The note makes room for one of its images that's another size.)
+            return if v.sizing.is_some() { self.lay_out() } else { Ok(()) };
+        }
         match self.press.clone() {
             Press::Adding { from: Some(from), before, dragged } => {
                 let to = self.settled(self.character(x, y), from, false);
                 self.press = Press::Adding { from: Some(from), dragged: dragged || to != from, before: before.clone() };
                 return self.set_cursors(&[&[(from, to)][..], &before].concat());
             }
+            Press::Chip { from, .. } => {
+                if (x - from.0).abs() + (y - from.1).abs() < 5.0 { return Ok(()); }
+                (self.extra, self.goals) = (vec![], vec![]);
+                // (RichEdit would take hold of the chip itself.)
+                let at = self.character(from.0, from.1);
+                self.press = Press::Adding { from: Some(at), before: vec![], dragged: true };
+                return self.moved(x, y, m);
+            }
+            Press::Held { from } => self.held_moved(x, y, from),
             Press::Text { .. } => { self.mouse(WM_MOUSEMOVE, x, y, true, m); self.lit = true; }
             _ => {}
         }
         let k = self.line_at(x, y);
         self.hovered = self.cross(k).filter(|r| y >= r.top && y < r.bottom).map(|_| k);
+        self.hover_chip(x, y);
         self.hover_done(x, y)
     }
     pub fn up(&mut self, x: f32, y: f32, m: &Mods) -> Result<()> {
-        match self.press { Press::Table { .. } => return self.table_up(m), Press::Spots { .. } => return self.spots_up(), _ => {} }
+        if self.crop_up()? { return Ok(()); }
+        match self.press { Press::Image { .. } => return self.image_up(), Press::Table { .. } => return self.table_up(m), Press::Spots { .. } => return self.spots_up(), _ => {} }
         if self.cell.as_ref().is_some_and(|c| c.view.press != Press::None) { return self.in_cell(|v| v.up(x, y, m)); }
         if self.list_pressed() { return self.list_up(x, y, m); }
         match std::mem::take(&mut self.press) {
@@ -193,6 +227,8 @@ impl View {
                 }
                 Ok(())
             }
+            Press::Chip { on, from } => self.clicked(on, from),
+            Press::Held { .. } => self.held_up(x, y, m),
             Press::Text { before, term } => {
                 self.mouse(WM_LBUTTONUP, x, y, false, m);
                 self.settle()?;
@@ -212,7 +248,9 @@ impl View {
     }
     /// Passes the mouse on to RichEdit.
     fn mouse(&self, message: u32, x: f32, y: f32, down: bool, m: &Mods) {
-        let (x, y) = ((x * self.scale).round() as i32, (y * self.scale).round() as i32);
+        // (From out in a wide note's margins, the line beside it.)
+        let b = self.bounds();
+        let (x, y) = ((x.clamp(b.left - MARGIN, b.right + MARGIN) * self.scale).round() as i32, (y * self.scale).round() as i32);
         // MK_LBUTTON, MK_SHIFT, MK_CONTROL
         let keys = down as usize | (m.shift as usize) << 2 | (m.ctrl as usize) << 3;
         self.send(message, keys, ((y as u32) << 16 | (x as u32 & 0xFFFF)) as isize);
@@ -248,6 +286,7 @@ impl View {
         if let Some(is) = self.is_list_text(x, y) { return is; }
         let k = self.line_at(x, y);
         let on = |r: Option<D2D_RECT_F>| r.is_some_and(|r| x >= r.left && x < r.right && y >= r.top && y < r.bottom);
+        if self.clickable(x, y).is_some() || self.contents_row(x, y).is_some() || self.stuck_at(y).is_some() { return false; }
         x >= self.bounds().left && self.list_hit(self.bounds(), x, y).is_none() && !on(self.circle(k)) && !on(self.cross(k))
             && !(self.folds.iter().any(|f| self.ed.content.line_of(f.0) == k) && on(self.dots(k)))
     }

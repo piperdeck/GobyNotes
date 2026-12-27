@@ -103,7 +103,7 @@ struct Held {
 
 #[derive(uniffi::Object)]
 pub struct NoteLibrary {
-    host: Arc<dyn LibraryHost>,
+    pub(crate) host: Arc<dyn LibraryHost>,
     notes: RwLock<BTreeMap<String, Held>>,
     /// Each change's commit message (format/SyncFormat.md, "Who made a change"); none until the app is signed in.
     message: RwLock<Option<String>>,
@@ -130,6 +130,8 @@ pub struct NoteLibrary {
 struct Writer {
     jobs: std::sync::mpsc::Sender<Box<dyn FnOnce() + Send>>,
     pending: Arc<(std::sync::Mutex<usize>, std::sync::Condvar)>,
+    /// How many jobs it's been handed: the last one's number.
+    sent: std::sync::atomic::AtomicU64,
     thread: std::thread::ThreadId,
 }
 
@@ -147,7 +149,7 @@ impl Writer {
                 idle.notify_all();
             }
         }).expect("the library's writer starts").thread().id();
-        Writer { jobs, pending, thread }
+        Writer { jobs, pending, sent: Default::default(), thread }
     }
 }
 
@@ -552,7 +554,7 @@ impl NoteLibrary {
 
     /// The note as it is before a change, if other notes link to it: what they show of it may change.
     fn before(&self, notes: &BTreeMap<String, Held>, id: &str) -> Option<Note> {
-        if self.links.read().unwrap().sources(id).is_empty() { return None; }
+        if self.links.read().unwrap().showing(id).is_empty() { return None; }
         notes.get(id).map(|h| h.note.clone())
     }
 
@@ -563,7 +565,7 @@ impl NoteLibrary {
         let now = notes.get(id).map(|h| &h.note);
         let mut links = self.links.write().unwrap();
         links.set(id, now);
-        let sources = links.sources(id);
+        let sources = links.showing(id);
         drop(links);
         let redraw = !sources.is_empty() && before.as_ref().map(crate::links::shown) != now.map(crate::links::shown);
         drop(notes);
@@ -652,11 +654,16 @@ impl NoteLibrary {
         Some((note, heads, edits))
     }
 
-    /// Hands an editor's writing to the writer thread, after what it has already.
-    pub(crate) fn enqueue(&self, job: Box<dyn FnOnce() + Send>) {
-        *self.writer.pending.0.lock().unwrap() += 1;
-        if self.writer.jobs.send(job).is_err() { *self.writer.pending.0.lock().unwrap() -= 1; }
+    /// Hands an editor's writing to the writer thread, after what it has already. Returns the job's number.
+    pub(crate) fn enqueue(&self, job: Box<dyn FnOnce() + Send>) -> u64 {
+        // Counted and sent as one, so jobs are numbered in the order they're done.
+        let mut pending = self.writer.pending.0.lock().unwrap();
+        if self.writer.jobs.send(job).is_ok() { *pending += 1; }
+        self.writer.sent.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
     }
+
+    /// The number of the last job handed to the writer thread.
+    pub(crate) fn last_job(&self) -> u64 { self.writer.sent.load(std::sync::atomic::Ordering::SeqCst) }
 
     /// Waits until the writer thread has written every edit handed to it (not on that thread itself).
     pub(crate) fn flush(&self) {

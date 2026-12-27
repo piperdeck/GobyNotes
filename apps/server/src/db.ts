@@ -93,6 +93,20 @@ const migrations: (string | ((db: DB) => void))[] = [
   // Protocol 3 (step 7.6 of specs/old/rust-core.md): the documents as the apps' library keeps them, in place
   // of automerge-repo's chunks, which are kept as they were.
   (db) => migrateChunks(db),
+  // Who was taken off which note (or had it deleted), so a device can tell that from a server restored from a backup.
+  // Triggers, so no way of leaving a note is missed.
+  `
+  CREATE TABLE removals (
+    note_id TEXT NOT NULL,
+    user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE,
+    PRIMARY KEY (note_id, user_id)
+  );
+  CREATE INDEX removals_user ON removals (user_id);
+  CREATE TRIGGER member_removed AFTER DELETE ON members WHEN EXISTS (SELECT 1 FROM users WHERE id = OLD.user_id)
+    BEGIN INSERT OR IGNORE INTO removals (note_id, user_id) VALUES (OLD.note_id, OLD.user_id); END;
+  CREATE TRIGGER member_added AFTER INSERT ON members
+    BEGIN DELETE FROM removals WHERE note_id = NEW.note_id AND user_id = NEW.user_id; END;
+  `,
 ]
 
 /** Opens (and migrates) the database in `dataDir`, copying it to `dataDir/backups/` before migrating. */

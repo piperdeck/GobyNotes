@@ -3,9 +3,8 @@
 !core/Cargo.toml
 !core/Cargo.lock
 !core/src
-# Members of the core's workspace, which cargo reads even though only goby-core is built.
+# A member of the core's workspace, which cargo reads even though only goby-core is built.
 !core/bindgen
-!core/cxx
 !apps/server/Cargo.toml
 !apps/server/Cargo.lock
 !apps/server/src

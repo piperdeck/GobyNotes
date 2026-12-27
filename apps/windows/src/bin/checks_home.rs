@@ -5,7 +5,7 @@
 //!   checks_home live LOG   real keys, the mouse and a screen reader's view (needs a desktop: takes both for some
 //!                          seconds), with pictures of the screen beside LOG
 use goby_core::library::{LibraryHost, NoteLibrary};
-use goby_win32::{draw::*, files::Files, home::*, samples, view::Mods, window};
+use goby_win32::{draw::*, files::Files, home::*, prefs, samples, view::Mods, window};
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -49,11 +49,12 @@ impl Drop for Folder { fn drop(&mut self) { self.1.ids(); let _ = std::fs::remov
 fn id(n: usize) -> String { format!("00000000-0000-4000-8000-{n:012}") }
 fn note(n: usize, text: &str, extra: &str) -> String { format!(r#"{{"id":"{}","formatVersion":2,"text":"{text}","createdAt":"2026-01-{:02}T00:00:00Z","modifiedAt":"2026-02-{:02}T00:00:00Z"{extra}}}"#, id(n), 28 - n, n) }
 fn tagged(names: &[&str]) -> String { format!(r#","tags":[{}]"#, names.iter().enumerate().map(|(k, n)| format!(r#"{{"location":{k},"name":"{n}"}}"#)).collect::<Vec<_>>().join(",")) }
-/// Six: 2 is starred, 5 archived, 6 trashed.
+/// Six, none open: 2 is starred, 5 archived, 6 trashed.
+const SHUT: &str = r#","closed":true"#;
 fn few() -> Vec<String> {
     vec![
-        note(1, "￼ apples", &tagged(&["Garden"])), note(2, "pears", r#","starred":true"#), note(3, "￼￼ café plums", &tagged(&["garden", "home"])),
-        note(4, "figs", ""), note(5, "￼ old", &(tagged(&["home"]) + r#","archivedAt":"2026-02-05T00:00:00Z""#)), note(6, "gone", &format!(r#","trashedAt":"{}""#, now())),
+        note(1, "￼ apples", &(tagged(&["Garden"]) + SHUT)), note(2, "pears", r#","starred":true,"closed":true"#), note(3, "￼￼ café plums", &(tagged(&["garden", "home"]) + SHUT)),
+        note(4, "figs", SHUT), note(5, "￼ old", &(tagged(&["home"]) + r#","archivedAt":"2026-02-05T00:00:00Z""#)), note(6, "gone", &format!(r#","trashedAt":"{}""#, now())),
     ]
 }
 fn home(f: &Folder, g: &Rc<Gfx>, dark: bool) -> std::result::Result<Home, Box<dyn std::error::Error>> { Ok(Home::new(f.1.clone(), g.clone(), HWND::default(), (980.0, 640.0), 1.0, Some(dark))?) }
@@ -94,6 +95,107 @@ fn tags_and_search_narrow(g: &Rc<Gfx>) -> Done {
     same!(numbers(h), [3], "case and accents don't matter");
     h.search("#gard");
     same!(numbers(h), [3, 1], "a tag's start");
+    Ok(())
+}
+fn tags_go_in_order(g: &Rc<Gfx>) -> Done {
+    let many: Vec<String> = (0..30).map(|k| format!("t{k:02}")).collect();
+    let f = Folder::new("sorted", vec![note(1, "￼￼", &tagged(&["zoo", "ant"])), note(2, "￼", &tagged(&["Zoo"])), note(3, "￼", &tagged(&["bee"]))]);
+    let h = &mut home(&f, g, false)?;
+    let names = |h: &Home| h.tags.iter().map(|t| t.0.clone()).collect::<Vec<_>>().join(" ");
+    same!(names(h), "Zoo ant bee", "the most used first, spelled as last used");
+    h.sort_tags(TagSort::Name); same!(names(h), "ant bee Zoo", "by name");
+    h.sort_tags(TagSort::Recent); same!(names(h), "bee Zoo ant", "by when they were last used");
+    // Dragged: by hand from then on.
+    let (x, y) = middle(h.place_of(&Part::Tag("bee".into())).unwrap());
+    let end = h.place_of(&Part::Tag("ant".into())).unwrap().bottom;
+    h.press(x, y, &NONE); h.moved(x, y + 20.0); h.moved(x, end); h.released(x, end);
+    same!((names(h), h.tag_sort, h.tag.clone()), ("Zoo ant bee".to_string(), TagSort::Hand, None), "dragged to the end, not chosen");
+    h.move_tag("bee", 1); same!(names(h), "Zoo bee ant", "between two");
+    h.rename_tag("zoo", "yak"); same!(names(h), "yak bee ant", "renamed, it keeps its place");
+    // More than fit: scrolled to, and only what shows is there to press.
+    let all: Vec<&str> = many.iter().map(String::as_str).collect();
+    f.1.save(note(4, &"￼".repeat(30), &tagged(&all)));
+    h.reload(&[id(4)]);
+    let last = Part::Tag(h.tags.last().unwrap().0.clone());
+    yes!(h.place_of(&last).unwrap().top > 640.0, "the last is out of sight");
+    h.focus_on(last.clone());
+    let (x, y) = middle(h.place_of(&last).unwrap());
+    same!(h.hit(x, y), Some(last.clone()), "scrolled to");
+    same!(h.hit(30.0, 100.0), Some(Part::Place(Place::Trash)), "the places stay where they are");
+    click(h, last.clone(), &NONE)?;
+    same!(numbers(h), [4], "and pressed");
+    Ok(())
+}
+fn a_tag_changes_in_every_note(g: &Rc<Gfx>) -> Done {
+    let f = Folder::new("retag", few());
+    let read = |n: usize| -> serde_json::Value { serde_json::from_str(&f.1.note(id(n)).unwrap()).unwrap() };
+    let tags = |n: usize| f.1.summary(id(n)).unwrap().tags.join(" ");
+    let it = Home::hidden(f.1.clone(), g.clone(), Some(false), (980.0, 640.0))?;
+    open_note(it, id(3));
+    let w = window::of(it.borrow().open_notes()[0]).ok_or("no window")?;
+    let mut h = it.borrow_mut();
+    h.pick("Garden");
+    h.ask_for(Asking::Rename("Garden".into()))?;
+    same!(h.focused(), Part::Name, "the name's asked for");
+    let typed = |h: &Home, t: &str| h.prompt.as_ref().unwrap().field.set(t);
+    typed(&h, "two words"); h.answer_prompt(true);
+    yes!(h.prompt.is_some() && tags(1) == "Garden", "that can't be a tag");
+    typed(&h, " #Plants "); h.answer_prompt(true);
+    same!((h.prompt.is_some(), tags(1), tags(3), h.tag.clone()), (false, "Plants".into(), "Plants home".into(), Some("Plants".into())), "renamed in both notes, open or not, and still the one chosen");
+    yes!(read(1)["modifiedAt"].as_str().unwrap() > "2026-03" && read(4)["modifiedAt"] == "2026-02-04T00:00:00Z", "only what changed has a new date");
+    w.borrow_mut().view.undo()?;
+    same!(tags(3), "garden home", "undone in the open note's window");
+    w.borrow_mut().view.redo()?;
+    h.reload(&[id(3)]);
+    // The archive's too, and one the note already has.
+    h.rename_tag("home", "plants");
+    same!((tags(3), tags(5)), ("Plants".into(), "Plants".into()), "two made one, spelled as it was");
+    h.delete_tag("plants");
+    same!((tags(1), tags(3), tags(5), h.tags.len(), h.tag.clone()), (String::new(), String::new(), String::new(), 0, None), "deleted");
+    same!(read(1)["text"], "apples", "with the space after it");
+    h.search(""); h.chosen = [id(1), id(4)].into();
+    h.command(Command::Tag);
+    typed(&h, "fruit"); h.answer_prompt(true);
+    same!((tags(1), tags(4), read(4)["text"].clone()), ("fruit".into(), "fruit".into(), "￼\nfigs".into()), "added on a line of its own");
+    let (n, all) = (w.borrow().handle, h.handle);
+    drop(h);
+    unsafe { let _ = DestroyWindow(n); let _ = DestroyWindow(all); }
+    Ok(())
+}
+fn stamps_colors_and_the_trash(g: &Rc<Gfx>) -> Done {
+    let stamp = |d: &str| format!(r#","stamps":[{{"location":0,"kind":"today","date":"{d}T00:00:00Z"}}]"#);
+    let mut notes = few();
+    notes.push(note(7, "￼", &stamp("2026-05-01")));
+    notes.push(note(8, "￼", &format!(r#","widgets":[{{"location":0,"kind":"checklist","content":{{"text":"￼","styles":[{{"line":0,"style":"checklist"}}]{}}}}}]"#, stamp("2026-06-01"))));
+    notes.push(note(9, "long gone", r#","trashedAt":"2026-01-01T00:00:00Z""#));
+    let f = Folder::new("stamps", notes);
+    let h = &mut home(&f, g, false)?;
+    h.sort = Sort::Stamp; h.show();
+    same!(numbers(h), [2, 8, 7, 4, 3, 1], "the latest stamp first, in a checklist too; those without one last");
+    h.chosen = [id(1), id(4)].into();
+    h.command(Command::Color("mint"));
+    for n in [1, 4] { yes!(f.1.note(id(n)).unwrap().contains(r#""color":"mint""#), "note {n}'s colour"); }
+    h.purge();
+    same!((f.1.note(id(9)).is_none(), f.1.note(id(6)).is_some()), (true, true), "30 days in the trash, and it's gone");
+    h.go(Place::Trash);
+    same!(h.commands().iter().map(|c| c.0).collect::<Vec<_>>(), [Command::Empty], "with nothing chosen");
+    h.command(Command::Empty);
+    same!((h.ask.take(), f.1.note(id(6)).is_some()), (Some(Ask::Empty), true), "it's asked about first");
+    h.empty_trash();
+    same!((f.1.ids().len(), h.commands().len()), (7, 0), "only the trash was emptied");
+    Ok(())
+}
+fn all_notes_looks_as_it_was(g: &Rc<Gfx>) -> Done {
+    let f = Folder::new("kept", few());
+    let place = |h: &Home| { let mut r = RECT::default(); unsafe { let _ = GetWindowRect(h.handle, &mut r); } (r.left, r.top, r.right, r.bottom) };
+    let one = Home::hidden(f.1.clone(), g.clone(), Some(false), (980.0, 640.0))?;
+    let (at, handle) = { let handle = one.borrow().handle; unsafe { SetWindowPos(handle, None, 40, 30, 800, 500, SWP_NOZORDER | SWP_NOACTIVATE)?; } (place(&one.borrow()), handle) };
+    { let mut h = one.borrow_mut(); h.stays = true; h.invoke(&Part::Layout); h.sort = Sort::Made; h.move_tag("home", 0); }
+    let two = Home::hidden(f.1.clone(), g.clone(), Some(false), (980.0, 640.0))?;
+    restore(two);
+    let h = two.borrow();
+    same!((place(&h), h.grid, h.sort, h.tag_sort, h.tags[0].0.clone()), (at, true, Sort::Made, TagSort::Hand, "home".to_string()), "its place, layout and orders");
+    unsafe { let _ = DestroyWindow(handle); let _ = DestroyWindow(h.handle); }
     Ok(())
 }
 fn the_search_box_edits(g: &Rc<Gfx>) -> Done {
@@ -142,8 +244,8 @@ fn everything_has_the_keyboard(g: &Rc<Gfx>) -> Done {
     let f = Folder::new("tab", few());
     let h = &mut home(&f, g, false)?;
     let mut seen = vec![];
-    for _ in 0..6 { h.key(VK_TAB, &NONE); seen.push(h.focus.clone()); }
-    same!(seen, [Part::Place(Place::Active), Part::Search, Part::Sort, Part::Layout, Part::New, Part::List], "Tab");
+    for _ in 0..8 { h.key(VK_TAB, &NONE); seen.push(h.focus.clone()); }
+    same!(seen, [Part::Settings, Part::Place(Place::Active), Part::TagSort, Part::Search, Part::Sort, Part::Layout, Part::New, Part::List], "Tab");
     h.key(VK_TAB, &SHIFT);
     same!(h.focus, Part::New, "Shift+Tab");
     h.focus_on(Part::Place(Place::Active));
@@ -265,6 +367,7 @@ fn anything_done_agrees_with_the_library(g: &Rc<Gfx>) -> Done {
             _ => { h.go(Place::ALL[random.below(3)]); "another place".into() }
         };
         if h.ask.take() == Some(Ask::Delete) && step % 3 == 0 { h.delete(); }
+        if let Some(p) = &h.prompt { p.field.set(["home", "new", "no good"][random.below(3)]); h.answer_prompt(true); h.answer_prompt(false); }
         // What the library has, worked out afresh.
         let mut wanted = std::collections::BTreeSet::new();
         for id in f.1.ids() {
@@ -287,6 +390,9 @@ fn shots(g: &Rc<Gfx>, dir: &str) -> Done {
     std::fs::create_dir_all(dir)?;
     let f = Folder::new("shots", samples::notes(40));
     for dark in [false, true] {
+        let mut h = Home::new(f.1.clone(), g.clone(), HWND::default(), (980.0, 640.0), 2.0, Some(dark))?;
+        h.ask_for(Asking::Rename(h.tags[0].0.clone()))?;
+        save(g, &picture(g, &mut h, 980.0, 640.0)?.0, &format!(r"{dir}\drawn-rename-{}.png", if dark { "dark" } else { "light" }))?;
         for grid in [false, true] {
             let mut h = Home::new(f.1.clone(), g.clone(), HWND::default(), (980.0, 640.0), 2.0, Some(dark))?;
             h.grid = grid;
@@ -339,6 +445,177 @@ fn perf(g: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
 
 // MARK: On the desktop
 
+/// What the note window's bar and menus do reaches the library, and never at the text's cost.
+fn the_bar_changes_the_note(g: &Rc<Gfx>) -> Done {
+    use goby_win32::{bar::{self, Button}, window::{Command, NoteWindow, PRESS}};
+    for width in [200.0, 300.0, 400.0, 900.0] {
+        let all = bar::places(width);
+        yes!(all.windows(2).all(|p| p[0].1.right <= p[1].1.left) && all[0].1.left >= 0.0 && all.last().unwrap().1.right <= width, "buttons over each other at {width}");
+        yes!(all.len() == 13 || width < 400.0, "a button's missing at {width}");
+        same!(all[all.len() - 3..].iter().map(|p| p.0).collect::<Vec<_>>(), [Button::Archive, Button::More, Button::Close], "always there");
+    }
+    let f = Folder::new("bar", vec![note(1, "one 日本 👍", ""), note(2, "", "")]);
+    let open = |n: usize| -> std::result::Result<_, Box<dyn std::error::Error>> {
+        let (ed, bound) = goby_core::editor::ffi::Bound::open(&f.1, id(n), prefs::editor())?;
+        let w = NoteWindow::open(ed, Some(bound), g.clone(), Some(false), (420.0, 400.0))?;
+        w.borrow_mut().belongs_to(f.1.clone(), id(n))?;
+        Ok(w)
+    };
+    let kept = |n: usize| -> serde_json::Value { serde_json::from_str(&f.1.note(id(n)).unwrap_or("null".into())).unwrap() };
+    let w = open(1)?;
+    let handle = w.borrow().handle;
+    let send = |m: u32, k: usize| unsafe { SendMessageW(handle, m, Some(WPARAM(k)), None); };
+    let typed = |t: &str| for c in t.encode_utf16() { send(WM_CHAR, c as usize); };
+    let end = || { let n = w.borrow().view.ed.content.text.len(); w.borrow().view.select(n, n) };
+    let font = |at: usize| w.borrow().view.doc_font(at);
+    end()?;
+    typed("a");
+    w.borrow_mut().command(Command::Key("color", "mint".into()))?;
+    typed("b");
+    w.borrow_mut().command(Command::Resize(1))?;
+    w.borrow_mut().command(Command::Key("font", "serif".into()))?;
+    typed("c");
+    same!((kept(1)["text"].as_str(), kept(1)["color"].as_str(), kept(1)["fontSize"].as_f64(), kept(1)["font"].as_str()), (Some("one 日本 👍abc"), Some("mint"), Some(15.0), Some("serif")), "typed between changes");
+    same!((font(0)?, font(7)?, font(9)?), ("Georgia".into(), "Segoe UI Emoji".into(), "Georgia".into()), "fonts");
+    yes!(!["Georgia", "Segoe UI Emoji"].contains(&font(4)?.as_str()), "日 in {}", font(4)?);
+    w.borrow_mut().command(Command::Undo)?;
+    yes!(kept(1)["color"] == "mint" && !kept(1)["text"].as_str().unwrap().ends_with('c'), "undo's the text's only: {}", kept(1));
+    // A title, by the keyboard.
+    send(WM_KEYDOWN, VK_F2.0 as usize); typed("Plans"); send(WM_KEYDOWN, VK_RETURN.0 as usize); send(WM_CHAR, 13);
+    same!(kept(1)["customTitle"].as_str(), Some("Plans"), "F2");
+    let mut name = [0; 32];
+    let n = unsafe { GetWindowTextW(handle, &mut name) } as usize;
+    same!(String::from_utf16_lossy(&name[..n]), "Plans", "the window's name");
+    // The bar by the keyboard: Space presses, and types nothing.
+    let text = kept(1)["text"].clone();
+    end()?;
+    send(WM_SYSKEYDOWN, VK_F10.0 as usize); for _ in 0..3 { send(WM_KEYDOWN, VK_RIGHT.0 as usize); }
+    same!(w.borrow().bar_focus, Some(Button::Italic), "F10 and Right");
+    send(WM_KEYDOWN, VK_SPACE.0 as usize); typed(" ");
+    yes!(w.borrow().lit(Button::Italic) && !w.borrow().lit(Button::Bold), "italic's lit");
+    same!(kept(1)["text"], text, "Space in the bar");
+    send(WM_KEYDOWN, VK_ESCAPE.0 as usize); typed("!");
+    yes!(w.borrow().bar_focus.is_none() && kept(1)["italic"].as_array().is_some_and(|i| i.len() == 1), "italic typed: {}", kept(1));
+    // Archiving closes it, but not one that's in the archive already.
+    send(PRESS, Button::Archive as usize);
+    window::settle();
+    yes!(kept(1)["archivedAt"].is_string() && !unsafe { IsWindow(Some(handle)) }.as_bool(), "archived and closed");
+    let w = open(1)?;
+    let handle = w.borrow().handle;
+    yes!(w.borrow().lit(Button::Archive), "lit in the archive");
+    w.borrow_mut().command(Command::Archive)?;
+    window::settle();
+    yes!(kept(1)["archivedAt"].is_null() && unsafe { IsWindow(Some(handle)) }.as_bool(), "out of the archive, and open");
+    w.borrow_mut().command(Command::Trash)?;
+    window::settle();
+    yes!(kept(1)["trashedAt"].is_string() && kept(1)["text"].as_str().unwrap().ends_with('!') && !unsafe { IsWindow(Some(handle)) }.as_bool(), "in the trash, with its text");
+    Ok(())
+}
+
+/// A collapsed note opens and shuts by its edges, and it and its place come back as they were.
+fn windows_are_kept(g: &Rc<Gfx>) -> Done {
+    use goby_win32::{places::{self, Kept}, window::{Command, opening, shutting}};
+    // Room below; not enough, so it goes up the rest of the way; not enough at all.
+    same!(opening((100, 138), 400, (0, 1000)), [(100, 138), (100, 500)], "down");
+    same!(opening((800, 838), 400, (0, 1000)), [(800, 838), (800, 1000), (600, 1000)], "then up");
+    same!(opening((800, 838), 1400, (0, 1000)), [(800, 838), (800, 1000), (0, 1400)], "no higher than the screen");
+    same!(shutting((600, 1000), 38, Some(800)), [(600, 1000), (800, 1000), (800, 838)], "back to where it was");
+    same!(shutting((100, 500), 38, None).last().unwrap(), &(100, 138), "shut");
+
+    let f = Folder::new("places", vec![note(1, "Milk\\nand the rest", ""), note(2, "two", r#","pinned":true,"collapsedToBar":true,"frame":[[1,2],[3,4]]"#)]);
+    for n in 1..=2 { places::forget(&id(n)); }
+    let it = Home::hidden(f.1.clone(), g.clone(), Some(false), (980.0, 640.0))?;
+    let open = |n: usize| { open_note(it, id(n)); let h = *it.borrow().open_notes().last().unwrap(); (h, window::of(h).unwrap()) };
+    let rect = |h: HWND| { let mut r = RECT::default(); unsafe { let _ = GetWindowRect(h, &mut r); } r };
+    let still = |w: &std::cell::RefCell<window::NoteWindow>| for _ in 0..100 { window::settle(); if !w.borrow().gliding() { break; } std::thread::sleep(std::time::Duration::from_millis(10)); };
+    let (h, w) = open(1);
+    unsafe { SetWindowPos(h, None, 120, 90, 500, 400, SWP_NOZORDER)?; }
+    w.borrow_mut().command(Command::Pin)?;
+    yes!(goby_win32::stack::floats(h), "pinned floats");
+    let before = f.1.note(id(1));
+    w.borrow_mut().command(Command::Collapse)?;
+    still(w);
+    let r = rect(h);
+    yes!(w.borrow().strip() && (r.left, r.top, r.right) == (120, 90, 620) && (r.bottom - r.top) as f32 / unsafe { GetDpiForWindow(h) } as f32 * 96.0 < 40.0, "a strip at {r:?}");
+    let mut inside = RECT::default();
+    unsafe { GetClientRect(h, &mut inside)?; }
+    same!(inside.bottom, (window::BAR * unsafe { GetDpiForWindow(h) } as f32 / 96.0).round() as i32, "only the bar shows");
+    same!(f.1.note(id(1)), before, "the note isn't changed by either");
+    // A key opens it, and isn't typed.
+    unsafe { SendMessageW(h, WM_KEYDOWN, Some(WPARAM(VK_SPACE.0 as usize)), None); }
+    still(w);
+    yes!(!w.borrow().strip() && w.borrow().kept.collapsed && rect(h).bottom == 490, "open for now: {:?}", rect(h));
+    same!(f.1.note(id(1)), before, "Space typed");
+    unsafe { SendMessageW(h, WM_CLOSE, None, None); }
+    let kept = places::read(&id(1)).ok_or("nothing kept")?;
+    same!((kept.at, kept.pinned, kept.collapsed), (Some((120, 90)), true, true), "kept");
+    let (h, w) = open(1);
+    w.borrow_mut().command(Command::Collapse)?;
+    still(w);
+    let r = rect(h);
+    yes!(goby_win32::stack::floats(h) && (r.left, r.top, r.right, r.bottom) == (120, 90, 620, 490), "back, and open for good: {r:?}");
+    w.borrow_mut().command(Command::Pin)?;
+    yes!(!goby_win32::stack::floats(h), "unpinned");
+    // Somewhere there's no screen any more.
+    unsafe { SendMessageW(h, WM_CLOSE, None, None); }
+    places::write(&id(1), &Kept { at: Some((-30000, 50)), ..kept });
+    let (h, _) = open(1);
+    yes!(rect(h).left > -1000, "off the screen: {:?}", rect(h));
+    unsafe { SendMessageW(h, WM_CLOSE, None, None); }
+    // The Mac's own are neither followed nor changed.
+    let (h, w) = open(2);
+    yes!(!w.borrow().kept.pinned && !w.borrow().kept.collapsed, "the Mac's");
+    unsafe { SendMessageW(h, WM_CLOSE, None, None); }
+    let n: serde_json::Value = serde_json::from_str(&f.1.note(id(2)).unwrap())?;
+    yes!(n["pinned"] == true && n["collapsedToBar"] == true && n["frame"][1][0] == 3, "changed: {n}");
+    for n in 1..=2 { places::forget(&id(n)); }
+    Ok(())
+}
+
+/// A note left blank goes when it's closed, and no other does.
+fn blank_notes_go(g: &Rc<Gfx>) -> Done {
+    let f = Folder::new("blank", vec![note(1, "", ""), note(2, "words", ""), note(3, "￼", &tagged(&["home"]))]);
+    let it = Home::hidden(f.1.clone(), g.clone(), Some(false), (980.0, 640.0))?;
+    for n in 1..=3 { open_note(it, id(n)); }
+    for w in it.borrow().open_notes() { unsafe { SendMessageW(w, WM_CLOSE, None, None); } }
+    same!(f.1.ids(), [id(2), id(3)], "what's left");
+    Ok(())
+}
+
+/// A note's open until it's closed: Goby ending isn't that, and the ones that were open come back as they were.
+fn open_notes_come_back(g: &Rc<Gfx>) -> Done {
+    use goby_win32::places::{self, Kept};
+    let archived = r#","archivedAt":"2026-02-05T00:00:00Z""#;
+    let f = Folder::new("back", vec![note(1, "one", ""), note(2, "two", SHUT), note(3, "three", archived), note(4, "", ""), note(5, "five", ""), note(6, "gone", &format!(r#","trashedAt":"{}""#, now()))]);
+    places::write(&id(5), &Kept { at: Some((100, 100)), collapsed: true, ..(300.0, 300.0).into() });
+    let key = |n: usize, k: &str| serde_json::from_str::<serde_json::Value>(&f.1.note(id(n)).unwrap_or("null".into())).unwrap()[k].clone();
+    let start = || Home::hidden(f.1.clone(), g.clone(), Some(false), (980.0, 640.0));
+    let close = |it: &std::cell::RefCell<Home>| { let all = it.borrow().open_notes(); for w in all { unsafe { SendMessageW(w, WM_CLOSE, None, None); } } };
+    let it = start()?;
+    same!(were_open(it), [id(1), id(4), id(5)], "open, the last changed last");
+    reopen(it, were_open(it));
+    let all = it.borrow().open_notes();
+    same!((all.len(), all.iter().filter(|w| window::of(**w).unwrap().borrow().strip()).count()), (3, 1), "windows, and strips");
+    open_note(it, id(2)); open_note(it, id(3));
+    yes!(key(2, "closed").is_null(), "opened");
+    // Goby ends: they're all still open, but the one in the archive is only in the archive; and a blank one stays.
+    it.borrow_mut().leaving = true;
+    close(it);
+    let it = start()?;
+    same!(were_open(it), [id(1), id(2), id(4), id(5)], "after Goby ended");
+    reopen(it, were_open(it));
+    open_note(it, id(3));
+    close(it);
+    same!((were_open(start()?), f.1.ids().len()), (vec![], 5), "closed, and the blank one gone");
+    yes!(key(1, "closed") == true && key(3, "closed").is_null() && key(3, "archivedAt").is_string(), "{:?} {:?}", key(1, "closed"), key(3, "closed"));
+    same!(key(1, "modifiedAt"), "2026-02-01T00:00:00Z", "neither changes when it was changed");
+    // Out of the archive or the trash, it's listed and not on screen.
+    { let mut h = it.borrow_mut(); h.move_to(&[id(3)], Place::Active); h.go(Place::Trash); h.chosen = [id(6)].into(); h.command(Command::PutBack); }
+    same!((were_open(start()?), key(3, "archivedAt"), key(6, "trashedAt")), (vec![], serde_json::Value::Null, serde_json::Value::Null), "put back");
+    places::forget(&id(5));
+    Ok(())
+}
+
 /// Storage that won't take a file for a while loses nothing: not what's written then, nor the older chunks it replaces.
 fn what_cant_be_saved_is_kept(_: &Rc<Gfx>) -> Done {
     let f = Folder::new("unsaved", vec![]);
@@ -367,6 +644,21 @@ fn what_cant_be_saved_is_kept(_: &Rc<Gfx>) -> Done {
     let again = NoteLibrary::new(Arc::new(Files::new(f.0.clone())));
     same!(again.load().len(), 0, "unreadable notes");
     yes!(again.note(id(1)).unwrap().contains("words 199"), "the last words");
+    Ok(())
+}
+
+/// A note file from before the library is taken into it whole, and backed up as it was.
+fn old_note_files_come_in(_: &Rc<Gfx>) -> Done {
+    let f = Folder::new("old", vec![]);
+    let (path, file) = (f.0.join(format!("{}.json", id(1))), note(1, "one", r#","kept":{"unknown":true}"#));
+    std::fs::write(&path, &file)?;
+    for time in ["first", "next"] {
+        let library = NoteLibrary::new(Arc::new(Files::new(f.0.clone())));
+        same!((library.load().len(), library.ids()), (0, vec![id(1)]), "the {time} time");
+        let n: serde_json::Value = serde_json::from_str(&library.note(id(1)).ok_or("no note")?)?;
+        same!((&n["text"], &n["kept"]["unknown"]), (&"one".into(), &true.into()), "what it holds, the {time} time");
+    }
+    yes!(!path.exists() && std::fs::read_to_string(f.0.join("json-backup").join(format!("{}.json", id(1))))? == file, "backed up as it was");
     Ok(())
 }
 
@@ -406,14 +698,33 @@ fn one_copy_runs_and_saves(_: &Rc<Gfx>) -> Done {
     ended?;
     let mut one = start(&id(1))?;
     let done = (|| -> Done {
-        until("a note's window", &mut || windows(one.id()).len() == 1)?;
-        for c in "bye ".encode_utf16() { unsafe { PostMessageW(Some(windows(one.id())[0]), WM_CHAR, WPARAM(c as usize), LPARAM(1))?; } }
+        until("a note's window, and the two that were open", &mut || windows(one.id()).len() == 3)?;
+        std::thread::sleep(Duration::from_millis(300));
+        for w in windows(one.id()) { for c in "bye ".encode_utf16() { unsafe { PostMessageW(Some(w), WM_CHAR, WPARAM(c as usize), LPARAM(1))?; } } }
         start("quit")?.wait()?;
         until("it quits", &mut || one.try_wait().is_ok_and(|e| e.is_some()))
     })();
     let _ = one.kill();
     done?;
     yes!(kept(&id(1)).1.contains("bye "), "typed, then quit");
+    // What was open comes back, with All Notes if it was: after it's closed by hand, not until there's nothing else.
+    // (Asked by its style: over SSH there's no desktop on screen, and Windows calls no window visible.)
+    let home = |process: u32| { let mut last = None; while let Ok(w) = unsafe { FindWindowExW(None, last, w!("GobyHome"), None) } { let mut p = 0; unsafe { GetWindowThreadProcessId(w, Some(&mut p)); } if p == process { return (unsafe { GetWindowLongPtrW(w, GWL_STYLE) } as u32 & WS_VISIBLE.0 != 0).then_some(w); } last = Some(w); } None };
+    for (notes, all_notes, close) in [(3, true, 1), (2, false, 2), (0, true, 0)] {
+        let mut one = start("")?;
+        let done = (|| -> Done {
+            let mut saw = (0, false);
+            until(&format!("{notes} notes back"), &mut || { saw = (windows(one.id()).len(), home(one.id()).is_some()); saw == (notes, all_notes) }).map_err(|e| format!("{e}: {saw:?}"))?;
+            std::thread::sleep(Duration::from_millis(300));
+            same!((windows(one.id()).len(), home(one.id()).is_some()), (notes, all_notes), "back");
+            for w in windows(one.id()).into_iter().take(close).chain(home(one.id())) { unsafe { PostMessageW(Some(w), WM_CLOSE, WPARAM(0), LPARAM(0))?; } }
+            until("they close", &mut || windows(one.id()).len() == notes - close && home(one.id()).is_none())?;
+            start("quit")?.wait()?;
+            until("it quits", &mut || one.try_wait().is_ok_and(|e| e.is_some()))
+        })();
+        let _ = one.kill();
+        done?;
+    }
     Ok(())
 }
 
@@ -447,10 +758,30 @@ fn seen(g: &Gfx, handle: HWND, path: &str) -> std::result::Result<(Vec<u8>, i32,
 #[path = "../checks_ime.rs"]
 mod ime;
 
+/// Notes that were open come back: a strip is still one, and the last of the others is in front.
+fn live_back(g: &Rc<Gfx>) -> std::result::Result<(String, String), Box<dyn std::error::Error>> {
+    use goby_win32::places::{self, Kept};
+    let f = Folder::new("live-back", vec![note(1, "one", ""), note(2, "two", ""), note(3, "three", "")]);
+    for n in 1..=3 { places::write(&id(n), &Kept { at: Some((100 + 330 * n as i32, 120)), collapsed: n != 2, ..(300.0, 300.0).into() }); }
+    let it = Home::hidden(f.1.clone(), g.clone(), Some(false), (980.0, 640.0))?;
+    reopen(it, were_open(it));
+    wait(900);
+    let all = it.borrow().open_notes();
+    let of = |w: &HWND| { let w = window::of(*w).unwrap().borrow(); (w.name.clone(), w.strip()) };
+    let mut strips: Vec<_> = all.iter().map(of).collect();
+    strips.sort();
+    let got = format!("{strips:?}, in front: {:?}", all.iter().find(|w| **w == unsafe { GetForegroundWindow() }).map(of));
+    for w in all { unsafe { SendMessageW(w, WM_CLOSE, None, None); } }
+    for n in 1..=3 { places::forget(&id(n)); }
+    Ok((got, r#"[("one", true), ("three", true), ("two", false)], in front: Some(("two", false))"#.into()))
+}
+
 fn live(g: &Rc<Gfx>, log: &str, ime: bool, out: &mut Vec<String>) -> Done {
     let f = Folder::new("live", samples::notes(40));
     let it = Home::open(f.1.clone(), g.clone(), Some(false), (980.0, 640.0))?;
     let handle = it.borrow().handle;
+    // (Windows lets a program come to the front only once it's had input.)
+    unsafe { SendInput(&[INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: MOUSEEVENTF_LEFTUP, ..Default::default() } } }], size_of::<INPUT>() as i32); }
     unsafe { let _ = SetWindowPos(handle, Some(HWND_TOPMOST), 60, 40, 0, 0, SWP_NOSIZE); let _ = SetForegroundWindow(handle); }
     wait(600);
     let mine = || { let mut p = 0; unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut p)); } p == std::process::id() };
@@ -506,13 +837,13 @@ fn live(g: &Rc<Gfx>, log: &str, ime: bool, out: &mut Vec<String>) -> Done {
         check("dead keys", format!("{:?}", it.borrow().query), "\"café`\"");
         chord(&[VK_ESCAPE])?;
 
-        // The menu, by keyboard: its second row stars.
+        // The menu, by keyboard: its fourth row stars.
         chord(&[VK_HOME])?; chord(&[VK_DOWN])?; chord(&[VK_DOWN])?; chord(&[VK_DOWN])?;
         let first = it.borrow().lead.clone().ok_or("a note has the focus")?;
         let was = it.borrow().item(&first).unwrap().starred;
         // (The menu has its own loop until it's done with, so the keys for it come from another thread.)
         let typing = std::thread::spawn(|| { std::thread::sleep(Duration::from_millis(500)); let up = unsafe { FindWindowW(w!("#32768"), None).is_ok() };
-            for k in if up { &[VK_DOWN, VK_DOWN, VK_RETURN][..] } else { &[] } { unsafe { SendInput(&[key(*k, false), key(*k, true)], size_of::<INPUT>() as i32); } std::thread::sleep(Duration::from_millis(60)); } up });
+            for k in if up { &[VK_DOWN, VK_DOWN, VK_DOWN, VK_DOWN, VK_RETURN][..] } else { &[] } { unsafe { SendInput(&[key(*k, false), key(*k, true)], size_of::<INPUT>() as i32); } std::thread::sleep(Duration::from_millis(60)); } up });
         chord(&[VK_SHIFT, VK_F10])?;
         while !typing.is_finished() { wait(20); }
         check("Shift+F10's menu stars it", format!("{}, {}", typing.join().unwrap_or(false), it.borrow().item(&first).unwrap().starred != was), "true, true");
@@ -586,10 +917,10 @@ fn live(g: &Rc<Gfx>, log: &str, ime: bool, out: &mut Vec<String>) -> Done {
         } });
         while !reader.is_finished() { wait(20); }
         let (notes, side) = { let h = it.borrow(); (h.shown.len(), 3 + h.tags.len()) };
-        check("a screen reader", match reader.join().map_err(|_| "panicked")? { Ok(s) => s, Err(e) => e.to_string() }, &format!("{notes} notes, {side} in the sidebar, Sort/Show as a grid/New Note, search true, chosen true, focused true, unnamed 0"));
+        check("a screen reader", match reader.join().map_err(|_| "panicked")? { Ok(s) => s, Err(e) => e.to_string() }, &format!("{notes} notes, {side} in the sidebar, Sort tags/Sort/Show as a grid/New Note/Settings, search true, chosen true, focused true, unnamed 0"));
 
         // A note's window, as it's seen: each line has its text where RichEdit says it is.
-        let (ed, bound) = goby_core::editor::ffi::Bound::open(&f.1, "7B1D0C52-3E0A-4C55-9A53-0F2C5E6D7A10".into(), window::settings())?;
+        let (ed, bound) = goby_core::editor::ffi::Bound::open(&f.1, "7B1D0C52-3E0A-4C55-9A53-0F2C5E6D7A10".into(), prefs::editor())?;
         let w = window::NoteWindow::open(ed, Some(bound), g.clone(), Some(false), (460.0, 640.0))?;
         let n = w.borrow().handle;
         unsafe { let _ = SetWindowPos(n, Some(HWND_TOPMOST), 200, 60, 0, 0, SWP_NOSIZE); }
@@ -615,6 +946,29 @@ fn live(g: &Rc<Gfx>, log: &str, ime: bool, out: &mut Vec<String>) -> Done {
         unsafe { DestroyWindow(n)?; let _ = SetForegroundWindow(handle); }
         wait(200);
         check("the grid's cards, at the screen's own scale", match cards(g, handle) { Ok(()) => "right".into(), Err(e) => e.to_string() }, "right");
+
+        let (got, wanted) = live_back(g)?;
+        check("notes come back as they were", got, &wanted);
+        unsafe { let _ = SetForegroundWindow(handle); }
+        wait(200);
+
+        // A tag renamed with real keys, into the box over the window; then Esc, and a click on Cancel.
+        let first = it.borrow().tags[0].0.clone();
+        it.borrow_mut().ask_for(Asking::Rename(first.clone()))?;
+        wait(200);
+        seen(g, handle, &png("rename"))?;
+        for k in [VK_Q, VK_Z] { chord(&[k])?; }
+        chord(&[VK_RETURN])?;
+        wait(200);
+        let named = |t: &str| it.borrow().tags.iter().any(|x| x.0 == t);
+        check("a tag renamed by typing", format!("{} {} {}", it.borrow().prompt.is_some(), named(&first), named("qz")), "false false true");
+        for by_mouse in [false, true] {
+            it.borrow_mut().ask_for(Asking::Rename("qz".into()))?;
+            chord(&[VK_X])?;
+            if by_mouse { let no = at(&Part::No); mouse(no, MOUSEEVENTF_LEFTDOWN)?; mouse(no, MOUSEEVENTF_LEFTUP)?; } else { chord(&[VK_ESCAPE])?; }
+            wait(200);
+            check("and not, cancelled", format!("{} {}", it.borrow().prompt.is_some(), named("qz")), "false true");
+        }
 
         // The grid, by its button; then in the dark, with a menu open.
         it.borrow_mut().invoke(&Part::Layout);
@@ -651,6 +1005,9 @@ fn live(g: &Rc<Gfx>, log: &str, ime: bool, out: &mut Vec<String>) -> Done {
 fn main() -> Done {
     let g = window::start()?;
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // The checks' own windows' places, not the app's.
+    let tidy = || unsafe { let _ = windows::Win32::System::Registry::RegDeleteTreeW(windows::Win32::System::Registry::HKEY_CURRENT_USER, w!(r"Software\Goby-checks")); };
+    tidy();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["shots", dir] => return shots(&g, dir),
         [what @ ("live" | "ime" | "perf"), log] => {
@@ -658,6 +1015,7 @@ fn main() -> Done {
             if let Err(e) = if what == "perf" { perf(&g, &mut out) } else { live(&g, log, what == "ime", &mut out) } { out.push(format!("FAIL  {e}")); }
             let failed = out.iter().filter(|l| l.starts_with("FAIL")).count();
             out.push(if failed == 0 { "All passed.".into() } else { format!("{failed} failed.") });
+            tidy();
             std::fs::write(format!("{log}.tmp"), out.join("\r\n"))?;
             std::fs::rename(format!("{log}.tmp"), log)?;
             return Ok(());
@@ -665,15 +1023,16 @@ fn main() -> Done {
         _ => {}
     }
     let checks: &[(&str, fn(&Rc<Gfx>) -> Done)] = &[
-        ("starred_come_first_then_the_newest", starred_come_first_then_the_newest), ("tags_and_search_narrow", tags_and_search_narrow), ("the_search_box_edits", the_search_box_edits),
+        ("starred_come_first_then_the_newest", starred_come_first_then_the_newest), ("tags_and_search_narrow", tags_and_search_narrow), ("the_search_box_edits", the_search_box_edits), ("tags_go_in_order", tags_go_in_order), ("a_tag_changes_in_every_note", a_tag_changes_in_every_note), ("stamps_colors_and_the_trash", stamps_colors_and_the_trash), ("all_notes_looks_as_it_was", all_notes_looks_as_it_was),
         ("notes_are_chosen_as_in_explorer", notes_are_chosen_as_in_explorer), ("everything_has_the_keyboard", everything_has_the_keyboard), ("notes_change_state_and_keep_it", notes_change_state_and_keep_it),
-        ("a_new_note_is_made_and_opened", a_new_note_is_made_and_opened), ("cards_look_like_their_notes", cards_look_like_their_notes), ("anything_done_agrees_with_the_library", anything_done_agrees_with_the_library), ("what_cant_be_saved_is_kept", what_cant_be_saved_is_kept), ("one_copy_runs_and_saves", one_copy_runs_and_saves),
+        ("a_new_note_is_made_and_opened", a_new_note_is_made_and_opened), ("cards_look_like_their_notes", cards_look_like_their_notes), ("anything_done_agrees_with_the_library", anything_done_agrees_with_the_library), ("the_bar_changes_the_note", the_bar_changes_the_note), ("windows_are_kept", windows_are_kept), ("blank_notes_go", blank_notes_go), ("open_notes_come_back", open_notes_come_back), ("what_cant_be_saved_is_kept", what_cant_be_saved_is_kept), ("old_note_files_come_in", old_note_files_come_in), ("one_copy_runs_and_saves", one_copy_runs_and_saves),
     ];
     let mut failed = 0;
     let only = args.first().map_or("", |a| a);
     for (name, check) in checks.iter().filter(|c| c.0.contains(only)) {
         match check(&g) { Ok(()) => println!("ok    {name}"), Err(e) => { failed += 1; println!("FAIL  {name}: {e}"); } }
     }
+    tidy();
     println!("{}", if failed == 0 { "All passed.".into() } else { format!("{failed} failed.") });
     if failed > 0 { std::process::exit(1); }
     Ok(())

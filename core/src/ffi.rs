@@ -43,7 +43,7 @@ type Result<T> = std::result::Result<T, SyncFailure>;
 #[uniffi::export]
 pub fn server_address(typed: String) -> Option<String> { api::address(&typed) }
 
-#[derive(uniffi::Record)]
+#[derive(Clone, uniffi::Record)]
 pub struct FoundServer {
     pub address: String,
     pub info: Info,

@@ -13,7 +13,7 @@ Gradle needs a JDK from 17 to 25. `scripts/build.sh` uses Android Studio's own w
 ## Where things are
 
 - `format/`: the note model (`Note`, kept as its JSON object so unknown keys survive), its file read and written by the Rust core, ports of the Mac's parsers (`Parsers.kt`) and Markdown export (`Markdown.kt`).
-- `editor/`: `NoteEditText`, the spans that hold a note's data (`NoteContent`), the drawing of chips, images and tables (`Chips.kt`), and the display-only styling (`Styler`).
+- `editor/`: `NoteEditText`, with its drawing, touch, clipboard and keys in files beside it, the spans that hold a note's data (`NoteMarks`, read and written by `NoteContent`), the drawing of chips, images and tables (`ObjectRenderer`), and the display-only styling (`Styler`).
 - `sync/`: Goby Server sync on the Rust core: `Sync` (the account, the token in the Keystore, the state the screens show, `SyncWorker`), `SyncHost` (the library as the core's `Host`), `SyncedSettings`, `Tls` (the core's certificate checks through Android's trust store).
 - `ui/`: the Compose screens.
 - `Library.kt`: the notes on disk, `<filesDir>/library/Notes`, as on the Mac.

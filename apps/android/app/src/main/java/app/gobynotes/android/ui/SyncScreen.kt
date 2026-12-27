@@ -2,6 +2,7 @@ package app.gobynotes.android.ui
 
 import android.graphics.BitmapFactory
 import android.text.format.DateUtils
+import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -52,19 +53,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import app.gobynotes.android.sync.Sync
+import app.gobynotes.android.sync.words
 import kotlinx.coroutines.launch
 import uniffi.goby_core.Device
 import uniffi.goby_core.FoundServer
 import uniffi.goby_core.Profile
-import uniffi.goby_core.SyncStatus
 import uniffi.goby_core.SyncFailure
-
-/** A failure in words to show. */
-fun Throwable.words(): String = when (this) {
-    is SyncFailure.Server -> detail
-    is SyncFailure.Other -> detail
-    else -> message ?: "Something went wrong."
-}
+import uniffi.goby_core.SyncStatus
 
 /** Settings ▸ Sync (specs/features/sync.md, "Connecting" and "While connected"). */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -180,10 +175,10 @@ private fun Connect() {
         AlertDialog({ Sync.cancel(p); pending = null },
             title = { Text("Start Syncing") },
             text = { Text("$text Your notes are backed up on this device first.") },
-            confirmButton = { TextButton({ Sync.begin(p, replace = false); pending = null }) { Text("Sync") } },
+            confirmButton = { TextButton({ pending = null; attempt { Sync.begin(p, replace = false) } }) { Text("Sync") } },
             dismissButton = {
                 Row {
-                    if (!plan.serverIsEmpty) TextButton({ Sync.begin(p, replace = true); pending = null }) { Text("Use the Server's Notes") }
+                    if (!plan.serverIsEmpty) TextButton({ pending = null; attempt { Sync.begin(p, replace = true) } }) { Text("Use the Server's Notes") }
                     TextButton({ Sync.cancel(p); pending = null }) { Text("Cancel") }
                 }
             })
@@ -257,8 +252,8 @@ private fun Connected() {
         }
         me?.let { m ->
             item {
-                val used = android.text.format.Formatter.formatShortFileSize(context, m.used.toLong())
-                val text = m.quota?.let { "$used of " + android.text.format.Formatter.formatShortFileSize(context, it.toLong()) } ?: used
+                val used = Formatter.formatShortFileSize(context, m.used.toLong())
+                val text = m.quota?.let { "$used of " + Formatter.formatShortFileSize(context, it.toLong()) } ?: used
                 ListItem(headlineContent = { Text("Storage") }, supportingContent = { Text("$text used") })
             }
         }

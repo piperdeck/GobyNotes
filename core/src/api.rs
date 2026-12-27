@@ -5,6 +5,7 @@ use base64::Engine as _;
 use reqwest::{Method, Url};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value as Json, json};
+use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
 
 /// The protocol version the core speaks.
@@ -318,6 +319,12 @@ impl Api {
 
     pub async fn notes(&self) -> Result<Vec<NoteEntry>, ApiError> { self.get(Method::GET, &["api", "notes"], None).await }
 
+    /// The notes this account had and doesn't any more: deleted, or it was taken off them. None from a server too old
+    /// to say.
+    pub async fn removed_notes(&self) -> Result<Option<Vec<String>>, ApiError> {
+        known(self.get(Method::GET, &["api", "notes", "removed"], None).await)
+    }
+
     /// Registers a note before its shared document first goes up.
     pub async fn register(&self, id: &str) -> Result<NoteEntry, ApiError> {
         self.get(Method::POST, &["api", "notes"], Some(json!({ "id": id.to_lowercase() }))).await
@@ -349,9 +356,19 @@ impl Api {
         self.send(r).await.map(drop)
     }
 
+    /// Which of these images the server doesn't have. None from a server too old to say.
+    pub async fn missing_images(&self, names: &BTreeSet<String>) -> Result<Option<Vec<String>>, ApiError> {
+        known(self.get(Method::POST, &["api", "images", "missing"], Some(json!({ "names": names }))).await)
+    }
+
     pub async fn image(&self, name: &str) -> Result<Vec<u8>, ApiError> {
         Ok(self.call(Method::GET, &["api", "images", name], None).await?.bytes().await?.to_vec())
     }
+}
+
+/// None where the server doesn't have this call yet.
+fn known<T>(answer: Result<T, ApiError>) -> Result<Option<T>, ApiError> {
+    match answer { Ok(t) => Ok(Some(t)), Err(e) if e.status == 404 => Ok(None), Err(e) => Err(e) }
 }
 
 #[cfg(test)]

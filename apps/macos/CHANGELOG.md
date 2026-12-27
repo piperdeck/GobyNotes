@@ -11,6 +11,36 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 ### Bugs
 
+- When a server was restored from a backup, notes shared with you since the backup were removed from this device, and images added since never went up again. Notes now stay, and images are sent again (the server has to be updated too).
+- Pasted `**bold**`, `*italic*` and `~~strikethrough~~` stayed as they were typed. Now they become formatting.
+- Typing quickly in a big note could leave a long queue of it still to be saved, lost if Goby was force-quit or crashed. What's waiting is now saved in one go.
+- A device removed from Settings ▸ Sync ▸ Devices on another device, while Goby wasn't running, stayed on "Connecting…" once it was started again. It now says it's signed out.
+
+### Tweaks
+
+- Undo after a paste that was formatted first leaves the plain text you copied, then a second undo takes the paste back.
+
+## 0.10.2 - 2026-12-27
+
+### Bugs
+
+- Typing in a checklist widget could fall behind in a note with many or long lists, and then opening another note froze Goby, for as long as half a minute.
+- Quitting while Goby was still writing what you'd typed could lose the last of it.
+
+## 0.10.1 - 2026-12-26
+
+### Bugs
+
+- A note deleted on another device kept its window open here, and editing it could bring it back.
+- All Notes kept showing a note without its image when the image arrived after the note.
+- The Share panel didn't list anyone if the note reached the server while the panel was open.
+- Signing out while Goby was still connecting could leave the old account's sync status showing.
+- A person's photo that failed to load wasn't tried again until Goby was reopened.
+
+## 0.10 - 2026-12-26
+
+### Bugs
+
 - An edit made the moment a note first arrived from another device could wait to reach the others until the note changed again.
 - Someone who'd just closed a note, or paused syncing it, could still be shown as being in it.
 

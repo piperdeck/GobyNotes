@@ -4,6 +4,41 @@ Goby for Android (called Stickler until 2026-12-21) shares its version line with
 
 ## Unreleased
 
+### Bugs
+
+- When a server was restored from a backup, notes shared with you since the backup were removed from this device, and images added since never went up again. Notes now stay, and images are sent again (the server has to be updated too).
+- Pasted `**bold**`, `*italic*` and `~~strikethrough~~` stayed as they were typed. Now they become formatting.
+- Typing quickly in a big note could leave a long queue of it still to be saved, lost if Goby was force-quit or crashed. What's waiting is now saved in one go.
+- A device removed from Settings ▸ Sync ▸ Devices on another device, while Goby wasn't running, stayed on "Connecting…" once it was started again. It now says it's signed out.
+
+### Tweaks
+
+- Undo after a paste that was formatted first leaves the plain text you copied, then a second undo takes the paste back.
+
+## 0.10.2 - 2026-12-27
+
+### Bugs
+
+- Typing in a checklist widget could fall behind in a note with many or long lists, and then opening another note froze Goby, for as long as half a minute.
+
+## 0.10.1 - 2026-12-26
+
+### Bugs
+
+- An image that arrived after its note didn't show, in the note or on its card, until Goby was reopened.
+- Photos taken on their side showed sideways on cards, in tables and in the crop editor, where a crop then cut the wrong part.
+- A note shared by someone else could name an image so that Goby read or wrote a file outside its images.
+- Undo after archiving, deleting or recoloring notes in the list also undid changes that had arrived in them since.
+- Tables kept the size they had before the note's font or text size changed.
+- Signing in crashed Goby if the backup made first failed. Now it says so, and nothing changes.
+- Signing in twice within a second crashed Goby, because both backups wanted the same folder.
+- Signing out while Goby was still connecting could leave it syncing.
+- Settings changed while Goby was still connecting didn't reach the account.
+- Sharing an image whose file is missing, and exporting to a folder that can't be written to, crashed Goby.
+- A widget's other names in Settings could show as empty.
+
+## 0.10 - 2026-12-26
+
 ### Changes
 
 - Goby can be released through Google Play. Builds installed from a computer are now a separate app, Goby Testing, with a blue icon, so they sit next to the Play copy and share its notes through sync.

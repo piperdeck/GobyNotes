@@ -3,7 +3,7 @@
 
 use super::content::{Change, Content, LineData, NEWLINE, TAB};
 use super::markdown::{self, FirstLine, ImportOptions, MarkdownOptions};
-use super::{Editor, Run};
+use super::{Editor, Input, Made, Run, Step};
 use crate::note::Note;
 use crate::parse::Span;
 use serde_json::{Value as Json, json};
@@ -91,7 +91,7 @@ impl Editor {
     /// as it is (Plain Paste).
     pub(super) fn paste_text(&mut self, text: &str, plain: bool, sel: Span, kinds: Vec<String>) -> Option<(Span, Run)> {
         if self.is_cell {
-            let in_code = self.is_in_code_at(sel.location);
+            let in_code = self.pastes_plain || self.is_in_code_at(sel.location);
             let cell = self.importing(|o| super::Cell::read(text, &ImportOptions { in_code, kinds, widget_chars: o.widget_chars.clone(), ..*o }));
             let (_, mode) = self.paste_place(sel, false);
             return self.paste_content(cell.content(), sel, mode);
@@ -105,7 +105,8 @@ impl Editor {
     /// Pasted text as it would be on lines of its own.
     pub(super) fn imported(&self, text: &str) -> Content { self.import(text, FirstLine::Convert, false, Vec::new()) }
 
-    fn import(&self, text: &str, first_line: FirstLine, in_code: bool, kinds: Vec<String>) -> Content {
+    pub(super) fn import(&self, text: &str, first_line: FirstLine, in_code: bool, kinds: Vec<String>) -> Content {
+        let in_code = in_code || self.pastes_plain;
         self.importing(|o| markdown::import(text, &ImportOptions { first_line, in_code, kinds, widget_chars: o.widget_chars.clone(), ..*o }))
     }
 
@@ -138,7 +139,44 @@ impl Editor {
     }
 
     pub(super) fn imported_rich(&self, note: Note, first_line: FirstLine) -> Content {
+        if self.pastes_plain { return Content::from_note(note); }
         self.importing(|o| markdown::import_content(Content::from_note(note), &ImportOptions { first_line, widget_chars: o.widget_chars.clone(), kinds: Vec::new(), ..*o }))
+    }
+
+    /// For a paste that can make formatting: a copy of this editor that pastes as plain text, and what to give it.
+    pub(super) fn with_plain_paste(&self, input: &Input) -> Option<(Editor, Input)> {
+        if self.pastes_plain { return None; }
+        let input = match input {
+            Input::Paste { plain: false, .. } => input.clone(),
+            Input::PasteRich { note, plain } => {
+                let plain = plain.clone().unwrap_or_else(|| Content::plain(&String::from_utf16_lossy(&Content::from_note(note.clone()).text)).to_note());
+                Input::PasteRich { note: plain, plain: None }
+            }
+            _ => return None,
+        };
+        Some((self.plain_paster(), input))
+    }
+
+    pub(super) fn plain_paster(&self) -> Editor {
+        let mut ed = Editor::new(self.content.clone(), self.settings.clone());
+        (ed.is_cell, ed.is_checklist, ed.pastes_plain, ed.typing) = (self.is_cell, self.is_checklist, true, self.typing.clone());
+        ed
+    }
+
+    /// Makes the paste just done two steps, when `plain`, which has pasted the same as plain text, came out different: the
+    /// plain text, then its formatting, so that undo gives the plain text first.
+    pub(super) fn split_paste(&mut self, mut plain: Editor) {
+        let (a, b) = (&self.content, &plain.content);
+        if a.text == b.text && a.marks == b.marks && a.objects == b.objects && a.lines == b.lines { return; }
+        let Some(text) = plain.undo.pop() else { return };
+        let Some(mut formatting) = self.undo.pop() else { return };
+        // From the plain text back to what was there, then the paste as it was made.
+        let back = text.changes.iter().rev().map(|m| Made { change: m.inverse.clone(), inverse: m.change.clone(), line: m.line });
+        formatting.changes = back.chain(std::mem::take(&mut formatting.changes)).collect();
+        formatting.before = text.after.clone();
+        if let Some(cells) = &mut formatting.cells { cells.0 = text.cells.as_ref().map(|c| c.1.clone()).unwrap_or_default(); }
+        formatting.run = Run::Alone;
+        self.undo.extend([Step { run: Run::Alone, ..text }, formatting]);
     }
 
     fn paste_content(&mut self, mut p: Content, mut sel: Span, mut mode: FirstLine) -> Option<(Span, Run)> {

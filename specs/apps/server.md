@@ -106,3 +106,5 @@ A web app served by the server (keep the API free of native-client assumptions),
 - 2026-12-23 — Brought up to date after 0.9: no automerge-repo left in "Running it" or the tests; `server_sync.rs` is what to run after changing `sync.ts`.
 - 2026-12-25 — Planned: the server as one Rust program, then end-to-end encryption ([initiatives/encrypted-sync.md](../initiatives/encrypted-sync.md)).
 - 2026-12-25 — Rewritten in Rust as one program: same protocol, database, settings and commands. "Known bugs" is gone: export no longer fails on a note whose folds make Automerge panic. See [long/2026-12-25-rust-server.md](../long/2026-12-25-rust-server.md).
+- 2026-12-25 — The image no longer copies `core/cxx`, deleted with the Qt app.
+- 2026-12-27 — The server remembers who was taken off which note (the `removals` table, filled by triggers on `members`; database version 3) and says which images it doesn't have, so devices cope with a restored backup (`GET /api/notes/removed`, `POST /api/images/missing`). The Rust server needs both, and the migration, before it opens this server's database.

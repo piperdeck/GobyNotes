@@ -68,7 +68,7 @@ Decided 2026-12-12. The goal is **four people using Goby every day**, who betwee
 
 1. ~~**Finish [Markdown characters](old/markdown-characters.md) on the Mac**, and merge it.~~ Done 2026-12-13. Android's editor and sync mapping 2 wait for the Rust core (decided 2026-12-12: Android isn't usable yet, and the core's mapping replaces the Swift and Kotlin ones).
 2. ~~**Android with sync**~~ Done 2026-12-13, on the Rust core (with the Mac moved onto it too). For Piper and their best friend: the [Rust core](old/rust-core.md)'s spike, mapping version 2 and storage (steps 1–3), then Android's sync on them ([server-sync](old/server-sync.md), step 5).
-3. **Windows**: the core's model (steps 4–6, done 2026-12-14), tried on Android first, then the editing rules and undo in the core and a Qt front end on them (step 7). The edit API is done and merged (2026-12-20): every editing rule and undo are in the core, the Mac and Android edit through it, and Windows has a first editor window on it ([old/edit-api.md](old/edit-api.md)). Then (2026-12-22) every app's notes became the core's library of Automerge documents, and (2026-12-23, in 0.9) sync became Goby's own protocol 3 with the core on both ends; that finished the [Rust core](old/rust-core.md) initiative. Next, Windows' All Notes, settings, sync and note window ([apps/windows.md](apps/windows.md)).
+3. **Windows**: the core's model (steps 4–6, done 2026-12-14), tried on Android first, then the editing rules and undo in the core (step 7). The edit API is done and merged (2026-12-20): every editing rule and undo are in the core, the Mac and Android edit through it, and Windows had a first editor window on it, in Qt ([old/edit-api.md](old/edit-api.md)). Then (2026-12-22) every app's notes became the core's library of Automerge documents, and (2026-12-23, in 0.9) sync became Goby's own protocol 3 with the core on both ends; that finished the [Rust core](old/rust-core.md) initiative. The Windows app is being built again in Win32, without Qt (2026-12-23): it does what the other apps do, sync and updating itself included, and is checked in the VM but not released or tried by anyone yet ([apps/windows.md](apps/windows.md)).
 4. **iOS**: on the core, using the editing rules and undo Windows moved into it ([apps/ios.md](apps/ios.md)).
 
 Each step leaves every app building and shippable. Not on the roadmap: the web app, hosted Goby Sync, the Rust server and end-to-end encryption ([initiatives/encrypted-sync.md](initiatives/encrypted-sync.md); encryption is needed before hosting), Linux. **Aspirational, if there's ever a team:** [P2P sync](features/p2p-sync.md) and [Markdown folders](features/markdown-folders.md) through [Goby Monitor](apps/monitor.md).
@@ -122,7 +122,8 @@ apps/
   macos/              the Mac app (Swift, AppKit)
   android/            the Android app (Kotlin, Compose, a custom EditText)
   server/             Goby Server (Rust, on the core, in Docker)
-  ios/, windows/, linux/, web/, monitor/   later
+  windows/            the Windows app (Rust, Win32 with RichEdit)
+  ios/, linux/, web/, monitor/   later
 core/                 the Rust core every app is built on (core/README.md)
 spikes/automerge/     the Automerge spike and the multi-client sync simulation
 scripts/
@@ -184,3 +185,5 @@ Merge only when Piper asks. Always `git merge --no-ff` (even when asked to fast-
 - 2026-12-23 — The Rust core initiative finished and moved to `old/` (every app and the server on the core, released in 0.9), with Windows still under way and iOS not started; the core's design rules moved to `core/README.md`.
 - 2026-12-25 — The checklist widgets initiative finished and moved to `old/` ([old/checklist-widgets.md](old/checklist-widgets.md)).
 - 2026-12-25 — Planned, not on the roadmap: the server as one Rust program, then end-to-end encryption ([initiatives/encrypted-sync.md](initiatives/encrypted-sync.md)).
+- 2026-12-25 — The Qt app (`apps/desktop/`) and its bridge (`core/cxx/`) deleted; Windows is only `apps/windows/` now ([apps/windows.md](apps/windows.md)).
+- 2026-12-27 — The Windows app has the other apps' features, an installer and updates; nothing's released ([apps/windows.md](apps/windows.md)).

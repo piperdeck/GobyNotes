@@ -7,7 +7,7 @@
 use goby_core::editor::ffi::Bound;
 use goby_core::editor::{Editor, Input, content::Content};
 use goby_core::library::NoteLibrary;
-use goby_win32::{table::Hit, draw::*, files::Files, view::*, window};
+use goby_win32::{table::Hit, draw::*, files::Files, prefs, view::*, window};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -39,7 +39,7 @@ const BOTH: Mods = Mods { ctrl: true, shift: true, alt: false };
 
 fn note(text: &str, extra: &str) -> String { format!(r#"{{"id":"{ID}","formatVersion":2,"text":"{text}"{extra}}}"#) }
 fn trial() -> String { include_str!("../../trial/note.json").into() }
-fn editor(file: &str) -> Editor { Editor::new(Content::from_note(goby_core::note::load(file).map_err(|e| e.0).unwrap()), window::settings()) }
+fn editor(file: &str) -> Editor { Editor::new(Content::from_note(goby_core::note::load(file).map_err(|e| e.0).unwrap()), prefs::editor()) }
 fn view(gfx: &Rc<Gfx>, file: &str, width: i32, height: i32, scale: f32, dark: bool) -> windows::core::Result<View> {
     let ed = editor(file);
     let look = window::look(&ed, dark);
@@ -65,7 +65,7 @@ fn agree(v: &View) -> Done {
             let r = v.doc.Range2(c.start(k) as i32, c.start(k) as i32)?;
             // The last line a fold hides takes after the folded one.
             let like = v.folds.iter().find(|f| c.line_of(f.1) == k).map_or(k, |f| c.line_of(f.0));
-            same!((r.GetPara()?.GetLeftIndent()? / 0.75).round(), left((c.indent(like), c.lines[like].has_marker(), false)), "line {k}'s indent");
+            same!((r.GetPara()?.GetLeftIndent()? / 0.75).round(), v.left(v.place_of(like)).round(), "line {k}'s indent");
             for (a, b, face) in v.runs(k) {
                 // (Past the end is RichEdit's own last character.)
                 if a >= c.text.len() { continue; }
@@ -98,7 +98,7 @@ fn a_librarys_note_keeps_whats_typed(_: &Rc<Gfx>) -> Done {
     std::fs::write(folder.join(format!("{ID}.json")), note("one", r#","mystery":{"kept":[1,2.5]}"#))?;
     let library = NoteLibrary::new(Arc::new(Files::new(folder.clone())));
     library.load();
-    let (ed, bound) = Bound::open(&library, ID.into(), window::settings())?;
+    let (ed, bound) = Bound::open(&library, ID.into(), prefs::editor())?;
     let look = window::look(&ed, false);
     let mut v = View::new(ed, Some(bound), gfx, look, 1.0, HWND::default(), window::text_area(460, 640, 1.0))?;
     v.select(3, 3)?;
@@ -1160,7 +1160,7 @@ fn shot(gfx: &Rc<Gfx>, v: &mut View, width: i32, height: i32, scale: f32) -> Res
         let picture = gfx.wic.CreateBitmap(w, h, &GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad)?;
         let how = D2D1_RENDER_TARGET_PROPERTIES { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96.0, dpiY: 96.0, ..Default::default() };
         let to = gfx.d2d.CreateWicBitmapRenderTarget(&picture, &how)?;
-        window::draw(v, &to, scale, w as i32)?;
+        window::draw(v, &to)?;
         Ok(picture)
     }
 }
@@ -1177,6 +1177,23 @@ fn shots(gfx: &Rc<Gfx>, dir: &str) -> Done {
         let at = v.ed.tables()[0];
         v.edit_cell(at, 1, 1)?;
         save(gfx, &shot(gfx, v, 460, 790, 2.0)?, &format!(r"{dir}\{name}-end.png"))?;
+
+        // The bar, with some of it lit.
+        let w = window::NoteWindow::open(editor(&note("Shopping\\nsome **bold** text", r#","color":"mint","bold":[[14,4]]"#)), None, gfx.clone(), Some(dark), (460.0, 200.0))?;
+        w.borrow().view.select(16, 16)?;
+        w.borrow_mut().focus_bar(Some(goby_win32::bar::Button::Italic))?;
+        save(gfx, &w.borrow_mut().picture()?, &format!(r"{dir}\{name}-bar.png"))?;
+        unsafe { DestroyWindow(w.borrow().handle)?; }
+        for (over, file) in [(false, "strip"), (true, "strip-bar")] {
+            let kept = goby_win32::places::Kept { pinned: true, ..(420.0, 200.0).into() };
+            let w = window::NoteWindow::open(editor(&note("Shopping", r#","color":"coral""#)), None, gfx.clone(), Some(dark), kept)?;
+            w.borrow_mut().refresh()?;
+            w.borrow_mut().command(window::Command::Collapse)?;
+            while w.borrow().gliding() { wait(10); }
+            if over { w.borrow_mut().focus_bar(Some(goby_win32::bar::Button::Collapse))?; }
+            save(gfx, &w.borrow_mut().picture()?, &format!(r"{dir}\{name}-{file}.png"))?;
+            unsafe { DestroyWindow(w.borrow().handle)?; }
+        }
 
         // Tables: one with everything a cell can hold and cells selected, and one that's scrolled under its frozen cells.
         let v = &mut view(gfx, &note("Costs\\n\u{FFFC}\\nand after", r#","styles":[{"line":0,"style":"heading","level":2}],"tables":[{"location":6,"cells":[["Item","Cost","Notes"],["tea \u2028(hot)","3","see"],["milk","12.50","a quote that's long enough to go over several lines of its cell"],["","",""]],"styles":[[{"style":"heading","level":2},{},{}],[{"style":"checklist","checked":true},{},{}],[{"style":"checklist","checked":false},{},{"style":"quote"}],[{},{},{}]],"frozenRows":1}]"#), 460, 400, 2.0, dark)?;
@@ -1241,7 +1258,7 @@ fn lists_perf(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
                     let clock = Instant::now();
                     if what == "letter" { v.typed("x")?; } else { if n % 2 == 0 { press(v, VK_RETURN, &NONE)?; } else { press(v, VK_Z, &CTRL)?; } }
                     let typed = clock.elapsed();
-                    unsafe { window::draw(v, &to, 2.0, 920)?; }
+                    window::draw(v, &to)?;
                     if n >= 20 { times.push((clock.elapsed().as_secs_f64() * 1000.0, typed.as_secs_f64() * 1000.0)); }
                 }
                 times.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -1278,7 +1295,7 @@ fn perf(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
         library.load();
         library.save(file);
         let clock = Instant::now();
-        let (ed, bound) = Bound::open(&library, ID.into(), window::settings())?;
+        let (ed, bound) = Bound::open(&library, ID.into(), prefs::editor())?;
         let w = window::NoteWindow::open(ed, Some(bound), gfx.clone(), Some(false), (460.0, 640.0))?;
         window::settle();
         w.borrow_mut().paint()?;
@@ -1339,11 +1356,16 @@ fn wait(ms: u64) { let until = Instant::now() + Duration::from_millis(ms); while
 fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
     let w = window::NoteWindow::open(editor(&note("", "")), None, gfx.clone(), Some(false), (460.0, 640.0))?;
     let handle = w.borrow().handle;
+    // (Windows lets a program come to the front only once it's had input. A run that was stopped may have left the button down, too.)
+    unsafe { SendInput(&[INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: MOUSEEVENTF_LEFTUP, ..Default::default() } } }], size_of::<INPUT>() as i32); }
     unsafe { let _ = SetWindowPos(handle, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE); let _ = SetForegroundWindow(handle); }
     wait(400);
     let send = |all: &[INPUT]| -> Done {
         // Only ever into this window.
-        yes!(unsafe { GetForegroundWindow() } == handle, "the check's window isn't in front");
+        let front = unsafe { GetForegroundWindow() };
+        let mut class = [0; 64];
+        let n = unsafe { GetClassNameW(front, &mut class) } as usize;
+        yes!(front == handle || String::from_utf16_lossy(&class[..n]) == "GobyForm", "the check's window isn't in front: {} is", String::from_utf16_lossy(&class[..n]));
         yes!(unsafe { SendInput(all, size_of::<INPUT>() as i32) } == all.len() as u32, "Windows took no keys");
         wait(40);
         Ok(())
@@ -1354,7 +1376,13 @@ fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
         send(&keys.iter().map(|k| one(*k, 0, far(k))).chain(keys.iter().rev().map(|k| one(*k, 0, far(k) | 2))).collect::<Vec<_>>())
     };
     let unicode = |t: &str| -> Done { for c in t.encode_utf16() { send(&[one(VIRTUAL_KEY(0), c, 4), one(VIRTUAL_KEY(0), c, 6)])?; } Ok(()) };
-    let mut check = |what: &str, got: String, wanted: &str| out.push(if got == wanted { format!("ok    {what}: {got:?}") } else { format!("FAIL  {what}: {got:?}, wanted {wanted:?}") });
+    // (Written as it goes too: a run that sticks says where.)
+    let progress = std::env::current_exe()?.with_file_name("live-progress.txt");
+    let _ = std::fs::remove_file(&progress);
+    let mut check = |what: &str, got: String, wanted: &str| {
+        out.push(if got == wanted { format!("ok    {what}: {got:?}") } else { format!("FAIL  {what}: {got:?}, wanted {wanted:?}") });
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&progress) { let _ = std::io::Write::write_all(&mut f, format!("{}\n", out.last().unwrap()).as_bytes()); }
+    };
     let now = || text(&w.borrow().view);
 
     for k in [&[VK_OEM_MINUS][..], &[VK_SPACE], &[VK_SHIFT, VK_M], &[VK_I], &[VK_RETURN], &[VK_TAB], &[VK_A]] { chord(k)?; }
@@ -1441,8 +1469,9 @@ fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
                 is("in cells", cells(&w.borrow().view), &format!("a{whole}|{whole}"));
                 agree(&w.borrow().view)?;
                 chord(&[VK_ESCAPE])?; chord(&[VK_DELETE])?;
-                clear()?; chord(&[VK_CONTROL, VK_K])?; keys(typed)?; choose()?; key(VK_RETURN)?;
-                is("in a link's address", w.borrow().view.ed.content.objects.values().map(|o| o.json["url"].to_string()).collect(), &format!("\"{whole}\""));
+                clear()?; w.borrow_mut().command(window::Command::Title)?; keys(typed)?; choose()?; key(VK_RETURN)?;
+                is("in the title's box", w.borrow().title().unwrap_or("").to_string(), &whole.to_string());
+                w.borrow_mut().keys.remove("customTitle");
                 // Interrupted halfway: what's there is kept, once, and what comes next goes where it should.
                 let half = if name == "Pinyin" { "nihao" } else { reading };
                 let halves = |t: String| t.replace('\'', "");
@@ -1464,9 +1493,9 @@ fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
                 unsafe { let _ = SetFocus(Some(handle)); } wait(300);
                 agree(&w.borrow().view)?;
                 for _ in 0..4 { key(VK_ESCAPE)?; }
-                clear()?; chord(&[VK_CONTROL, VK_K])?; keys(typed)?;
+                clear()?; w.borrow_mut().command(window::Command::Title)?; keys(typed)?;
                 click(x, y + 200.0, &both)?; wait(300);
-                is("a link's address left by a click", now(), "");
+                is("the title's box left by a click", now(), "");
                 clear()?;
                 agree(&w.borrow().view)
             }, wait)?;
@@ -1519,8 +1548,10 @@ fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
         for k in [&[S, VK_6][..], &[VK_SPACE], quote, &[VK_E]] { chord(k)?; }
         check("accents at two cursors", now(), "a^é b^é");
         clear()?;
-        for k in [&[VK_CONTROL, VK_K][..], quote, &[VK_E], &[VK_OEM_3], &[VK_BACK], &[S, VK_6], &[VK_RETURN]] { chord(k)?; }
-        check("accents in a link's address", w.borrow().view.ed.content.objects.values().map(|o| o.json["url"].to_string()).collect(), "\"é^\"");
+        w.borrow_mut().command(window::Command::Title)?;
+        for k in [quote, &[VK_E], &[VK_OEM_3], &[VK_BACK], &[S, VK_6], &[VK_RETURN]] { chord(k)?; }
+        check("accents in the title's box", w.borrow().title().unwrap_or("").to_string(), "é^");
+        w.borrow_mut().keys.remove("customTitle");
         clear()?; unicode(";table a")?;
         for k in [&[S, VK_6][..], &[VK_SPACE], quote, &[VK_E], &[S, VK_6], &[VK_TAB]] { chord(k)?; }
         check("accents in a cell", cells(&w.borrow().view), "a^é^|");
@@ -1563,7 +1594,7 @@ fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
     let (x, y) = at(0, 1)?;
     click(x, y, &both)?;
     chord(&[VK_CONTROL, VK_K])?; unicode("goby.example")?; chord(&[VK_RETURN])?;
-    check("Ctrl+K puts a link in", format!("{:?}", w.borrow().view.ed.table(0).unwrap().cells[0][1].text.objects.first().map(|o| o.1.json["url"].to_string())), r#"Some("\"goby.example\"")"#);
+    check("Ctrl+K puts a link in", format!("{:?}", w.borrow().view.ed.table(0).unwrap().cells[0][1].text.objects.first().map(|o| o.1.json["url"].to_string())), r#"Some("\"https://goby.example\"")"#);
     agree(&w.borrow().view)?;
     chord(&[VK_ESCAPE])?; chord(&[VK_DELETE])?;
 
@@ -1583,9 +1614,119 @@ fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
     let mut menu = vec![mouse(MOUSEEVENTF_LEFTDOWN), mouse(MOUSEEVENTF_LEFTUP)];
     for k in [VK_DOWN, VK_DOWN, VK_RETURN] { menu.extend([one(k, 0, 0), one(k, 0, 2)]); }
     send(&menu)?;
-    check("its menu dissolves it", now(), "one\ntwo\nthree");
+    // (There's always a line after a widget to type on.)
+    check("its menu dissolves it", now(), "one\ntwo\nthree\n");
     agree(&w.borrow().view)?;
     chord(&[VK_CONTROL, VK_A])?; chord(&[VK_BACK])?; chord(&[VK_BACK])?; unicode("éà'")?;
+
+    // The note's bar: it comes with the pointer and goes with it, its buttons press, and they have menus.
+    use goby_win32::bar::{self, Button};
+    let middle = |b: Button| -> std::result::Result<(f32, f32), Box<dyn std::error::Error>> {
+        let mut c = RECT::default();
+        unsafe { GetClientRect(handle, &mut c)?; }
+        let scale = unsafe { GetDpiForWindow(handle) } as f32 / 96.0;
+        let p = bar::places(c.right as f32 / scale).into_iter().find(|p| p.0 == b).ok_or("no such button")?.1;
+        Ok(((p.left + p.right) / 2.0, (p.top + p.bottom) / 2.0))
+    };
+    let shows = || w.borrow().bar_shows();
+    click(200.0, 200.0, &[])?;
+    check("the bar's away from the pointer", shows().to_string(), "false");
+    let (_, high) = middle(Button::Color)?;
+    // (Between Color and Archive, or as near as this narrow window has: where it's dragged by.)
+    click((middle(Button::Color)?.0 + middle(Button::Archive)?.0) / 2.0, high, &[])?;
+    check("the pointer brings it, where the window's dragged by", shows().to_string(), "true");
+    let (x, y) = middle(Button::Bold)?;
+    chord(&[VK_CONTROL, VK_A])?;
+    click(x, y, &both)?;
+    check("its Bold presses", format!("{:?} {}", w.borrow().view.ed.content.marks.get("bold").map(|s| s[0].length), w.borrow().lit(Button::Bold)), "Some(3) true");
+    let (x, y) = middle(Button::Color)?;
+    click(x, y, &[])?;
+    let mut menu = vec![mouse(MOUSEEVENTF_LEFTDOWN), mouse(MOUSEEVENTF_LEFTUP)];
+    for k in [VK_DOWN, VK_DOWN, VK_RETURN] { menu.extend([one(k, 0, 0), one(k, 0, 2)]); }
+    send(&menu)?; wait(200);
+    check("its Color's menu", w.borrow().keys["color"].to_string(), "\"coral\"");
+    chord(&[VK_CONTROL, VK_OEM_PLUS])?; chord(&[VK_CONTROL, VK_OEM_PLUS])?; chord(&[VK_CONTROL, VK_OEM_MINUS])?;
+    check("Ctrl+= twice and Ctrl+-", w.borrow().view.look.size.to_string(), "15");
+    chord(&[VK_CONTROL, VK_0])?;
+    check("Ctrl+0", w.borrow().view.look.size.to_string(), "14");
+    click(200.0, 200.0, &[])?; wait(100);
+    check("and it goes with the pointer", shows().to_string(), "false");
+    chord(&[VK_F10])?;
+    check("F10 brings it", format!("{} {:?}", shows(), w.borrow().bar_focus), "true Some(Pin)");
+    chord(&[VK_ESCAPE])?;
+    chord(&[VK_F2])?; unicode("Plans")?; chord(&[VK_RETURN])?;
+    check("F2 sets the title", w.borrow().keys["customTitle"].to_string(), "\"Plans\"");
+
+    // Collapsed, with a real pointer: it opens under it, shuts without it, stays open once it's used, and is dragged shut.
+    let high = || { let mut r = RECT::default(); unsafe { let _ = GetWindowRect(handle, &mut r); } (r.bottom - r.top) as f32 };
+    let state = || { let s = unsafe { GetDpiForWindow(handle) } as f32 / 96.0; format!("{} {}", if w.borrow().strip() { "strip" } else { "open" }, if high() < 40.0 * s { "low" } else { "high" }) };
+    let point = |x: f32, y: f32| -> Done { let s = unsafe { GetDpiForWindow(handle) } as f32 / 96.0; let mut p = POINT { x: (x * s) as i32, y: (y * s) as i32 }; unsafe { let _ = ClientToScreen(handle, &mut p); SetCursorPos(p.x, p.y)?; } Ok(()) };
+    point(200.0, 200.0)?; wait(100);
+    chord(&[VK_CONTROL, VK_SHIFT, VK_M])?; wait(500);
+    check("Ctrl+Shift+M collapses it", state(), "strip low");
+    point(340.0, 15.0)?; wait(700);
+    check("the pointer rests on it", state(), "open high");
+    point(200.0, 700.0)?; wait(900);
+    check("and leaves it", state(), "strip low");
+    point(340.0, 15.0)?; wait(700);
+    click(200.0, 200.0, &both)?;
+    point(200.0, 700.0)?; wait(900);
+    check("clicked in, it stays", state(), "open high");
+    let corner = || { let mut r = RECT::default(); unsafe { let _ = GetWindowRect(handle, &mut r); } (r.left, r.top) };
+    let was = corner();
+    point(340.0, 15.0)?; wait(60);
+    yes!(unsafe { GetForegroundWindow() } == handle, "not in front to be dragged");
+    // (From another thread: Windows has this one until the window's let go.)
+    let its = handle.0 as isize;
+    let hand = std::thread::spawn(move || unsafe {
+        let press = |f| { SendInput(&[INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: f, ..Default::default() } } }], size_of::<INPUT>() as i32); };
+        press(MOUSEEVENTF_LEFTDOWN);
+        for _ in 0..8 { std::thread::sleep(Duration::from_millis(50)); let mut p = POINT::default(); let _ = GetCursorPos(&mut p); let _ = SetCursorPos(p.x + 6, p.y + 4); }
+        std::thread::sleep(Duration::from_millis(500));
+        let mut r = RECT::default();
+        let _ = GetWindowRect(HWND(its as _), &mut r);
+        press(MOUSEEVENTF_LEFTUP);
+        r.bottom - r.top
+    });
+    while !hand.is_finished() { wait(20); }
+    let during = hand.join().map_err(|_| "panicked")? as f32;
+    check("dragged, it shuts", format!("{}", during < 40.0 * unsafe { GetDpiForWindow(handle) } as f32 / 96.0), "true");
+    wait(600);
+    check("and stays shut where it's put", format!("{} {}", state(), corner() != was), "strip low true");
+    click(340.0, 15.0, &both)?; wait(500);
+    check("a click opens it", state(), "open high");
+    chord(&[VK_CONTROL, VK_SHIFT, VK_M])?; wait(500);
+    check("Ctrl+Shift+M opens it for good", format!("{} {}", state(), w.borrow().kept.collapsed), "open high false");
+
+    // Pinned notes and another program's window, which is over an unpinned one only once it's gone to.
+    unsafe { SetWindowPos(handle, Some(HWND_NOTOPMOST), 40, 40, 0, 0, SWP_NOSIZE)?; }
+    let pinned = window::NoteWindow::open(editor(&note("pinned", "")), None, gfx.clone(), Some(false), goby_win32::places::Kept { at: Some((700, 60)), pinned: true, ..(300.0, 200.0).into() })?.borrow().handle;
+    let mut other = std::process::Command::new(std::env::current_exe()?).arg("other").spawn()?;
+    let mut found = HWND::default();
+    for _ in 0..40 { wait(50); if let Ok(o) = unsafe { FindWindowW(windows::core::w!("GobyOther"), None) } { found = o; break; } }
+    let above = |a: HWND, b: HWND| { let mut n = a; loop { n = match unsafe { GetWindow(n, GW_HWNDNEXT) } { Ok(n) => n, Err(_) => return false }; if n == b { return true; } } };
+    let press = |h: HWND| -> Done {
+        let mut r = RECT::default();
+        unsafe { GetWindowRect(h, &mut r)?; SetCursorPos(r.right - 60, r.bottom - 60)?; }
+        wait(60);
+        yes!(unsafe { WindowFromPoint({ let mut p = POINT::default(); GetCursorPos(&mut p)?; p }) } == h, "something's over the window to click");
+        unsafe { SendInput(&[mouse(MOUSEEVENTF_LEFTDOWN), mouse(MOUSEEVENTF_LEFTUP)], size_of::<INPUT>() as i32); }
+        wait(300);
+        Ok(())
+    };
+    let stacked = (|| -> std::result::Result<Vec<String>, Box<dyn std::error::Error>> {
+        let mut got = vec![];
+        press(handle)?;
+        got.push(format!("used {}", above(handle, pinned)));
+        press(found)?;
+        got.push(format!("left: pinned {}, other over the note {}", above(pinned, found), above(found, handle)));
+        press(handle)?;
+        got.push(format!("back {}", above(handle, pinned)));
+        Ok(got)
+    })();
+    let _ = other.kill(); let _ = other.wait(); wait(200);
+    unsafe { DestroyWindow(pinned)?; }
+    check("pinned notes stack", format!("{stacked:?}"), r#"Ok(["used true", "left: pinned true, other over the note true", "back true"])"#);
 
     // What a screen reader is told (asked from another thread, as one would).
     let window = handle.0 as isize;
@@ -1594,12 +1735,21 @@ fn live(gfx: &Rc<Gfx>, ime: Option<&str>, out: &mut Vec<String>) -> Done {
         let automation: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL)?;
         let it = automation.ElementFromHandle(HWND(window as _))?;
         let has = automation.CreatePropertyCondition(UIA_IsTextPatternAvailablePropertyId, &true.into())?;
+        let buttons = it.FindAll(TreeScope_Children, &automation.CreatePropertyCondition(UIA_ControlTypePropertyId, &UIA_ButtonControlTypeId.0.into())?)?;
+        let mut names = vec![];
+        for n in 0..buttons.Length()? { names.push(buttons.GetElement(n)?.CurrentName()?.to_string()); }
+        let bold = buttons.GetElement(2)?;
+        let switch: IUIAutomationTogglePattern = bold.GetCurrentPatternAs(UIA_TogglePatternId)?;
+        let was = switch.CurrentToggleState()?;
+        switch.Toggle()?;
+        std::thread::sleep(Duration::from_millis(200));
+        let states = format!("{} then {}", was.0, switch.CurrentToggleState()?.0);
         let it = it.FindFirst(TreeScope_Subtree, &has)?;
         let text: IUIAutomationTextPattern = it.GetCurrentPatternAs(UIA_TextPatternId)?;
-        Ok(text.DocumentRange()?.GetText(-1)?.to_string())
+        Ok(format!("{}; {}; {states}", text.DocumentRange()?.GetText(-1)?, names.join(", ")))
     } });
     while !reader.is_finished() { wait(20); }
-    check("a screen reader finds the text", format!("{:?}", reader.join().map_err(|_| "panicked")?), r#"Ok("éà'")"#);
+    check("a screen reader finds the text and the bar", format!("{:?}", reader.join().map_err(|_| "panicked")?), r#"Ok("éà'; Pin, Collapse, Bold, Italic, Strikethrough, Code, Highlight, Text Style: Body, Font, Color, Archive, More, Close; 1 then 0")"#);
 
     let mut area = RECT::default();
     unsafe {
@@ -1622,6 +1772,16 @@ fn main() -> Done {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["shots", dir] => return shots(&gfx, dir),
+        // Another program's window, for the live checks. (It goes by itself if nothing stops it.)
+        ["other"] => {
+            unsafe extern "system" fn plain(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT { unsafe { DefWindowProcW(h, m, w, l) } }
+            unsafe {
+                RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(plain), lpszClassName: windows::core::w!("GobyOther"), ..Default::default() });
+                CreateWindowExW(WINDOW_EX_STYLE(0), windows::core::w!("GobyOther"), windows::core::w!("Other"), WS_OVERLAPPEDWINDOW | WS_VISIBLE, 650, 300, 500, 400, None, None, None, None)?;
+            }
+            wait(20_000);
+            return Ok(());
+        }
         ["lists"] => { let mut out = vec![]; lists_perf(&gfx, &mut out)?; println!("{}", out.join("\n")); return Ok(()); }
         [what @ ("live" | "ime" | "perf"), log] => {
             // (A crash would leave nothing to read.)

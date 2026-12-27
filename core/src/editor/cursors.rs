@@ -141,10 +141,10 @@ impl Editor {
                 let lines: Vec<&str> = text.strip_suffix('\n').unwrap_or(&text).splitn(count, '\n').collect();
                 share(lines.into_iter().map(|l| Input::Paste { text: l.into(), plain }).collect())
             }
-            Input::PasteNote { ref note } | Input::PasteRich { ref note } => {
+            Input::PasteNote { ref note } | Input::PasteRich { ref note, .. } => {
                 let rich = matches!(input, Input::PasteRich { .. });
                 let c = Content::from_note(note.clone());
-                let whole = |note| if rich { Input::PasteRich { note } } else { Input::PasteNote { note } };
+                let whole = |note| if rich { Input::PasteRich { note, plain: None } } else { Input::PasteNote { note } };
                 if c.has_line_objects() || (rich && self.imported_rich(note.clone(), super::markdown::FirstLine::Convert).has_line_objects()) { return main_only(input); }
                 let last = if c.line_count() > 1 && c.start(c.line_count() - 1) == c.text.len() { c.line_count() - 1 } else { c.line_count() };
                 let piece = |first: usize, end: usize| -> Note { c.part(Span::new(c.start(first), c.end(end) - c.start(first))).to_note() };
@@ -162,6 +162,8 @@ impl Editor {
                 }).collect()
             }
             Input::DeleteSelection => selection.iter().map(|s| (s.length > 0).then_some(Input::DeleteSelection)).collect(),
+            Input::BreakOut { link } if selection.iter().any(|s| s.length > 0) => selection.iter().enumerate()
+                .map(|(n, s)| if n == 0 { Some(Input::InsertObject { list: "links".into(), json: link.clone() }) } else { (s.length > 0).then_some(Input::DeleteSelection) }).collect(),
             input @ (Input::Type { .. } | Input::Return | Input::LineBreak | Input::Tab | Input::Backspace | Input::Delete
                 | Input::DeleteWordBackward | Input::DeleteWordForward) => vec![Some(input); count],
             input => main_only(input),

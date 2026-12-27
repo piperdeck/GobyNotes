@@ -184,6 +184,7 @@ A **profile** is `{username, displayName, color, photo}`: `color` is `#RRGGBB`, 
 ### Notes
 
 - `GET /api/notes` → `[{id, document, role, personalDocument, sharedAt, owner}]`: every note the account can see. `id` is the note's UUID, `document` its shared document's ID (the UUID's 16 bytes in base58check, as automerge-repo wrote document IDs), `role` is `owner`, `editor` or `viewer`, `personalDocument` the ID of this person's personal document for it, and `owner` a profile (`null` for an orphaned note).
+- `GET /api/notes/removed` → `[<id>, …]`: notes this account had and doesn't any more, because they were deleted or it was taken off them. A device removes a note that's missing from `GET /api/notes` only if it's here. If it isn't, the server was restored from a backup and doesn't know of it: the owner's device registers it again, and anyone else's keeps it as it is, without registering it, until it's shared with them again. (An owner's note that isn't in the trash is registered again either way.) A server from before this answers 404, and then a missing note is a removed one.
 - `POST /api/notes` `{id}` → 201 and the note's entry, as above. A device calls it before it first sends a note's shared document: the server only syncs documents it knows. The server makes the owner's personal document then. Posting a note this account already has answers 200 with its entry; one another account has answers 409 `note_taken`.
 - `DELETE /api/notes/<id>`: from the owner, deletes the note for everyone (its shared document, every personal document, its shares), and the others get a `deleted` notice. From anyone else, removes them from it (their share and personal document), and the owner gets a `left` notice. Always 204, even for a note that's already gone, so a queued call can be retried.
 - `GET /api/notes/<id>/shares` → `[{user, role, sharedAt}]`, owner first, then by when it was shared with them. Anyone the note is shared with can read it.
@@ -193,6 +194,7 @@ A **profile** is `{username, displayName, color, photo}`: `color` is `#RRGGBB`, 
 ### Images
 
 - `PUT /api/images/<name>` with the image's bytes: `<name>` is as in the note format (the first 32 hex digits of the bytes' SHA-256, `.`, the extension), checked against the bytes. 201 when stored, 204 when the server already has it; 400 `hash_mismatch` or `bad_name`, 413 `too_large` (over `GOBY_MAX_IMAGE_MB`), 507 `storage_full`.
+- `POST /api/images/missing` `{names}` → the ones of those the server doesn't have. A device asks once each time it connects, about the images it knows it sent, and sends these again: a server restored from a backup may have lost them. A server from before this answers 404.
 - `GET /api/images/<name>` (or `HEAD`): for whoever uploaded it, or anyone who can see a note that uses it. Otherwise 404.
 
 ### `/api/ws`: documents

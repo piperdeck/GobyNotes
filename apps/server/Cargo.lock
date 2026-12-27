@@ -783,7 +783,7 @@ dependencies = [
 
 [[package]]
 name = "goby-server"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "argon2",
  "automerge",

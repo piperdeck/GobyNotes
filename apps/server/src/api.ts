@@ -229,6 +229,8 @@ export function apiRoutes(s: Server): Router<ApiCtx> {
     json(c.res, 200, s.store.notesOf(user.id).map(noteJson))
   })
 
+  r.on("GET", "/api/notes/removed", (c) => json(c.res, 200, s.store.removedNotes(auth(c).user.id)))
+
   r.on("POST", "/api/notes", async (c) => {
     const { user, device } = auth(c)
     const b = await jsonBody(c.req)
@@ -326,6 +328,13 @@ export function apiRoutes(s: Server): Router<ApiCtx> {
   })
 
   // Images
+
+  r.on("POST", "/api/images/missing", async (c) => {
+    auth(c)
+    const { names } = await jsonBody(c.req)
+    if (!Array.isArray(names) || names.some((n) => typeof n !== "string")) throw new HttpError(400, "bad_request", "“names” is a list of images' names.")
+    json(c.res, 200, names.filter((n) => !s.store.image(n)))
+  })
 
   r.on("PUT", "/api/images/:name", async (c) => {
     const { user } = auth(c)

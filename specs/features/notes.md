@@ -29,3 +29,4 @@ A note is a sticky note: a page of rich text in a color of its own. Everything e
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
 - 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).
 - 2026-12-22 — Notes are kept as their Automerge documents instead of JSON files, on every app, and each edit is saved as it's made. Existing note files are migrated once and backed up in `Notes/json-backup/`. See [long/2026-12-22-automerge-library.md](../long/2026-12-22-automerge-library.md).
+- 2026-12-27 — Edits made while the library's writer is busy are written together, as one change (`editor::ffi::Bound::write`), on every platform. Each used to be written by itself, so in a slow note the writer fell further and further behind: what was waiting was lost if the app was killed, and opening any note waited for it. An edit that couldn't be written is now written with the next.

@@ -173,7 +173,8 @@ import GobyRust
         self.account = account
         let server = Server(address: account.server.absoluteString, token: token)
         let host = CoreHost(store: store, images: imagesDirectory, delegate: delegate) { [weak self] event in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.received(event) } }
+            // (Signed out, or in again, since: what the old connection says is about nothing shown here.)
+            DispatchQueue.main.async { MainActor.assumeIsolated { if self?.server === server { self?.received(event) } } }
         }
         self.server = server
         self.host = host
@@ -183,11 +184,13 @@ import GobyRust
                 let client = try await startSync(host: host, library: store.library, server: server, username: account.username,
                                                  device: account.deviceID)
                 let paused = await client.paused()
+                // Signed out while it started: `signOut` is waiting for the client, to sign it out.
+                guard self.server === server else { return client }
                 pausedNotes = Set(paused.compactMap(UUID.init(uuidString:)))
                 Task { await refreshAccount() }
                 return client
             } catch {
-                status = .failed(error.localizedDescription)
+                if self.server === server { status = .failed(error.localizedDescription) }
                 return nil
             }
         }
@@ -287,7 +290,7 @@ import GobyRust
     public var api: ServerAPI? { server.map(ServerAPI.init) }
 
     public func refreshAccount() async {
-        guard let api, let me = try? await api.me() else { return }
+        guard let server, let me = try? await ServerAPI(server).me(), self.server === server else { return }
         self.me = me
         profile = me.profile
     }
@@ -320,7 +323,11 @@ import GobyRust
         guard let path = profile.photo else { return nil }
         if let data = photos[path] { return data }
         if let api, fetchingPhotos.insert(path).inserted {
-            Task { if let data = try? await api.data(at: path) { photos[path] = data } }
+            Task {
+                if let data = try? await api.data(at: path) { photos[path] = data }
+                // One that didn't come is asked for again the next time it's shown.
+                fetchingPhotos.remove(path)
+            }
         }
         return nil
     }

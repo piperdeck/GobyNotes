@@ -18,6 +18,8 @@ struct Host {
     redraw: Mutex<Vec<Vec<String>>>,
     /// Each time the library told the app a note changed underneath it.
     notices: Mutex<Vec<String>>,
+    /// Held by a test to keep the disk from finishing a write.
+    disk: Mutex<()>,
 }
 
 impl LibraryHost for Host {
@@ -26,7 +28,7 @@ impl LibraryHost for Host {
         self.store.lock().unwrap().iter().filter(|(k, _)| k.starts_with(&prefix)).map(|(k, v)| Stored { key: k.clone(), data: v.clone() }).collect()
     }
     fn keys(&self, prefix: String) -> Vec<String> { self.store.lock().unwrap().keys().filter(|k| k.starts_with(&prefix)).cloned().collect() }
-    fn put(&self, key: String, data: Vec<u8>) { *self.puts.lock().unwrap() += 1; self.store.lock().unwrap().insert(key, data); }
+    fn put(&self, key: String, data: Vec<u8>) { drop(self.disk.lock().unwrap()); *self.puts.lock().unwrap() += 1; self.store.lock().unwrap().insert(key, data); }
     fn remove(&self, key: String) { self.store.lock().unwrap().remove(&key); }
     fn stamp_text(&self, date: String, kind: String) -> String { format!("{kind} {}", &date[..10]) }
     fn legacy_ids(&self) -> Vec<String> { self.legacy.lock().unwrap().keys().cloned().collect() }
@@ -294,6 +296,7 @@ fn an_open_notes_edits_go_into_its_documents_as_themselves() {
     let before = changes(&host);
     let ed = lib.clone().open(A.into(), settings()).unwrap();
     typed(&ed, 1, "X");
+    lib.note(A.into());  // waits for it to be written: edits made meanwhile are written together
     typed(&ed, 2, "Y");
     assert!(lib.note(A.into()).unwrap().contains("\"text\":\"aXYa\\nbb\""), "{}", lib.note(A.into()).unwrap());
     // One change per input, in the chunks already.
@@ -473,4 +476,93 @@ fn typing_between_saves_of_whole_notes_tells_the_app_nothing() {
         lib.note(id.clone());
         assert_eq!(*host.notices.lock().unwrap(), Vec::<String>::new(), "{name}");
     }
+}
+
+/// A link shows what its note and heading are called now, and a note that links to its own headings is told of them too.
+#[test]
+fn links_show_what_they_go_to() {
+    let (host, lib) = library();
+    let a = |title: &str, more: serde_json::Value| {
+        let mut n = json!({"text": format!("{title}\nFruit\n\u{FFFC}"), "anchors": [{"line": 1, "id": "h1"}], "styles": [{"line": 0, "style": "heading", "level": 1}, {"line": 1, "style": "heading", "level": 2}],
+            "links": [{"location": title.encode_utf16().count() + 7, "url": format!("goby://note/{A}#h1"), "title": ""}]});
+        for (k, v) in more.as_object().unwrap() { n[k] = v.clone(); }
+        note(A, n)
+    };
+    lib.save(a("Groceries", json!({})));
+    let text = |url: String| lib.link_shown(&url).map(|s| s.text());
+    assert_eq!(text(format!("goby://note/{A}")).as_deref(), Some("Groceries"));
+    assert_eq!(text(format!("stickler://note/{A}#h1")).as_deref(), Some("Groceries # Fruit"));
+    assert_eq!(text(format!("goby://note/{A}#groceries")).as_deref(), Some("Groceries"));
+    assert_eq!((text(format!("goby://note/{A}#gone")), text(format!("goby://note/{B}")), text("https://a.example".into())), (None, None, None));
+    host.redraw.lock().unwrap().clear();
+    lib.save(a("Shopping", json!({})));
+    assert_eq!(std::mem::take(&mut *host.redraw.lock().unwrap()), vec![vec![A.to_string()]]);
+    // What a link can go to: this note first, then the others by title, then archived ones. None in the trash, and no empty ones.
+    lib.save(note(B, json!({"text": "Beans"})));
+    lib.save(note(C, json!({"text": "Apples", "archivedAt": "2026-12-21T10:00:00Z"})));
+    let all = |here: &str| lib.link_choices(here).iter().map(|c| c.shown().text()).collect::<Vec<_>>();
+    assert_eq!(all(""), ["Beans", "Shopping", "Shopping", "Shopping # Fruit", "Apples"]);
+    assert_eq!(all(A)[0], "Shopping");
+    lib.save(a("Shopping", json!({"trashedAt": "2026-12-21T10:00:00Z"})));
+    assert_eq!((all(""), text(format!("goby://note/{A}"))), (vec!["Beans".to_string(), "Apples".to_string()], None));
+}
+
+/// What the writer thread spends on each letter typed in a long checklist widget, beside another in the same note.
+/// Opening any note waits for it, so falling behind the typing hangs the app (run with --release --ignored --nocapture).
+#[test]
+#[ignore]
+fn writing_letters_typed_in_a_long_checklist_widget() {
+    use goby_core::editor::ffi::EditInput;
+    use goby_core::open_note::TextSpan;
+    for items in [50, 200] {
+        let (_, lib) = library();
+        let list = |name: &str| json!({
+            "text": (0..items).map(|k| format!("{name} item number {k}")).collect::<Vec<_>>().join("\n"),
+            "styles": (0..items).map(|k| json!({"line": k, "style": "checklist", "checked": false})).collect::<Vec<_>>()});
+        lib.save(note(A, json!({"text": "\u{FFFC}\nbetween\n\u{FFFC}", "widgets": [
+            {"location": 0, "kind": "checklist", "direction": "down", "content": list("one")},
+            {"location": 10, "kind": "checklist", "direction": "down", "content": list("two")}]})));
+        let ed = lib.clone().open(A.into(), settings()).unwrap();
+        let w = ed.checklist_editor(0).unwrap();
+        let start = std::time::Instant::now();
+        for i in 0..20 { ed.input_at_checklist(w.clone(), EditInput::Type { text: "x".into(), kinds: None }, vec![TextSpan { location: i, length: 0 }]); }
+        assert!(lib.note(A.into()).unwrap().contains("xxxxxxxxxxxxxxxxxxxxone item number 0"));
+        println!("two lists of {items}: {:.1} ms a letter", start.elapsed().as_secs_f64() * 50.0);
+    }
+}
+
+/// Typing faster than it can be written: what's waiting is written together, so the writer can't fall behind (it's
+/// what's lost if the app is killed), and the note's documents hold all of it, saves between the edits included.
+#[test]
+fn typing_faster_than_its_written_is_written_together() {
+    use goby_core::editor::ffi::EditInput;
+    use goby_core::open_note::TextSpan;
+    let (host, lib) = library();
+    lib.save(note(A, json!({"text": "start\n\u{FFFC}", "widgets": [{"location": 6, "kind": "checklist", "direction": "down",
+        "content": {"text": "milk\neggs", "styles": [{"line": 0, "style": "checklist", "checked": false}, {"line": 1, "style": "checklist", "checked": false}]}}]})));
+    let changes = |h: &Host| h.doc(&format!("docs/{A}/shared/")).get_changes(&[]).len();
+    let before = changes(&host);
+    let ed = lib.clone().open(A.into(), settings()).unwrap();
+    let at = |location| vec![TextSpan { location, length: 0 }];
+    let disk = host.disk.lock().unwrap();
+    for i in 0..100 { typed(&ed, i, if i % 10 == 9 { "\n" } else { "x" }); }
+    ed.input(EditInput::Backspace, at(100));
+    lib.touch(A.into(), "2026-12-27T00:00:00Z".into());
+    for i in 0..100 { typed(&ed, i, if i % 7 == 6 { "\n" } else { "y" }); }
+    let w = ed.checklist_editor(ed.checklists()[0]).unwrap();
+    for i in 0..50 { ed.input_at_checklist(w.clone(), EditInput::Type { text: "z".into(), kinds: None }, at(i)); }
+    drop(disk);
+    let now = lib.note(A.into()).unwrap();
+    let written = changes(&host) - before;
+    assert!(written <= 4, "251 edits and a touch in {written} changes");
+    let n: serde_json::Value = serde_json::from_str(&now).unwrap();
+    assert_eq!(n["widgets"][0]["content"]["text"], format!("{}milk\neggs", "z".repeat(50)));
+    let (x, y) = ("xxxxxxxxx\n".repeat(10), format!("{}yy", "yyyyyy\n".repeat(14)));
+    assert_eq!(n["text"], format!("{y}{}start\n\u{FFFC}", &x[..99]));
+    let reloaded = NoteLibrary::new(host.clone());
+    reloaded.load();
+    assert_eq!(reloaded.note(A.into()), Some(now));
+    // And the next edit goes on from there.
+    typed(&ed, 0, "!");
+    assert!(lib.note(A.into()).unwrap().contains("\"text\":\"!yyyyyy"));
 }

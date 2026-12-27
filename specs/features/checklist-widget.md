@@ -49,3 +49,4 @@ A widget of kind `checklist` with `content` (`format/NoteFormat.md`, "Checklist 
 
 - 2026-12-25 — Checklist widgets on the Mac, Android and Windows (Win32), in place of smart checklists. How they were designed and built: [old/checklist-widgets.md](../old/checklist-widgets.md).
 - 2026-12-25 — The code for the old Done sections is gone, but for converting them.
+- 2026-12-26 — A letter typed in a list writes only that widget, and only the lines that differ (`sync::objects`, `write_content`): it used to write every widget in the note again, 89 ms a letter in a note of 16 lists (30 now), so the library's writer fell behind the typing and opening a note waited for it, 27 s once. Every widget is still read on each letter.

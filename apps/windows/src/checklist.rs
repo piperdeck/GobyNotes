@@ -87,6 +87,8 @@ impl View {
     pub(crate) fn inner_mut(&mut self) -> Option<&mut View> {
         match &mut self.cell { Some(c) => Some(&mut c.view), None => Some(&mut self.checklists.get_mut(&self.inside?)?.list) }
     }
+    /// Selects in the cell or the list the keyboard's in.
+    pub fn select_inside(&mut self, from: usize, to: usize) -> Result<()> { match self.inner_mut() { Some(v) => v.set_cursors(&[(from, to)]), None => Ok(()) } }
     /// The widget whose list the keyboard's in.
     pub fn inside(&self) -> Option<usize> { self.inside }
     /// A checklist's list, and its Done where that's open.
@@ -289,6 +291,7 @@ impl View {
 
     /// Does `input` in the list at `at`, at its cursors.
     pub(crate) fn act_in_checklist(&mut self, at: usize, input: Input) -> Result<()> {
+        if self.refuses(&input) { unsafe { let _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(windows::Win32::UI::WindowsAndMessaging::MB_OK); } return Ok(()); }
         let Some(mut l) = self.checklists.remove(&at) else { return Ok(()) };
         let was_in = self.inside == Some(at);
         // (The core has to know where it is now.)
@@ -329,11 +332,11 @@ impl View {
     pub fn act_on_checklist(&mut self, at: usize, input: Input) -> Result<()> {
         if matches!(input, Input::DissolveChecklist { .. }) {
             self.leave_checklist()?;
-            let edit = self.ed.input(input, &[Span::new(at, 0)]);
+            let edit = self.does(input, &[Span::new(at, 0)]);
             return self.apply_and(edit, true);
         }
         let (was, cursors) = (self.scroll_at(), self.cursors());
-        let edit = self.ed.input(input, &[Span::new(at, 0)]);
+        let edit = self.does(input, &[Span::new(at, 0)]);
         self.apply_and(Edit { selection: vec![], cells: vec![], ..edit }, false)?;
         // (Putting it in place of itself takes it out of what's selected.)
         if self.inside.is_none() && self.cursors() != cursors { self.set_cursors(&cursors)?; }
@@ -487,7 +490,7 @@ impl View {
 
     /// Room for the caret between two heights on the screen.
     pub(crate) fn show_between(&self, top: f32, bottom: f32) {
-        let b = self.bounds();
+        let b = rect(0.0, self.under_stuck(), 0.0, self.bounds().bottom);
         let by = if bottom + 4.0 > b.bottom && top - 4.0 > b.top { (bottom + 4.0 - b.bottom).min(top - 4.0 - b.top) } else if top - 4.0 < b.top && bottom < b.bottom { top - 4.0 - b.top } else { return };
         let mut p = self.scroll_at();
         p.y = (p.y + (by * self.scale).round() as i32).max(0);

@@ -1,5 +1,7 @@
 package app.gobynotes.android.ui
 
+import android.util.Log
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +35,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -45,6 +48,9 @@ import app.gobynotes.android.Prefs
 import app.gobynotes.android.format.Markdown
 import app.gobynotes.android.format.TagParser
 import app.gobynotes.android.format.title
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Archived notes, newest first, or the trash. Tap to read; long-press to select several. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -53,6 +59,7 @@ fun ArchiveScreen(trash: Boolean, open: (String) -> Unit, openDrawer: () -> Unit
     val library = Library.shared
     val all by library.notes.collectAsState()
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val settings by Prefs.settings(context).collectAsState(AppSettings())
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -72,12 +79,19 @@ fun ArchiveScreen(trash: Boolean, open: (String) -> Unit, openDrawer: () -> Unit
     val exportTo = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         val folder = uri?.let { DocumentFile.fromTreeUri(context, it) } ?: return@rememberLauncherForActivityResult
         val markdown = Markdown(settings.stampFormat)
-        for (id in selected) {
-            val note = all[id] ?: continue
-            val file = folder.createFile("text/markdown", Library.shared.label(note.id).ifEmpty { "Note" }.take(60).replace('/', '-') + ".md") ?: continue
-            context.contentResolver.openOutputStream(file.uri)?.use { it.write(markdown.export(note).toByteArray()) }
-        }
+        val exported = selected.mapNotNull { all[it] }
         selected = emptySet()
+        scope.launch {
+            val failed = withContext(Dispatchers.IO) {
+                exported.count { note ->
+                    runCatching {
+                        val file = folder.createFile("text/markdown", exportName(note.id) + ".md")!!
+                        context.contentResolver.openOutputStream(file.uri)!!.use { it.write(markdown.export(note).toByteArray()) }
+                    }.onFailure { Log.w("Goby", "Note ${note.id} not exported", it) }.isFailure
+                }
+            }
+            if (failed > 0) Toast.makeText(context, "Couldn't export ${if (failed == 1) "1 note" else "$failed notes"}", Toast.LENGTH_LONG).show()
+        }
     }
 
     Scaffold(topBar = {

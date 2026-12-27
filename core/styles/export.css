@@ -1,0 +1,162 @@
+:root {
+  /* The note's own typeface (Sans-Serif, Serif or Monospaced, as chosen for the note). */
+  --note-font: var(--font-sans);
+  --indent-step: 1.6em;
+  --marker-gap: 0.45em;
+  --highlight-yellow: #FFEF8A;
+  --highlight-green: #C9F2C0;
+  --highlight-blue: #CDE3FF;
+  --highlight-pink: #FFD3E2;
+  --highlight-purple: #E6D7FF;
+  --paper-size: auto;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+
+.note {
+  font-family: var(--note-font);
+  overflow-wrap: break-word;
+
+  &[data-font="serif"] { --note-font: var(--font-serif); }
+  &[data-font="mono"] { --note-font: var(--font-mono); }
+
+  /* Indentation that has no list item or line above it to hang from. */
+  & [data-indent] { margin-left: calc(var(--indent, 0) * var(--indent-step)); }
+  & .indented { margin-left: var(--indent-step); }
+
+  & h1, & h2, & h3, & h4, & h5, & h6, & .note-title, & .done-header { break-after: avoid; break-inside: avoid; }
+
+  /* WebKit doesn't always keep a heading with what follows it, so each heading takes room
+     for a few lines after it that it gives back straight away: one that would sit at the
+     foot of a page goes over to the next with them. --keep-with-next sets how much. */
+  & h1, & h2, & h3, & h4, & h5, & h6, & .done-header {
+    &::after {
+      content: "";
+      display: block;
+      height: var(--keep-with-next, 4.5em);
+      margin-bottom: calc(-1 * var(--keep-with-next, 4.5em));
+    }
+  }
+
+  & .list { padding-left: var(--indent-step); }
+  & li { break-inside: avoid-page; }
+  & li > .list, & li > .indented, & li > p, & li > blockquote, & li > pre, & li > table, & li > figure { break-inside: auto; }
+
+  /* Checklist items: the box hangs where a bullet would. */
+  & li.task {
+    list-style: none;
+    position: relative;
+
+    & > .checkbox {
+      position: absolute;
+      left: calc(-1 * var(--indent-step) + 0.1em);
+      top: 0.22em;
+    }
+  }
+
+  /* In a table's cell, it's before the text. */
+  & :is(td, th).task > .checkbox {
+    display: inline-block;
+    position: relative;
+    margin-right: 0.4em;
+    vertical-align: -0.1em;
+  }
+
+  & .task {
+    & > .checkbox {
+      width: 0.82em;
+      height: 0.82em;
+      border: 0.09em solid currentColor;
+      border-radius: 0.18em;
+    }
+
+    &.checked > .checkbox::after {
+      content: "";
+      position: absolute;
+      left: 0.22em;
+      top: 0.04em;
+      width: 0.22em;
+      height: 0.44em;
+      border: solid currentColor;
+      border-width: 0 0.1em 0.1em 0;
+      transform: rotate(45deg);
+    }
+  }
+
+  /* Numbered items: Goby works out each label (3., c), (iii)…), which hangs to the left. */
+  & li.numbered-item {
+    list-style: none;
+    position: relative;
+
+    & > .marker {
+      position: absolute;
+      right: calc(100% + var(--marker-gap));
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+
+    & > .marker.circle, & > .marker.square {
+      border: 0.07em solid currentColor;
+      padding: 0 0.3em;
+      line-height: 1.2;
+      font-size: 0.85em;
+    }
+
+    & > .marker.circle { border-radius: 1em; }
+    & > .marker.square { border-radius: 0.15em; }
+  }
+
+  & code, & pre { font-family: var(--font-code); }
+  & pre.code-block { white-space: pre-wrap; tab-size: 4; }
+  & pre.code-block code { font-size: inherit; background: none; padding: 0; }
+
+  & blockquote { margin-left: 0; margin-right: 0; }
+
+  & mark { color: inherit; background: var(--highlight-yellow); }
+  & mark.green { background: var(--highlight-green); }
+  & mark.blue { background: var(--highlight-blue); }
+  & mark.pink { background: var(--highlight-pink); }
+  & mark.purple { background: var(--highlight-purple); }
+
+  & img { max-width: 100%; height: auto; break-inside: avoid; }
+  & img[data-background="white"] { background: #FFFFFF; }
+  & img[data-background="light"] { background: #DBDBDB; }
+  & img[data-background="gray"] { background: #8C8C8C; }
+  & img[data-background="dark"] { background: #383838; }
+  & img[data-background="black"] { background: #000000; }
+
+  & figure.image {
+    margin-left: 0;
+    margin-right: 0;
+    break-inside: avoid;
+
+    & img { display: block; max-width: min(100%, var(--max-width, 100%)); }
+    &.center img { margin-left: auto; margin-right: auto; }
+    &.right img { margin-left: auto; }
+  }
+
+  & .link .icon { height: 1em; width: auto; vertical-align: -0.14em; margin-right: 0.25em; }
+
+  & table.table {
+    border-collapse: collapse;
+    max-width: 100%;
+
+    & thead { display: table-header-group; }
+    & tr { break-inside: avoid; }
+    & .cell-image { display: block; max-width: 100%; }
+  }
+
+  /* :toc, a list of links to the headings. */
+  & nav.widget.toc {
+    & ul { list-style: none; margin: 0; padding: 0; }
+    & li.level-2 { padding-left: 1.2em; }
+    & li.level-3 { padding-left: 2.4em; }
+    & a { color: inherit; text-decoration: none; }
+  }
+
+  /* Widgets that only mean something in the app. */
+  & .widget.math, & .widget.end, & .widget.paste { display: none; }
+}

@@ -296,6 +296,9 @@ async fn devices_sync_through_the_server() {
     let phone_device = mac_session.api().devices().await.unwrap().into_iter().find(|d| d.name == "Pixel").unwrap().id;
     mac_session.api().sign_out(&phone_device).await.unwrap();
     until("the phone to stop", async || matches!(phone_session.status(), SyncStatus::Failed { .. })).await;
+    // Started again with the token it still has, it hears that it's signed out, rather than trying forever.
+    let again = Session::start(phone.clone(), phone.library.clone(), phone_session.api().clone(), &user, &phone_device).await.unwrap();
+    until("the phone to stop again", async || matches!(again.status(), SyncStatus::Failed { .. })).await;
 
     for session in [mac_session, phone_session, sam_session] { session.stop().await; }
     drop(server.stdin.take().map(|mut s| s.flush()));
@@ -687,4 +690,134 @@ async fn typing_and_saving_tells_the_typing_device_nothing() {
     for s in [mac_session, other_session] { s.stop().await; }
     drop(server.stdin.take());
     server.wait().unwrap();
+}
+
+/// A server that can go back to a backup, and its details.
+struct Restorable { process: std::process::Child, lines: BufReader<std::process::ChildStdout>, info: Json }
+
+impl Restorable {
+    fn start() -> Restorable {
+        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/server.mjs");
+        let mut process = Command::new("node").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("node");
+        let mut server = Restorable { lines: BufReader::new(process.stdout.take().unwrap()), process, info: Json::Null };
+        server.info = serde_json::from_str(&server.line()).expect("the server's details");
+        server
+    }
+    fn line(&mut self) -> String { let mut l = String::new(); self.lines.read_line(&mut l).unwrap(); l }
+    /// `backup` or `restore`, waited for.
+    fn tell(&mut self, command: &str) {
+        writeln!(self.process.stdin.as_mut().unwrap(), "{command}").unwrap();
+        assert_eq!(self.line(), "done\n", "{command}");
+    }
+    fn s(&self, k: &str) -> String { self.info[k].as_str().unwrap().to_string() }
+    async fn device(&self, user: &str, password: &str, name: &str) -> (Arc<App>, Session) {
+        let (app, session) = device(&self.s("base"), &self.s(user), &self.s(password), name, json!({})).await;
+        until("the device to connect", async || session.status() == SyncStatus::Connected).await;
+        (app, session)
+    }
+    fn stop(mut self) { drop(self.process.stdin.take()); self.process.wait().unwrap(); }
+}
+
+/// The device's app closed, still signed in: what its next session starts with.
+async fn leave(session: Session) -> (Api, String) {
+    let api = session.api().clone();
+    let device = api.devices().await.unwrap().into_iter().find(|d| d.current == Some(true)).unwrap().id;
+    session.stop().await;
+    (api, device)
+}
+
+/// A copy of a note fixture under another ID.
+fn numbered(n: u8, extra: Json) -> (String, Json) {
+    let fixture = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../format/fixtures/notes/styles.json")).unwrap();
+    let mut note: Json = serde_json::from_str(&fixture).unwrap();
+    let id = format!("00000000-0000-4000-8000-0000000001{n:02}");
+    note["id"] = id.clone().into();
+    for (k, v) in extra.as_object().unwrap() { note[k] = v.clone(); }
+    (id, note)
+}
+
+/// Notes shared since the backup a server's restored from stay with the people they were shared with, and sync again
+/// once their owner's device has put them back. One they were really taken off still goes.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn a_restored_server_takes_no_shared_note_away() {
+    let mut server = Restorable::start();
+    let (mac, mac_session) = server.device("username", "password", "Mac").await;
+    let (sam, sam_session) = server.device("other", "otherPassword", "Sam's Mac").await;
+    let share = async |id: &str, note: &Json| {
+        mac.save_note(note.to_string());
+        mac_session.engine().note_changed(id).await.unwrap();
+        mac_session.api().share(id, "sam", "editor").await.unwrap();
+        until("the note at Sam's", async || sam.note(id.into()).is_some()).await;
+    };
+    // Taken off one, and the other deleted, while Sam's away: both go.
+    let ((taken, a), (deleted, b)) = (numbered(1, json!({})), numbered(2, json!({})));
+    share(&taken, &a).await;
+    share(&deleted, &b).await;
+    let (away, device) = leave(sam_session).await;
+    mac_session.api().unshare(&taken, "sam").await.unwrap();
+    mac.delete_note(deleted.clone());
+    mac_session.engine().note_changed(&deleted).await.unwrap();
+    let sam_session = Session::start(sam.clone(), sam.library.clone(), away, "sam", &device).await.unwrap();
+    until("both to go from Sam's", async || sam.note(taken.clone()).is_none() && sam.note(deleted.clone()).is_none()).await;
+
+    server.tell("backup");
+    let (id, note) = numbered(3, json!({}));
+    let (trashed, in_trash) = numbered(4, json!({ "trashedAt": "2026-12-13T12:00:00Z" }));
+    mac.save_note(note.to_string());
+    mac.save_note(in_trash.to_string());
+    for n in [&id, &trashed] { mac_session.engine().note_changed(n).await.unwrap(); }
+    mac_session.api().share(&id, "sam", "editor").await.unwrap();
+    until("the note at Sam's", async || sam.note(id.clone()).is_some()).await;
+    let (mac_api, mac_device) = leave(mac_session).await;
+    server.tell("restore");
+
+    // Sam's back before its owner is, twice over, and can go on writing.
+    for _ in 0..2 {
+        until("Sam to connect again", async || { sam_session.sync_now().await; sam_session.status() == SyncStatus::Connected }).await;
+        assert!(sam.note(id.clone()).is_some(), "the note stays at Sam's");
+    }
+    assert!(sam_session.api().notes().await.unwrap().iter().all(|n| !n.id.eq_ignore_ascii_case(&id)), "and isn't made Sam's own");
+    edit(&sam, &sam_session, &id, format!("Sam, meanwhile. {}", sam.text(&id))).await;
+
+    // The Mac puts back both, the one in the trash too; shared again, it's the same note for both.
+    let mac_session = Session::start(mac.clone(), mac.library.clone(), mac_api, "piper", &mac_device).await.unwrap();
+    until("the Mac's notes on the server", async || {
+        let notes = mac_session.api().notes().await.unwrap_or_default();
+        [&id, &trashed].iter().all(|id| notes.iter().any(|n| n.id.eq_ignore_ascii_case(id)))
+    }).await;
+    assert!(mac.note(trashed.clone()).unwrap().contains("trashedAt"));
+    mac_session.api().share(&id, "sam", "editor").await.unwrap();
+    until("Sam's edit on the Mac", async || mac.text(&id).starts_with("Sam, meanwhile.")).await;
+    edit(&mac, &mac_session, &id, format!("Mac too. {}", mac.text(&id))).await;
+    until("the Mac's edit at Sam's", async || sam.text(&id).starts_with("Mac too. Sam, meanwhile.")).await;
+    for s in [mac_session, sam_session] { s.stop().await; }
+    server.stop();
+}
+
+/// Images added since the backup a server's restored from go up again.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn a_restored_server_gets_its_images_again() {
+    let mut server = Restorable::start();
+    let (mac, mac_session) = server.device("username", "password", "Mac").await;
+    server.tell("backup");
+    let (image, bytes) = ("61f864d010f4c90c18036fde4a168d6b.png".to_string(), b"Stickler test image bytes".to_vec());
+    mac.images.lock().unwrap().insert(image.clone(), bytes.clone());
+    let (id, note) = numbered(1, json!({ "text": "\u{FFFC}", "styles": [], "images": [{ "location": 0, "file": image, "alignment": "left" }] }));
+    mac.save_note(note.to_string());
+    mac_session.sync_now().await;
+    assert_eq!(mac_session.api().image(&image).await.unwrap(), bytes);
+    server.tell("restore");
+    until("the image on the server again", async || {
+        mac_session.sync_now().await;
+        mac_session.api().image(&image).await.is_ok_and(|b| b == bytes)
+    }).await;
+    let (phone, phone_session) = server.device("username", "password", "Pixel").await;
+    until("the note and its image on a new phone", async || {
+        phone_session.sync_now().await;
+        phone.note(id.clone()).is_some() && phone.read_image(image.clone()) == Some(bytes.clone())
+    }).await;
+    for s in [mac_session, phone_session] { s.stop().await; }
+    server.stop();
 }

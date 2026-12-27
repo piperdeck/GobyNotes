@@ -21,3 +21,4 @@ A pinned note stays within reach while the person works in other apps.
 - 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).
 - 2026-12-21 — While Goby is in use, pinned notes no longer float: every window stacks normally, so windows such as the update and share windows no longer open behind notes.
 - 2026-12-22 — Pinned notes always float on a desktop, and windows used since coming back to Goby stack with them until it's left, rather than nothing floating while Goby is in use (which made pinned notes flicker on leaving it). Mac only so far.
+- 2026-12-24 — On Windows too, in the new app, stacking as on the Mac.

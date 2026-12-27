@@ -594,6 +594,7 @@ extension TableView: ExtraCaretsHost {
     /// Pastes text at the cell cursors, as cells when it's more than one cell's worth and there's one cursor.
     func paste(_ text: NSMutableAttributedString, isNote: Bool, plain: Bool = false) {
         guard let cell = active ?? cellSelection?.topLeft, let textView else { return }
+        let unformatted = NSMutableAttributedString(string: text.string)
         if !isNote {
             NoteDocument.makeChips(in: text)
             NoteDocument.makeStamps(in: text)
@@ -604,10 +605,12 @@ extension TableView: ExtraCaretsHost {
         if active == nil { activate(cell) }
         if plain {
             // Plain text picks up what typing would.
-            for key in CellFormatting.keys { editor.typingAttributes[key].map { text.addAttribute(key, value: $0, range: NSRange(location: 0, length: text.length)) } }
+            for text in [text, unformatted] {
+                for key in CellFormatting.keys { editor.typingAttributes[key].map { text.addAttribute(key, value: $0, range: NSRange(location: 0, length: text.length)) } }
+            }
         }
         let json = NoteTextView.noteJSON(text)
-        perform(isNote ? .pasteNote(note: json) : .pasteRich(note: json), name: "Paste", alone: true)
+        perform(isNote ? .pasteNote(note: json) : .pasteRich(note: json, plain: NoteTextView.noteJSON(unformatted)), name: "Paste", alone: true)
         lookUpMissing(in: content.allLinks)
     }
 }

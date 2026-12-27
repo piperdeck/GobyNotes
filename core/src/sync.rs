@@ -503,16 +503,19 @@ fn apply_lines<S: Transactable, P: Transactable>(note: &Note, shared: &mut S, pe
     if !is_mapping_2(shared)? { make_shared(shared)?; }
     let text_id = root(shared, "text", ObjType::Text)?;
     let new_text = note.get("text").and_then(Json::as_str).unwrap_or("");
+    let mut differing = None;
     let blocks = match edited {
         None => {
             let old = lines(shared, &text_id)?;
             update_text(shared, &text_id, &old.text, new_text)?;
-            lines(shared, &text_id)?.blocks
+            let now = lines(shared, &text_id)?;
+            differing = Some(blocks_differing(note, &now)?);
+            now.blocks
         }
         Some(_) => std::iter::once(0).chain(new_text.encode_utf16().enumerate().filter(|(_, c)| *c == b'\n' as u16).map(|(i, _)| i + 1)).collect(),
     };
 
-    write_blocks(shared, note, &text_id, &blocks, edited.map(|e| &e.lines))?;
+    write_blocks(shared, note, &text_id, &blocks, edited.map(|e| &e.lines).or(differing.as_ref()))?;
     ranges(shared, note, &text_id)?;
     if edited.is_none_or(|e| e.objects) { objects(shared, note, &text_id, &root(shared, "objects", ObjType::Map)?)?; }
 
@@ -552,6 +555,17 @@ fn apply_lines<S: Transactable, P: Transactable>(note: &Note, shared: &mut S, pe
         }
     }
     Ok(())
+}
+
+/// The lines whose blocks aren't as the note has them, from the blocks `lines` read: fetching each by its index, as
+/// writing it does, reads the text up to it.
+fn blocks_differing(note: &Note, now: &Lines) -> Result<std::collections::BTreeSet<usize>> {
+    let mut out = std::collections::BTreeSet::new();
+    for (line, (want, map)) in blocks_wanted(note, now.maps.len()).iter().zip(&now.maps).enumerate() {
+        let have = hydrated(&automerge::hydrate::Value::Map(map.clone()))?;
+        if BLOCK_KEYS.iter().any(|k| have.get(k) != want.get(*k)) { out.insert(line); }
+    }
+    Ok(out)
 }
 
 /// Writes each line's block (`blocks`: where they are), or only those of the lines in `only`, key by key, so a style
@@ -657,6 +671,11 @@ fn objects<D: Transactable>(doc: &mut D, note: &Note, text: &ObjId, objects: &Ob
             let mut fields = entry.clone();
             fields.remove("location");
             let mark_at = at + 1;
+            // One that's as the note has it stays: writing a long checklist or table again takes many milliseconds.
+            if let Some(same) = pool.get_mut(&(list.to_string(), at)) && let Some(i) = same.iter().position(|o| o.fields == fields) {
+                same.remove(i);
+                continue;
+            }
             let (key, obj, old_mark) = match pool.get_mut(&(list.to_string(), at)).and_then(Vec::pop) {
                 Some(m) => (m.key, m.obj, m.mark),
                 None => {
@@ -719,8 +738,8 @@ fn write_content<D: Transactable>(doc: &mut D, note: &Note, obj: &ObjId) -> Resu
     };
     let old = lines(doc, &c.text)?;
     update_text(doc, &c.text, &old.text, note.get("text").and_then(Json::as_str).unwrap_or(""))?;
-    let blocks = lines(doc, &c.text)?.blocks;
-    write_blocks(doc, note, &c.text, &blocks, None)?;
+    let now = lines(doc, &c.text)?;
+    write_blocks(doc, note, &c.text, &now.blocks, Some(&blocks_differing(note, &now)?))?;
     ranges(doc, note, &c.text)?;
     objects(doc, note, &c.text, &c.objects)?;
     let rest: Note = note.iter().filter(|(k, _)| {

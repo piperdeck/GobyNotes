@@ -4,6 +4,7 @@
 use super::content::{Change, Content, LineData, Placed};
 use super::{CellRange, ChecklistOp, Edit, Editor, Effect, Input, Recorded, Settings, SmartQuotes, Table, TableOp};
 use crate::CoreError;
+use crate::note::Note;
 use crate::open_note::{FirstLine, NumberFormat, TextSpan};
 use crate::parse::Span;
 use serde_json::Value as Json;
@@ -49,7 +50,8 @@ pub enum EditInput {
     /// `note` is Goby's own format, as `NoteEditor::copy` gives it.
     PasteNote { note: String },
     /// Text from another app with the formatting it came with, as a note: its Markdown is made structure.
-    PasteRich { note: String },
+    /// `plain` is the plain text it's first pasted as, as a note, which undoing the formatting gives back (none: `note`'s text).
+    PasteRich { note: String, plain: Option<String> },
     /// Makes the selected checklist lines a checklist widget (with nothing selected, the list the caret's in).
     MakeChecklist,
     /// Puts the items of the checklist widget at `at` back as ordinary lines.
@@ -262,6 +264,10 @@ pub struct NoteStructure {
     pub folded: Vec<FoldedLine>,
     pub numbers: Vec<crate::open_note::NumberedItem>,
     pub widgets: Vec<crate::open_note::WidgetDisplay>,
+    /// What tables of contents list, when there is one; and the numbers sums saw, in the text, and in tables and checklists.
+    pub headings: Vec<crate::open_note::TocEntry>,
+    pub summed: Vec<crate::open_note::WidgetHighlight>,
+    pub summed_inside: Vec<crate::open_note::WidgetTableHighlight>,
 }
 
 /// A cursor in a table's cell: a caret or a selection in its text.
@@ -330,13 +336,18 @@ pub struct NoteEditor {
 }
 
 /// What ties an editor to its note in the library: each call's edits go into the note's documents (`write`). Public for
-/// the other bindings (`core/cxx`), which hold their own `Editor`.
+/// a front end in Rust, which holds its own `Editor`.
 pub struct Bound {
     library: std::sync::Weak<crate::library::NoteLibrary>,
     id: String,
     /// Kept by the library's writer thread, which writes the edits in turn (`NoteLibrary::enqueue`).
     text: Arc<Mutex<Written>>,
+    /// The last job handed to the writer thread, by number, and the edits it's to write: none once it's started.
+    waiting: Mutex<(u64, Waiting)>,
 }
+
+/// Edits to write, in order, each with the editor's content after it if it changed other than by changes.
+type Waiting = Arc<Mutex<Option<Vec<(super::Journal, Option<Content>)>>>>;
 
 /// What the writer thread knows of a library's editor.
 struct Written {
@@ -345,6 +356,9 @@ struct Written {
     heads: crate::sync::Heads,
     /// The editor's content, kept up by making its changes to it here, so the keystroke needn't copy the note.
     mirror: Content,
+    /// What's been done to `text` since that isn't in the documents: only an edit that couldn't be written, for the
+    /// next to write with its own.
+    unwritten: super::Journal,
 }
 
 impl Bound {
@@ -355,8 +369,8 @@ impl Bound {
         let editor = Editor::new(Content::from_note(note), settings);
         library.opened(&id);
         let heads = library.heads(&id).unwrap_or_default();
-        let text = Arc::new(Mutex::new(Written { text: editor.content.text.clone(), heads, mirror: editor.content.clone() }));
-        let bound = Bound { library: Arc::downgrade(library), id, text };
+        let text = Arc::new(Mutex::new(Written { text: editor.content.text.clone(), heads, mirror: editor.content.clone(), unwritten: Default::default() }));
+        let bound = Bound { library: Arc::downgrade(library), id, text, waiting: Default::default() };
         Ok((editor, bound))
     }
 
@@ -372,24 +386,40 @@ impl Bound {
     }
 
     /// What the call did, handed to the library's writer thread: the keystroke doesn't wait for Automerge, or copy
-    /// the note (unless it changed other than by changes, which is rare).
+    /// the note (unless it changed other than by changes, which is rare). Edits made while the writer is busy are
+    /// written together, so it can't fall behind the typing: what's waiting is lost if the app is killed, and opening
+    /// a note waits for it.
     pub fn write(&self, ed: &mut Editor) {
         let journal = ed.take_journal();
         if !journal.changed { return; }
         let Some(library) = self.library.upgrade() else { return };
         let whole = (journal.whole || journal.changes.is_empty()).then(|| ed.content.clone());
         let (state, id, weak) = (self.text.clone(), self.id.clone(), self.library.clone());
-        library.enqueue(Box::new(move || {
+        let mut waiting = self.waiting.lock().unwrap();
+        // With the job before still waiting and nothing after it (a save has to stay between the edits around it).
+        if waiting.0 == library.last_job() && let Some(edits) = waiting.1.lock().unwrap().as_mut() {
+            edits.push((journal, whole));
+            return;
+        }
+        let edits: Waiting = Arc::new(Mutex::new(Some(vec![(journal, whole)])));
+        waiting.1 = edits.clone();
+        waiting.0 = library.enqueue(Box::new(move || {
+            let edits = edits.lock().unwrap().take().unwrap_or_default();
             let Some(library) = weak.upgrade() else { return };
             let mut w = state.lock().unwrap();
-            match whole {
-                Some(content) => w.mirror = content,
-                None => for c in &journal.changes { w.mirror.apply(c); },
+            for (journal, whole) in edits {
+                match whole {
+                    Some(content) => w.mirror = content,
+                    None => for c in &journal.changes { w.mirror.apply(c); },
+                }
+                w.unwritten.changes.extend(journal.changes);
+                w.unwritten.whole |= journal.whole;
             }
             let edited = w.mirror.to_note();
-            if let Some(heads) = library.write_edit(&id, &w.text, &w.heads, &journal, edited) {
+            if let Some(heads) = library.write_edit(&id, &w.text, &w.heads, &w.unwritten, edited) {
                 w.text = w.mirror.text.clone();
                 w.heads = heads;
+                w.unwritten = Default::default();
             }
         }));
     }
@@ -404,7 +434,7 @@ impl Bound {
     pub fn caught_up(&self, ed: &Editor, heads: Option<crate::sync::Heads>) {
         let Some(library) = self.library.upgrade() else { return };
         let Some(heads) = heads.or_else(|| library.heads(&self.id)) else { return };
-        *self.text.lock().unwrap() = Written { text: ed.content.text.clone(), heads, mirror: ed.content.clone() };
+        *self.text.lock().unwrap() = Written { text: ed.content.text.clone(), heads, mirror: ed.content.clone(), unwritten: Default::default() };
     }
 }
 
@@ -710,38 +740,57 @@ impl NoteEditor {
     }
 }
 
+fn number_format(f: &serde_json::Map<String, Json>) -> NumberFormat {
+    let string = |key: &str, or: &str| f.get(key).and_then(Json::as_str).unwrap_or(or).to_string();
+    NumberFormat {
+        style: string("style", "numbers"), punctuation: string("punctuation", "period"), background: f.get("background").and_then(Json::as_bool).unwrap_or(true),
+        background_color: f.get("backgroundColor").and_then(Json::as_i64).map(|v| v as i32),
+    }
+}
+/// A line's style, as numbers are counted from it.
+fn paragraph(c: &Content, k: usize) -> Option<crate::open_note::ParagraphStyle> {
+    use crate::open_note::{NumberingOptions, ParagraphStyle};
+    let style = c.lines[k].style.as_ref()?;
+    let numbering = style.get("start").and_then(Json::as_str).map(|start| NumberingOptions { start: start.into(), format: style.get("format").and_then(Json::as_object).map(number_format) });
+    let ends_lists = c.objects.get(&c.content_start(k)).is_some_and(|o| o.list == "widgets" && o.json.get("kind").and_then(Json::as_str) == Some("end"));
+    Some(ParagraphStyle { location: c.start(k) as u32, style: c.lines[k].name().into(), level: c.lines[k].heading() as u32, numbering, ends_lists })
+}
+fn counted(c: &Content) -> Arc<crate::open_note::OpenNote> {
+    let text: Vec<u16> = c.text.iter().map(|ch| if *ch == 0x2028 { 0x20 } else { *ch }).collect();
+    crate::open_note::OpenNote::new(String::from_utf16_lossy(&text), (0..c.line_count()).filter_map(|k| paragraph(c, k)).collect())
+}
+/// The style of the numbered line starting at `at`, made to carry on from the list above (`on`) or start over: as it does
+/// by itself where that's enough, or told to. None: it isn't a numbered line, or there's nothing to carry on from.
+pub fn continued(ed: &Editor, at: usize, on: bool) -> Option<Note> {
+    let c = &ed.content;
+    let k = c.line_of(at);
+    let mut style = c.lines[k].style.clone().filter(|_| c.lines[k].name() == "numbered")?;
+    style.insert("start".into(), "auto".into());
+    let mut line = paragraph(c, k)?;
+    line.numbering = Some(crate::open_note::NumberingOptions { start: "auto".into(), format: None });
+    let item = counted(c).numbering(Vec::new(), vec![line]).into_iter().find(|n| n.location as usize == c.start(k))?;
+    if on && !item.can_resume { return None; }
+    if item.continues != on { style.insert("start".into(), if on { "resume" } else { "restart" }.into()); }
+    Some(style)
+}
+
 /// What a view draws beside the text, after each change, for a front end in Rust. (Swift and Kotlin ask an `OpenNote` of their own.)
-// shortcut: `core/cxx` works these out for Qt in its own copy, which goes when the Qt app does.
-pub fn structure(ed: &Editor) -> NoteStructure {
-    use crate::open_note::{NumberingOptions, OpenNote, ParagraphStyle, TableCells, WidgetInput};
+/// `shown`: what a chip says, for a heading with one in it.
+pub fn structure(ed: &Editor, shown: &dyn Fn(&Placed) -> String) -> NoteStructure {
+    use crate::open_note::{TableCells, WidgetInput};
     let c = &ed.content;
     let folds = ed.fold_sections();
     let mut out = NoteStructure {
         foldable: ed.foldable_lines().into_iter().map(|k| c.start(k) as u32).collect(),
         folded: folds.iter().map(|f| FoldedLine { location: c.start(f.line) as u32, hidden: f.hidden.into() }).collect(),
-        numbers: Vec::new(), widgets: Vec::new(),
+        numbers: Vec::new(), widgets: Vec::new(), headings: Vec::new(), summed: Vec::new(), summed_inside: Vec::new(),
     };
     let numbered = c.lines.iter().any(|l| l.name() == "numbered");
     let widgets: Vec<WidgetInput> = c.objects.iter().filter(|(_, o)| o.list == "widgets")
         .map(|(at, o)| WidgetInput { location: *at as u32, json: Json::Object(o.json.clone()).to_string(), done_folded: c.lines[c.line_of(*at)].folded }).collect();
     if !numbered && widgets.is_empty() { return out; }
-    let string = |o: &serde_json::Map<String, Json>, key: &str, or: &str| o.get(key).and_then(Json::as_str).unwrap_or(or).to_string();
-    let format = |f: &serde_json::Map<String, Json>| NumberFormat {
-        style: string(f, "style", "numbers"), punctuation: string(f, "punctuation", "period"),
-        background: f.get("background").and_then(Json::as_bool).unwrap_or(true),
-        background_color: f.get("backgroundColor").and_then(Json::as_i64).map(|v| v as i32),
-    };
-    let styles = (0..c.line_count()).filter_map(|k| {
-        let style = c.lines[k].style.as_ref()?;
-        let numbering = style.get("start").and_then(Json::as_str).map(|start| NumberingOptions {
-            start: start.into(), format: style.get("format").and_then(Json::as_object).map(format),
-        });
-        let ends_lists = c.objects.get(&c.content_start(k)).is_some_and(|o| o.list == "widgets" && o.json.get("kind").and_then(Json::as_str) == Some("end"));
-        Some(ParagraphStyle { location: c.start(k) as u32, style: c.lines[k].name().into(), level: c.lines[k].heading() as u32, numbering, ends_lists })
-    }).collect();
-    let text: Vec<u16> = c.text.iter().map(|ch| if *ch == 0x2028 { 0x20 } else { *ch }).collect();
-    let note = OpenNote::new(String::from_utf16_lossy(&text), styles);
-    if numbered { out.numbers = note.numbering(ed.settings.numbered_formats.iter().map(format).collect(), Vec::new()); }
+    let note = counted(c);
+    if numbered { out.numbers = note.numbering(ed.settings.numbered_formats.iter().map(number_format).collect(), Vec::new()); }
     if !widgets.is_empty() {
         let tables = ed.tables().into_iter().filter_map(|at| Some((at, ed.table(at)?))).map(|(at, t)| TableCells {
             location: at as u32,
@@ -751,8 +800,10 @@ pub fn structure(ed: &Editor) -> NoteStructure {
                 .map(move |(c, _)| crate::table_paste::CellSpot { row: r as u32, column: c as u32 })).collect(),
         }).collect();
         let hidden = folds.iter().map(|f| f.hidden.into()).collect();
-        // shortcut: objects' text (for tables of contents) isn't passed yet, as in `core/cxx`.
-        out.widgets = note.widgets(widgets, tables, hidden, Vec::new()).displays;
+        let objects = c.objects.iter().filter(|(at, _)| c.lines[c.line_of(**at)].heading() > 0)
+            .map(|(at, o)| crate::open_note::ObjectText { location: *at as u32, text: shown(o) }).collect();
+        let all = note.widgets(widgets, tables, hidden, objects);
+        (out.widgets, out.headings, out.summed, out.summed_inside) = (all.displays, all.headings, all.highlights, all.table_highlights);
     }
     out
 }
@@ -858,7 +909,7 @@ impl From<EditInput> for Input {
             EditInput::UncheckChecklistDone { at } => Input::Checklist { at: at as usize, op: ChecklistOp::UncheckDone },
             EditInput::SetChecklistDone { at, on } => Input::Checklist { at: at as usize, op: ChecklistOp::SetDone { on } },
             EditInput::DeleteChecklistDone { at } => Input::Checklist { at: at as usize, op: ChecklistOp::DeleteDone },
-            EditInput::PasteRich { note } => Input::PasteRich { note: object(&note).unwrap_or_default() },
+            EditInput::PasteRich { note, plain } => Input::PasteRich { note: object(&note).unwrap_or_default(), plain: plain.and_then(|p| object(&p)) },
             EditInput::PasteNote { note } => Input::PasteNote {
                 note: serde_json::from_str::<Json>(&note).ok().and_then(|j| j.as_object().cloned()).unwrap_or_default(),
             },
@@ -955,7 +1006,7 @@ mod tests {
             "widgets": [{"location": 9, "kind": "sum", "direction": "up"}]}"#;
         let settings = EditSettings { auto_pairs: vec![], smart_quotes: None, tab_types_tab: false, numbered_formats: vec![],
             widget_char: String::new(), widget_aliases: vec![], auto_checklist_widgets: false };
-        let s = structure(&NoteEditor::new(file.into(), settings).unwrap().ed());
+        let s = structure(&NoteEditor::new(file.into(), settings).unwrap().ed(), &|_| String::new());
         assert_eq!(s.foldable, [0]);
         assert_eq!(s.folded, [FoldedLine { location: 0, hidden: TextSpan { location: 2, length: 3 } }]);
         assert_eq!(s.numbers.iter().map(|n| (n.location, n.label.as_str())).collect::<Vec<_>>(), [(0, "1."), (5, "2.")]);

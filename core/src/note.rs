@@ -313,6 +313,10 @@ fn optional_string(mut o: Note, key: &str) -> Option<Note> {
 fn has_int(o: &Note, key: &str) -> bool { o.get(key).is_some_and(|v| v.as_i64().is_some()) }
 fn has_string(o: &Note, key: &str) -> bool { o.get(key).is_some_and(Json::is_string) }
 
+/// Pictures as notes keep them.
+pub fn to_base64(bytes: &[u8]) -> String { use base64::Engine; base64::engine::general_purpose::STANDARD.encode(bytes) }
+pub fn from_base64(text: &str) -> Option<Vec<u8>> { use base64::Engine; base64::engine::general_purpose::STANDARD.decode(text).ok() }
+
 /// A link (`NoteLink`): its icon, when it has one, is base64 PNG data.
 fn normalize_link(link: &Note) -> Option<Note> {
     use base64::Engine;

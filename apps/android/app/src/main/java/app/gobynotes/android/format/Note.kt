@@ -1,5 +1,8 @@
 package app.gobynotes.android.format
 
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+import java.util.UUID
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -15,9 +18,6 @@ import uniffi.goby_core.ParagraphStyle
 import uniffi.goby_core.normalizeNote
 import uniffi.goby_core.readNoteFile
 import uniffi.goby_core.writeNoteFile
-import java.time.Instant
-import java.time.temporal.ChronoUnit
-import java.util.UUID
 
 // Small helpers for reading and building JSON values.
 fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
@@ -132,6 +132,10 @@ class Note private constructor(val json: JsonObject) {
     /** The note changed `at`: only `modifiedAt` is set, which normalizing again wouldn't touch (a long note's costs
      * milliseconds). */
     fun modified(at: Instant = Instant.now()) = Note(JsonObject(json + ("modifiedAt" to json(isoDate(at)))))
+
+    /** The note with the change that made `before` into `after` undone, and whatever else has changed since kept. */
+    fun undoing(before: Note, after: Note): Note = with(*(before.json.keys + after.json.keys)
+        .filter { before.json[it] != after.json[it] }.map { it to before.json[it] }.toTypedArray())
 
     /** The note moved between active, archived and trashed. Only active notes stay starred. */
     fun archived(now: Instant = Instant.now()) =
