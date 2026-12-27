@@ -73,8 +73,8 @@ fn blocks_have_their_looks(g: &Rc<Gfx>) -> Done {
 }
 
 fn size(w: Window, wide: i32, high: i32) -> Done {
-    let h = w.borrow().handle;
-    unsafe { SetWindowPos(h, None, 0, 0, wide, high, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)?; }
+    let (h, s) = { let w = w.borrow(); (w.handle, w.view.scale) };
+    unsafe { SetWindowPos(h, None, 0, 0, (wide as f32 * s) as i32, (high as f32 * s) as i32, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)?; }
     Ok(())
 }
 /// The headings stuck: each one's line, and how far down the note's top it is.
@@ -148,7 +148,7 @@ fn wide_notes_have_a_column(g: &Rc<Gfx>) -> Done {
     yes!(narrow.0 > 500.0 && !narrow.1, "a narrow note is filled: {narrow:?}");
     size(w, 1300, 500)?;
     let wide = column();
-    yes!((wide.0 - 680.0).abs() <= 1.0 && wide.1, "a wide one has a column, and its headings beside it: {wide:?}, {} headings, the column at {}, the page {:?}", w.borrow().view.headings.len(), w.borrow().view.bounds().left, w.borrow().view.page());
+    yes!((wide.0 - 680.0).abs() <= 1.0 && wide.1, "a wide one has a column, and its headings beside it: {wide:?}, {} headings, the column at {}, the page {:?}", w.borrow().view.headings.len(), w.borrow().view.shared.area.get().left, w.borrow().view.page());
     // The table's as wide as the note lets it be, in its middle.
     let (left, right, page) = { let w = w.borrow(); let v = &w.view; let at = *v.ed.content.objects.keys().next().unwrap(); let x = v.table_place(at).unwrap().0; (x, x + v.tables[&at].room(), v.page()) };
     yes!(right - left > 700.0 && ((left - page.left) - (page.right - right)).abs() <= 2.0, "the table's from {left} to {right}, in {} to {}", page.left, page.right);
