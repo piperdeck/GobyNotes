@@ -369,3 +369,4 @@ Hovering a chip shows its address as a tooltip, in tables' cells too.
 - 2026-12-25 — Checklist widgets, in place of smart checklists. See [features/checklist-widget.md](../features/checklist-widget.md).
 - 2026-12-25 — The smart checklists code is gone. See [features/checklist-widget.md](../features/checklist-widget.md).
 - 2026-12-25 — Bugs fixed (a note deleted elsewhere closes its window, late images in All Notes, signing out while connecting), the biggest files split by subject, and `Bugs7Tests`–`Bugs9Tests` named for what they check: `CodeAndTypingTests`, `SeveralCursorsTests`, `EmptyLineTests` (`cross-platform/various/improvements`). See [long/2026-12-25-mac-android-cleanup.md](../long/2026-12-25-mac-android-cleanup.md).
+- 2026-12-26 — Quitting waits for the library's writer (`NotesController.finishSaving`): edits still queued there were lost.

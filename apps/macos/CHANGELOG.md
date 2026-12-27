@@ -9,6 +9,11 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 ## Unreleased
 
+### Bugs
+
+- Typing in a checklist widget could fall behind in a note with many or long lists, and then opening another note froze Goby, for as long as half a minute.
+- Quitting while Goby was still writing what you'd typed could lose the last of it.
+
 ## 0.10.1 - 2026-12-26
 
 ### Bugs

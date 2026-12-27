@@ -370,6 +370,12 @@ public final class NotesController {
         controllers.values.forEach { $0.saveNow() }
     }
 
+    /// Saves everything and waits until it's written, for quitting: the library writes edits on a thread of its own.
+    public func finishSaving() {
+        saveAll()
+        _ = store.library.ids()  // waits for the library's writer
+    }
+
     // MARK: Welcome
 
     private func makeWelcomeNote() -> Note {
