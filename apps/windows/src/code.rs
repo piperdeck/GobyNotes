@@ -93,11 +93,11 @@ impl View {
     }
 
     /// How a line's indented.
-    pub(crate) fn place_of(&self, k: usize) -> (usize, bool, bool, bool) {
+    pub fn place_of(&self, k: usize) -> (usize, bool, bool, bool) {
         let c = &self.ed.content;
         (c.indent(k), c.lines[k].has_marker(), c.lines[k].heading() > 0 && k > 0 && !self.is_cell, self.code.block(k).is_some())
     }
-    pub(crate) fn left(&self, (tabs, marker, _, code): (usize, bool, bool, bool)) -> f32 {
+    pub fn left(&self, (tabs, marker, _, code): (usize, bool, bool, bool)) -> f32 {
         if code { return self.gutter() + tabs as f32 * self.tab(); }
         tabs as f32 * INDENT + if marker { MARKER } else { 0.0 }
     }

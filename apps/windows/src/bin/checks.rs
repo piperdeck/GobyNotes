@@ -65,7 +65,7 @@ fn agree(v: &View) -> Done {
             let r = v.doc.Range2(c.start(k) as i32, c.start(k) as i32)?;
             // The last line a fold hides takes after the folded one.
             let like = v.folds.iter().find(|f| c.line_of(f.1) == k).map_or(k, |f| c.line_of(f.0));
-            same!((r.GetPara()?.GetLeftIndent()? / 0.75).round(), left((c.indent(like), c.lines[like].has_marker(), false)), "line {k}'s indent");
+            same!((r.GetPara()?.GetLeftIndent()? / 0.75).round(), v.left(v.place_of(like)).round(), "line {k}'s indent");
             for (a, b, face) in v.runs(k) {
                 // (Past the end is RichEdit's own last character.)
                 if a >= c.text.len() { continue; }
@@ -1258,7 +1258,7 @@ fn lists_perf(gfx: &Rc<Gfx>, out: &mut Vec<String>) -> Done {
                     let clock = Instant::now();
                     if what == "letter" { v.typed("x")?; } else { if n % 2 == 0 { press(v, VK_RETURN, &NONE)?; } else { press(v, VK_Z, &CTRL)?; } }
                     let typed = clock.elapsed();
-                    unsafe { window::draw(v, &to)?; }
+                    window::draw(v, &to)?;
                     if n >= 20 { times.push((clock.elapsed().as_secs_f64() * 1000.0, typed.as_secs_f64() * 1000.0)); }
                 }
                 times.sort_by(|a, b| a.0.total_cmp(&b.0));
