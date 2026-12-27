@@ -64,4 +64,10 @@ try {
     Check 'its notes stay' ((Hashes "$Trial\notes\docs") -eq $notes)
     Check 'so do the real ones' ((Hashes "$Real\Notes") -eq $before)
     'All passed.'
-} catch { "$_"; exit 1 }
+} catch {
+    "$_"
+    # (Its own copy: there was none before.)
+    Running | Stop-Process -Force
+    if (Test-Path "$Dir\Update.exe") { Start-Process "$Dir\Update.exe" '--uninstall --silent' -Wait }
+    exit 1
+}
