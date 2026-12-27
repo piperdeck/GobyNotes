@@ -4,7 +4,7 @@ Goby Server (called Stickler Server until 2026-12-21) shares its version line wi
 
 ## Unreleased
 
-### Fixes
+### Bugs
 
 - After restoring a backup, notes shared since it was made are no longer removed from the devices of the people they were shared with, and images added since then are sent again. Both need the apps updated too. Notes shared since the backup have to be shared again.
 

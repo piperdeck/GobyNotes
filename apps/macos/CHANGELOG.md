@@ -12,6 +12,11 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 ### Bugs
 
 - When a server was restored from a backup, notes shared with you since the backup were removed from this device, and images added since never went up again. Notes now stay, and images are sent again (the server has to be updated too).
+- Pasted `**bold**`, `*italic*` and `~~strikethrough~~` stayed as they were typed. Now they become formatting.
+
+### Tweaks
+
+- Undo after a paste that was formatted first leaves the plain text you copied, then a second undo takes the paste back.
 
 ## 0.10.2 - 2026-12-27
 
