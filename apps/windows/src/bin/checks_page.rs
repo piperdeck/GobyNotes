@@ -148,7 +148,7 @@ fn wide_notes_have_a_column(g: &Rc<Gfx>) -> Done {
     yes!(narrow.0 > 500.0 && !narrow.1, "a narrow note is filled: {narrow:?}");
     size(w, 1300, 500)?;
     let wide = column();
-    yes!((wide.0 - 680.0).abs() <= 1.0 && wide.1, "a wide one has a column, and its headings beside it: {wide:?}");
+    yes!((wide.0 - 680.0).abs() <= 1.0 && wide.1, "a wide one has a column, and its headings beside it: {wide:?}, {} headings, the column at {}, the page {:?}", w.borrow().view.headings.len(), w.borrow().view.bounds().left, w.borrow().view.page());
     // The table's as wide as the note lets it be, in its middle.
     let (left, right, page) = { let w = w.borrow(); let v = &w.view; let at = *v.ed.content.objects.keys().next().unwrap(); let x = v.table_place(at).unwrap().0; (x, x + v.tables[&at].room(), v.page()) };
     yes!(right - left > 700.0 && ((left - page.left) - (page.right - right)).abs() <= 2.0, "the table's from {left} to {right}, in {} to {}", page.left, page.right);
@@ -166,7 +166,7 @@ fn wide_notes_have_a_column(g: &Rc<Gfx>) -> Done {
 }
 
 fn breaking_out_makes_a_note(g: &Rc<Gfx>) -> Done {
-    let f = Folder::new("break-out", &[json!({"id": A, "formatVersion": 2, "text": "keep one two three", "bold": [{"location": 13, "length": 5}], "color": "blue"})]);
+    let f = Folder::new("break-out", &[json!({"id": A, "formatVersion": 2, "text": "keep one two three", "bold": [[13, 5]], "color": "blue"})]);
     let w = f.open(g, A, false)?;
     w.borrow_mut().command(window::Command::BreakOut)?;
     same!(f.library.ids().len(), 1, "with nothing selected");
@@ -174,7 +174,7 @@ fn breaking_out_makes_a_note(g: &Rc<Gfx>) -> Done {
     w.borrow_mut().command(window::Command::BreakOut)?;
     let id = f.library.ids().into_iter().find(|id| id != A).ok_or("no note was made")?;
     let made: serde_json::Value = serde_json::from_str(&f.library.note(id.clone()).ok_or("it isn't there")?)?;
-    same!((&made["text"], &made["color"], &made["bold"]), (&json!("one\nthree"), &json!("yellow"), &json!([{"location": 4, "length": 5}])), "the new note");
+    same!((&made["text"], &made["color"], &made["bold"]), (&json!("one\nthree"), &json!("yellow"), &json!([[4, 5]])), "the new note");
     let c = w.borrow().view.ed.content.to_note();
     same!((&c["text"], &c["links"][0]["url"]), (&json!("keep  two \u{FFFC}"), &json!(goby_core::link_targets::address(&id, None))), "the one it came from");
     w.borrow_mut().view.undo()?;
@@ -226,7 +226,7 @@ fn text_is_dragged(g: &Rc<Gfx>) -> Done {
     one.borrow_mut().view.moved(from.0 + 20.0, from.1, &NONE)?;
     same!(one.borrow_mut().view.ask.take(), Some(window::Ask::Drag), "dragged");
     // Within the note, it moves, in one step.
-    let data = |all: &str| -> IDataObject { Carried(goby_win32::clip::formats(Some(&json!({"text": all, "bold": [{"location": 0, "length": 3}]}).to_string()), None, all, vec![])).into() };
+    let data = |all: &str| -> IDataObject { Carried(goby_win32::clip::formats(Some(&json!({"text": all, "bold": [[0, 3]]}).to_string()), None, all, vec![])).into() };
     let handle = one.borrow().handle;
     let (x, y) = place(one, 8);
     let went = drag::as_if_dragged(handle, || drag::dropped(&mut one.borrow_mut(), &data("one "), x, y, false));
@@ -237,7 +237,7 @@ fn text_is_dragged(g: &Rc<Gfx>) -> Done {
     let (x, y) = place(two, 6);
     let went = drag::as_if_dragged(handle, || drag::dropped(&mut two.borrow_mut(), &data("one "), x, y, false));
     same!((went.0?, went.1, text(two).as_str()), (DROPEFFECT_MOVE, true, "other one note"), "into another note");
-    same!(two.borrow().view.ed.content.to_note()["bold"], json!([{"location": 6, "length": 3}]), "with its formatting");
+    same!(two.borrow().view.ed.content.to_note()["bold"], json!([[6, 3]]), "with its formatting");
     let went = drag::as_if_dragged(handle, || drag::dropped(&mut two.borrow_mut(), &data("one "), x, y, true));
     same!((went.0?, went.1), (DROPEFFECT_COPY, false), "a copy");
     same!(drag::over(&mut two.borrow_mut(), None, x, y, false), DROPEFFECT_NONE, "nothing it takes");
