@@ -1,7 +1,7 @@
 //! Goby as a program: one running copy for each notes folder, its icon by the clock, and what outlives its windows.
 use crate::files::Files;
 use crate::home::{self, Home};
-use crate::{places, sync, window};
+use crate::{places, sync, updates, window};
 use goby_core::display::LinkTarget;
 use goby_core::library::NoteLibrary;
 use std::cell::{Cell, RefCell};
@@ -23,6 +23,8 @@ const KEEP: usize = 0x4B1;
 const PURGE: usize = 0x4B2;
 /// Something was copied: written into `:paste`s once whoever copied it has let go of the clipboard.
 const COPIED: usize = 0x4B3;
+/// A day has gone by: a new version is looked for.
+const LOOK: usize = 0x4B4;
 const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 
 pub struct App {
@@ -108,6 +110,8 @@ impl App {
             AddClipboardFormatListener(handle)?;
             SetTimer(Some(handle), KEEP, 2000, None);
             SetTimer(Some(handle), PURGE, 3_600_000, None);
+            SetTimer(Some(handle), LOOK, 86_400_000, None);
+            updates::look(handle, false);
             Ok(app)
         }
     }
@@ -180,6 +184,8 @@ impl App {
             "pastes" => self.count_pastes(),
             share if share.starts_with("share ") => home::share(self.home, &share[6..]),
             "quit" => self.quit(),
+            // (Put in by `main`, once everything's written.)
+            "update" => { updates::GOING_IN.store(true, std::sync::atomic::Ordering::SeqCst); self.quit(); if !self.home.borrow().leaving { updates::GOING_IN.store(false, std::sync::atomic::Ordering::SeqCst); } }
             file if Path::new(file).is_file() => {
                 let read = std::fs::read_to_string(file).ok().and_then(|n| Some((serde_json::from_str::<serde_json::Value>(&n).ok()?["id"].as_str()?.to_uppercase(), n)));
                 let Some((id, note)) = read else { return tell(&format!("{file} isn't a note.")) };
@@ -206,6 +212,8 @@ impl App {
                 AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
             }
             for (n, name) in [(1, w!("All Notes")), (2, w!("New Note")), (4, w!("Settings"))] { AppendMenuW(menu, MF_STRING, n, name)?; }
+            let ready = updates::waiting().is_some();
+            if updates::is_installed() { AppendMenuW(menu, MF_STRING, 7, if ready { w!("Restart to Update Goby") } else { w!("Check for Updates…") })?; }
             AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
             AppendMenuW(menu, MF_STRING, 3, w!("Quit Goby"))?;
             // (In front, or a click elsewhere doesn't close it.)
@@ -213,6 +221,7 @@ impl App {
             let picked = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, None, self.handle, None).0;
             let _ = DestroyMenu(menu);
             match picked { 1 => self.open(""), 2 => self.open("new"), 4 => self.open("settings"), 3 => self.quit(),
+                7 => if ready { self.open("update") } else { updates::look(self.handle, true) },
                 5 => for w in pasting { let h = w.borrow().handle; if IsIconic(h).as_bool() { let _ = ShowWindow(h, SW_RESTORE); } let _ = SetForegroundWindow(h); },
                 6 => for w in pasting { let mut w = w.borrow_mut(); w.view.delete_paste_widgets()?; w.redraw(); PostMessageW(Some(w.handle), WM_NULL, WPARAM(0), LPARAM(0))?; },
                 _ => {}
@@ -274,6 +283,8 @@ extern "system" fn procedure(handle: HWND, message: u32, w: WPARAM, l: LPARAM) -
             WM_TIMER if w.0 == KEEP => { app.keep(); home::arrived(app.home); }
             WM_CLIPBOARDUPDATE => if app.pastes.get() > 0 { app.looked.set(0); SetTimer(Some(handle), COPIED, 120, None); },
             WM_TIMER if w.0 == COPIED => { let _ = KillTimer(Some(handle), COPIED); app.write_copied(); }
+            updates::LOOKED => if updates::say() { app.open("update"); },
+            WM_TIMER if w.0 == LOOK => updates::look(handle, false),
             WM_TIMER if w.0 == PURGE => app.home.borrow_mut().purge(),
             WM_CLOSE => app.quit(),
             // Windows ends the program once this returns.

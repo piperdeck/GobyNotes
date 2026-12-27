@@ -16,6 +16,7 @@ path = "src/main.rs"
 [dependencies]
 goby-core = { path = "../../core" }
 serde_json = "1"
+velopack = "1.2.161"
 webview2-com = "0.39.1"
 windows-core = "0.62.2"
 windows-numerics = "0.3.1"

@@ -43,5 +43,6 @@ pub mod sync_form;
 pub mod syntax;
 pub mod table;
 pub mod theme;
+pub mod updates;
 pub mod view;
 pub mod window;

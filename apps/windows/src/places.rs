@@ -86,5 +86,15 @@ pub fn start_with_windows(on: bool) {
     }
 }
 
+/// Goby's being uninstalled: Windows no longer starts it, if this is the copy it starts.
+pub fn forget_start() {
+    let Ok(exe) = std::env::current_exe() else { return };
+    let (mut text, mut size) = ([0u16; 1024], 2048);
+    unsafe {
+        if RegGetValueW(HKEY_CURRENT_USER, RUN, w!("Goby"), RRF_RT_REG_SZ, None, Some(text.as_mut_ptr() as _), Some(&mut size)) != ERROR_SUCCESS || !String::from_utf16_lossy(&text).contains(&*exe.to_string_lossy()) { return; }
+        for key in [RUN, ALLOWED] { let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, key, w!("Goby")); }
+    }
+}
+
 /// Everything the checks kept. Never the app's own.
 pub fn forget_everything() { if app() != r"Software\Goby" { unsafe { let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(app())); } } }

@@ -21,6 +21,8 @@ Install Git.Git
 Install Rustlang.Rustup
 # clang: `ring` (the core's TLS) builds its ARM64 assembly with it; Visual Studio's own LLVM folder has no compiler.
 Install LLVM.LLVM
+# Only for vpk, which makes the installer; Goby itself doesn't use .NET.
+Install Microsoft.DotNet.SDK.10
 # C++ for ARM64 and x64, with the Windows SDK (in the recommended set).
 Install Microsoft.VisualStudio.2022.BuildTools @('--override',
     '--quiet --wait --norestart --nocache --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended --add Microsoft.VisualStudio.Component.VC.Tools.ARM64 --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64')
@@ -37,5 +39,15 @@ if (-not (Test-Path "$Clone\.git")) {
     New-Item -ItemType Directory -Force (Split-Path $Clone) | Out-Null
     git clone $Origin $Clone
     if ($LASTEXITCODE -ne 0) { throw "couldn't clone $Origin" }
+}
+
+# vpk makes the installer and updates (scripts\pack.cmd). The same version as the `velopack` crate in Cargo.toml.
+$Vpk = '1.2.161'
+$Tools = "$Clone\apps\windows\build\tools"
+if (-not (Test-Path "$Tools\vpk.exe")) {
+    Write-Host '== vpk'
+    $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+    & 'C:\Program Files\dotnet\dotnet.exe' tool install vpk --version $Vpk --tool-path $Tools
+    if ($LASTEXITCODE -ne 0) { throw "couldn't install vpk ($LASTEXITCODE)" }
 }
 Write-Host 'Done.'
