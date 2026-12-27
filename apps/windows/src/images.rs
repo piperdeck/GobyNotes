@@ -62,7 +62,8 @@ struct Known {
     /// The same, as each window's target draws them.
     drawn: Vec<(ID2D1RenderTarget, Key, usize, ID2D1Bitmap)>,
 }
-thread_local! { static KNOWN: RefCell<Known> = RefCell::default(); }
+// (Never dropped: Direct2D's pictures can't be let go of while the program ends, and Windows takes it all back.)
+thread_local! { static KNOWN: std::mem::ManuallyDrop<RefCell<Known>> = Default::default(); }
 
 /// An image, decoded so its longer side is about this many pixels.
 type Key = (String, u32);
