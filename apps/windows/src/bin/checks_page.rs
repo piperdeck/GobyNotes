@@ -161,7 +161,7 @@ fn wide_notes_have_a_column(g: &Rc<Gfx>) -> Done {
     yes!(w.borrow().kept.no_contents && !column().1, "hidden in this note");
     prefs::set("readerLayout", json!(false));
     size(w, 1301, 500)?;
-    yes!(column().0 > 1200.0, "turned off: {:?}", column());
+    yes!({ let p = w.borrow().view.page(); (column().0 - (p.right - p.left)).abs() < 40.0 && column().0 > 900.0 }, "turned off: {:?}", column());
     Ok(())
 }
 
@@ -246,8 +246,9 @@ fn text_is_dragged(g: &Rc<Gfx>) -> Done {
     yes!(two.borrow().view.dropping.is_some_and(|p| p.line.is_some()), "goes between lines");
     // Never into a note that's only to look at: what's dragged would be taken from where it was, and lost.
     two.borrow_mut().view.read_only = true;
+    let before = text(two);
     let went = drag::as_if_dragged(handle, || drag::dropped(&mut two.borrow_mut(), &data("one "), x, y, false));
-    same!((went.0?, went.1, text(two).contains("one one")), (DROPEFFECT_NONE, false, false), "into a note to look at");
+    same!((went.0?, went.1, text(two)), (DROPEFFECT_NONE, false, before), "into a note to look at");
     yes!(two.borrow().view.breaks_out().is_none(), "nor does it break out");
     Ok(())
 }

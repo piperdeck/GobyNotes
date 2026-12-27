@@ -683,7 +683,8 @@ impl NoteWindow {
         for (key, value) in note { if key == "text" || !made.contains_key(&key) { made.insert(key, value); } }
         // (Before it's taken from here, so it's always somewhere.)
         if !library.save(serde_json::Value::Object(made).to_string()) { return Err(Error::new(E_FAIL, "the new note wasn't saved")); }
-        let link = serde_json::json!({ "url": goby_core::link_targets::address(&id, None) }).as_object().unwrap().clone();
+        // (A link with no `title` at all isn't one, and goes when it's saved; an empty one shows the note's own.)
+        let link = serde_json::json!({ "url": goby_core::link_targets::address(&id, None), "title": "" }).as_object().unwrap().clone();
         self.view.act(Input::BreakOut { link })?;
         crate::app::please(&id);
         Ok(())
