@@ -337,7 +337,12 @@ pub struct Bound {
     id: String,
     /// Kept by the library's writer thread, which writes the edits in turn (`NoteLibrary::enqueue`).
     text: Arc<Mutex<Written>>,
+    /// The last job handed to the writer thread, by number, and the edits it's to write: none once it's started.
+    waiting: Mutex<(u64, Waiting)>,
 }
+
+/// Edits to write, in order, each with the editor's content after it if it changed other than by changes.
+type Waiting = Arc<Mutex<Option<Vec<(super::Journal, Option<Content>)>>>>;
 
 /// What the writer thread knows of a library's editor.
 struct Written {
@@ -346,6 +351,9 @@ struct Written {
     heads: crate::sync::Heads,
     /// The editor's content, kept up by making its changes to it here, so the keystroke needn't copy the note.
     mirror: Content,
+    /// What's been done to `text` since that isn't in the documents: only an edit that couldn't be written, for the
+    /// next to write with its own.
+    unwritten: super::Journal,
 }
 
 impl Bound {
@@ -356,8 +364,8 @@ impl Bound {
         let editor = Editor::new(Content::from_note(note), settings);
         library.opened(&id);
         let heads = library.heads(&id).unwrap_or_default();
-        let text = Arc::new(Mutex::new(Written { text: editor.content.text.clone(), heads, mirror: editor.content.clone() }));
-        let bound = Bound { library: Arc::downgrade(library), id, text };
+        let text = Arc::new(Mutex::new(Written { text: editor.content.text.clone(), heads, mirror: editor.content.clone(), unwritten: Default::default() }));
+        let bound = Bound { library: Arc::downgrade(library), id, text, waiting: Default::default() };
         Ok((editor, bound))
     }
 
@@ -373,24 +381,40 @@ impl Bound {
     }
 
     /// What the call did, handed to the library's writer thread: the keystroke doesn't wait for Automerge, or copy
-    /// the note (unless it changed other than by changes, which is rare).
+    /// the note (unless it changed other than by changes, which is rare). Edits made while the writer is busy are
+    /// written together, so it can't fall behind the typing: what's waiting is lost if the app is killed, and opening
+    /// a note waits for it.
     pub fn write(&self, ed: &mut Editor) {
         let journal = ed.take_journal();
         if !journal.changed { return; }
         let Some(library) = self.library.upgrade() else { return };
         let whole = (journal.whole || journal.changes.is_empty()).then(|| ed.content.clone());
         let (state, id, weak) = (self.text.clone(), self.id.clone(), self.library.clone());
-        library.enqueue(Box::new(move || {
+        let mut waiting = self.waiting.lock().unwrap();
+        // With the job before still waiting and nothing after it (a save has to stay between the edits around it).
+        if waiting.0 == library.last_job() && let Some(edits) = waiting.1.lock().unwrap().as_mut() {
+            edits.push((journal, whole));
+            return;
+        }
+        let edits: Waiting = Arc::new(Mutex::new(Some(vec![(journal, whole)])));
+        waiting.1 = edits.clone();
+        waiting.0 = library.enqueue(Box::new(move || {
+            let edits = edits.lock().unwrap().take().unwrap_or_default();
             let Some(library) = weak.upgrade() else { return };
             let mut w = state.lock().unwrap();
-            match whole {
-                Some(content) => w.mirror = content,
-                None => for c in &journal.changes { w.mirror.apply(c); },
+            for (journal, whole) in edits {
+                match whole {
+                    Some(content) => w.mirror = content,
+                    None => for c in &journal.changes { w.mirror.apply(c); },
+                }
+                w.unwritten.changes.extend(journal.changes);
+                w.unwritten.whole |= journal.whole;
             }
             let edited = w.mirror.to_note();
-            if let Some(heads) = library.write_edit(&id, &w.text, &w.heads, &journal, edited) {
+            if let Some(heads) = library.write_edit(&id, &w.text, &w.heads, &w.unwritten, edited) {
                 w.text = w.mirror.text.clone();
                 w.heads = heads;
+                w.unwritten = Default::default();
             }
         }));
     }
@@ -405,7 +429,7 @@ impl Bound {
     pub fn caught_up(&self, ed: &Editor, heads: Option<crate::sync::Heads>) {
         let Some(library) = self.library.upgrade() else { return };
         let Some(heads) = heads.or_else(|| library.heads(&self.id)) else { return };
-        *self.text.lock().unwrap() = Written { text: ed.content.text.clone(), heads, mirror: ed.content.clone() };
+        *self.text.lock().unwrap() = Written { text: ed.content.text.clone(), heads, mirror: ed.content.clone(), unwritten: Default::default() };
     }
 }
 
