@@ -15,7 +15,7 @@
 
 ## Chosen without asking
 
-- PDFs by Edge itself, not WebView2 (decision 16 recommended that). Kept for now; still open (Piper, 2026-12-27).
+- PDFs by Edge itself, not WebView2 (decision 16 recommended that). Piper has since chosen WebView2 (2026-12-27); Edge stays until that's built.
 - Devices and Change Password open in place in Settings, rather than in windows of their own. **Confirmed** (Piper, 2026-12-27).
 
 The username is remembered after signing out, and filled in once the server's found (Piper, 2026-12-27); never the password.
