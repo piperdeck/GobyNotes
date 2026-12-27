@@ -4,6 +4,8 @@ Goby for Android (called Stickler until 2026-12-21) shares its version line with
 
 ## Unreleased
 
+## 0.10.2 - 2026-12-27
+
 ### Bugs
 
 - Typing in a checklist widget could fall behind in a note with many or long lists, and then opening another note froze Goby, for as long as half a minute.
