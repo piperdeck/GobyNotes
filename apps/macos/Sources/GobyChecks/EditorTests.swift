@@ -769,6 +769,27 @@ struct PasteTests {
         expect(pb.string(forType: .string) == "book")
     }
 
+    func undoingAPasteGivesItsPlainTextFirst() {
+        let markdown = "**one** and [two](https://example.com)"
+        let e = Editor()
+        e.event { e.view.insertPasted(NSMutableAttributedString(string: markdown), isPlain: true) }
+        expect(e.text == "one and \u{FFFC}")
+        expect(e.undo.undoActionName == "Paste Formatting")
+        e.undo.undo()
+        expect(e.text == markdown)
+        expect(e.undo.undoActionName == "Paste")
+        e.undo.undo()
+        expect(e.text == "")
+        e.undo.redo()
+        e.undo.redo()
+        expect(e.text == "one and \u{FFFC}")
+        // Text with nothing to format is one step.
+        let f = Editor()
+        f.event { f.view.insertPasted(NSMutableAttributedString(string: "one"), isPlain: true) }
+        f.undo.undo()
+        expect(f.text == "")
+    }
+
     func copyRoundTripsBold() throws {
         let e = Editor()
         e.type("hello")

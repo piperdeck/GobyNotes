@@ -487,7 +487,7 @@ extension NoteTextView {
                 incoming.addAttribute(key, value: true, range: range)
             }
         }
-        insertPasted(incoming, isNote: type == NoteDocument.noteFragmentType)
+        insertPasted(incoming, isNote: type == NoteDocument.noteFragmentType, isPlain: type == .string)
         return true
     }
 }

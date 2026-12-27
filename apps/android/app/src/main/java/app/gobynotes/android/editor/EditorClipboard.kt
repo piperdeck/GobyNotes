@@ -66,7 +66,7 @@ internal fun NoteEditText.pasteClip(clip: ClipData, plain: Boolean) {
         val pastedText = Paste.sanitize((0 until clip.itemCount).joinToString("\n") { clip.getItemAt(it).coerceToText(context).toString() })
         if ('\t' in pastedText && onPasteGrid?.invoke(pastedText) == true) return
         val html = if (plain) null else (0 until clip.itemCount).firstNotNullOfOrNull { clip.getItemAt(it).htmlText }
-        if (html != null) perform(EditInput.PasteRich(NoteContent.note(Note.new(), NoteContent.spannable(fromHtml(html), highlightColor)).encode()))
+        if (html != null) perform(EditInput.PasteRich(NoteContent.note(Note.new(), NoteContent.spannable(fromHtml(html), highlightColor)).encode(), null))
         else perform(EditInput.Paste(pastedText, plain))
     } ?: return
     // Pasted addresses get their pages' titles and icons.

@@ -2297,7 +2297,7 @@ final class TableCellEditor: NSTextView {
         case .cells(let cells)?: table?.perform(.pasteNote(note: NoteTextView.noteJSON(TableAttachment.string(for: TableBlock(cells), attributes: [:]))), name: "Paste", alone: true)
         case .text(let text, let isNote, _)?:
             let json = NoteTextView.noteJSON(text)
-            table?.perform(isNote ? .pasteNote(note: json) : .pasteRich(note: json), name: "Paste", alone: true)
+            table?.perform(isNote ? .pasteNote(note: json) : .pasteRich(note: json, plain: nil), name: "Paste", alone: true)
         }
         return true
     }

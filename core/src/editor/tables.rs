@@ -409,6 +409,19 @@ impl Editor {
     /// where the cursors go. A run of typing or of deleting is one undo step (with one cursor, everything until
     /// `break_run` is, as with `SetCell`), and undo puts the cursors back.
     pub fn input_at_cells(&mut self, many: &mut CellCursors, input: Input, cursors: &[CellCursor], selection: &[Span]) -> (Edit, Vec<CellCursor>) {
+        let plain = self.with_plain_paste(&input).map(|(mut ed, input)| {
+            let mut many = CellCursors { at: many.at, cells: many.cells.clone(), editor: many.editor.plain_paster() };
+            ed.input_at_cells(&mut many, input, cursors, selection);
+            ed
+        });
+        // (The paste is steps of its own, so the last one is all of it.)
+        if plain.is_some() { self.break_run(); }
+        let done = self.do_input_at_cells(many, input, cursors, selection);
+        if let Some(plain) = plain && !done.0.changes.is_empty() { self.split_paste(plain); }
+        done
+    }
+
+    fn do_input_at_cells(&mut self, many: &mut CellCursors, input: Input, cursors: &[CellCursor], selection: &[Span]) -> (Edit, Vec<CellCursor>) {
         let steps = many.editor.undo.len();
         let (input, at, rest) = match self.lines_past(&input, cursors) {
             Some((input, at, rest)) => (input, at, Some(rest)),
@@ -446,7 +459,7 @@ impl Editor {
                 if !plain && self.imported(text).has_line_objects() { return None; }
                 (Content::plain(&text.replace("\r\n", "\n").replace('\r', "\n")), !plain)
             }
-            Input::PasteNote { note } | Input::PasteRich { note } => {
+            Input::PasteNote { note } | Input::PasteRich { note, .. } => {
                 let c = Content::from_note(note.clone());
                 let c = lone_table(&c).map_or(c, |t| super::cursors::joined(t.cells.iter().flatten().map(Cell::content).collect()));
                 let rich = matches!(input, Input::PasteRich { .. });
@@ -464,7 +477,7 @@ impl Editor {
         let input = match input {
             Input::Paste { plain, .. } => Input::Paste { text: String::from_utf16_lossy(&first.text), plain: *plain },
             Input::PasteNote { .. } => Input::PasteNote { note: first.to_note() },
-            _ => Input::PasteRich { note: first.to_note() },
+            _ => Input::PasteRich { note: first.to_note(), plain: None },
         };
         let rest = c.part(Span::new(c.start(at.len()), c.end(lines - 1) - c.start(at.len())));
         let tabs = !matches!(input, Input::PasteNote { .. });
@@ -487,6 +500,7 @@ impl Editor {
     /// A line of text from another app, with its formatting, as it goes into a cell: `Cell::read` for text that has some.
     fn rich_cell(&self, mut c: Content) -> Cell {
         for ch in &mut c.text { if *ch == super::content::TAB { *ch = ' ' as u16; } }
+        if self.pastes_plain { return Cell::of(&c); }
         let text = String::from_utf16_lossy(&c.text);
         let text = text.strip_prefix("- ").unwrap_or(&text);
         let checked = if text.starts_with("[ ] ") { Some(false) } else if text.starts_with("[x] ") || text.starts_with("[X] ") { Some(true) } else { None };
