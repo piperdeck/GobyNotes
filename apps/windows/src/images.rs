@@ -63,7 +63,7 @@ struct Known {
     drawn: Vec<(ID2D1RenderTarget, Key, usize, ID2D1Bitmap)>,
 }
 // (Never dropped: Direct2D's pictures can't be let go of while the program ends, and Windows takes it all back.)
-thread_local! { static KNOWN: std::mem::ManuallyDrop<RefCell<Known>> = Default::default(); }
+thread_local! { static KNOWN: RefCell<std::mem::ManuallyDrop<Known>> = RefCell::default(); }
 
 /// An image, decoded so its longer side is about this many pixels.
 type Key = (String, u32);
@@ -76,7 +76,7 @@ impl Decoded { fn bytes(&self) -> usize { self.frames.iter().map(|f| f.1.len()).
 static MADE: Mutex<Vec<(Key, Option<Decoded>)>> = Mutex::new(vec![]);
 
 /// Where images are kept: `Images` in the notes' folder.
-pub fn know(files: Arc<dyn LibraryHost>, notes: &std::path::Path) { KNOWN.with_borrow_mut(|k| *k = Known { files: Some((files, notes.join("Images"))), ..Known::default() }); }
+pub fn know(files: Arc<dyn LibraryHost>, notes: &std::path::Path) { KNOWN.with_borrow_mut(|k| **k = Known { files: Some((files, notes.join("Images"))), ..Known::default() }); }
 fn files() -> Option<(Arc<dyn LibraryHost>, PathBuf)> { KNOWN.with_borrow(|k| k.files.clone()) }
 pub fn path(file: &str) -> Option<PathBuf> { files().filter(|_| is_name(file)).map(|f| f.1.join(file)) }
 pub fn read(file: &str) -> Option<Vec<u8>> { if !path(file)?.is_file() { return None; } files()?.0.load(key(file)) }

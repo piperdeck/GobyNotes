@@ -236,6 +236,7 @@ fn shots(g: &Rc<Gfx>, dir: &str) -> Done {
 
 /// What a `:paste` writes when it's pictures that were copied, and where a screen reader finds one.
 fn paste_widgets_write_images(g: &Rc<Gfx>) -> Done {
+    let _f = Folder::new("image-paste", &[]);
     let file = images::add(g, &bmp(40, 20)).ok_or("not added")?;
     let w = note(json!({"text": "x\n\u{FFFC}", "widgets": [{"location": 2, "kind": "paste"}]}), g, false)?;
     let item = goby_win32::clip::Held::default().item(|| vec![file.clone(), file.clone()]).ok_or("nothing to write")?;
