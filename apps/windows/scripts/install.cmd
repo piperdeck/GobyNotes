@@ -16,7 +16,7 @@ rem Links to notes open in it, from other programs too; `stickler:` is what they
 for %%S in (goby stickler) do (
   reg add "HKCU\Software\Classes\%%S" /ve /d "URL:Goby note" /f >nul || exit /b 1
   reg add "HKCU\Software\Classes\%%S" /v "URL Protocol" /d "" /f >nul || exit /b 1
-  reg add "HKCU\Software\Classes\%%S\shell\open\command" /ve /d "\"%APP%\Goby.exe\" \"%%%%1\"" /f >nul || exit /b 1
+  reg add "HKCU\Software\Classes\%%S\shell\open\command" /ve /d "\"%APP%\Goby.exe\" \"%%1\"" /f >nul || exit /b 1
 )
 call :task || exit /b 1
 echo Installed in %APP% and started.
