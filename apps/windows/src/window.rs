@@ -31,7 +31,6 @@ use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::System::Com::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::System::Diagnostics::Debug::MessageBeep;
@@ -641,7 +640,7 @@ impl NoteWindow {
         let (w, h) = self.size();
         if let Some(t) = &self.target { unsafe { if t.Resize(&D2D_SIZE_U { width: w as u32, height: h as u32 }).is_err() { self.forget_target(); } } }
         self.view.reader.hidden = self.kept.no_contents;
-        self.view.place_in(text_area(w, h, self.scale))?;
+        self.view.lay_out_in(text_area(w, h, self.scale))?;
         if let Some(link) = &self.link { link.place(self.link_area())?; }
         self.redraw();
         Ok(())

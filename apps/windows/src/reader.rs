@@ -35,7 +35,7 @@ impl View {
     /// All the note's room, some of which may be margins.
     pub fn page(&self) -> D2D_RECT_F { let b = self.bounds(); self.reader.page.map_or(b, |p| rect(p.left, b.top, p.right, b.bottom)) }
     /// Puts it in a window's room, as the settings have it.
-    pub fn place_in(&mut self, area: RECT) -> Result<()> {
+    pub fn lay_out_in(&mut self, area: RECT) -> Result<()> {
         let was = self.page();
         let (on, s) = (prefs::on("readerLayout"), self.scale);
         self.reader.page = on.then(|| rect(area.left as f32 / s, 0.0, area.right as f32 / s, 0.0));

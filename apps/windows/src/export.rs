@@ -152,7 +152,7 @@ fn web_print(page: &Path, made: &Path, folder: &Path) -> Done {
         let (tell, told) = channel();
         let started = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |r, e| { let _ = tell.send(r.map(|_| e)); Ok(()) }));
         let missing = |e: Error| -> Box<dyn std::error::Error> { if e.code() == ERROR_FILE_NOT_FOUND.to_hresult() { "Making a PDF needs Microsoft Edge WebView2, which isn't installed.".into() } else { e.into() } };
-        CreateCoreWebView2EnvironmentWithOptions(PCWSTR::null(), &HSTRING::from(folder.join("webview")), None, &started).map_err(missing)?;
+        CreateCoreWebView2EnvironmentWithOptions(PCWSTR::null(), &HSTRING::from(folder.join("webview").as_path()), None, &started).map_err(missing)?;
         let web = answer(&told, until)?.map_err(missing)?.ok_or("WebView2 didn't start.")?;
 
         let (tell, told) = channel();

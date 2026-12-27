@@ -1,6 +1,6 @@
 //! Fonts, colours and Direct2D: what a note and its tables' cells share.
 pub use crate::theme::Contrast;
-use crate::stamps::{days, now, stamp};
+pub use crate::stamps::{days, now, stamp};
 use crate::prefs;
 use crate::syntax::{self, Kind};
 use goby_core::editor::content::Placed;

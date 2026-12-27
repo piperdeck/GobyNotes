@@ -178,7 +178,7 @@ impl View {
 
     pub fn send(&self, message: u32, w: usize, l: isize) -> (bool, LRESULT) { crate::host::send(&self.services, message, w, l) }
 
-    fn range(&self, a: usize, b: usize) -> Result<ITextRange2> { unsafe { self.doc.Range2(a as i32, b as i32) } }
+    pub(crate) fn range(&self, a: usize, b: usize) -> Result<ITextRange2> { unsafe { self.doc.Range2(a as i32, b as i32) } }
 
     /// RichEdit's text, as the core has it. (RichEdit ends with a `\r` of its own.)
     pub fn text(&self) -> Result<Vec<u16>> {
@@ -1228,10 +1228,10 @@ impl View {
             }
         }
         if !self.is_cell {
-            let (at, all, page) = self.scrolled();
-            if all > page && page > 0.0 {
+            let (at, all, seen) = self.scrolled();
+            if all > seen && seen > 0.0 {
                 let h = b.bottom - b.top;
-                pen.fill(rect(page.right + 9.0, b.top + h * at / all, page.right + 11.0, b.top + h * (at + page) / all), faint);
+                pen.fill(rect(page.right + 9.0, b.top + h * at / all, page.right + 11.0, b.top + h * (at + seen) / all), faint);
             }
         }
         pen.points(false);
