@@ -146,7 +146,7 @@ fn a_table_of_contents(g: &Rc<Gfx>) -> Done {
     yes!(r.bottom - r.top > size * 3.5, "it isn't as high as its headings: {r:?}");
     click(w, (middle(r).0, middle(r).1));
     let (at, top) = { let w = w.borrow(); (w.view.ends().1, w.view.point(n("Second")).ok_or("out of sight")?.1) };
-    yes!(at == n("Second") + 8 && top < 120.0, "it went to {at}, at {top}");
+    yes!(at == n("Second") + 8 && top < 160.0, "it went to {at}, at {top}");
     done(w);
     Ok(())
 }

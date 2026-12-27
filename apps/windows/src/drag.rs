@@ -49,9 +49,11 @@ impl View {
     pub(crate) fn held_up(&mut self, x: f32, y: f32, m: &Mods) -> Result<()> {
         // (An image stays selected.)
         if self.selected().length == 1 && self.is_image_at(self.selected().location) { return Ok(()); }
-        let at = self.ends().1;
-        self.set_cursors(&[(at, at)])?;
+        let was = self.ends();
+        self.set_cursors(&[(was.1, was.1)])?;
         self.down(x, y, 1, m)?;
+        // (A number in math that was selected gets the caret, rather than being selected again.)
+        if let Press::Text { before, .. } = &mut self.press { *before = was; }
         self.up(x, y, m)
     }
 

@@ -115,7 +115,8 @@ fn headings_stick(g: &Rc<Gfx>) -> Done {
     to(15, 0.0);
     let (was, page) = { let _ = stuck(w); let w = w.borrow(); (w.view.ends(), w.view.page()) };
     click(w, (page.left + 30.0, page.top + 8.0));
-    same!((w.borrow().view.ends(), stuck(w)), (was, two.clone()), "a click on it");
+    let now = w.borrow().view.ends();
+    same!((now, stuck(w)), (was, two.clone()), "a click on it");
     click(w, (page.left - 9.0, page.top + two[1].1 as f32 + 8.0));
     let y = { let w = w.borrow(); let v = &w.view; (v.ed.content.lines[10].folded, v.top(v.ed.content.start(10)).unwrap() - v.page().top) };
     yes!(y.0 && (y.1 - two[1].1 as f32).abs() <= 8.0, "folded in place: {y:?}, was at {}", two[1].1);
