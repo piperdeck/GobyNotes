@@ -6,7 +6,7 @@ use goby_core::ffi::{Server, SyncClient, start_sync};
 use goby_core::library::{LibraryHost, NoteLibrary};
 use goby_core::session::{SyncEvent, SyncStatus, TextRange};
 use goby_win32::draw::{Gfx, save};
-use goby_win32::form::{Form, Row, Spot, Value};
+use goby_win32::form::{Control, Form, Row, Spot, Value};
 use goby_win32::sync::{self, wait};
 use goby_win32::{files::Files, home::{self, Home}, places, prefs, settings, share, sync_form, window};
 use serde_json::{Value as Json, json};
@@ -208,6 +208,13 @@ fn notes_sync_and_are_shared(g: &Rc<Gfx>) -> Done {
     sync::sign_out();
     until(home, "Sam's note goes", || library.note(THEIRS.into()).is_none())?;
     same!((text(&library, MINE).as_str(), sync::with(|s| s.account.is_none()), places::text("Account").unwrap_or_default().as_str()), ("mine again", true, ""), "what's left");
+    // The username's there for the next time, and nothing else.
+    sync_form::act("address", Value::Text(get(&s, "base").into()), none, g);
+    sync_form::act("connect", Value::Pressed, none, g);
+    until(home, "the server's found again", || has(&sync_form::rows(), "sync sign in"))?;
+    let typed = |id: &str| sync_form::rows().into_iter().flat_map(|r| r.parts).find(|p| p.id == id).and_then(|p| match p.control { Control::Text(t) => Some(t.text), _ => None });
+    same!((typed("sync username").as_deref(), typed("sync password").as_deref()), (Some("piper"), Some("")), "the form after signing out");
+    sync_form::closed();
     library.ids();
     let _ = std::fs::remove_dir_all(&folder);
     Ok(())

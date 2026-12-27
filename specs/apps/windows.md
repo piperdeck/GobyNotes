@@ -62,7 +62,7 @@ Grouped by when they're needed, and numbered so the sections below can refer to 
 
 ### Pieces the Mac gets from macOS
 
-16. **PDF and HTML export.** The Mac prints HTML with its stylesheet through WebKit. The options: WebView2 (Windows' own Edge engine, next to nothing to ship), or drawing the PDF ourselves (export stylesheets wouldn't work). *Recommended: WebView2*. **Built 2026-12-26 with Microsoft Edge itself**, run in the background to print the HTML: nothing to ship, and the stylesheets work. Piper still has to confirm it.
+16. **PDF and HTML export.** The Mac prints HTML with its stylesheet through WebKit. The options: WebView2 (Windows' own Edge engine, next to nothing to ship), or drawing the PDF ourselves (export stylesheets wouldn't work). *Recommended: WebView2*. **Built 2026-12-26 with Microsoft Edge itself**, run in the background to print the HTML: nothing to ship, and the stylesheets work. Kept for now; the choice between it and WebView2 is still open (Piper, 2026-12-27).
 17. **Code colouring.** The Mac runs highlight.js in JavaScriptCore. *Open again without Qt's `QJSEngine`:* highlight.js in a small JavaScript engine (its colours would match the Mac's), or a Rust highlighter (which wouldn't, unless the Mac moved to it too).
 18. **Link chips' titles and icons.** The Mac uses LinkPresentation, Android its own `LinkFetcher`. *Recommended: fetch them in the core*, so Windows, Linux and iOS share it and Android can move to it.
 19. **Spelling and smart quotes.** *Recommended: Windows' own spell checker (`ISpellChecker`)*, underlining as Windows' apps do, with suggestions at the top of the right-click menu. Windows has no system-wide smart quotes, so *recommended:* a Goby setting under Settings ▸ General, off to start with; auto-pairing pairs curly quotes when it's on, as on the Mac.
@@ -295,13 +295,13 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 
 **Design.** Ctrl+E or ⋯ ▸ Export…: Windows' save dialog, with Markdown, Plain Text, PDF and HTML as its types. ⋯ ▸ Show in File Explorer selects the note's file.
 
-**Implementation.** `export.rs`. A PDF is the HTML, printed by Microsoft Edge in the background. *Not there: images.*
+**Implementation.** `export.rs`. A PDF is the HTML, printed by Microsoft Edge in the background.
 
 ### Sync ([features/sync.md](../features/sync.md))
 
 **Design.** Settings ▸ Sync, holding what the Mac's does: address, sign in or invite code, the first-sync question, profile, this PC's name, state, storage, Devices…, Change Password…, Sync Now, Sign Out. The indicator: a faint icon at the bottom right of the front note; click pauses or resumes.
 
-**Implementation.** `sync.rs` and `sync_form.rs`, on the core's `SyncHost` and `SyncClient`, with the token in Credential Manager. Devices and Change Password open in place. See [long/2026-12-26-windows-sync-and-sharing.md](../long/2026-12-26-windows-sync-and-sharing.md).
+**Implementation.** `sync.rs` and `sync_form.rs`, on the core's `SyncHost` and `SyncClient`, with the token in Credential Manager. Devices and Change Password open in place (Piper, 2026-12-27), and the username is remembered after signing out. See [long/2026-12-26-windows-sync-and-sharing.md](../long/2026-12-26-windows-sync-and-sharing.md).
 
 ### Sharing ([features/sharing.md](../features/sharing.md))
 

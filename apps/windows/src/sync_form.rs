@@ -197,7 +197,7 @@ pub fn act(id: &str, value: Value, window: HWND, gfx: &Gfx) {
         ("connect", _) => {
             let mut d = draft();
             let typed = d.address.trim().to_string();
-            if !typed.is_empty() { ask(&mut d, "Looking for server…", move || sync::wait(look_up(typed)), |d, r| if let Some(d) = d { match r { Ok(f) => d.found = Some(f), Err(e) => d.problem = Some(e.to_string()) } }); }
+            if !typed.is_empty() { ask(&mut d, "Looking for server…", move || sync::wait(look_up(typed)), |d, r| if let Some(d) = d { match r { Ok(f) => { d.found = Some(f); if d.username.is_empty() { d.username = sync::last_username(); } } Err(e) => d.problem = Some(e.to_string()) } }); }
         }
         ("elsewhere", _) => { let address = draft().address.clone(); closed(); draft().address = address; }
         ("cancel", _) => {

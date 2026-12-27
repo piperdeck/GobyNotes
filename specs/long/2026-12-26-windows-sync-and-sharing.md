@@ -15,9 +15,10 @@
 
 ## Chosen without asking
 
-- PDFs by Edge itself, not WebView2 (decision 16 recommended that).
-- Devices and Change Password open in place in Settings, rather than in windows of their own.
-- The username isn't remembered after signing out.
+- PDFs by Edge itself, not WebView2 (decision 16 recommended that). Kept for now; still open (Piper, 2026-12-27).
+- Devices and Change Password open in place in Settings, rather than in windows of their own. **Confirmed** (Piper, 2026-12-27).
+
+The username is remembered after signing out, and filled in once the server's found (Piper, 2026-12-27); never the password.
 
 ## Checked
 
@@ -28,7 +29,7 @@ In the VM, over SSH or on its desktop: `checks`, `checks_home`, `checks_forms`, 
 ## Not done or not checked
 
 - Not tried: a real server over the internet, sign-in by invite code, a photo, Narrator, starting with Windows by signing in, and the live checks (`live.cmd`), typing speed among them.
-- A `:paste` doesn't write pictures, exports leave images out, and a photo from a phone may come out sideways.
+- A photo from a phone may come out sideways. (`:paste` writes pictures, and exports have images, since the halves were merged on 2026-12-27.)
 - A `:paste` writes on every device with its note open: the `device` and `user` keys aren't built on any app.
 - Quitting Goby in the few seconds a PDF takes leaves it unmade.
-- **Found, not changed:** pasted `**bold**`, `*italic*` and `~~strikethrough~~` stay as typed, on every app that pastes by the core, where [copy-and-paste](../features/copy-and-paste.md) says they become formatting.
+- **Found, not changed:** pasted `**bold**`, `*italic*` and `~~strikethrough~~` stay as typed, on every app that pastes by the core, where [copy-and-paste](../features/copy-and-paste.md) says they become formatting. Being fixed in the core on the local branch `cross-platform/copy-and-paste/bugs`; once that's here, `Input::PasteRich { note }` in `view.rs` needs `plain: None` too.

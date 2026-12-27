@@ -125,6 +125,9 @@ pub fn resume() {
         None => { let mut s = shared(); s.state.status = SyncStatus::Failed { message: "Signed out. Sign in again to keep syncing.".into() }; s.state.account = Some(account); }
     }
 }
+/// Who was signed in last, for the sign-in form.
+const LAST: &str = "LastUsername";
+pub fn last_username() -> String { places::text(LAST).unwrap_or_default() }
 fn keep(account: Option<&Account>) { if places::KEY.get().is_some() { places::keep_text(ACCOUNT, &account.map_or(String::new(), |a| a.json().to_string())); } }
 
 fn start(account: Account, token: String) {
@@ -231,6 +234,7 @@ pub fn sign_out() {
     if let Some(s) = session { let _ = s.jobs.send(Job::SignOut); }
     let _ = keep_token(&account.server, None);
     keep(None);
+    if places::KEY.get().is_some() { places::keep_text(LAST, &account.username); }
     tell();
 }
 
