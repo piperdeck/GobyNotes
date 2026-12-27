@@ -31,6 +31,11 @@ fn copies_have_their_formatting(g: &Rc<Gfx>) -> Done {
     let to = note(json!({"text": ""}), g, false)?;
     let n = paste(to)?;
     same!((&n["text"], &n["bold"], &n["highlights"], &n["styles"][0]["style"]), (&json!("A bold word\nnext"), &json!([[2, 4]]), &json!([[7, 4, "pink"]]), &json!("bullet")), "pasted back");
+    to.borrow_mut().view.undo()?;
+    let n = to.borrow().view.ed.content.to_note();
+    same!((&n["text"], &n["bold"]), (&json!("A bold word\n• next"), &json!([])), "undone once, as it was copied");
+    to.borrow_mut().view.undo()?;
+    same!(to.borrow().view.ed.content.to_note()["text"], json!(""), "undone twice");
     done(w); done(to);
     Ok(())
 }

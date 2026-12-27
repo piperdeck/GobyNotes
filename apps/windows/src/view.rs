@@ -940,7 +940,9 @@ impl View {
         // (Into code, exactly as it is.)
         let v = self.inner().unwrap_or(self);
         if v.has("code") { return self.paste(None, text, false); }
-        self.act(Input::PasteRich { note })
+        // (Undoing it gives the text as it was copied first.)
+        let plain = text.map(|t| goby_core::editor::content::Content::plain(&t.replace("\r\n", "\n")).to_note());
+        self.act(Input::PasteRich { note, plain })
     }
     /// `note`: Goby's own format, everything kept. Otherwise the text, its Markdown made structure unless it's `plain`.
     pub fn paste(&mut self, note: Option<&str>, text: Option<String>, plain: bool) -> Result<()> {

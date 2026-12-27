@@ -33,4 +33,4 @@ A device signed out elsewhere while Goby wasn't running kept saying "Connectingâ
 - A photo from a phone may come out sideways. (`:paste` writes pictures, and exports have images, since the halves were merged on 2026-12-27.)
 - A `:paste` writes on every device with its note open: the `device` and `user` keys aren't built on any app.
 - Quitting Goby in the few seconds a PDF takes leaves it unmade.
-- **Found, not changed:** pasted `**bold**`, `*italic*` and `~~strikethrough~~` stay as typed, on every app that pastes by the core, where [copy-and-paste](../features/copy-and-paste.md) says they become formatting. Being fixed in the core on the local branch `cross-platform/copy-and-paste/bugs`; once that's here, `Input::PasteRich { note }` in `view.rs` needs `plain: None` too.
+- Pasted `**bold**`, `*italic*` and `~~strikethrough~~` become formatting since `main` was merged in (2026-12-27), and undoing a paste gives its plain text first.

@@ -126,8 +126,7 @@ final class LinkChip: NSObject {
 
     /// Shown until (or instead of) the page's own icon.
     static let placeholderIcon: NSImage = symbol("globe", "Link")
-    /// Shown for a link to a heading.
-    /// Shown for a link to a note.
+    /// Shown for a link to a note, or to a heading in one.
     static let noteIcon: NSImage = symbol("note.text", "Note")
 
     private static func symbol(_ name: String, _ description: String) -> NSImage {
@@ -136,7 +135,7 @@ final class LinkChip: NSObject {
         return image
     }
 
-    /// The icon shown when the chip has none of its own.
+    /// Shown for a link to a note or heading that's gone.
     static let deadLinkIcon: NSImage = symbol("xmark.circle", "Missing")
 
     var placeholder: NSImage {
@@ -197,8 +196,6 @@ final class LinkChipAttachment: NSTextAttachment, BlockAttachment {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    /// A fresh attachment with a copy of this chip, so edits can be undone.
 }
 
 /// Draws a chip — a rounded button holding the icon and the title — sized to the text around it.

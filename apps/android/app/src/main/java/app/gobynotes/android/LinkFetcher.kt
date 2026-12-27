@@ -4,11 +4,11 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.text.Html
 import android.util.Base64
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** A web page's title (`og:title`, else `<title>`) and icon, as a link chip stores them. */
 object LinkFetcher {

@@ -8,6 +8,7 @@
 - Notes are windows, as on the Mac, so [pinning](../features/pinning.md) and [collapsed notes](../features/collapsed-notes.md) apply where the desktop allows. Floating above other windows depends on the window manager (X11 and Wayland compositors differ), which the spec needs to settle; no toolkit can override it on Wayland.
 - Follows the desktop's conventions for look and interaction, as far as GTK allows.
 - Syncs through Goby Server like the other apps.
+- Distributed as an AppImage and as a snap, the AppImage first (Piper, 2026-12-27).
 
 ## Features
 
@@ -20,3 +21,4 @@ None built.
 - 2026-12-11 — Plan changed: Qt on the Rust core, shared with Windows ([old/rust-core.md](../old/rust-core.md)).
 - 2026-12-21 — Stickler is now Goby. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).
 - 2026-12-23 — Plan changed: Linux gets a GTK front end of its own, no longer sharing Windows' (which has since dropped Qt too).
+- 2026-12-27 — Decided: distributed as an AppImage first, then as a snap too.

@@ -1616,7 +1616,7 @@ fn pasting_into_and_out_of_cells() {
 
 #[test]
 fn rich_text_is_read_as_markdown_too() {
-    let rich = |text: &str, extra: Json| Input::PasteRich { note: content_with(text, extra).to_note() };
+    let rich = |text: &str, extra: Json| Input::PasteRich { note: content_with(text, extra).to_note(), plain: None };
     let (content, sel) = note("|");
     let mut ed = editor(content);
     ed.input(rich("# Trip\n- [ ] pack ==now==\n\u{FFFC}!", json!({"bold": [[2, 4], [13, 4]], "links": [{"location": 26, "url": "https://a.b", "title": "x"}]})), &[sel]);
@@ -1769,7 +1769,7 @@ fn several_cells_take_what_a_note_does() {
     e.input(paste("A\nB\n[x] C")).is(json!([["AoneB"], ["C"]]), &[(0, 0, 1, 0), (0, 0, 5, 0)]);
     assert_eq!(e.ed.table(e.at).unwrap().cells[1][0].style.as_ref().unwrap()["checked"], true);
     let mut e = ManyCells::new(json!([["a", "b"]]), &[(0, 0, 1, 0), (0, 1, 1, 0)]);
-    e.input(Input::PasteRich { note: content_with("1\n==2==\n3\n4", json!({"bold": [[0, 1]]})).to_note() }).is(json!([["a1", "2"], ["", "3"], ["", "4"]]), &[(0, 0, 2, 0), (2, 1, 1, 0)]);
+    e.input(Input::PasteRich { note: content_with("1\n==2==\n3\n4", json!({"bold": [[0, 1]]})).to_note(), plain: None }).is(json!([["a1", "2"], ["", "3"], ["", "4"]]), &[(0, 0, 2, 0), (2, 1, 1, 0)]);
     let t = e.ed.table(e.at).unwrap();
     assert_eq!((t.cells[0][0].text.marks.clone(), t.cells[0][1].text.marks.clone()), (vec![("bold".to_string(), Span::new(1, 1))], vec![("highlight-yellow".to_string(), Span::new(0, 1))]));
     // What's pasted at one cursor, as cells.
@@ -2138,4 +2138,90 @@ fn an_image_is_dragged_between_lines() {
         e.undo();
         assert_eq!(String::from_utf16_lossy(&e.content.text), text);
     }
+}
+
+#[test]
+fn pasted_emphasis_is_formatting() {
+    let read = |s: &str| {
+        let mut ed = editor(note("|").0);
+        ed.input(paste(s), &[Span::new(0, 0)]);
+        (text(&ed.content), spans(&ed.content, "bold"), spans(&ed.content, "italic"), spans(&ed.content, "strikethrough"))
+    };
+    let is = |s: &str, t: &str, b: &[(usize, usize)], i: &[(usize, usize)], x: &[(usize, usize)]| assert_eq!(read(s), (t.into(), b.to_vec(), i.to_vec(), x.to_vec()), "{s}");
+    is("a **b** *c* ~~d~~", "a b c d", &[(2, 1)], &[(4, 1)], &[(6, 1)]);
+    is("***x***", "x", &[(0, 1)], &[(0, 1)], &[]);
+    is("**a *b* c**", "a b c", &[(0, 5)], &[(2, 1)], &[]);
+    is("*a **b***", "a b", &[(2, 1)], &[(0, 3)], &[]);
+    is("**un**believ**able** (*so*).", "unbelievable (so).", &[(0, 2), (8, 4)], &[(14, 2)], &[]);
+    is("- **one**\n# *two*\n**\u{1F600}**", "one\ntwo\n\u{1F600}", &[(0, 3), (8, 2)], &[(4, 3)], &[]);
+    for same in ["2*3*4 and x**2 + y**2", "5 * 3 * 2", "src/*.js, lib/*.js", "price* and cost*", r"\*a\*", "`**a**`", "```\n**a**\n```", "~a~", "**a\nb**",
+        "see https://a.b/*c*/d now", "a ****"] { is(same, same, &[], &[], &[]); }
+    is("**https://a.b/c** x", "https://a.b/c x", &[(0, 13)], &[], &[]);
+    is("**==a==** ==*b*==", "a b", &[(0, 1)], &[(2, 1)], &[]);
+    is("**[t](https://a.b)**", "\u{FFFC}", &[(0, 1)], &[], &[]);
+    let mut ed = editor(note("|").0);
+    ed.input(paste("| **a** | b |\n| --- | --- |"), &[Span::new(0, 0)]);
+    assert_eq!(ed.table(0).unwrap().cells[0][0].text.marks, vec![("bold".to_string(), Span::new(0, 1))]);
+}
+
+#[test]
+fn undoing_a_paste_gives_its_plain_text_first() {
+    let all = |ed: &Editor| { let mut n = ed.content.to_note(); n.remove("modified"); n };
+    let markdown = "# Trip\n- [ ] **pack**\n[t](https://a.b)";
+    let check = |before: &str, input: Input, sels: &[Span], plain: &str| {
+        let mut ed = editor(note(before).0);
+        let was = all(&ed);
+        let after = ed.input(input, sels).selection;
+        let pasted = all(&ed);
+        assert_eq!(ed.undo_count(), 2, "{plain}");
+        ed.undo();
+        assert_eq!(text(&ed.content), plain);
+        assert!(ed.content.marks.is_empty() && ed.content.objects.is_empty());
+        ed.undo();
+        assert_eq!(all(&ed), was);
+        ed.redo();
+        assert_eq!(text(&ed.content), plain);
+        assert_eq!(ed.redo().selection, after);
+        assert_eq!(all(&ed), pasted);
+    };
+    check("x\ny|", paste(markdown), &[Span::new(2, 1)], &format!("x\n{markdown}"));
+    check("a\nb|", paste("**1**\n2"), &[Span::new(1, 0), Span::new(3, 0)], "a**1**\nb2");
+    check("|", paste("https://a.b"), &[Span::new(0, 0)], "https://a.b");
+    let rich = |plain: Option<&str>| Input::PasteRich { note: content_with("one *two*", json!({"bold": [[0, 3]]})).to_note(), plain: plain.map(|p| Content::plain(p).to_note()) };
+    check("|", rich(None), &[Span::new(0, 0)], "one *two*");
+    check("|", rich(Some("as copied")), &[Span::new(0, 0)], "as copied");
+    // Nothing to format, or nothing wanted: one step. So is text taking the formatting it's pasted into.
+    let mut ed = editor(note("x|").0);
+    ed.input(Input::ToggleFormat("bold".into()), &[Span::new(0, 1)]);
+    ed.input(paste("yz"), &[Span::new(1, 0)]);
+    assert_eq!((ed.undo_count(), spans(&ed.content, "bold")), (2, vec![(0, 3)]));
+    ed.input(Input::Paste { text: "**a**".into(), plain: true }, &[Span::new(3, 0)]);
+    assert_eq!(ed.undo_count(), 3);
+    // Someone else's change between them is kept.
+    let mut ed = editor(note("x\ny|").0);
+    ed.input(paste("**b**"), &[Span::new(3, 0)]);
+    let mut theirs = ed.content.to_note();
+    theirs.insert("text".into(), "new x\nyb".into());
+    theirs.insert("bold".into(), json!([[7, 1]]));
+    ed.receive(theirs, &[Span::new(3, 0)], None);
+    ed.undo();
+    assert_eq!(text(&ed.content), "new x\ny**b**");
+    ed.undo();
+    assert_eq!(text(&ed.content), "new x\ny");
+}
+
+#[test]
+fn undoing_a_paste_in_cells_gives_its_plain_text_first() {
+    let mut e = ManyCells::new(json!([["a", "b"], ["", ""]]), &[(0, 0, 1, 0), (0, 1, 1, 0)]);
+    e.input(ty("x"));
+    e.input(paste("**1**\n[x] *2*\n==3==")).is(json!([["ax1", "2"], ["", "3"]]), &[(0, 0, 3, 0), (1, 1, 1, 0)]);
+    assert_eq!(e.ed.undo_count(), 3);
+    e.cursors = e.ed.undo().cells;
+    e.is(json!([["ax**1**", "[x] *2*"], ["", "==3=="]]), &[(0, 0, 7, 0), (1, 1, 5, 0)]);
+    assert!(e.ed.table(e.at).unwrap().cells.iter().flatten().all(|c| c.text.marks.is_empty() && c.style.is_none()));
+    e.cursors = e.ed.undo().cells;
+    e.is(json!([["ax", "bx"], ["", ""]]), &[(0, 0, 2, 0), (0, 1, 2, 0)]);
+    e.ed.redo();
+    e.cursors = e.ed.redo().cells;
+    e.is(json!([["ax1", "2"], ["", "3"]]), &[(0, 0, 3, 0), (1, 1, 1, 0)]);
 }

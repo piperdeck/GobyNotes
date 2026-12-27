@@ -479,7 +479,7 @@ pub(super) fn parse_table(lines: &[String]) -> Option<Vec<Vec<String>>> {
 const HELD: std::ops::Range<u16> = 0xE000..0xF8FF;
 
 /// Pasted text made into the note's content: Markdown made structure as copy-and-paste.md says (lists, checklists,
-/// numbered items, quotes, headings, `==highlights==`, `[title](url)` and lone web addresses, bracketed stamps, widget
+/// numbered items, quotes, headings, `**bold**`, `*italic*`, `~~strikethrough~~`, `==highlights==`, `[title](url)` and lone web addresses, bracketed stamps, widget
 /// names and rules on lines of their own, Markdown tables), except in code.
 pub fn import(text: &str, o: &ImportOptions) -> Content {
     let mut clean = String::with_capacity(text.len());
@@ -628,7 +628,65 @@ pub fn import_content(mut c: Content, o: &ImportOptions) -> Content {
         let text: Vec<u16> = if strip { Vec::new() } else { vec!['\t' as u16; level] };
         c.apply(&Change { at: c.start(k), removed: cut, text, marks: Vec::new(), objects: Vec::new(), lines: vec![data] });
     }
+    for k in (0..c.line_count()).rev() { if !c.is_in_code(k) { read_emphasis(&mut c, k); } }
     c
+}
+
+/// A run of `*`s, or a `~~`: how much of it is left to pair, and whether it can open and close.
+struct Delimiter { at: usize, left: usize, length: usize, ch: u16, opens: bool, closes: bool }
+
+/// Makes line `k`'s `**bold**`, `*italic*` and `~~strikethrough~~` formatting, paired by CommonMark's rules; but two that
+/// are each up against text on both sides aren't a pair, so `2*3*4` and `src/*.js, lib/*.js` stay as they are.
+fn read_emphasis(c: &mut Content, k: usize) {
+    let (start, end) = (c.start(k), c.end(k));
+    let (star, tilde) = ('*' as u16, '~' as u16);
+    if !c.text[start..end].iter().any(|ch| *ch == star || *ch == tilde) { return; }
+    let mut skipped = code_parser::inline_spans(&c.text, Span::new(start, end - start));
+    // Web addresses keep theirs, but for any around the address.
+    let line: String = c.text[start..end].iter().map(|u| char::from_u32(*u as u32).unwrap_or('x')).collect();
+    let url = fancy_regex::Regex::new(r"(?:https?|goby)://\S*[\w/]").unwrap();
+    skipped.extend(url.find_iter(&line).filter_map(|m| m.ok()).map(|m| Span::new(start + utf16_index(&line, m.start()), m.as_str().encode_utf16().count())));
+    let space = |at: Option<usize>| at.is_none_or(|at| char::from_u32(c.text[at] as u32).is_some_and(char::is_whitespace));
+    let punctuation = |at: Option<usize>| at.is_some_and(|at| char::from_u32(c.text[at] as u32).is_some_and(|ch| ch.is_ascii_punctuation() || ('\u{2010}'..='\u{205E}').contains(&ch)));
+    let mut runs: Vec<Delimiter> = Vec::new();
+    let mut at = start;
+    while at < end {
+        let ch = c.text[at];
+        if ch == '\\' as u16 { at += 2; continue; }
+        if (ch != star && ch != tilde) || skipped.iter().any(|s| s.contains(at)) { at += 1; continue; }
+        let length = c.text[at..end].iter().take_while(|x| **x == ch).count();
+        let (before, after) = ((at > start).then(|| at - 1), (at + length < end).then_some(at + length));
+        let opens = !space(after) && (!punctuation(after) || space(before) || punctuation(before));
+        let closes = !space(before) && (!punctuation(before) || space(after) || punctuation(after));
+        if ch == star || length == 2 { runs.push(Delimiter { at, left: length, length, ch, opens, closes }); }
+        at += length;
+    }
+    let mut cuts: Vec<Span> = Vec::new();
+    for j in 0..runs.len() {
+        while runs[j].closes && runs[j].left > 0 {
+            let close = &runs[j];
+            let pairs = |open: &Delimiter| {
+                let either = open.closes || close.opens;
+                open.opens && open.left > 0 && open.ch == close.ch && !(open.closes && close.opens)
+                    && !(either && (open.length + close.length) % 3 == 0 && open.length % 3 != 0)
+            };
+            let Some(i) = (0..j).rev().find(|&i| pairs(&runs[i])) else { break };
+            let n = runs[i].left.min(runs[j].left).min(2);
+            let kind = if runs[j].ch == tilde { "strikethrough" } else if n == 2 { "bold" } else { "italic" };
+            runs[i].left -= n;
+            let (from, to) = (runs[i].at + runs[i].left, runs[j].at);
+            c.marks.entry(kind.into()).or_default().push(Span::new(from + n, to - from - n));
+            cuts.extend([Span::new(from, n), Span::new(to, n)]);
+            runs[j].at += n;
+            runs[j].left -= n;
+            for between in &mut runs[i + 1..j] { between.left = 0; }
+        }
+    }
+    cuts.sort();
+    for cut in cuts.into_iter().rev() {
+        let lines = vec![c.lines[k].clone()];
+        c.apply(&Change { at: cut.location, removed: cut.length, text: Vec::new(), marks: Vec::new(), objects: Vec::new(), lines });
+    }
 }
 
 /// A line's Markdown list marker or quote marks: how long they are (with the whitespace before them), that

@@ -503,3 +503,27 @@ fn links_show_what_they_go_to() {
     lib.save(a("Shopping", json!({"trashedAt": "2026-12-21T10:00:00Z"})));
     assert_eq!((all(""), text(format!("goby://note/{A}"))), (vec!["Beans".to_string(), "Apples".to_string()], None));
 }
+
+/// What the writer thread spends on each letter typed in a long checklist widget, beside another in the same note.
+/// Opening any note waits for it, so falling behind the typing hangs the app (run with --release --ignored --nocapture).
+#[test]
+#[ignore]
+fn writing_letters_typed_in_a_long_checklist_widget() {
+    use goby_core::editor::ffi::EditInput;
+    use goby_core::open_note::TextSpan;
+    for items in [50, 200] {
+        let (_, lib) = library();
+        let list = |name: &str| json!({
+            "text": (0..items).map(|k| format!("{name} item number {k}")).collect::<Vec<_>>().join("\n"),
+            "styles": (0..items).map(|k| json!({"line": k, "style": "checklist", "checked": false})).collect::<Vec<_>>()});
+        lib.save(note(A, json!({"text": "\u{FFFC}\nbetween\n\u{FFFC}", "widgets": [
+            {"location": 0, "kind": "checklist", "direction": "down", "content": list("one")},
+            {"location": 10, "kind": "checklist", "direction": "down", "content": list("two")}]})));
+        let ed = lib.clone().open(A.into(), settings()).unwrap();
+        let w = ed.checklist_editor(0).unwrap();
+        let start = std::time::Instant::now();
+        for i in 0..20 { ed.input_at_checklist(w.clone(), EditInput::Type { text: "x".into(), kinds: None }, vec![TextSpan { location: i, length: 0 }]); }
+        assert!(lib.note(A.into()).unwrap().contains("xxxxxxxxxxxxxxxxxxxxone item number 0"));
+        println!("two lists of {items}: {:.1} ms a letter", start.elapsed().as_secs_f64() * 50.0);
+    }
+}

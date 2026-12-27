@@ -180,7 +180,9 @@ pub enum Input {
     PasteNote { note: Note },
     /// Text from another app with the formatting it came with (a note of nothing but text, marks and, where the app has
     /// read them already, links and stamps): its Markdown is made structure, as `Paste`'s is.
-    PasteRich { note: Note },
+    /// `plain` is what undoing just the formatting leaves, for a front end that has made links and stamps in `note` already
+    /// (none: `note`'s text).
+    PasteRich { note: Note, plain: Option<Note> },
     /// Changes the table at `at`.
     Table { at: usize, op: TableOp },
     /// Makes the selected checklist lines, and what's nested under them, a checklist widget: with nothing selected, the
@@ -244,6 +246,8 @@ pub struct Editor {
     is_cell: bool,
     /// This is a checklist widget's own editor (`checklist_editor`): it holds items, and what's nested under them.
     is_checklist: bool,
+    /// This is a copy that pastes as plain text, to find what undoing a paste's formatting leaves (`with_plain_paste`).
+    pastes_plain: bool,
     /// What math works out (`math`), kept until a change.
     worked_out: std::cell::RefCell<Option<crate::widgets::Results>>,
     /// The checklist widgets read since the last change, by where they are: an edit in one reads it several times.
@@ -334,7 +338,7 @@ impl Editor {
 impl Editor {
     pub fn new(content: Content, settings: Settings) -> Editor {
         Editor {
-            content, settings, is_cell: false, is_checklist: false, worked_out: Default::default(), lists: Default::default(), closers: BTreeSet::new(), dash_bullets: Vec::new(), anchored: Vec::new(), typing: None, undo: Vec::new(), redo: Vec::new(),
+            content, settings, is_cell: false, is_checklist: false, pastes_plain: false, worked_out: Default::default(), lists: Default::default(), closers: BTreeSet::new(), dash_bullets: Vec::new(), anchored: Vec::new(), typing: None, undo: Vec::new(), redo: Vec::new(),
             run_broken: false, output: Vec::new(), pending: Vec::new(), step_before: Vec::new(), effects: Vec::new(),
             several: false, held: None, trigger_changes: 0, cell_cursors: None, entering: Vec::new(),
             journal: Journal::default(), receiving: false,
@@ -348,6 +352,13 @@ impl Editor {
 
     /// Does what `input` does at `selection` (the main selection first).
     pub fn input(&mut self, input: Input, selection: &[Span]) -> Edit {
+        let plain = self.with_plain_paste(&input).map(|(mut ed, input)| { ed.input(input, selection); ed });
+        let edit = self.do_input(input, selection);
+        if let Some(plain) = plain && !edit.changes.is_empty() { self.split_paste(plain); }
+        edit
+    }
+
+    fn do_input(&mut self, input: Input, selection: &[Span]) -> Edit {
         let input = if self.is_cell {
             let Some(input) = self.cell_input(input) else { return Edit { selection: selection.to_vec(), ..Default::default() } };
             input
@@ -463,7 +474,7 @@ impl Editor {
                 self.paste_text(&text, plain, sel, kinds)
             }
             Input::PasteNote { note } => self.paste_note(note, sel),
-            Input::PasteRich { note } => self.paste_rich(note, sel),
+            Input::PasteRich { note, .. } => self.paste_rich(note, sel),
             // The rest take every selection together (`input`).
             _ => None,
         }

@@ -622,3 +622,17 @@ fn deleting_the_line_below_goes_into_the_list() {
     e.ed.undo();
     assert_eq!(e.ed.content, before);
 }
+
+#[test]
+fn undoing_a_paste_in_a_list_gives_its_plain_text_first() {
+    let mut e = Note_::with("{c}a|\n{x}b");
+    let was = e.ed.content.to_note();
+    e.input(Input::Paste { text: " **b**\n- [ ] c".into(), plain: false }).list("{c}a b\n{x}b\n{c}c|");
+    assert_eq!(e.ed.undo_count(), 2);
+    e.ed.undo();
+    let list = e.ed.checklist(4).unwrap();
+    assert_eq!(String::from_utf16_lossy(&list.text), "a **b**\nb\n- [ ] c");
+    assert!(list.marks.is_empty());
+    e.ed.undo();
+    assert_eq!(e.ed.content.to_note()["widgets"], was["widgets"]);
+}

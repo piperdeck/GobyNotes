@@ -11,7 +11,31 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 ### Bugs
 
+- A device removed from Settings ▸ Sync ▸ Devices on another device, while Goby wasn't running, stayed on "Connecting…" once it was started again. It now says it's signed out.
+
+## 0.10.2 - 2026-12-27
+
+### Bugs
+
+- Typing in a checklist widget could fall behind in a note with many or long lists, and then opening another note froze Goby, for as long as half a minute.
+- Quitting while Goby was still writing what you'd typed could lose the last of it.
+
+## 0.10.1 - 2026-12-26
+
+### Bugs
+
+- A note deleted on another device kept its window open here, and editing it could bring it back.
+- All Notes kept showing a note without its image when the image arrived after the note.
+- The Share panel didn't list anyone if the note reached the server while the panel was open.
+- Signing out while Goby was still connecting could leave the old account's sync status showing.
+- A person's photo that failed to load wasn't tried again until Goby was reopened.
+
+## 0.10 - 2026-12-26
+
+### Bugs
+
 - An edit made the moment a note first arrived from another device could wait to reach the others until the note changed again.
+- Someone who'd just closed a note, or paused syncing it, could still be shown as being in it.
 
 ### Tweaks
 

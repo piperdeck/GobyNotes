@@ -4,7 +4,7 @@ import AppKit
 
 /// Empty lines of every style: their markers and heights.
 @MainActor
-struct Bugs9Tests {
+struct EmptyLineTests {
     /// Return between two items: the new empty item and the one after it both get their markers drawn.
     func emptyItemBetweenItemsKeepsNextMarker() {
         for start in ["- ", "-["] {
@@ -175,11 +175,11 @@ struct Bugs9Tests {
 }
 
 @MainActor
-let bugs9Checks: [(String, () throws -> Void)] = [
-    ("Bugs9Tests.emptyItemBetweenItemsKeepsNextMarker", { Bugs9Tests().emptyItemBetweenItemsKeepsNextMarker() }),
-    ("Bugs9Tests.emptyItemBetweenHeadingsStaysPut", { Bugs9Tests().emptyItemBetweenHeadingsStaysPut() }),
-    ("Bugs9Tests.firstLineItemShowsItsMarker", { try Bugs9Tests().firstLineItemShowsItsMarker() }),
-    ("Bugs9Tests.indentItemsAreEnabledByTheTabSetting", { Bugs9Tests().indentItemsAreEnabledByTheTabSetting() }),
-    ("Bugs9Tests.textStyleBadgeFitsItsText", { try Bugs9Tests().textStyleBadgeFitsItsText() }),
-    ("Bugs9Tests.emptyLinesOfEveryStyleKeepTheirLayout", { Bugs9Tests().emptyLinesOfEveryStyleKeepTheirLayout() }),
+let emptyLineChecks: [(String, () throws -> Void)] = [
+    ("EmptyLineTests.emptyItemBetweenItemsKeepsNextMarker", { EmptyLineTests().emptyItemBetweenItemsKeepsNextMarker() }),
+    ("EmptyLineTests.emptyItemBetweenHeadingsStaysPut", { EmptyLineTests().emptyItemBetweenHeadingsStaysPut() }),
+    ("EmptyLineTests.firstLineItemShowsItsMarker", { try EmptyLineTests().firstLineItemShowsItsMarker() }),
+    ("EmptyLineTests.indentItemsAreEnabledByTheTabSetting", { EmptyLineTests().indentItemsAreEnabledByTheTabSetting() }),
+    ("EmptyLineTests.textStyleBadgeFitsItsText", { try EmptyLineTests().textStyleBadgeFitsItsText() }),
+    ("EmptyLineTests.emptyLinesOfEveryStyleKeepTheirLayout", { EmptyLineTests().emptyLinesOfEveryStyleKeepTheirLayout() }),
 ]

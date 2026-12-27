@@ -4,7 +4,7 @@ import AppKit
 
 /// Return at the start of a heading, ⌘-double- and triple-clicks, and formatting at several cursors.
 @MainActor
-struct Bugs8Tests {
+struct SeveralCursorsTests {
     func returnAtHeadingStartMovesItDown() {
         let e = Editor()
         e.load("ab\n## Title")
@@ -248,17 +248,17 @@ struct Bugs8Tests {
 }
 
 @MainActor
-let bugs8Checks: [(String, () throws -> Void)] = [
-    ("Bugs8Tests.returnAtHeadingStartMovesItDown", { Bugs8Tests().returnAtHeadingStartMovesItDown() }),
-    ("Bugs8Tests.commandDoubleAndTripleClicksAddWordsAndParagraphs", { try Bugs8Tests().commandDoubleAndTripleClicksAddWordsAndParagraphs() }),
-    ("Bugs8Tests.clickUnits", { Bugs8Tests().clickUnits() }),
-    ("Bugs8Tests.formattingAppliesAtEveryCursor", { Bugs8Tests().formattingAppliesAtEveryCursor() }),
-    ("Bugs8Tests.listsApplyAtEveryCursorsLines", { Bugs8Tests().listsApplyAtEveryCursorsLines() }),
-    ("Bugs8Tests.cellFormattingAppliesAtEveryCursor", { try Bugs8Tests().cellFormattingAppliesAtEveryCursor() }),
-    ("Bugs8Tests.headingChevronSitsOnItsOwnLine", { Bugs8Tests().headingChevronSitsOnItsOwnLine() }),
-    ("Bugs8Tests.extraCaretsTypeLikeThePrimary", { Bugs8Tests().extraCaretsTypeLikeThePrimary() }),
-    ("Bugs8Tests.typedPairsSurroundEverySelection", { Bugs8Tests().typedPairsSurroundEverySelection() }),
-    ("Bugs8Tests.caretsGetFullPairs", { Bugs8Tests().caretsGetFullPairs() }),
-    ("Bugs8Tests.codeTogglesAtEveryCursor", { Bugs8Tests().codeTogglesAtEveryCursor() }),
-    ("Bugs8Tests.cellCaretsTypeLikeThePrimaryAndToggleCode", { try Bugs8Tests().cellCaretsTypeLikeThePrimaryAndToggleCode() }),
+let severalCursorsChecks: [(String, () throws -> Void)] = [
+    ("SeveralCursorsTests.returnAtHeadingStartMovesItDown", { SeveralCursorsTests().returnAtHeadingStartMovesItDown() }),
+    ("SeveralCursorsTests.commandDoubleAndTripleClicksAddWordsAndParagraphs", { try SeveralCursorsTests().commandDoubleAndTripleClicksAddWordsAndParagraphs() }),
+    ("SeveralCursorsTests.clickUnits", { SeveralCursorsTests().clickUnits() }),
+    ("SeveralCursorsTests.formattingAppliesAtEveryCursor", { SeveralCursorsTests().formattingAppliesAtEveryCursor() }),
+    ("SeveralCursorsTests.listsApplyAtEveryCursorsLines", { SeveralCursorsTests().listsApplyAtEveryCursorsLines() }),
+    ("SeveralCursorsTests.cellFormattingAppliesAtEveryCursor", { try SeveralCursorsTests().cellFormattingAppliesAtEveryCursor() }),
+    ("SeveralCursorsTests.headingChevronSitsOnItsOwnLine", { SeveralCursorsTests().headingChevronSitsOnItsOwnLine() }),
+    ("SeveralCursorsTests.extraCaretsTypeLikeThePrimary", { SeveralCursorsTests().extraCaretsTypeLikeThePrimary() }),
+    ("SeveralCursorsTests.typedPairsSurroundEverySelection", { SeveralCursorsTests().typedPairsSurroundEverySelection() }),
+    ("SeveralCursorsTests.caretsGetFullPairs", { SeveralCursorsTests().caretsGetFullPairs() }),
+    ("SeveralCursorsTests.codeTogglesAtEveryCursor", { SeveralCursorsTests().codeTogglesAtEveryCursor() }),
+    ("SeveralCursorsTests.cellCaretsTypeLikeThePrimaryAndToggleCode", { try SeveralCursorsTests().cellCaretsTypeLikeThePrimaryAndToggleCode() }),
 ]

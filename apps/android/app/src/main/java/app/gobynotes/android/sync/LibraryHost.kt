@@ -1,5 +1,6 @@
 package app.gobynotes.android.sync
 
+import android.util.Log
 import app.gobynotes.android.Library
 import app.gobynotes.android.format.Note
 import app.gobynotes.android.format.json
@@ -7,9 +8,9 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import uniffi.goby_core.Stored
 import uniffi.goby_core.SyncEvent
 import uniffi.goby_core.SyncHost
-import uniffi.goby_core.Stored
 
 /**
  * The app's side of the core's sync (core/src/engine.rs, `SyncHost`): the images, and the core's state under
@@ -33,7 +34,11 @@ class LibraryHost(
 
     override fun imageNames() = library.notes.value.values.flatMap { imageFiles(it) }.distinct()
     override fun readImage(name: String) = library.imageFile(name).takeIf { it.isFile }?.readBytes()
-    override fun writeImage(name: String, data: ByteArray) = Library.writeAtomically(library.imageFile(name), data)
+    override fun writeImage(name: String, data: ByteArray) {
+        if (!library.isImageName(name)) return
+        runCatching { Library.writeAtomically(library.imageFile(name), data) }
+            .onSuccess { library.imagesArrived.tryEmit(name) }.onFailure { Log.w("Goby", "Image $name not saved", it) }
+    }
 
     // Storage, the library's
     override fun load(key: String) = library.files.load(key)

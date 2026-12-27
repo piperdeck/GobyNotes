@@ -5,6 +5,7 @@ import app.gobynotes.android.format.json
 import app.gobynotes.android.format.LineParser
 import app.gobynotes.android.format.Marker
 import app.gobynotes.android.format.Markdown
+import app.gobynotes.android.format.commonEnds
 import app.gobynotes.android.format.keptOffset
 import app.gobynotes.android.format.retype
 import app.gobynotes.android.sync.LibraryHost
@@ -54,6 +55,15 @@ class SyncTest {
         assertEquals(5, keptOffset(old, "Hello", 8))
     }
 
+    @Test fun whatChangedIsNeverHalfACharacter() {
+        assertEquals(5 to 6, commonEnds("Hello world", "Hello, my world"))
+        // All of what's shared is the start's; the end has only what's left.
+        assertEquals(2 to 0, commonEnds("aa", "aaa"))
+        // Two emoji that share half of their pair: the whole of each is what changed.
+        assertEquals(1 to 1, commonEnds("a\uD83D\uDE00b", "a\uD83D\uDE01b"))
+        assertEquals(1 to 1, commonEnds("a\uD83D\uDE00b", "a\uD83C\uDE00b"))
+    }
+
     @Test fun aNoteInMemoryIsItsFilesText() {
         // Cursors need no converting: the note in memory has the file's text, its lines' styles kept beside it.
         val note = Note.load("""{"id":"6F1D2A4E-0B7C-4E39-9A51-2C8D3E4F5A6B","formatVersion":2,"text":"Title\nmilk \uFFFC now\nend",""" +
@@ -75,6 +85,37 @@ class SyncTest {
         host.remove("sync/docs/abc/1")
         assertEquals(listOf("state.json"), File(dir, "library/Notes/sync").list()!!.toList())
         dir.deleteRecursively()
+    }
+
+    /** Images' names come from notes others wrote: none reaches a file outside the images' folder. */
+    @Test fun anImagesNameStaysInItsFolder() {
+        val dir = Files.createTempDirectory("goby-images").toFile()
+        val library = Library(File(dir, "library"))
+        val host = LibraryHost(library, {}, { "{}" }, {})
+        File(dir, "library/Notes").mkdirs()
+        val secret = File(dir, "library/Notes/secret.json").apply { writeText("secret") }
+        for (name in listOf("../secret.json", "../../out.png", "a/b.png", ".hidden", "..", "")) {
+            assertEquals(name, null, host.readImage(name))
+            host.writeImage(name, byteArrayOf(1))
+        }
+        assertEquals("secret", secret.readText())
+        assertFalse(File(dir, "library/out.png").exists())
+        host.writeImage("ok.png", byteArrayOf(7))
+        assertEquals(listOf("ok.png"), library.imagesDir.list()!!.toList())
+        assertEquals(7.toByte(), host.readImage("ok.png")!!.single())
+        dir.deleteRecursively()
+    }
+
+    /** Undo in the list of notes takes back only what was done there. */
+    @Test fun undoingAChangeKeepsWhatCameSince() {
+        val before = Note.new().with("text" to json("one"), "starred" to json(true))
+        val archived = before.archived()
+        val edited = archived.with("text" to json("one, two"), "future" to json(1))
+        val undone = edited.undoing(before, archived)
+        assertTrue(undone.isActive && undone.starred)
+        assertEquals("one, two", undone.text)
+        assertEquals(json(1), undone.json["future"])
+        assertEquals(before, archived.undoing(before, archived))
     }
 
     @Test fun aLibraryFromBeforeIsMigrated() {

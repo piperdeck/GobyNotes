@@ -789,6 +789,7 @@ impl Editor {
             }
             let (all, places) = w.hidden.woven(rows(&w.shown));
             if n + 1 < count {
+                self.step_before = vec![Span::new(w.at, 0)];
                 self.replace_checklist(w.at, &base, all, false);
                 self.commit_checklist(joined, &before, vec![Span::new(w.at, 0)], after);
                 continue;
