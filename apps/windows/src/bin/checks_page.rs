@@ -175,7 +175,8 @@ fn breaking_out_makes_a_note(g: &Rc<Gfx>) -> Done {
     let id = f.library.ids().into_iter().find(|id| id != A).ok_or("no note was made")?;
     let made: serde_json::Value = serde_json::from_str(&f.library.note(id.clone()).ok_or("it isn't there")?)?;
     same!((&made["text"], &made["color"], &made["bold"]), (&json!("one\nthree"), &json!("yellow"), &json!([[4, 5]])), "the new note");
-    let c = w.borrow().view.ed.content.to_note();
+    let c = json!(w.borrow().view.ed.content.to_note());
+    yes!(c["links"].is_array(), "no link: {c}");
     same!((&c["text"], &c["links"][0]["url"]), (&json!("keep  two \u{FFFC}"), &json!(goby_core::link_targets::address(&id, None))), "the one it came from");
     w.borrow_mut().view.undo()?;
     same!((&w.borrow().view.ed.content.to_note()["text"], f.library.ids().len()), (&json!("keep one two three"), 2), "undone: the new one stays");

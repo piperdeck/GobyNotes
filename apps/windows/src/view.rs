@@ -286,6 +286,11 @@ impl View {
         self.foldable = if self.is_cell { BTreeSet::new() } else { now.foldable.iter().map(|at| c.line_of(*at as usize)).collect() };
         self.numbers = now.numbers.into_iter().map(|n| (c.line_of(n.location as usize), n)).collect();
         (self.headings, self.summed, self.summed_inside, self.over_sum) = (now.headings, now.summed, now.summed_inside, None);
+        // (The core lists them for a contents widget; the margin's list is there without one.)
+        if self.headings.is_empty() && !self.is_cell {
+            self.headings = goby_core::editor::headings::headings(c, &|o| Some(label(o, None))).into_iter()
+                .map(|h| goby_core::open_note::TocEntry { level: h.level as u32, text: h.text, location: h.location as u32 }).collect();
+        }
         self.widgets = now.widgets.into_iter().map(|w| (w.location as usize, w)).collect();
         let mut folds: Vec<(usize, usize)> = vec![];
         for f in &now.folded {
