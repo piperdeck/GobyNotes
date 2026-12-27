@@ -697,8 +697,8 @@ struct Restorable { process: std::process::Child, lines: BufReader<std::process:
 
 impl Restorable {
     fn start() -> Restorable {
-        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/server.mjs");
-        let mut process = Command::new("node").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("node");
+        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../apps/server/scripts/test-server.sh");
+        let mut process = Command::new("bash").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("bash");
         let mut server = Restorable { lines: BufReader::new(process.stdout.take().unwrap()), process, info: Json::Null };
         server.info = serde_json::from_str(&server.line()).expect("the server's details");
         server

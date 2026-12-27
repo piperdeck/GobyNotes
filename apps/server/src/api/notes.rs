@@ -17,6 +17,7 @@ type Result<T = Response> = std::result::Result<T, HttpError>;
 pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/api/notes", get(list).post(register))
+        .route("/api/notes/removed", get(removed))
         .route("/api/notes/{id}", delete(delete_or_leave))
         .route("/api/notes/{id}/shares", get(shares).put(share))
         .route("/api/notes/{id}/shares/{username}", delete(unshare))
@@ -37,6 +38,8 @@ async fn list(State(app): State<Shared>, SignedIn(signed): SignedIn) -> Result {
     let server = app.server();
     Ok(ok(server.store.memberships(signed.user.id)?.iter().map(|m| note_json(&server, m)).collect::<Result<_>>()?))
 }
+
+async fn removed(State(app): State<Shared>, SignedIn(signed): SignedIn) -> Result { Ok(ok(json!(app.server().store.removed_notes(signed.user.id)?))) }
 
 async fn register(State(app): State<Shared>, SignedIn(signed): SignedIn, request: Request) -> Result {
     let body = json_body(request, JSON_LIMIT).await?;

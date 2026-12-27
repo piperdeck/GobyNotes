@@ -82,7 +82,7 @@ async fn a_folder_from_before_the_rename_and_protocol_3_moves_over() {
     let (_, props) = later.get(ROOT, "props").unwrap().unwrap();
     later.put(&props, "color", "mint").unwrap();
     let old = data.database();
-    old.execute_batch("DROP TABLE documents;
+    old.execute_batch("DROP TABLE documents; DROP TABLE removals; DROP TRIGGER member_removed; DROP TRIGGER member_added;
         CREATE TABLE chunks (key TEXT PRIMARY KEY, doc TEXT NOT NULL, data BLOB NOT NULL);
         CREATE INDEX chunks_doc ON chunks (doc);
         PRAGMA user_version = 1;").unwrap();
@@ -101,7 +101,7 @@ async fn a_folder_from_before_the_rename_and_protocol_3_moves_over() {
     let count = |sql: &str| db.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
     assert_eq!(count("SELECT COUNT(*) FROM documents"), 1, "one snapshot");
     assert_eq!(count("SELECT COUNT(*) FROM chunks_automerge_repo"), 4, "the old chunks stay, with the one that wouldn't load");
-    assert_eq!(count("PRAGMA user_version"), 2);
+    assert_eq!(count("PRAGMA user_version"), 3);
     assert_eq!(std::fs::read_dir(server.data.path().join("backups")).unwrap().count(), 1, "backed up first");
 }
 

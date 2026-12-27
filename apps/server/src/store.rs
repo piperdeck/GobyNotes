@@ -200,6 +200,8 @@ impl Store {
     pub fn memberships(&self, user: i64) -> Result<Vec<Member>> {
         self.all("SELECT m.* FROM members m JOIN notes n ON n.id = m.note_id WHERE m.user_id = ? ORDER BY n.created_at", [user], member)
     }
+    /// Notes someone had and doesn't any more: deleted, or they were taken off them.
+    pub fn removed_notes(&self, user: i64) -> Result<Vec<String>> { self.all("SELECT note_id FROM removals WHERE user_id = ?", [user], |r| r.get(0)) }
     pub fn add_member(&self, note: &str, user: i64, role: Role, personal: &str) -> Result<()> {
         self.run("INSERT INTO members (note_id, user_id, role, personal_doc_id, shared_at) VALUES (?, ?, ?, ?, ?)", params![note, user, role.name(), personal, now()])
     }

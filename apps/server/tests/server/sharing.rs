@@ -131,3 +131,29 @@ async fn make_owner_turns_the_old_owner_into_an_editor() {
     assert_eq!(server.shares(&b, NOTE).await, pairs(&[("a", "editor"), ("b", "owner")]));
     assert_eq!(server.share(&a, NOTE, "b", "viewer").await.error(), "not_owner");
 }
+
+#[tokio::test]
+async fn notes_someone_was_taken_off_are_listed_until_shared_again() {
+    let server = Server::start().await;
+    let (olive, ed) = (server.account("olive").await, server.account("ed").await);
+    let (left, gone) = ("00000000-0000-4000-8000-0000000000A1", "00000000-0000-4000-8000-0000000000A2");
+    let removed = async |who: &Account| {
+        let mut list: Vec<String> = serde_json::from_value(server.get("/api/notes/removed", &who.token).await.json).unwrap();
+        list.sort();
+        list
+    };
+    for id in [left, gone] {
+        server.register(&olive, id).await;
+        server.share(&olive, id, "ed", "editor").await;
+    }
+    assert!(removed(&ed).await.is_empty());
+    server.call("DELETE", &format!("/api/notes/{left}/shares/ed"), &olive.token, json!(null)).await;
+    server.call("DELETE", &format!("/api/notes/{gone}"), &olive.token, json!(null)).await;
+    assert_eq!((removed(&olive).await, removed(&ed).await), (vec![gone.to_string()], vec![left.to_string(), gone.to_string()]));
+    server.share(&olive, left, "ed", "viewer").await;
+    assert_eq!(removed(&ed).await, [gone], "shared again");
+    assert_eq!(server.get("/api/notes/removed", "").await.status, 401);
+    server.admin().await.act("ed", "delete", &[("confirm", "ed")]).await;
+    let count = server.data.database().query_row("SELECT COUNT(*) FROM removals", [], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(count, 1, "a deleted user leaves none behind");
+}

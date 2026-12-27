@@ -109,3 +109,15 @@ async fn a_quota_stops_images_and_not_notes() {
     until("the note to be stored anyway", async || on_server(&server, &ann, doc).await.is_some()).await;
     assert!(server.get("/api/me", &ann.token).await.json["used"].as_u64().unwrap() > 11);
 }
+
+#[tokio::test]
+async fn a_device_is_told_which_images_the_server_does_not_have() {
+    let server = Server::start().await;
+    let ann = server.account("ann").await;
+    let (here, other) = (name(b"image", "png"), format!("{}.png", "0".repeat(32)));
+    assert_eq!(upload(&server, &ann, &here, b"image").await.status, 201);
+    let ask = async |token: &str, names: Json| server.call("POST", "/api/images/missing", token, json!({ "names": names })).await;
+    assert_eq!(ask(&ann.token, json!([here, other])).await.json, json!([other]));
+    for bad in [json!(1), json!([here, 1])] { assert_eq!(ask(&ann.token, bad).await.status, 400); }
+    assert_eq!(ask("", json!([])).await.status, 401);
+}

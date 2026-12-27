@@ -11,10 +11,23 @@ use std::path::Path;
 type Migration = fn(&Connection) -> Result<(), Box<dyn Error>>;
 
 /// Each runs once, in a transaction, after a backup; `user_version` counts those that have.
-const MIGRATIONS: [Migration; 2] = [
+const MIGRATIONS: [Migration; 3] = [
     |db| Ok(db.execute_batch(include_str!("schema.sql"))?),
     // Protocol 3 (step 7.6 of specs/old/rust-core.md).
     move_automerge_repos_chunks,
+    // Who was taken off which note (or had it deleted), so a device can tell that from a server restored from a backup.
+    // Triggers, so no way of leaving a note is missed. The same as the Node server's third, so either opens the other's.
+    |db| Ok(db.execute_batch("
+        CREATE TABLE removals (
+          note_id TEXT NOT NULL,
+          user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE,
+          PRIMARY KEY (note_id, user_id)
+        );
+        CREATE INDEX removals_user ON removals (user_id);
+        CREATE TRIGGER member_removed AFTER DELETE ON members WHEN EXISTS (SELECT 1 FROM users WHERE id = OLD.user_id)
+          BEGIN INSERT OR IGNORE INTO removals (note_id, user_id) VALUES (OLD.note_id, OLD.user_id); END;
+        CREATE TRIGGER member_added AFTER INSERT ON members
+          BEGIN DELETE FROM removals WHERE note_id = NEW.note_id AND user_id = NEW.user_id; END;")?),
 ];
 
 /// Opens (and migrates) the database in the data folder, copying it to `backups/` before migrating.

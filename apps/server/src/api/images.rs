@@ -1,14 +1,15 @@
 //! Images: files in the data folder's `images/`, each named for its contents.
 
 use super::SignedIn;
-use crate::http::{HttpError, body, done};
+use crate::http::{HttpError, JSON_LIMIT, body, done, json_body, ok};
 use crate::passwords::hex;
 use crate::server::Shared;
 use axum::Router;
 use axum::extract::{Path, Request, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
+use serde_json::{Value as Json, json};
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
@@ -17,7 +18,9 @@ const TYPES: [(&str, &str); 8] = [
     ("tiff", "image/tiff"), ("pdf", "application/pdf"), ("svg", "image/svg+xml"),
 ];
 
-pub fn routes() -> Router<Shared> { Router::new().route("/api/images/{name}", get(download).put(upload)) }
+pub fn routes() -> Router<Shared> {
+    Router::new().route("/api/images/missing", post(missing)).route("/api/images/{name}", get(download).put(upload))
+}
 
 /// An image's name: the first 32 hex digits of its SHA-256, and its extension, which gives its type. None for
 /// anything else, so a name never leads out of the folder.
@@ -28,6 +31,17 @@ fn parse(name: &str) -> Option<(&str, &'static str)> {
 }
 
 pub fn is_image_name(name: &str) -> bool { parse(name).is_some() }
+
+/// The ones the server doesn't have, of the images a device says it sent.
+async fn missing(State(app): State<Shared>, SignedIn(_): SignedIn, request: Request) -> Result<Response, HttpError> {
+    let body = json_body(request, JSON_LIMIT).await?;
+    let names = body.get("names").and_then(Json::as_array).and_then(|names| names.iter().map(Json::as_str).collect::<Option<Vec<_>>>())
+        .ok_or_else(|| HttpError::bad_request("“names” is a list of images' names."))?;
+    let server = app.server();
+    let mut missing = vec![];
+    for name in names { if !server.store.has_image(name)? { missing.push(name); } }
+    Ok(ok(json!(missing)))
+}
 
 async fn upload(State(app): State<Shared>, SignedIn(signed): SignedIn, Path(name): Path<String>, request: Request) -> Result<Response, HttpError> {
     let Some((hash, _)) = parse(&name) else {
