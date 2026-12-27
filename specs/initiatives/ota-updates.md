@@ -8,7 +8,8 @@
 
 - **Mac:** testers install a release's DMG from GitHub, and Sparkle updates it (steps 2–3). Before that they built `main` themselves, so a downloaded copy would have been stopped by Gatekeeper.
 - **Android:** no release signing (`app/build.gradle.kts` has no `signingConfig`) and no store listing. It installs only from a debug build.
-- **iOS, Windows:** not started ([ios.md](../apps/ios.md), [windows.md](../apps/windows.md)).
+- **Windows:** built and checked in the VM, not published ([windows.md](../apps/windows.md), "Installing and updates").
+- **iOS:** not started ([ios.md](../apps/ios.md)).
 - **Server:** Docker images for amd64 and arm64, tagged with the version, the release and `latest` ([server.md](../apps/server.md)). Piper updates it.
 - **Compatibility:** the core already notices when a device and server speak no protocol version in common, and returns `app_too_old` or `server_too_old` with a message (`core/src/api.rs`, `format/SyncFormat.md`, "Protocol"). The admin panel lists each device's app and protocol version and warns about devices that are too old. It hasn't been checked whether the apps show the person anything more than a sync error.
 
@@ -21,7 +22,7 @@ One channel per platform, chosen because the platform already trusts it, instead
 | Mac | **Sparkle**, with Developer ID signing and notarisation | The app checks an appcast once a day, then downloads, installs and relaunches when the person agrees. There's also "Check for Updates…" in the Goby menu. |
 | Android | Google Play's **internal testing** track | Play installs it, the same way as any other app update. |
 | iOS | **TestFlight** (later, with [rust-core](rust-core.md) step 8) | TestFlight installs it. Builds expire after 90 days. |
-| Windows | **Velopack** (later, with rust-core step 7) | The app downloads it in the background and applies it on the next launch. It ships in the first build a tester gets. |
+| Windows | **Velopack** | The app downloads it in the background and applies it on the next launch. It ships in the first build a tester gets. |
 | Server | The Docker images as they are | `docker compose pull && docker compose up -d`. |
 
 - **Files live on GitHub Releases** (the repository is public): the Mac's notarised zip and its appcast, and later Velopack's feed. A release is named after the version, as the `*/v*` branches already name them.
@@ -46,7 +47,7 @@ The apps won't update at the same time: a TestFlight build can wait for review w
 | 4 | **Android, on Play:** an upload key and a `release` `signingConfig` (read from a file outside the repository), `bundleRelease`, the app's Play listing (the minimum that internal testing needs), and the internal testing track with the testers' Google accounts. A `scripts/release-android.sh` builds the bundle, and Piper uploads it (or it goes up through the Play Developer API later). Production isn't needed: new personal accounts need 12 testers for 14 days on closed testing before production, but internal testing is exempt | Not started |
 | 5 | **Compatibility:** each app's "needs updating" message and Update button, built from the core's `app_too_old`. The server speaks two protocol versions when it moves to a new one (how a server handles an older protocol is designed when the first one comes up, since protocol 3 doesn't exist yet). Update the rules in `format/SyncFormat.md` and server.md. Write the release order (server, then apps) into the release scripts' output | Not started |
 | 6 | **Retire the testers' build-from-`main` script**: the README points them to the latest release instead. Piper still installs from the checkout with `build.sh install` | Done 2026-12-21: the script is removed and the Mac README says where to download Goby |
-| Later | TestFlight with iOS (rust-core step 8). Velopack with Windows (step 7), in its first tester build. Code signing for Windows when paying customers are near (`project.md`, "Getting it to testers"). A GitHub Actions job per platform that builds on a version tag, if releasing by hand gets tedious | — |
+| Later | TestFlight with iOS (rust-core step 8). A script that publishes Windows' packages to a rolling `windows-updates` release. Code signing for Windows when paying customers are near (`project.md`, "Getting it to testers"). A GitHub Actions job per platform that builds on a version tag, if releasing by hand gets tedious | — |
 
 Steps 2–3 and 4 don't depend on each other. Once step 1's accounts exist, either can go first.
 
@@ -63,3 +64,4 @@ Steps 2–3 and 4 don't depend on each other. Once step 1's accounts exist, eith
 - 2026-12-21 — Mac steps 2–3 built: Sparkle, with the feed in the rolling `macos-updates` release and each version's DMG in `macos-v<version>`, published by `scripts/release-macos.sh`.
 - 2026-12-21 — Step 6 done on the Mac: testers' build-from-`main` script removed; they install a release.
 - 2026-12-23 — State: the Mac has released 0.8, 0.8.1 and 0.9 through Sparkle; the end-to-end test can be done with 0.8.x testers, and step 5 matters now that 0.9 cuts 0.8 off.
+- 2026-12-27 — Windows: Velopack built into the app, with a script that makes the packages and a check that installs, updates and uninstalls them. Not published.
