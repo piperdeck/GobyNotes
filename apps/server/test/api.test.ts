@@ -292,3 +292,33 @@ test("export writes a user's notes as note files with their images, and backup a
     await s.stop()
   }
 })
+
+test("notes a user was taken off are listed, and images the server doesn't have", async () => {
+  const s = await startServer()
+  try {
+    const [a, b] = [await user(s, "own"), await user(s, "member")]
+    const [left, gone] = ["00000000-0000-4000-8000-0000000000A1", "00000000-0000-4000-8000-0000000000A2"]
+    const removed = async (u: typeof a) => (await call(s, "GET", "/api/notes/removed", u.token)).json.sort()
+    for (const id of [left, gone]) {
+      await call(s, "POST", "/api/notes", a.token, { id })
+      await call(s, "PUT", `/api/notes/${id}/shares`, a.token, { username: "member", role: "editor" })
+    }
+    assert.deepEqual(await removed(b), [])
+    await call(s, "DELETE", `/api/notes/${left}/shares/member`, a.token)
+    await call(s, "DELETE", `/api/notes/${gone}`, a.token)
+    assert.deepEqual([await removed(a), await removed(b)], [[gone], [left, gone]])
+    await call(s, "PUT", `/api/notes/${left}/shares`, a.token, { username: "member", role: "viewer" })
+    assert.deepEqual(await removed(b), [gone], "shared again")
+    s.server.deleteUser(s.server.store.userNamed("member")!.id)
+    assert.equal((s.server.db.prepare("SELECT COUNT(*) AS n FROM removals").get() as any).n, 1, "a deleted user leaves none behind")
+
+    const bytes = Buffer.from("image"), name = createHash("sha256").update(bytes).digest("hex").slice(0, 32) + ".png"
+    await call(s, "PUT", `/api/images/${name}`, a.token, bytes)
+    const other = "0".repeat(32) + ".png"
+    assert.deepEqual((await call(s, "POST", "/api/images/missing", a.token, { names: [name, other] })).json, [other])
+    assert.equal((await call(s, "POST", "/api/images/missing", a.token, { names: 1 })).status, 400)
+    assert.equal((await call(s, "POST", "/api/images/missing", null, { names: [] })).status, 401)
+  } finally {
+    await s.stop()
+  }
+})
