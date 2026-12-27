@@ -94,7 +94,7 @@ pub struct Drawn {
     pub stale: bool,
 }
 
-fn chip_text(o: &Placed) -> String { if o.list == "widgets" { "Paste".into() } else { label(o, None) } }
+pub(crate) fn chip_text(o: &Placed) -> String { if o.list == "widgets" { "Paste".into() } else { label(o, None) } }
 
 impl Text {
     pub(crate) fn new(gfx: &Gfx, look: Look, cell: &Held, most: f32) -> Result<Text> {
@@ -160,6 +160,7 @@ impl Text {
                 let top = b.bottom - measure(&text).1;
                 pen.pill(rect(b.left + 1.0, top + 0.5, b.right - 1.0, b.bottom - 0.5), look.chip_of(o));
                 links::draw(gfx, pen, o, &text, (b.left + 7.0, top), look, ink);
+                pulse(pen, o, b.right - 4.0, top + 4.0);
             }
         }
         Ok(())

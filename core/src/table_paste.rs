@@ -36,6 +36,13 @@ pub struct CellPasteStep {
     pub crossed: Option<u32>,
 }
 
+impl CellPasteStep {
+    /// Where a cell is once this step's row or column is in.
+    pub fn map(&self, (row, column): (usize, usize)) -> (usize, usize) {
+        (row + self.inserted_row.is_some_and(|r| row >= r as usize) as usize, column + self.inserted_column.is_some_and(|c| column >= c as usize) as usize)
+    }
+}
+
 /// Where the `:paste` (`widget`, its JSON) in the cell at `row` and `column` of a table shaped `table` writes the next
 /// thing copied. Inserting, a new row (or column, pointing sideways) on its far side. Overwriting, the next cell its way,
 /// the widget moving into it, a row or column added at the edge (frozen ones are the edge, unless it's in one). Back and

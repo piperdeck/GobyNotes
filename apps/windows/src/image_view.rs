@@ -56,7 +56,7 @@ fn cursor(e: Edge) -> PCWSTR { match (e.x, e.y) { (_, 0) => IDC_SIZEWE, (0, _) =
 fn width_of(image: &Note) -> Option<f32> { image.get("maxWidth").and_then(Json::as_f64).filter(|w| *w > 0.0).map(|w| w as f32) }
 
 /// An image as a note has it, for a file that was just added: at its own size.
-fn new_image(file: &str) -> Note { json!({"file": file, "alignment": "left", "maxWidth": images::points(file).0.round().max(LEAST)}).as_object().unwrap().clone() }
+pub(crate) fn new_image(file: &str) -> Note { json!({"file": file, "alignment": "left", "maxWidth": images::points(file).0.round().max(LEAST)}).as_object().unwrap().clone() }
 /// A table of these images, one to a row, to put in another's cells.
 fn table_of(images: &[Note]) -> Note {
     let rows: Vec<Json> = images.iter().map(|_| json!([""])).collect();
@@ -77,6 +77,12 @@ pub fn only_images(note: &Note) -> Vec<Note> {
     let text = text(note, "text");
     if text.chars().any(|c| !c.is_whitespace() && c != '\u{FFFC}') || text.matches('\u{FFFC}').count() != of(&all).len() + tables.len() { return vec![]; }
     found
+}
+
+/// Images as a note has them, each on a line of its own.
+pub fn note_of(all: &[Note]) -> Note {
+    let placed: Vec<Json> = all.iter().enumerate().map(|(n, i)| { let mut i = i.clone(); i.insert("location".into(), (2 * n).into()); i.into() }).collect();
+    json!({"text": vec!["\u{FFFC}"; all.len()].join("\n"), "images": placed}).as_object().unwrap().clone()
 }
 
 impl View {
@@ -256,9 +262,7 @@ impl View {
         if self.chosen.is_some() || (self.cell.is_some() && !self.several()) { return self.put_cells(table_of(all)); }
         if self.cell.is_some() { return Ok(()); }
         if let [one] = all { return self.act(Input::InsertObject { list: "images".into(), json: one.clone() }); }
-        let placed: Vec<Json> = all.iter().enumerate().map(|(n, i)| { let mut i = i.clone(); i.insert("location".into(), (2 * n).into()); i.into() }).collect();
-        let text = vec!["\u{FFFC}"; all.len()].join("\n");
-        self.act(Input::PasteNote { note: json!({"text": text, "images": placed}).as_object().unwrap().clone() })
+        self.act(Input::PasteNote { note: note_of(all) })
     }
 
     // MARK: Cropping

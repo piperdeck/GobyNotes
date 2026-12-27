@@ -242,6 +242,11 @@ fn text_is_dragged(g: &Rc<Gfx>) -> Done {
     same!(drag::over(&mut two.borrow_mut(), None, x, y, false), DROPEFFECT_NONE, "nothing it takes");
     same!(drag::over(&mut two.borrow_mut(), Some(true), x, y, false), DROPEFFECT_COPY, "an image");
     yes!(two.borrow().view.dropping.is_some_and(|p| p.line.is_some()), "goes between lines");
+    // Never into a note that's only to look at: what's dragged would be taken from where it was, and lost.
+    two.borrow_mut().view.read_only = true;
+    let went = drag::as_if_dragged(handle, || drag::dropped(&mut two.borrow_mut(), &data("one "), x, y, false));
+    same!((went.0?, went.1, text(two).contains("one one")), (DROPEFFECT_NONE, false, false), "into a note to look at");
+    yes!(two.borrow().view.breaks_out().is_none(), "nor does it break out");
     Ok(())
 }
 

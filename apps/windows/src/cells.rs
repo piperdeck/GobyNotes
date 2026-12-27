@@ -74,6 +74,8 @@ impl View {
         if !self.tables.contains_key(&at) { return Ok(()); }
         let (rows, columns) = self.shape(at);
         let (row, column) = (row.min(rows - 1), column.min(columns - 1));
+        // (Chosen, it can still be copied.)
+        if self.read_only { return self.select_cells(at, (row, column), (row, column)); }
         let (start, kept) = self.cell.as_ref().filter(|c| c.at == at).map_or((column, 0), |c| (if keep_start { c.start } else { column }, c.view.ends().1));
         self.close_list();
         self.leave_checklist()?;
@@ -98,6 +100,7 @@ impl View {
         self.cell.as_ref().unwrap().view.select(from, to)
     }
     fn prune(&mut self, at: usize, row: Option<usize>, column: Option<usize>) -> Result<()> {
+        if self.read_only { return Ok(()); }
         let e = self.ed.prune_table(at, row, column);
         if e.changes.is_empty() { Ok(()) } else { self.apply_and(e, false) }
     }
@@ -131,6 +134,7 @@ impl View {
         let to = match (holds, below) {
             // (A line to type on, between the two.)
             (true, _) => {
+                if self.read_only { return Ok(()); }
                 let edit = self.ed.input(Input::Return, &[Span::new(if below { at + 1 } else { at }, 0)]);
                 let to = if below { edit.selection.first().map_or(at + 2, |s| s.location) } else { at };
                 self.apply_and(Edit { selection: vec![Span::new(to, 0)], ..edit }, false)?;
@@ -180,7 +184,7 @@ impl View {
         let Some(c) = &self.cell else { return Ok(()) };
         let (at, row, column) = (c.at, c.row, c.column);
         let op = TableOp::SetCell { row, column, cell: c.view.ed.content.to_note() };
-        let edit = self.ed.input(Input::Table { at, op }, &[Span::new(at, 0)]);
+        let edit = self.does(Input::Table { at, op }, &[Span::new(at, 0)]);
         if edit.changes.is_empty() { return self.place_cell(); }
         self.apply_and(edit, false)?;
         if let Some(c) = &mut self.cell { c.many = None; }
@@ -188,7 +192,7 @@ impl View {
         self.place_cell()
     }
     pub(crate) fn table_op(&mut self, at: usize, op: TableOp) -> Result<()> {
-        let edit = self.ed.input(Input::Table { at, op }, &[Span::new(at, 0)]);
+        let edit = self.does(Input::Table { at, op }, &[Span::new(at, 0)]);
         self.apply_and(edit, false)?;
         self.show_cell()
     }

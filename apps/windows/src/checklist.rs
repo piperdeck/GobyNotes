@@ -291,6 +291,7 @@ impl View {
 
     /// Does `input` in the list at `at`, at its cursors.
     pub(crate) fn act_in_checklist(&mut self, at: usize, input: Input) -> Result<()> {
+        if self.refuses(&input) { unsafe { let _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(windows::Win32::UI::WindowsAndMessaging::MB_OK); } return Ok(()); }
         let Some(mut l) = self.checklists.remove(&at) else { return Ok(()) };
         let was_in = self.inside == Some(at);
         // (The core has to know where it is now.)
@@ -331,11 +332,11 @@ impl View {
     pub fn act_on_checklist(&mut self, at: usize, input: Input) -> Result<()> {
         if matches!(input, Input::DissolveChecklist { .. }) {
             self.leave_checklist()?;
-            let edit = self.ed.input(input, &[Span::new(at, 0)]);
+            let edit = self.does(input, &[Span::new(at, 0)]);
             return self.apply_and(edit, true);
         }
         let (was, cursors) = (self.scroll_at(), self.cursors());
-        let edit = self.ed.input(input, &[Span::new(at, 0)]);
+        let edit = self.does(input, &[Span::new(at, 0)]);
         self.apply_and(Edit { selection: vec![], cells: vec![], ..edit }, false)?;
         // (Putting it in place of itself takes it out of what's selected.)
         if self.inside.is_none() && self.cursors() != cursors { self.set_cursors(&cursors)?; }

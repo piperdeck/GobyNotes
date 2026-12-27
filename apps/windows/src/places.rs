@@ -65,5 +65,26 @@ pub fn keep_all_notes(open: bool) {
     if done != ERROR_SUCCESS { eprintln!("Goby: whether All Notes is open wasn't kept: {done:?}"); }
 }
 
+const RUN: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
+/// Where Task Manager and Windows' Settings keep that something was turned off there: an odd first byte.
+const ALLOWED: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run");
+/// Whether Windows starts Goby when the person signs in. None: this isn't the installed app.
+pub fn starts_with_windows() -> Option<bool> {
+    let name = HSTRING::from(*KEY.get()?);
+    let there = unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN, &name, RRF_RT_REG_SZ, None, None, None) } == ERROR_SUCCESS;
+    let (mut set, mut size) = ([0u8; 12], 12);
+    let off = unsafe { RegGetValueW(HKEY_CURRENT_USER, ALLOWED, &name, RRF_RT_REG_BINARY, None, Some(set.as_mut_ptr() as _), Some(&mut size)) } == ERROR_SUCCESS && set[0] & 1 == 1;
+    Some(there && !off)
+}
+pub fn start_with_windows(on: bool) {
+    let (Some(name), Ok(exe)) = (KEY.get().map(|k| HSTRING::from(*k)), std::env::current_exe()) else { return };
+    let run = HSTRING::from(format!("\"{}\" start", exe.display()));
+    unsafe {
+        let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, ALLOWED, &name);
+        let done = if on { RegSetKeyValueW(HKEY_CURRENT_USER, RUN, &name, REG_SZ.0, Some(run.as_ptr() as _), ((run.len() + 1) * 2) as u32) } else { RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, &name) };
+        if done != ERROR_SUCCESS { eprintln!("Goby: starting with Windows: {done:?}"); }
+    }
+}
+
 /// Everything the checks kept. Never the app's own.
 pub fn forget_everything() { if app() != r"Software\Goby" { unsafe { let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(app())); } } }

@@ -112,8 +112,9 @@ impl IRawElementProviderSimple_Impl for Element_Impl {
             UIA_NamePropertyId => match &self.part {
                 Part::Note(id) => {
                     let i = h.item(id).ok_or(E_FAIL)?;
+                    let shared = crate::sync::with(|s| s.shared_by(id));
                     let mut name = i.title.clone().unwrap_or_default();
-                    for (yes, more) in [(i.starred, "starred".to_string()), (!i.tags.is_empty(), format!("tags: {}", i.tags.join(", "))), (!i.preview.is_empty(), i.preview.chars().take(200).collect())] {
+                    for (yes, more) in [(i.starred, "starred".to_string()), (!i.tags.is_empty(), format!("tags: {}", i.tags.join(", "))), (shared.is_some(), format!("shared by {}", shared.as_deref().unwrap_or(""))), (!i.preview.is_empty(), i.preview.chars().take(200).collect())] {
                         if yes { if !name.is_empty() { name.push_str(", "); } name.push_str(&more); }
                     }
                     VARIANT::from(if name.is_empty() { "Empty note" } else { name.as_str() })

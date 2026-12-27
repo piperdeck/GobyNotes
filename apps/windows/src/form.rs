@@ -705,7 +705,7 @@ impl Form {
                 Some(LRESULT(1))
             }
             WM_DPICHANGED => { let dark = self.theme.dark; self.dress(dark)?; DONE }
-            WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED | CHANGED => { self.dress(if self.fixed_theme { self.theme.dark } else { theme::is_dark() })?; self.refresh()?; None }
+            WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED | CHANGED | crate::sync::CHANGED => { self.dress(if self.fixed_theme { self.theme.dark } else { theme::is_dark() })?; self.refresh()?; None }
             WM_CLOSE => { self.doing.push(Doing::Close(true)); DONE }
             _ => None,
         })

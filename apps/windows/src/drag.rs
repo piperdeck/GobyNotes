@@ -133,7 +133,7 @@ impl IDropSource_Impl for Source_Impl {
 
 /// Drags what's selected in a window, until it's let go. (Windows takes messages of its own meanwhile, so nothing's borrowed.)
 pub fn drag(it: &'static RefCell<NoteWindow>) -> Result<()> {
-    let (data, from, moves) = { let w = it.borrow(); (w.given(), w.handle, w.view.inside().is_none() && w.view.active().is_none()) };
+    let (data, from, moves) = { let w = it.borrow(); (w.given(), w.handle, w.view.inside().is_none() && w.view.active().is_none() && !w.view.read_only) };
     let Some(data) = data else { return Ok(()) };
     let data: IDataObject = Carried(data).into();
     let source: IDropSource = Source.into();
@@ -183,7 +183,7 @@ pub fn over(w: &mut NoteWindow, lines: Option<bool>, x: f32, y: f32, copy: bool)
     let now = NOW.get();
     let own = now.is_some_and(|n| n.from == w.handle);
     let moves = !copy && now.is_some_and(|n| n.moves);
-    let place = lines.filter(|_| x >= b.left - MARGIN && w.view.cropper().is_none()).and_then(|l| w.view.drop_place(x, y, l));
+    let place = lines.filter(|_| !w.view.read_only && x >= b.left - MARGIN && w.view.cropper().is_none()).and_then(|l| w.view.drop_place(x, y, l));
     // Nowhere, in what's being dragged.
     let place = place.filter(|p| !own || !w.view.spans().iter().any(|s| if moves { p.at >= s.location && p.at <= s.end() } else { p.at > s.location && p.at < s.end() }));
     if w.view.dropping != place { w.view.dropping = place; w.redraw(); }

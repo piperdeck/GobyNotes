@@ -1,5 +1,7 @@
 //! The clipboard: Goby's own format (a note holding what was copied), HTML, and text.
 use goby_core::editor::html_in::{as_format, copied_part};
+use goby_core::editor::paste_widget::CopiedItem;
+use goby_core::note::Note;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::DataExchange::*;
 use windows::Win32::System::Memory::*;
@@ -13,6 +15,23 @@ fn html() -> u32 { unsafe { RegisterClipboardFormatW(w!("HTML Format")) } }
 /// What's there, as each of the formats it has.
 #[derive(Default)]
 pub struct Held { pub note: Option<String>, pub html: Option<String>, pub text: Option<String> }
+
+impl Held {
+    /// Its text with the formatting it has in another app. (A web address on its own is just that, whatever it was a link in.)
+    pub fn rich(&self) -> Option<Note> {
+        let is_address = self.text.as_ref().is_some_and(|t| crate::links::is_web(t.trim()) && !t.trim().contains(char::is_whitespace));
+        self.html.as_deref().filter(|_| !is_address).and_then(goby_core::editor::html_in::read)
+    }
+    /// As a `:paste` writes it. `images`: the files of what else was copied, for when there's no text.
+    pub fn item(self, images: impl FnOnce() -> Vec<String>) -> Option<CopiedItem> {
+        if let Some(n) = self.note.as_deref().and_then(|n| goby_core::note::load(n).ok()) { return Some(CopiedItem::Note(n)); }
+        if self.text.as_ref().is_none_or(|t| t.trim().is_empty()) {
+            let all: Vec<Note> = images().iter().map(|f| crate::image_view::new_image(f)).collect();
+            if !all.is_empty() { return Some(CopiedItem::Note(crate::image_view::note_of(&all))); }
+        }
+        self.rich().map(CopiedItem::Rich).or(self.text.map(CopiedItem::Text))
+    }
+}
 
 /// Whether there's something to paste.
 pub fn has() -> bool { crate::image_clip::has() || unsafe { IsClipboardFormatAvailable(own()).is_ok() || IsClipboardFormatAvailable(CF_UNICODETEXT.0 as u32).is_ok() } }

@@ -229,10 +229,23 @@ fn shots(g: &Rc<Gfx>, dir: &str) -> Done {
     Ok(())
 }
 
+/// What a `:paste` writes when it's pictures that were copied, and where a screen reader finds one.
+fn paste_widgets_write_images(g: &Rc<Gfx>) -> Done {
+    let file = images::add(g, &bmp(40, 20)).ok_or("not added")?;
+    let w = note(json!({"text": "x\n\u{FFFC}", "widgets": [{"location": 2, "kind": "paste"}]}), g, false)?;
+    let item = goby_win32::clip::Held::default().item(|| vec![file.clone(), file.clone()]).ok_or("nothing to write")?;
+    same!(w.borrow_mut().view.write_copied(item, true)?, Some(true), "written");
+    let note = w.borrow().view.ed.content.to_note();
+    same!((note["text"].as_str(), note["images"][1]["file"].as_str()), (Some("x\n\u{FFFC}\n\u{FFFC}\n\u{FFFC}"), Some(&file[..])), "each on its line");
+    let place = w.borrow().view.image_place(2).ok_or("no place")?;
+    yes!(place.right - place.left == 40.0 && place.bottom - place.top == 20.0, "it's at {place:?}");
+    Ok(())
+}
+
 fn main() -> Done {
     let g = window::start()?;
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let [what, dir] = &args[..] && what == "shots" { return shots(&g, dir); }
-    checks_kit::run(&g, "Goby-checks-images", &[("files_are_kept_as_they_are", files_are_kept_as_they_are), ("they_show_and_change_size", they_show_and_change_size), ("cropping_keeps_a_part", cropping_keeps_a_part), ("they_are_copied_and_pasted", they_are_copied_and_pasted), ("tables_and_checklists_hold_them", tables_and_checklists_hold_them)]);
+    checks_kit::run(&g, "Goby-checks-images", &[("files_are_kept_as_they_are", files_are_kept_as_they_are), ("they_show_and_change_size", they_show_and_change_size), ("cropping_keeps_a_part", cropping_keeps_a_part), ("they_are_copied_and_pasted", they_are_copied_and_pasted), ("tables_and_checklists_hold_them", tables_and_checklists_hold_them), ("paste_widgets_write_images", paste_widgets_write_images)]);
     Ok(())
 }

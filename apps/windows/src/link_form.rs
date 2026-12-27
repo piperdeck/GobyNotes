@@ -16,8 +16,6 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Com::*;
-use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
-use windows::Win32::UI::Shell::*;
 use windows::core::*;
 
 type Window = &'static RefCell<NoteWindow>;
@@ -156,18 +154,8 @@ impl Source for LinkForm {
 
 /// Asks for a picture, and gives it as an icon.
 fn pick(form: HWND) -> Result<Option<String>> {
-    unsafe {
-        let ask: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
-        ask.SetTitle(w!("Choose the link's icon"))?;
-        ask.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Pictures"), pszSpec: w!("*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.ico;*.webp;*.heic;*.tif;*.tiff") }])?;
-        // (Put away with Cancel or Esc.)
-        if ask.Show(Some(form)).is_err() { return Ok(None); }
-        let name = ask.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
-        let path = name.to_string();
-        CoTaskMemFree(Some(name.0 as *const _));
-        let bytes = std::fs::read(path.map_err(|_| E_FAIL)?).map_err(|_| E_FAIL)?;
-        let wic: windows::Win32::Graphics::Imaging::IWICImagingFactory = CoCreateInstance(&windows::Win32::Graphics::Imaging::CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
-        Ok(Some(goby_core::note::to_base64(&links::icon_from(&wic, &bytes)?)))
-    }
+    let Some(bytes) = links::pick(form, w!("Choose the link's icon"))? else { return Ok(None) };
+    let wic: windows::Win32::Graphics::Imaging::IWICImagingFactory = unsafe { CoCreateInstance(&windows::Win32::Graphics::Imaging::CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)? };
+    Ok(Some(goby_core::note::to_base64(&links::icon_from(&wic, &bytes)?)))
 }
 

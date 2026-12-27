@@ -63,14 +63,14 @@ impl Place {
 pub enum Part { Place(Place), TagSort, Tag(String), Search, Sort, Layout, New, List, Note(String), Settings, /** What a tag's called, while that's asked. */ Name, Yes, No }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Command { Open, CopyLink, Export, Star, Tag, Color(&'static str), Archive, Unarchive, Trash, PutBack, Delete, Empty }
+pub enum Command { Share, Open, CopyLink, Export, Star, Tag, Color(&'static str), Archive, Unarchive, Trash, PutBack, Delete, Empty }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Sort { Changed, Made, Stamp }
 
 /// What's done once the window isn't busy with a message, since each runs messages of its own.
 #[derive(Clone, PartialEq, Debug)]
-pub enum Ask { Settings, Export(Vec<String>), Menu(i32, i32), SortMenu, TagMenu(String, i32, i32), TagSortMenu, Delete, Empty, Open(Vec<String>) }
+pub enum Ask { Share(String), Settings, Export(Vec<String>), Menu(i32, i32), SortMenu, TagMenu(String, i32, i32), TagSortMenu, Delete, Empty, Open(Vec<String>) }
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Item { pub id: String, pub title: Option<String>, pub tags: Vec<String>, pub preview: String, pub place: Place, pub starred: bool, closed: bool, color: String, changed: String, made: String, trashed: Option<String>, stamp: String, /** Its first few images. */ images: Vec<goby_core::note::Note> }
@@ -99,7 +99,7 @@ pub fn change_note(library: &NoteLibrary, id: &str, how: impl Fn(&mut serde_json
     let Some(Ok(Json::Object(mut n))) = library.note(id.into()).map(|n| serde_json::from_str(&n)) else { return false };
     how(&mut n);
     let saved = library.save(Json::Object(n).to_string());
-    if !saved { eprintln!("Goby: note {id} not saved"); }
+    if saved { crate::sync::saved(id); } else { eprintln!("Goby: note {id} not saved"); }
     saved
 }
 
@@ -127,7 +127,7 @@ enum Press { Note { at: (f32, f32), id: String, was_chosen: bool, dragging: bool
 
 pub struct Home {
     pub library: Arc<NoteLibrary>,
-    gfx: Rc<Gfx>,
+    pub(crate) gfx: Rc<Gfx>,
     pub handle: HWND,
     pub scale: f32,
     /// In points.
@@ -399,6 +399,7 @@ impl Home {
             Place::Archive => vec![(Command::Open, "Open\tEnter"), (Command::CopyLink, "Copy Link"), (Command::Export, "Export…\tCtrl+E"), (Command::Unarchive, "Unarchive\tCtrl+Shift+A"), (Command::Trash, "Move to Trash\tDelete")],
             Place::Trash => vec![(Command::Open, "Put Back and Open\tEnter"), (Command::PutBack, "Put Back"), (Command::Delete, "Delete Forever…\tDelete")],
         };
+        if self.place != Place::Trash && self.chosen.len() == 1 && crate::sync::number() != 0 { all.insert(1, (Command::Share, "Share…")); }
         if self.place == Place::Trash { if self.count(Place::Trash) > 0 { all.push((Command::Empty, "Empty Trash…")); } } else { let last = all.len() - 2; all.splice(last..last, look()); }
         all
     }
@@ -410,6 +411,7 @@ impl Home {
                 if self.place == Place::Trash { self.change(&ids, |n| { n.remove("trashedAt"); }); }
                 self.ask = Some(Ask::Open(ids));
             }
+            Command::Share => self.ask = ids.first().map(|id| Ask::Share(id.clone())),
             Command::Star => { let on = !ids.iter().all(|id| self.items[id].starred); self.change(&ids, |n| { if on { n.insert("starred".into(), true.into()); } else { n.remove("starred"); } }) }
             Command::Export => self.ask = Some(Ask::Export(ids)),
             Command::CopyLink => { let all: Vec<String> = ids.iter().map(|id| goby_core::link_targets::address(id, None)).collect(); if let Err(e) = crate::clip::put(self.handle, &all.join("\n")) { eprintln!("Goby: a note's link wasn't copied: {e}"); } }
@@ -452,7 +454,7 @@ impl Home {
     /// Notes that have been in the trash for 30 days go for good.
     pub fn purge(&mut self) { let now = now(); let ids = self.trashed(|t| days(t, &now).is_some_and(|d| d >= 30.0)); if !ids.is_empty() { self.remove(ids); } }
     fn remove(&mut self, ids: Vec<String>) {
-        for id in &ids { self.library.delete(id.clone()); places::forget(id); }
+        for id in &ids { self.library.delete(id.clone()); crate::sync::saved(id); places::forget(id); }
         self.reload(&ids);
     }
 
@@ -725,6 +727,8 @@ impl Home {
         stamp(match self.sort { Sort::Made => &i.made, Sort::Stamp if !i.stamp.is_empty() => &i.stamp, _ => &i.changed }, true).unwrap_or_default()
     }
 
+    /// When it changed, after who shared it, if it's someone else's.
+    fn told(&self, i: &Item) -> String { crate::sync::with(|s| s.shared_by(&i.id)).map_or_else(|| self.when(i), |by| format!("Shared by {by}  ·  {}", self.when(i))) }
     fn draw_row(&self, pen: &Pen, i: &Item, r: D2D_RECT_F, on: bool, hovered: bool) -> Result<()> {
         let t = &self.theme;
         if on { pen.round(r, 5.0, (t.accent, if t.dark { 0.25 } else { 0.16 })); } else if hovered { pen.round(r, 5.0, t.hover()); }
@@ -741,7 +745,7 @@ impl Home {
             right -= side + 6.0;
         }
         if !i.images.is_empty() { right -= 6.0; }
-        let when = self.gfx.line(&self.when(i), TEXT, 12.0, 400, 120.0)?;
+        let when = self.gfx.line(&self.told(i), TEXT, 12.0, 400, 260.0)?;
         let mut edge = right - measure(&when).0;
         pen.text(&when, edge, r.top + 11.0, t.faint);
         for (yes, icon, c) in [(i.starred, "\u{E735}", t.accent), (self.opened.contains_key(&i.id), "\u{E8A7}", t.faint)] {
@@ -781,7 +785,7 @@ impl Home {
                 pen.to.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: 7.0, radiusY: 7.0 }, &brush);
             }
         }
-        pen.text(&self.gfx.line(&self.when(i), TEXT, 11.0, 400, CARD.0 - 40.0)?, r.left + 12.0, r.bottom - 21.0, look.faint());
+        pen.text(&self.gfx.line(&self.told(i), TEXT, 11.0, 400, CARD.0 - 58.0)?, r.left + 12.0, r.bottom - 21.0, look.faint());
         if i.starred { pen.text(&self.gfx.line("\u{E735}", ICONS, 12.0, 400, 20.0)?, r.right - 24.0, r.bottom - 21.0, look.ink()); }
         if self.opened.contains_key(&i.id) { pen.text(&self.gfx.line("\u{E8A7}", ICONS, 12.0, 400, 20.0)?, r.right - 42.0, r.bottom - 21.0, look.faint()); }
         if on { pen.ring(shrink(r, 1.0), 6.0, (t.accent, 1.0), 2.5); } else { pen.ring(shrink(r, 0.5), 7.0, (t.over, if hovered { 0.35 } else { 0.1 }), 1.0); }
@@ -960,6 +964,7 @@ impl Home {
                 self.moved(x, y);
                 DONE
             }
+            crate::sync::CHANGED => { self.redraw(); DONE }
             WM_EXITSIZEMOVE => { self.keep(); DONE }
             WM_SETCURSOR if l.0 & 0xFFFF == HTCLIENT as isize => { unsafe { SetCursor(LoadCursorW(None, if self.hover == Some(Part::Search) { IDC_IBEAM } else { IDC_ARROW }).ok()); } Some(LRESULT(1)) }
             WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED | prefs::CHANGED => { self.dress(if self.fixed_theme { self.theme.dark } else { theme::is_dark() })?; None }
@@ -1085,6 +1090,21 @@ pub fn follow(home: &'static RefCell<Home>, to: &goby_core::display::LinkTarget)
     let Some(w) = home.borrow().window_of(&to.note).and_then(window::of) else { return };
     if let Some(heading) = &to.anchor { w.borrow_mut().go_to_heading(heading); }
 }
+/// Takes in what's come from the account's other devices, and other people: notes, and settings.
+pub fn arrived(home: &'static RefCell<Home>) {
+    let (ids, settings) = crate::sync::waiting();
+    if let Some(s) = settings { prefs::take(s); }
+    if ids.is_empty() { return; }
+    // (In the middle of something of its own: the app asks again.)
+    match home.try_borrow_mut() { Ok(mut h) if !h.leaving => h.reload(&ids), Ok(_) => return, Err(_) => { for id in ids { crate::sync::later(id); } return; } }
+    for id in ids {
+        let (window, open) = { let h = home.borrow(); (h.window_of(&id).and_then(window::of), h.item(&id).is_some_and(|i| i.place == Place::Active && !i.closed)) };
+        let Some(w) = window else { if open { open_window(home, id, false); } continue };
+        let done = w.try_borrow_mut().map_or(Ok(false), |mut w| w.arrived());
+        match done { Ok(true) => {} Ok(false) => crate::sync::later(id), Err(e) => eprintln!("Goby: note {id} changed elsewhere, but isn't shown: {e}") }
+    }
+}
+pub fn share(home: &'static RefCell<Home>, id: &str) { answer(home, Ask::Share(id.to_uppercase())); }
 pub fn settings(home: &'static RefCell<Home>) { answer(home, Ask::Settings); }
 pub fn new_note(home: &'static RefCell<Home>) {
     let ask = { let mut h = home.borrow_mut(); h.make(); h.ask.take() };
@@ -1117,6 +1137,7 @@ fn answer(home: &'static RefCell<Home>, ask: Ask) {
     };
     let sure = |text: String| unsafe { MessageBoxW(Some(handle), &HSTRING::from(text), w!("Goby"), MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) } == IDOK;
     match ask {
+        Ask::Share(id) => { let (gfx, dark, name) = { let h = home.borrow(); (h.gfx.clone(), h.fixed_theme.then_some(h.theme.dark), h.library.summary(id.clone()).map_or(String::new(), |s| s.title)) }; if let Err(e) = crate::share::open(gfx, dark, id, name) { eprintln!("Goby: sharing: {e}"); } }
         Ask::Settings => { let (gfx, dark) = { let h = home.borrow(); (h.gfx.clone(), h.fixed_theme.then_some(h.theme.dark)) }; if let Err(e) = crate::settings::open(gfx, dark) { eprintln!("Goby: Settings: {e}"); } }
         Ask::Export(ids) => { let (library, gfx) = { let h = home.borrow(); (h.library.clone(), h.gfx.clone()) }; crate::export::ask(&gfx, handle, &library, &ids); }
         Ask::Menu(x, y) => {
@@ -1157,8 +1178,9 @@ fn answer(home: &'static RefCell<Home>, ask: Ask) {
             _ => {}
         } },
         Ask::Delete => {
-            let n = home.borrow().chosen.len();
-            let text = if n == 1 { "Delete this note forever?".into() } else { format!("Delete these {n} notes forever?") };
+            let (n, theirs, mine) = { let h = home.borrow(); crate::sync::with(|s| (h.chosen.len(), h.chosen.iter().filter(|id| s.shared_by(id).is_some()).count(), s.account.is_some())) };
+            let mut text: String = if n == 1 { "Delete this note forever?".into() } else { format!("Delete these {n} notes forever?") };
+            if theirs == n { text += " It was shared with you, so you'll leave it, and it stays with the others."; } else if theirs > 0 { text += " You'll leave those shared with you, and they stay with the others."; } else if mine { text += " Anyone it's shared with loses it too."; }
             if sure(format!("{text} This can't be undone.")) { home.borrow_mut().delete(); }
         }
         Ask::Empty => {
@@ -1185,7 +1207,7 @@ fn open_window(home: &'static RefCell<Home>, id: String, front: bool) -> Option<
         library.touch(id_too.clone(), now());
         library.ids();
         if home.borrow().leaving { return; }
-        if library.summary(id_too.clone()).is_some_and(|s| s.is_blank) { places::forget(&id_too); library.delete(id_too); }
+        if library.summary(id_too.clone()).is_some_and(|s| s.is_blank) { places::forget(&id_too); library.delete(id_too.clone()); crate::sync::saved(&id_too); }
         // (Only an active note keeps this: the library drops it from one in the archive or the trash.)
         else { change_note(&library, &id_too, |n| { n.insert("closed".into(), true.into()); }); }
     }));

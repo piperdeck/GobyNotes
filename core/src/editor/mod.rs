@@ -34,6 +34,7 @@ mod options;
 pub use objects::{Completion, CompletionKind, MACROS};
 mod pairing;
 mod paste;
+pub mod paste_widget;
 mod tables;
 mod tags;
 pub use tags::{TagOp, tag_name};
