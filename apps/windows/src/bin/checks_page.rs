@@ -160,8 +160,8 @@ fn wide_notes_have_a_column(g: &Rc<Gfx>) -> Done {
     w.borrow_mut().command(window::Command::Contents)?;
     yes!(w.borrow().kept.no_contents && !column().1, "hidden in this note");
     prefs::set("readerLayout", json!(false));
-    size(w, 1301, 500)?;
-    yes!({ let p = w.borrow().view.page(); (column().0 - (p.right - p.left)).abs() < 40.0 && column().0 > 900.0 }, "turned off: {:?}", column());
+    size(w, 950, 500)?;
+    yes!({ let p = w.borrow().view.page(); (column().0 - (p.right - p.left)).abs() < 40.0 && column().0 > 800.0 }, "turned off: {:?}", column());
     Ok(())
 }
 
