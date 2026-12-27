@@ -1152,6 +1152,7 @@ let allChecks: [(String, () throws -> Void)] = [
     ("PasteTests.richTextIsReducedToBoldAndItalic", { PasteTests().richTextIsReducedToBoldAndItalic() }),
     ("FormattingTests.replacingContentWithNewStyleResizesAndRepaints", { FormattingTests().replacingContentWithNewStyleResizesAndRepaints() }),
     ("PasteTests.copyIsMarkdown", { try PasteTests().copyIsMarkdown() }),
+    ("PasteTests.undoingAPasteGivesItsPlainTextFirst", { PasteTests().undoingAPasteGivesItsPlainTextFirst() }),
     ("PasteTests.copyRoundTripsBold", { try PasteTests().copyRoundTripsBold() }),
     ("ModelTests.paragraphStarts", { ModelTests().paragraphStarts() }),
     ("ModelTests.titlesSkipMarkersAndBlankLines", { ModelTests().titlesSkipMarkersAndBlankLines() }),
