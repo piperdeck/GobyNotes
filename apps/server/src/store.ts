@@ -141,6 +141,9 @@ export class Store {
     this.run("INSERT INTO members (note_id, user_id, role, personal_doc_id, shared_at) VALUES (?, ?, ?, ?, ?)", noteId, userId, role, personalDocId, now())
   }
 
+  /** Notes a user had and doesn't any more: deleted, or they were taken off them. */
+  removedNotes = (userId: number) => this.all<{ note_id: string }>("SELECT note_id FROM removals WHERE user_id = ?", userId).map((r) => r.note_id)
+
   /** Users (ids) who can see a note. */
   userIdsOf = (noteId: string) => this.members(noteId).map((m) => m.user_id)
 

@@ -113,6 +113,8 @@ struct Live {
     /// still to exchange. None for a note the library doesn't have yet.
     seen: HashMap<String, Heads>,
     connected: bool,
+    /// Whether the server's been asked, since connecting, which images it doesn't have any more.
+    images_checked: bool,
 }
 
 struct Inner {
@@ -148,7 +150,7 @@ impl Engine {
         library.set_author(user.into(), device.into());
         let engine = Engine(Arc::new(Inner {
             host, library, documents, api, connection: Connection::default(), message,
-            live: Mutex::new(Live { state, docs: HashMap::new(), seen: HashMap::new(), connected: false }),
+            live: Mutex::new(Live { state, docs: HashMap::new(), seen: HashMap::new(), connected: false, images_checked: false }),
             stopped: Default::default(),
             rendered: tokio::sync::broadcast::channel(64).0,
         }));
@@ -196,7 +198,7 @@ impl Engine {
         tokio::spawn(async move {
             while let Some(up) = events.next().await {
                 let Some(inner) = weak.upgrade() else { return };
-                if !up { inner.live.lock().await.connected = false; }
+                if !up { let mut live = inner.live.lock().await; live.connected = false; live.images_checked = false; }
                 if out.unbounded_send(up).is_err() { return; }
             }
         });
@@ -289,18 +291,28 @@ impl Engine {
             self.0.api.delete(&id).await?;
             live.state.pending_deletes.remove(&id);
         }
+        self.check_images(&mut live).await;
         let remote: BTreeMap<String, NoteEntry> = self.0.api.notes().await?.into_iter().map(|e| (key(&e.id), e)).collect();
 
-        // Gone from the server while this device wasn't listening.
+        // Gone from the server while this device wasn't listening: deleted, or this person was taken off it, or the
+        // server was restored from a backup and never heard of it. Only the first two take it off this device.
+        let missing = live.state.entries.keys().any(|id| !remote.contains_key(id));
+        let removed = if missing { self.0.api.removed_notes().await? } else { None };
         for (id, entry) in live.state.entries.clone() {
             if remote.contains_key(&id) { continue; }
             let live_note = self.note(&id).is_some_and(|n| !n.contains_key("trashedAt"));
-            if entry.role == "owner" && live_note {
-                // Never lose an owner's live note to a server that forgot it: upload it again.
+            // A server too old to say means it, as far as anyone can tell.
+            let gone = removed.as_ref().is_none_or(|r| r.contains(&id));
+            if entry.role == "owner" && (live_note || !gone) {
+                // Never lose an owner's note to a server that forgot it: upload it again.
                 live.state.entries.remove(&id);
                 self.drop_docs(&mut live, &id, &entry);
-            } else {
+            } else if gone {
                 self.remove(&mut live, &id);
+            } else {
+                // Only its owner can put it back. Until they have, and shared it again, it stays as it is here, its entry
+                // with it, so it isn't registered as this person's own.
+                self.close(&mut live, &id, &entry);
             }
         }
         for (id, entry) in &remote {
@@ -322,7 +334,7 @@ impl Engine {
         }
         let ids: Vec<String> = self.0.library.ids();
         for id in ids {
-            if remote.contains_key(&id) || live.state.outgoing(&id) { continue; }
+            if live.state.entries.contains_key(&id) || live.state.outgoing(&id) { continue; }
             self.upload(&mut live, &id).await?;
         }
         self.save_state(&live);
@@ -376,11 +388,16 @@ impl Engine {
     }
 
     fn drop_docs(&self, live: &mut Live, id: &str, entry: &NoteEntry) {
-        live.docs.remove(id);
-        live.seen.remove(id);
+        self.close(live, id, entry);
         live.state.paused_incoming.remove(id);
         live.state.paused_outgoing.remove(id);
         self.0.library.set_role(id, None);
+    }
+
+    /// Stops syncing a note's documents.
+    fn close(&self, live: &mut Live, id: &str, entry: &NoteEntry) {
+        live.docs.remove(id);
+        live.seen.remove(id);
         for doc in [&entry.document, &entry.personal_document] {
             self.0.documents.lock().unwrap().remove(doc);
             self.0.connection.remove(doc);
@@ -553,6 +570,22 @@ impl Engine {
     }
 
     // Images
+
+    /// Forgets that the server has an image it doesn't any more (it was restored from a backup), and sends those again,
+    /// before the notes that use them. Asked once for each connection, since a restored server is a new one.
+    async fn check_images(&self, live: &mut Live) {
+        if live.images_checked || live.state.uploaded.is_empty() { return; }
+        match self.0.api.missing_images(&live.state.uploaded).await {
+            Ok(missing) => {
+                live.images_checked = true;
+                let missing = missing.unwrap_or_default();
+                if missing.is_empty() { return; }
+                for name in missing { live.state.uploaded.remove(&name); }
+                self.sync_images(live).await;
+            }
+            Err(e) => eprintln!("Goby: images not checked: {e}"),
+        }
+    }
 
     /// Uploads the images the app's notes use that the server doesn't have, and downloads the ones it's missing.
     /// An image the server refuses (too large, storage full) stays here.

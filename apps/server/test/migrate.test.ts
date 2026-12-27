@@ -17,6 +17,7 @@ test("a protocol 2 server's documents move to the new layout, and automerge-repo
     open(dir).close()
     const raw = new DatabaseSync(join(dir, "goby.db"))
     raw.exec(`DROP TABLE documents;
+      DROP TRIGGER member_removed; DROP TRIGGER member_added; DROP TABLE removals;
       CREATE TABLE chunks (key TEXT PRIMARY KEY, doc TEXT NOT NULL, data BLOB NOT NULL);
       CREATE INDEX chunks_doc ON chunks (doc);
       PRAGMA user_version = 1;`)
