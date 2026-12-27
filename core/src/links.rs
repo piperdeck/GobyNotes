@@ -17,12 +17,15 @@ pub struct Links {
     out: BTreeMap<String, BTreeSet<Target>>,
     /// Each note linked to, and the notes that link to it.
     into: BTreeMap<String, BTreeSet<String>>,
+    /// The notes with a link to themselves, or to a heading of their own.
+    own: BTreeSet<String>,
 }
 
 impl Links {
     /// The note `id` now links to what `note` does (none: it's gone).
     pub fn set(&mut self, id: &str, note: Option<&Note>) {
-        let targets = note.map(|n| targets(id, n)).unwrap_or_default();
+        let (own, targets): (BTreeSet<Target>, _) = note.map(|n| targets(n)).unwrap_or_default().into_iter().partition(|t| t.0.eq_ignore_ascii_case(id));
+        if own.is_empty() { self.own.remove(id); } else { self.own.insert(id.to_string()); }
         let old = self.out.remove(id).unwrap_or_default();
         for (to, _) in &old {
             if let Some(from) = self.into.get_mut(to) { from.remove(id); if from.is_empty() { self.into.remove(to); } }
@@ -34,6 +37,9 @@ impl Links {
     /// The notes with a link to `id`, or to a heading in it.
     pub fn sources(&self, id: &str) -> BTreeSet<String> { self.into.get(id).cloned().unwrap_or_default() }
 
+    /// The notes whose chips show something of `id`: those, and itself if it links to itself.
+    pub fn showing(&self, id: &str) -> BTreeSet<String> { let mut all = self.sources(id); all.extend(self.own.get(id).cloned()); all }
+
     /// What `from` links to in `id`: the note itself, and each heading.
     pub fn to(&self, from: &str, id: &str) -> (bool, Vec<String>) {
         let targets = self.out.get(from).into_iter().flatten().filter(|(to, _)| to == id);
@@ -44,14 +50,14 @@ impl Links {
     }
 }
 
-/// What a note links to: notes and headings, not web links, and not itself.
-pub fn targets(id: &str, note: &Note) -> BTreeSet<Target> {
+/// What a note links to: notes and headings, not web links.
+pub fn targets(note: &Note) -> BTreeSet<Target> {
     let urls = |links: Option<&Json>| links.and_then(Json::as_array).into_iter().flatten()
         .filter_map(|l| l.get("url")?.as_str().and_then(LinkTarget::parse)).collect::<Vec<_>>();
     let mut all = urls(note.get("links"));
     for t in note.get("tables").and_then(Json::as_array).into_iter().flatten() { all.extend(urls(t.get("links"))); }
     for w in note.get("widgets").and_then(Json::as_array).into_iter().flatten() { all.extend(urls(w.get("content").and_then(|c| c.get("links")))); }
-    all.into_iter().filter(|t| !t.note.eq_ignore_ascii_case(id)).map(|t| (t.note, t.anchor)).collect()
+    all.into_iter().map(|t| (t.note, t.anchor)).collect()
 }
 
 /// What a link to a note shows of it: whether it's trashed, its title, and its anchored headings' text. When this

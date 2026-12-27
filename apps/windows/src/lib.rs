@@ -1,20 +1,51 @@
 //! Goby for Windows: Win32, with RichEdit for text (specs/apps/windows.md).
 #![cfg(windows)]
-#[path = "../../../core/cxx/src/files.rs"]
+pub mod export;
 pub mod files;
+pub mod image_clip;
+pub mod image_view;
+pub mod images;
 pub mod app;
 mod access;
+pub mod bar;
 pub mod cells;
 pub mod checklist;
+pub mod chips;
 pub mod clip;
+pub mod code;
+pub mod drag;
 pub mod draw;
 mod elements;
 pub mod field;
+pub mod find;
+pub mod form;
+mod form_access;
 pub mod home;
 pub mod host;
+pub mod link_form;
+pub mod links;
 pub mod list;
+pub mod options;
+pub mod peers;
+pub mod places;
 pub mod pointer;
+pub mod prefs;
+pub mod reader;
 pub mod samples;
+pub mod settings;
+pub mod share;
+pub mod spell;
+pub mod stack;
+pub mod stamps;
+pub mod sticky;
+pub mod sync;
+pub mod sync_form;
+pub mod syntax;
 pub mod table;
+pub mod theme;
+pub mod updates;
 pub mod view;
 pub mod window;
+
+/// `scripts\pack.cmd` says which one it's making.
+pub const VERSION: &str = match option_env!("GOBY_VERSION") { Some(v) => v, None => env!("CARGO_PKG_VERSION") };

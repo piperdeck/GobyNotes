@@ -1,7 +1,11 @@
 //! A table, drawn in the room RichEdit keeps for its one character: its cells, the handles beside its rows and columns, and
 //! what's where in it. Places are in points, from the corner of that room. What's done to one is in `cells.rs`.
 use crate::draw::*;
+use crate::images;
+use crate::links;
 use crate::pointer::span;
+use goby_core::crop;
+use goby_core::parse::{Span, code_parser::inline_spans};
 use goby_core::editor::content::Placed;
 use goby_core::editor::{Cell as Held, CellRange, Table};
 use serde_json::Value as Json;
@@ -40,6 +44,8 @@ pub struct Shown<'a> {
     pub chosen: Option<CellRange>,
     /// The whole table's selected, as a character of the note.
     pub whole: bool,
+    /// What's told when an image is ready to draw.
+    pub window: windows::Win32::Foundation::HWND,
     /// Where what's dragged would go, or how big it would be.
     pub drag: Option<(Hit, Option<usize>, Option<f32>)>,
 }
@@ -58,10 +64,10 @@ impl IDWriteInlineObject_Impl for Room_Impl {
 }
 
 #[derive(Clone)]
-struct Text {
+pub(crate) struct Text {
     layout: IDWriteTextLayout,
     /// As wide as it wants to be, up to the most its column was.
-    size: (f32, f32),
+    pub(crate) size: (f32, f32),
     most: f32,
     /// Where it starts, past its marker.
     indent: f32,
@@ -84,23 +90,29 @@ pub struct Drawn {
     room: f32,
     /// How far down the frozen rows are, to stay in sight as the table scrolls up past the note's top.
     pub sticky: Cell<f32>,
+    /// What its links go to is called something else now, so its cells are measured again.
+    pub stale: bool,
 }
 
-fn chip_text(o: &Placed) -> String { if o.list == "widgets" { "Paste".into() } else { label(o, None) } }
+pub(crate) fn chip_text(o: &Placed) -> String { if o.list == "widgets" { "Paste".into() } else { label(o, None) } }
 
 impl Text {
-    fn new(gfx: &Gfx, look: Look, cell: &Held, most: f32) -> Result<Text> {
+    pub(crate) fn new(gfx: &Gfx, look: Look, cell: &Held, most: f32) -> Result<Text> {
         let content = cell.content();
         let line = &content.lines[0];
         let size = look.at(line.heading());
-        let image = cell.image.as_ref().map(|i| format!("Image: {}", i.get("file").and_then(Json::as_str).unwrap_or("")));
+        let image = cell.image.as_ref();
         let indent = if line.has_marker() && image.is_none() { MARKER } else { 0.0 };
         let width = (most - 2.0 * PAD.0 - indent).max(20.0);
-        // shortcut: an image in a cell is its file's name until images are drawn.
-        let text = image.as_ref().map_or(content.text.clone(), |t| t.encode_utf16().collect());
-        let layout = gfx.text(&text, size, line.heading() > 0, width)?;
+        let text = if image.is_some() { vec![] } else { content.text.clone() };
+        let layout = gfx.text(&text, look.face, size, line.heading() > 0, width)?;
         let (mut inks, mut chips) = (vec![], vec![]);
         if image.is_none() {
+            for s in inline_spans(&text, Span::new(0, text.len())) {
+                let range = DWRITE_TEXT_RANGE { startPosition: s.location as u32, length: s.length as u32 };
+                unsafe { layout.SetFontFamilyName(&HSTRING::from(look.code), range)?; }
+                inks.push((range, look.behind_code()));
+            }
             for (kind, spans) in &content.marks {
                 for s in spans {
                     let range = DWRITE_TEXT_RANGE { startPosition: s.location as u32, length: s.length as u32 };
@@ -115,16 +127,45 @@ impl Text {
                 }
             }
             for (at, o) in &content.objects {
-                let (w, h, ascent) = measure(&gfx.line(&chip_text(o), w!("Segoe UI"), look.size, 400, width - 14.0)?);
+                let (w, h, ascent) = measure(&gfx.line(&chip_text(o), w!("Segoe UI"), look.size, 400, width - 14.0 - links::room(o, look))?);
+                let w = w + links::room(o, look);
                 let room: IDWriteInlineObject = Room { width: w.min(width - 14.0).ceil() + 14.0, height: h.ceil(), baseline: ascent.ceil() }.into();
                 unsafe { layout.SetInlineObject(&room, DWRITE_TEXT_RANGE { startPosition: *at as u32, length: 1 })?; }
                 chips.push((*at, o.clone()));
             }
         }
-        let (w, h, _) = measure(&layout);
+        let (w, mut h, _) = measure(&layout);
+        // An image fills its cell from edge to edge, so its column's width is what makes it bigger.
+        if let Some(i) = image { let (iw, ih) = images::shown_size(i, crop::of(i)); h = (most.ceil() * ih / iw - 2.0 * PAD.1).max(1.0); }
         let done = line.is_checkbox() && line.style.as_ref().and_then(|s| s.get("checked")).and_then(Json::as_bool) == Some(true);
         Ok(Text { layout, size: (if image.is_some() { MOST } else { w + indent }, h), most, indent, marker: line.name().to_string(), done: done || image.is_some(), image: image.is_some(), inks, chips })
     }
+    fn boxes(&self, from: usize, length: usize, (l, t): (f32, f32)) -> Vec<D2D_RECT_F> {
+        let mut found = [DWRITE_HIT_TEST_METRICS::default(); 32];
+        let mut n = 0;
+        unsafe { let _ = self.layout.HitTestTextRange(from as u32, length as u32, l, t, Some(&mut found), &mut n); }
+        found.iter().take(n as usize).map(|b| rect(b.left, b.top, b.left + b.width, b.top + b.height)).collect()
+    }
+    pub(crate) fn baseline(&self) -> f32 { measure(&self.layout).2 }
+    /// Highlights and code's background, which go under what's selected.
+    fn draw_behind(&self, pen: &Pen, at: (f32, f32)) {
+        for (range, ink) in &self.inks { for b in self.boxes(range.startPosition as usize, range.length as usize, at) { pen.fill(b, *ink); } }
+    }
+    fn draw_text(&self, gfx: &Gfx, pen: &Pen, at: (f32, f32), look: Look) -> Result<()> {
+        let ink = if self.done { look.faint() } else { look.ink() };
+        pen.text(&self.layout, at.0, at.1, ink);
+        for (o_at, o) in &self.chips {
+            for b in self.boxes(*o_at, 1, at) {
+                let text = gfx.line(&chip_text(o), w!("Segoe UI"), look.size, 400, b.right - b.left - 13.0 - links::room(o, look))?;
+                let top = b.bottom - measure(&text).1;
+                pen.pill(rect(b.left + 1.0, top + 0.5, b.right - 1.0, b.bottom - 0.5), look.chip_of(o));
+                links::draw(gfx, pen, o, &text, (b.left + 7.0, top), look, ink);
+                pulse(pen, o, b.right - 4.0, top + 4.0);
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn draw(&self, gfx: &Gfx, pen: &Pen, at: (f32, f32), look: Look) -> Result<()> { self.draw_behind(pen, at); self.draw_text(gfx, pen, at, look) }
 }
 
 impl Drawn {
@@ -132,7 +173,7 @@ impl Drawn {
     pub fn new(gfx: &Gfx, look: Look, table: Table, was: Option<&Drawn>) -> Result<Drawn> {
         let was = was.filter(|w| w.look == look);
         let least = (look.size * 3.0).round();
-        let line = measure(&gfx.text(&[32], look.size, false, 1e4)?).1;
+        let line = measure(&gfx.text(&[32], look.face, look.size, false, 1e4)?).1;
         let limit = |sizes: &[Json], k: usize| sizes.get(k).and_then(Json::as_f64).map(|v| v as f32);
         let mut xs = vec![0.0f32];
         let mut cells: Vec<Vec<Text>> = vec![vec![]; table.rows()];
@@ -140,7 +181,7 @@ impl Drawn {
             let most = limit(&table.widths, c).unwrap_or((look.size * 16.0).round()).max(least);
             let mut widest = least;
             for (r, row) in table.cells.iter().enumerate() {
-                let same = was.and_then(|w| (w.table.cells.get(r)?.get(c)? == &row[c]).then(|| &w.cells[r][c])).filter(|t| t.most == most);
+                let same = was.filter(|w| !w.stale).and_then(|w| (w.table.cells.get(r)?.get(c)? == &row[c]).then(|| &w.cells[r][c])).filter(|t| t.most == most);
                 let text = match same { Some(t) => t.clone(), None => Text::new(gfx, look, &row[c], most)? };
                 // (A little over, so rounding never wraps the editor's copy of it.)
                 widest = widest.max(text.size.0 + 2.0 * PAD.0 + 2.0);
@@ -153,11 +194,13 @@ impl Drawn {
             let tall = row.iter().map(|t| t.size.1).fold(line, f32::max) + 2.0 * PAD.1;
             ys.push(ys[r] + limit(&table.heights, r).map_or(tall, |most| tall.min(most.max(line + 2.0 * PAD.1))).ceil());
         }
-        Ok(Drawn { table, look, xs, ys, cells, scroll: was.map_or(0.0, |w| w.scroll), room: 0.0, sticky: Cell::new(0.0) })
+        Ok(Drawn { table, look, xs, ys, cells, scroll: was.map_or(0.0, |w| w.scroll), room: 0.0, sticky: Cell::new(0.0), stale: false })
     }
 
     // MARK: Places
 
+    /// How wide it shows.
+    pub fn room(&self) -> f32 { self.room }
     fn full(&self) -> f32 { LEFT + self.xs.last().unwrap() + 1.0 }
     /// How much of `most` it takes up, and its height.
     pub fn fit(&mut self, most: f32) -> (f32, f32) {
@@ -241,11 +284,7 @@ impl Drawn {
     // MARK: Drawing
 
     fn boxes(&self, row: usize, column: usize, from: usize, length: usize) -> Vec<D2D_RECT_F> {
-        let (l, t) = self.text_at(row, column);
-        let mut found = [DWRITE_HIT_TEST_METRICS::default(); 32];
-        let mut n = 0;
-        unsafe { let _ = self.cells[row][column].layout.HitTestTextRange(from as u32, length as u32, l, t, Some(&mut found), &mut n); }
-        found.iter().take(n as usize).map(|b| rect(b.left, b.top, b.left + b.width, b.top + b.height)).collect()
+        self.cells[row][column].boxes(from, length, self.text_at(row, column))
     }
     /// In points, from the corner of the table's room.
     pub fn draw(&self, gfx: &Gfx, pen: &Pen, s: &Shown) -> Result<()> {
@@ -310,22 +349,20 @@ impl Drawn {
         let chosen = s.whole || s.chosen.is_some_and(|s| row >= s.rows.0 && row <= s.rows.1 && column >= s.columns.0 && column <= s.columns.1);
         pen.fill(r, if chosen { self.look.selected() } else { self.look.paper });
         // (The one being edited has its own text over it.)
-        if s.active != Some((row, column)) || t.image {
+        if t.image && let Some(i) = &self.table.cells[row][column].image {
+            let (w, h) = images::shown_size(i, crop::of(i));
+            unsafe { pen.to.PushAxisAlignedClip(&r, D2D1_ANTIALIAS_MODE_ALIASED); }
+            images::draw(gfx, pen, i, crop::of(i), rect(r.left, r.top, r.right, r.top + (r.right - r.left) * h / w), 1.0, s.window, faint);
+            if chosen { pen.round(r, 0.0, (self.look.answer(), 0.3)); }
+            unsafe { pen.to.PopAxisAlignedClip(); }
+        } else if s.active != Some((row, column)) {
             unsafe { pen.to.PushAxisAlignedClip(&r, D2D1_ANTIALIAS_MODE_ALIASED); }
             let (x, y) = self.text_at(row, column);
-            for (range, ink) in &t.inks { for b in self.boxes(row, column, range.startPosition as usize, range.length as usize) { pen.fill(b, *ink); } }
+            t.draw_behind(pen, (x, y));
             let here = || s.more.iter().filter(|m| (m.0, m.1) == (row, column)).map(|m| m.2);
             for ends in here() { let s = span(ends); if s.length > 0 { for b in self.boxes(row, column, s.location, s.length) { pen.fill(b, self.look.selected()); } } }
-            pen.text(&t.layout, x, y, if t.done { faint } else { ink });
-            let base = measure(&t.layout).2;
-            for (at, o) in &t.chips {
-                for b in self.boxes(row, column, *at, 1) {
-                    let text = gfx.line(&chip_text(o), w!("Segoe UI"), self.look.size, 400, b.right - b.left - 13.0)?;
-                    let top = b.bottom - measure(&text).1;
-                    pen.pill(rect(b.left + 1.0, top + 0.5, b.right - 1.0, b.bottom - 0.5), self.look.chip(&o.list));
-                    pen.text(&text, b.left + 7.0, top, if t.done { faint } else { ink });
-                }
-            }
+            t.draw_text(gfx, pen, (x, y), self.look)?;
+            let base = t.baseline();
             if t.indent > 0.0 {
                 let mid = x - MARKER / 2.0 - 1.0;
                 if t.marker == "checklist" { circle(pen, mid, y + base - self.look.size * 0.27, t.done, self.look); } else { pen.fill(rect(mid - 0.5, y, mid + 2.5, y + t.size.1), faint); }

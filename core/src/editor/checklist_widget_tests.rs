@@ -493,7 +493,7 @@ fn a_notes_text_has_its_lists_in_it() {
     assert_eq!(s.lines, ["top", "ÉggsShop #dairy", "milk", "end"]);
     assert_eq!(s.tags, ["dairy"]);
     assert!(crate::display::search_text(&n, &cx).contains("eggsshop"));
-    assert_eq!(crate::links::targets("x", &n).len(), 1);
+    assert_eq!(crate::links::targets(&n).len(), 1);
     // A note with nothing but an empty list isn't blank.
     let empty = Note_::plain("|").types(";checklist ").ed.content.to_note();
     assert!(!crate::display::summary(&empty, &cx).is_blank);

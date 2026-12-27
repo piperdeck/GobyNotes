@@ -19,3 +19,4 @@ A note can shrink to a slim strip, the height of its title bar, showing just its
 - 2026-11-20 — Collapsing a note to a strip, with peeking.
 - 2026-11-28 — A collapsed note opens and shuts one edge at a time, and shuts as soon as it's dragged.
 - 2026-12-04 — Spec written, from the Mac app, in the specs reorganisation.
+- 2026-12-24 — On Windows too, in the new app.

@@ -103,7 +103,7 @@ struct Held {
 
 #[derive(uniffi::Object)]
 pub struct NoteLibrary {
-    host: Arc<dyn LibraryHost>,
+    pub(crate) host: Arc<dyn LibraryHost>,
     notes: RwLock<BTreeMap<String, Held>>,
     /// Each change's commit message (format/SyncFormat.md, "Who made a change"); none until the app is signed in.
     message: RwLock<Option<String>>,
@@ -554,7 +554,7 @@ impl NoteLibrary {
 
     /// The note as it is before a change, if other notes link to it: what they show of it may change.
     fn before(&self, notes: &BTreeMap<String, Held>, id: &str) -> Option<Note> {
-        if self.links.read().unwrap().sources(id).is_empty() { return None; }
+        if self.links.read().unwrap().showing(id).is_empty() { return None; }
         notes.get(id).map(|h| h.note.clone())
     }
 
@@ -565,7 +565,7 @@ impl NoteLibrary {
         let now = notes.get(id).map(|h| &h.note);
         let mut links = self.links.write().unwrap();
         links.set(id, now);
-        let sources = links.sources(id);
+        let sources = links.showing(id);
         drop(links);
         let redraw = !sources.is_empty() && before.as_ref().map(crate::links::shown) != now.map(crate::links::shown);
         drop(notes);

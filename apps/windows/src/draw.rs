@@ -1,15 +1,17 @@
 //! Fonts, colours and Direct2D: what a note and its tables' cells share.
+pub use crate::theme::Contrast;
+pub use crate::stamps::{days, now, stamp};
+use crate::prefs;
+use crate::syntax::{self, Kind};
 use goby_core::editor::content::Placed;
 use goby_core::open_note::WidgetDisplay;
 use serde_json::Value as Json;
 use windows::Win32::Foundation::*;
-use windows::Win32::Globalization::*;
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::System::Com::*;
-use windows::Win32::System::Time::*;
 use windows::Win32::UI::Shell::SHCreateMemStream;
 use windows::core::*;
 use windows_numerics::{Matrix3x2, Vector2};
@@ -31,7 +33,7 @@ pub fn color(c: Rgb, alpha: f32) -> D2D1_COLOR_F {
 pub fn rect(left: f32, top: f32, right: f32, bottom: f32) -> D2D_RECT_F { D2D_RECT_F { left, top, right, bottom } }
 
 /// Light and dark paper, the Mac's (NoteStyle.swift).
-fn paper(name: &str, dark: bool) -> Rgb {
+pub fn paper(name: &str, dark: bool) -> Rgb {
     let (light, night) = match name {
         "coral" => (0xFAAFA8, 0x77172E), "peach" => (0xF8C5A4, 0x692B17), "mint" => (0xE2F6D3, 0x264D3B), "sage" => (0xB4DDD3, 0x0C625D),
         "fog" => (0xD4E4ED, 0x256377), "storm" => (0xAECCDC, 0x284255), "dusk" => (0xD3BFDB, 0x472E5B), "blossom" => (0xF6E2DD, 0x6C394F),
@@ -40,22 +42,39 @@ fn paper(name: &str, dark: bool) -> Rgb {
     if dark { night } else { light }
 }
 
+/// The eleven papers, by the format's names.
+pub const COLORS: [&str; 11] = ["yellow", "coral", "peach", "mint", "sage", "fog", "storm", "dusk", "blossom", "clay", "chalk"];
+/// The sizes Bigger and Smaller go through, as on the Mac.
+pub const SIZES: [f32; 20] = [9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0, 18.0, 20.0, 22.0, 24.0, 28.0, 32.0, 36.0, 42.0, 48.0, 56.0, 64.0, 72.0];
+/// The note's font, by the format's name for it. (What each is, is `prefs::face`'s to say.)
+pub const FONTS: [(&str, &str); 3] = [("sans", "Sans"), ("serif", "Serif"), ("mono", "Mono")];
+
 #[derive(Clone, Copy, PartialEq)]
-pub struct Look { pub size: f32, pub dark: bool, pub paper: Rgb }
+pub struct Look { pub size: f32, pub dark: bool, pub paper: Rgb, pub face: &'static str, /** Code's font, and whether its lines are numbered. */ pub code: &'static str, pub numbered: bool, /** Headings stick at the top. */ pub sticks: bool, /** Words that aren't known are marked. */ pub spells: bool, /** The colors of Windows' contrast theme, if one's on. */ pub contrast: Option<Contrast> }
 
 impl Look {
-    pub fn new(name: &str, size: f32, dark: bool) -> Look { Look { size, dark, paper: paper(name, dark) } }
+    pub fn new(name: &str, size: f32, dark: bool) -> Look {
+        let contrast = Contrast::now();
+        let (dark, paper) = contrast.map_or((dark, paper(name, dark)), |c| (c.is_dark(), c.paper));
+        Look { size, dark, paper, contrast, face: prefs::face("sans"), code: prefs::face("code"), numbered: prefs::on("codeLineNumbers"), sticks: prefs::on("stickyHeadings"), spells: prefs::on("spellChecking") }
+    }
     fn against(&self) -> Rgb { if self.dark { 0xFFFFFF } else { 0 } }
-    pub fn ink(&self) -> Rgb { mix(self.paper, self.against(), if self.dark { 235 } else { 225 }) }
-    pub fn faint(&self) -> Rgb { mix(self.paper, self.against(), if self.dark { 120 } else { 115 }) }
+    pub fn ink(&self) -> Rgb { if let Some(c) = self.contrast { return c.ink; } mix(self.paper, self.against(), if self.dark { 235 } else { 225 }) }
+    pub fn faint(&self) -> Rgb { if let Some(c) = self.contrast { return c.ink; } mix(self.paper, self.against(), if self.dark { 120 } else { 115 }) }
+    /// Behind inline code.
+    pub fn behind_code(&self) -> Rgb { mix(self.paper, self.against(), if self.dark { 30 } else { 18 }) }
+    pub fn code(&self, kind: Kind) -> Rgb { if let Some(c) = self.contrast { return c.ink; } syntax::color(kind, self.dark).unwrap_or_else(|much| mix(self.paper, self.against(), much)) }
     /// What math comes to: Windows' blue, dark or light enough to read on the paper.
-    pub fn answer(&self) -> Rgb { if self.dark { 0x7CC4FF } else { 0x004E8C } }
-    pub fn selected(&self) -> Rgb { mix(self.paper, 0x3D7DD8, 90) }
+    pub fn answer(&self) -> Rgb { if let Some(c) = self.contrast { c.link } else if self.dark { 0x7CC4FF } else { 0x004E8C } }
+    pub fn selected(&self) -> Rgb { mix(self.paper, self.contrast.map_or(0x3D7DD8, |c| c.chosen), 90) }
     pub fn at(&self, level: usize) -> f32 { if level > 0 { self.size * SCALE[level - 1] } else { self.size } }
     pub fn highlight(&self, kind: &str) -> Option<Rgb> {
         let c = match kind.strip_prefix("highlight-")? { "green" => 0x8FDC82, "blue" => 0x8FC1FF, "pink" => 0xFF9CC6, "purple" => 0xC9A6FF, _ => 0xFFD21F };
         Some(mix(self.paper, c, if self.dark { 90 } else { 170 }))
     }
+    /// Behind a tag: the color it was given.
+    pub fn tag(&self, name: &str) -> (Rgb, f32) { (prefs::tag_color(name).map_or(0x3D7DD8, |c| prefs::tag_shade(&c)), if self.dark { 0.42 } else { 0.3 }) }
+    pub fn chip_of(&self, o: &Placed) -> (Rgb, f32) { match o.json.get("name").and_then(Json::as_str) { Some(name) if o.list == "tags" && prefs::tag_color(name).is_some() => self.tag(name), _ => self.chip(&o.list) } }
     pub fn chip(&self, list: &str) -> (Rgb, f32) {
         (match list { "tags" => 0x3D7DD8, "links" => 0x2F9E8F, "widgets" => 0xC98A16, _ => 0x7A8699 }, if self.dark { 0.35 } else { 0.18 })
     }
@@ -92,16 +111,16 @@ impl Gfx {
         }
     }
 
-    pub fn text(&self, text: &[u16], size: f32, bold: bool, width: f32) -> Result<IDWriteTextLayout> {
+    pub fn text(&self, text: &[u16], face: &str, size: f32, bold: bool, width: f32) -> Result<IDWriteTextLayout> {
         unsafe {
             let weight = if bold { DWRITE_FONT_WEIGHT_BOLD } else { DWRITE_FONT_WEIGHT_NORMAL };
-            let format = self.write.CreateTextFormat(w!("Segoe UI"), None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!(""))?;
+            let format = self.write.CreateTextFormat(&HSTRING::from(face), None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!(""))?;
             self.write.CreateTextLayout(text, &format, width, 1e6)
         }
     }
 }
 
-fn write_png(wic: &IWICImagingFactory, stream: &IStream, picture: &IWICBitmap) -> Result<()> {
+pub(crate) fn write_png(wic: &IWICImagingFactory, stream: &IStream, picture: &IWICBitmap) -> Result<()> {
     unsafe {
         let png = wic.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
         png.Initialize(stream, WICBitmapEncoderNoCache)?;
@@ -173,9 +192,30 @@ impl<'a> Pen<'a> {
             unsafe { self.to.DrawLine(Vector2 { X: p[0].0, Y: p[0].1 }, Vector2 { X: p[1].0, Y: p[1].1 }, self.ink(c, 1.0), width, None) }
         }
     }
+    /// Part of some text in a color of its own, wherever it's drawn from here on.
+    pub fn tint(&self, t: &IDWriteTextLayout, from: usize, length: usize, c: Rgb) {
+        unsafe { if let Ok(brush) = self.to.CreateSolidColorBrush(&color(c, 1.0), None) { let _ = t.SetDrawingEffect(&brush, DWRITE_TEXT_RANGE { startPosition: from as u32, length: length as u32 }); } }
+    }
     pub fn text(&self, t: &IDWriteTextLayout, x: f32, y: f32, c: Rgb) {
         unsafe { self.to.DrawTextLayout(Vector2 { X: x, Y: y }, t, self.ink(c, 1.0), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT) }
     }
+}
+
+/// The colors behind numbered lists' labels, in the format's order.
+pub const WIDGET_COLORS: [Rgb; 6] = [0xFF9400, 0x1A85FF, 0x33BD52, 0xB85CEB, 0xFF426B, 0x1FB3C2];
+
+/// The dot on a `:paste`, which comes and goes while it watches what's copied (or stays, for those who don't want things to move).
+pub fn pulse(pen: &Pen, o: &Placed, x: f32, y: f32) {
+    if o.list != "widgets" || o.json.get("kind").and_then(Json::as_str) != Some("paste") { return; }
+    let much = if moves() { 0.65 - 0.35 * ((unsafe { windows::Win32::System::SystemInformation::GetTickCount64() } % 1600) as f32 * std::f32::consts::TAU / 1600.0).cos() } else { 1.0 };
+    pen.round(rect(x - 3.0, y - 3.0, x + 3.0, y + 3.0), 3.0, (0x0A84FF, much));
+}
+/// Whether Windows is set to show animations.
+pub fn moves() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    let mut on = BOOL::from(true);
+    unsafe { let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut on as *mut _ as _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)); }
+    on.as_bool()
 }
 
 /// A checklist item's circle.
@@ -190,10 +230,10 @@ pub fn label(o: &Placed, widget: Option<&WidgetDisplay>) -> String {
     match o.list.as_str() {
         "tags" => format!("#{}", get("name")),
         "stamps" => stamp(get("date"), get("kind") == "today").unwrap_or_else(|| get("date").into()),
-        "links" => (if get("title").is_empty() { get("url") } else { get("title") }).into(),
+        "links" => crate::links::text(o),
         // (An old Done section's marks, in a note that can only be read.)
         "checklist" => (if get("kind") == "done" { "Done" } else { get("text") }).into(),
-        "images" => format!("Image: {}", get("file")),
+        "images" => "Image".into(),
         "widgets" => match widget {
             None => get("kind").into(),
             Some(w) if !w.known => format!("Unknown Widget: {}", w.kind),
@@ -204,41 +244,5 @@ pub fn label(o: &Placed, widget: Option<&WidgetDisplay>) -> String {
             }
         },
         other => other.into(),
-    }
-}
-
-fn utc(iso: &str) -> Option<SYSTEMTIME> {
-    let part = |r: std::ops::Range<usize>| iso.get(r)?.parse::<u16>().ok();
-    Some(SYSTEMTIME { wYear: part(0..4)?, wMonth: part(5..7)?, wDay: part(8..10)?, wHour: part(11..13)?, wMinute: part(14..16)?, ..Default::default() })
-}
-/// Now, as notes write dates.
-pub fn now() -> String {
-    let t = unsafe { windows::Win32::System::SystemInformation::GetSystemTime() };
-    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
-}
-/// Days from one date to another.
-pub fn days(from: &str, to: &str) -> Option<f64> {
-    let ticks = |iso: &str| {
-        let mut f = FILETIME::default();
-        unsafe { SystemTimeToFileTime(&utc(iso)?, &mut f).ok()?; }
-        Some(((f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64) as f64)
-    };
-    Some((ticks(to)? - ticks(from)?) / 864e9)
-}
-
-/// A stamp's UTC date in the person's own time zone and format.
-pub fn stamp(iso: &str, day_only: bool) -> Option<String> {
-    let utc = utc(iso)?;
-    unsafe {
-        let mut local = SYSTEMTIME::default();
-        SystemTimeToTzSpecificLocalTime(None, &utc, &mut local).ok()?;
-        let mut text = [0u16; 80];
-        let n = GetDateFormatEx(PCWSTR::null(), DATE_SHORTDATE, Some(&local), PCWSTR::null(), Some(&mut text), PCWSTR::null());
-        let mut out = String::from_utf16_lossy(&text[..(n - 1).max(0) as usize]);
-        if !day_only {
-            let n = GetTimeFormatEx(PCWSTR::null(), TIME_NOSECONDS, Some(&local), PCWSTR::null(), Some(&mut text));
-            out = out + " " + &String::from_utf16_lossy(&text[..(n - 1).max(0) as usize]);
-        }
-        Some(out)
     }
 }

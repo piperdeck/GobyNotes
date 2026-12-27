@@ -626,6 +626,15 @@ fn mac_formatting() {
 fn mac_bold_and_code() {
     // boldTurnsInlineCodeBackIntoText
     let mut ed = editor(Content::plain("a `code` b"));
+    // A color chosen is put on whatever has another, and none takes them all off.
+    let pick = |ed: &mut Editor, c: Option<&str>, a, n| { ed.input(Input::SetHighlight(c.map(String::from)), &[Span::new(a, n)]); ed.content.marks.iter().filter(|(k, v)| k.starts_with("highlight") && !v.is_empty()).map(|(k, v)| format!("{k}{:?}", v.iter().map(|s| (s.location, s.length)).collect::<Vec<_>>())).collect::<Vec<_>>() };
+    let mut other = Editor::new(Content::plain("some text"), Default::default());
+    assert_eq!(pick(&mut other, Some("green"), 0, 4), ["highlight-green[(0, 4)]"]);
+    assert_eq!(pick(&mut other, Some("pink"), 2, 4), ["highlight-green[(0, 2)]", "highlight-pink[(2, 4)]"]);
+    assert_eq!(pick(&mut other, None, 0, 9), [""; 0]);
+    pick(&mut other, Some("blue"), 9, 0);
+    other.input(Input::Type { text: "x".into(), kinds: None }, &[Span::new(9, 0)]);
+    assert_eq!(pick(&mut other, Some("blue"), 9, 1), ["highlight-blue[(9, 1)]"]);
     let e = ed.input(Input::ToggleFormat("bold".into()), &[Span::new(0, 10)]);
     assert_eq!(text(&ed.content), "a code b");
     assert_eq!(spans(&ed.content, "bold"), vec![(0, 8)]);
@@ -2027,6 +2036,108 @@ fn a_recorded_edit_goes_in_as_only_what_changed() {
     let journal = ed.take_journal();
     assert_eq!(journal.changes.iter().map(|c| (c.at, c.removed, String::from_utf16_lossy(&c.text))).collect::<Vec<_>>(),
                vec![(4, 0, "QQ".to_string())]);
+}
+
+/// A tag's `#name` shown for each, in the note and its checklist widgets.
+fn tagged(c: &Content) -> String {
+    let tag = |o: &Json| (o["location"].as_u64().unwrap(), format!("#{}", o["name"].as_str().unwrap()));
+    let n = Json::Object(c.to_note());
+    let spell = |n: &Json| {
+        let names: std::collections::BTreeMap<u64, String> = n["tags"].as_array().into_iter().flatten().map(tag).collect();
+        n["text"].as_str().unwrap_or("").encode_utf16().enumerate().map(|(at, u)| names.get(&(at as u64)).cloned().unwrap_or(String::from_utf16_lossy(&[u]))).collect::<String>()
+    };
+    let lists = n["widgets"].as_array().into_iter().flatten().map(|w| format!("[{}]", spell(&w["content"]))).collect::<Vec<_>>();
+    lists.iter().fold(spell(&n), |s, l| s.replacen('\u{FFFC}', l, 1))
+}
+
+#[test]
+fn tags_are_added_renamed_and_deleted_across_a_note() {
+    let tag = |at: usize, name: &str| json!({"location": at, "name": name});
+    let run = |text: &str, keys: Json, op: TagOp, sel: Span, after: &str, at: Span| {
+        let before = content_with(text, keys);
+        let mut ed = Editor::new(before.clone(), Settings::default());
+        let edit = ed.input(Input::Tags(op.clone()), &[sel]);
+        assert_eq!((tagged(&ed.content).as_str(), edit.selection[0]), (after, at), "{op:?} in {text:?}");
+        replays(&before, &edit, &ed.content);
+        if edit.changes.is_empty() { assert!(!ed.can_undo()); return; }
+        ed.undo();
+        assert_eq!(ed.content, before, "one undo takes it all back");
+        assert!(!ed.can_undo());
+    };
+    let at = |a| Span::new(a, 0);
+    let add = |n: &str| TagOp::Add(n.into());
+    let rename = |o: &str, n: &str| TagOp::Rename { old: o.into(), new: n.into() };
+    let delete = |n: &str| TagOp::Delete(n.into());
+    // Added after the first line's tags, or on a line of its own above, which keeps the old first line's style.
+    run("\u{FFFC} a\nb", json!({"tags": [tag(0, "x")]}), add("y"), at(3), "#x#y a\nb", at(4));
+    run("a\nb", json!({"styles": [{"line": 0, "style": "bullet"}]}), add("y"), at(1), "#y\na\nb", at(3));
+    run("", json!({}), add("y"), at(0), "#y", at(1));
+    run("\u{FFFC} a", json!({"tags": [tag(0, "Home")]}), add("home"), at(1), "#Home a", at(1));
+    // Renamed everywhere, whatever its case, the caret staying; and gone where the note has the new one.
+    run("a \u{FFFC}\n\u{FFFC}", json!({"tags": [tag(2, "Old"), tag(4, "old")], "bold": [[0, 3]]}), rename("old", "new"), at(2), "a #new\n#new", at(2));
+    run("\u{FFFC}", json!({"tags": [tag(0, "old")]}), rename("old", "Old"), at(0), "#Old", at(0));
+    run("\u{FFFC} \u{FFFC} a", json!({"tags": [tag(0, "old"), tag(2, "new")]}), rename("old", "New"), at(5), "#new a", at(3));
+    // Deleted with a space beside it, and its line if that was all.
+    run("a \u{FFFC} b", json!({"tags": [tag(2, "x")]}), delete("X"), at(5), "a b", at(3));
+    run("a \u{FFFC}", json!({"tags": [tag(2, "x")]}), delete("x"), at(3), "a", at(1));
+    run("(\u{FFFC})", json!({"tags": [tag(1, "x")]}), delete("x"), at(0), "()", at(0));
+    run("\u{FFFC}\nb", json!({"tags": [tag(0, "x")], "styles": [{"line": 1, "style": "bullet"}]}), delete("x"), at(3), "b", at(1));
+    run("a\n\t\u{FFFC} \u{FFFC}", json!({"tags": [tag(3, "x"), tag(5, "X")]}), delete("x"), at(0), "a", at(0));
+    run("\u{FFFC}", json!({"tags": [tag(0, "x")]}), delete("x"), at(1), "", at(0));
+    run("a", json!({}), delete("x"), at(1), "a", at(1));
+    // In a checklist widget too, Done or not, where an item that was only the tag stays.
+    let list = json!({"kind": "checklist", "location": 2, "content": {"text": "\u{FFFC}\nb \u{FFFC}", "tags": [tag(0, "x"), tag(4, "x")],
+        "styles": [{"line": 0, "style": "checklist", "checked": true}, {"line": 1, "style": "checklist", "checked": false}]}});
+    let keys = json!({"widgets": [list], "tags": [tag(4, "x")]});
+    run("a\n\u{FFFC}\n\u{FFFC} c", keys.clone(), rename("x", "y"), at(0), "a\n[#y\nb #y]\n#y c", at(0));
+    run("a\n\u{FFFC}\n\u{FFFC} c", keys.clone(), delete("x"), at(0), "a\n[\nb]\nc", at(0));
+    run("a\n\u{FFFC}\n\u{FFFC} c", keys, add("x"), at(0), "a\n[#x\nb #x]\n#x c", at(0));
+    for (text, name) in [("#to-buy", Some("to-buy")), (" café ", Some("café")), ("a b", None), ("12", None), ("", None), ("a#b", None)] { assert_eq!(tag_name(text).as_deref(), name, "{text:?}"); }
+}
+
+#[test]
+fn breaking_out_leaves_a_link() {
+    let link: Note = serde_json::from_str(r#"{"url": "goby://note/A"}"#).unwrap();
+    let mut e = editor(Content::plain("keep one two three"));
+    let edit = e.input(Input::BreakOut { link: link.clone() }, &[Span::new(13, 5), Span::new(5, 3)]);
+    assert_eq!(e.content.to_note()["text"], "keep  two \u{FFFC}");
+    assert_eq!((e.content.objects[&10].list.as_str(), &e.content.objects[&10].json), ("links", &link));
+    assert_eq!(edit.selection, [Span::new(11, 0), Span::new(5, 0)]);
+    assert!(!e.undo().changes.is_empty());
+    assert_eq!(e.content.to_note()["text"], "keep one two three");
+    assert!(e.input(Input::BreakOut { link }, &[Span::new(3, 0)]).changes.is_empty());
+}
+
+#[test]
+fn dragging_moves_or_copies() {
+    let drag = |text: &str, sel: &[Span], to: usize, copy: bool| {
+        let mut e = editor(Content::plain(text));
+        let edit = e.input(Input::Drag { to, copy }, sel);
+        let now = String::from_utf16_lossy(&e.content.text);
+        let undone = { e.undo(); String::from_utf16_lossy(&e.content.text) };
+        if !edit.changes.is_empty() { assert_eq!(undone, text, "one step to undo"); }
+        (now, edit.selection)
+    };
+    assert_eq!(drag("one two three", &[Span::new(0, 4)], 8, false), ("two one three".into(), vec![Span::new(4, 4)]));
+    assert_eq!(drag("one two three", &[Span::new(8, 5)], 0, false), ("threeone two ".into(), vec![Span::new(0, 5)]));
+    assert_eq!(drag("one two", &[Span::new(0, 3)], 7, true), ("one twoone".into(), vec![Span::new(7, 3)]));
+    assert_eq!(drag("one two", &[Span::new(0, 3)], 3, false).0, "one two");
+    assert_eq!(drag("one two", &[Span::new(0, 3)], 1, true).0, "one two");
+    assert_eq!(drag("a b c", &[Span::new(4, 1), Span::new(0, 1)], 3, false).0, " ba\nc ");
+}
+
+#[test]
+fn an_image_is_dragged_between_lines() {
+    let image = |line: &str| -> Note { json!({"text": line, "images": [{"location": line.encode_utf16().position(|c| c == 0xFFFC).unwrap(), "file": "a.png", "maxWidth": 90}]}).as_object().unwrap().clone() };
+    for (text, to, after) in [("a\n\u{FFFC}\nb\nc", 6, "a\nb\n\u{FFFC}\nc"), ("a\nb\n\u{FFFC}", 0, "\u{FFFC}\na\nb"), ("a\nb\n\u{FFFC}", 2, "a\n\u{FFFC}\nb")] {
+        let mut e = editor(Content::from_note(image(text)));
+        let at = *e.content.objects.keys().next().unwrap();
+        e.input(Input::Drag { to, copy: false }, &[Span::new(at, 1)]);
+        assert_eq!(String::from_utf16_lossy(&e.content.text).trim_end_matches('\n'), after, "from {text:?}");
+        assert_eq!(e.content.objects.values().next().unwrap().json["maxWidth"], 90);
+        e.undo();
+        assert_eq!(String::from_utf16_lossy(&e.content.text), text);
+    }
 }
 
 #[test]

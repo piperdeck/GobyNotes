@@ -27,10 +27,17 @@ pub mod markdown;
 mod math;
 pub use math::operations;
 mod objects;
+pub mod headings;
+pub mod html;
+pub mod html_in;
+mod options;
 pub use objects::{Completion, CompletionKind, MACROS};
 mod pairing;
 mod paste;
+pub mod paste_widget;
 mod tables;
+mod tags;
+pub use tags::{TagOp, tag_name};
 pub use tables::{Cell, CellCursor, CellCursors, CellRange, Table, TableOp};
 pub use paste::Copied;
 mod received;
@@ -122,6 +129,8 @@ pub enum Input {
     /// Turns a formatting kind on for the selection, or off if all of its text outside code has it; with nothing
     /// selected, for what's typed next. A highlight of any colour counts as `highlight-<color>` being on.
     ToggleFormat(String),
+    /// Highlights the selection, or what's typed next, in this color, whatever color it has; none, takes highlights off.
+    SetHighlight(Option<String>),
     /// Takes bold, italic, strikethrough and highlights off the selection, or off what's typed next.
     ClearFormatting,
     /// Makes the selection inline code, or code text again; across lines, a code block.
@@ -151,6 +160,20 @@ pub enum Input {
     /// Puts an object (its list, `links`, `images`, `stamps`, `widgets`…, and its JSON without `location`) in place of
     /// the selection.
     InsertObject { list: String, json: Note },
+    /// Break Out to New Note: what's selected, at every cursor, goes, and `link` (to the note it went to) takes the main
+    /// one's place. Nothing with nothing selected.
+    BreakOut { link: Note },
+    /// What's selected, dragged to `to`: it's there, and unless it's a copy, no longer here. Nothing within itself.
+    Drag { to: usize, copy: bool },
+    /// Gives the object at `at` this JSON, in place of what it had (a widget's options, a link's title). What it is stays
+    /// the same, and so does the selection.
+    SetObject { at: usize, json: Note },
+    /// Gives lines these styles, each by where its line starts (a numbered list's look), leaving the selection.
+    SetStyles(Vec<(usize, Note)>),
+    /// Lets links go to the heading at `at` by this ID, unless it has one already. Undo leaves it.
+    SetAnchor { at: usize, id: String },
+    /// Fills in what a page is called and its icon (base64 PNG), in the links to it that lack them. Undo leaves it.
+    SetLinkPage { url: String, title: Option<String>, icon: Option<String> },
     /// Pastes text: Markdown made structure, or with `plain`, exactly as it is (Plain Paste).
     Paste { text: String, plain: bool },
     /// Pastes Goby's own format, a note holding what was copied (`Editor::copy`): everything kept.
@@ -169,6 +192,8 @@ pub enum Input {
     DissolveChecklist { at: usize },
     /// Changes the checklist widget at `at`.
     Checklist { at: usize, op: ChecklistOp },
+    /// Adds a tag to the note, or renames or deletes one everywhere in it.
+    Tags(TagOp),
 }
 
 /// Something for the front end to do besides changing its text.
@@ -231,6 +256,8 @@ pub struct Editor {
     closers: BTreeSet<usize>,
     /// Where bullets made by typing `- ` left their carets: `[` typed there makes one a checklist item.
     dash_bullets: Vec<usize>,
+    /// The IDs of the anchors made here (`Input::SetAnchor`), which undo and redo leave.
+    anchored: Vec<String>,
     /// The formatting what's typed at a caret gets, when it's been set there (Ctrl+B with nothing selected).
     typing: Option<(usize, Vec<String>)>,
     undo: Vec<Step>,
@@ -311,7 +338,7 @@ impl Editor {
 impl Editor {
     pub fn new(content: Content, settings: Settings) -> Editor {
         Editor {
-            content, settings, is_cell: false, is_checklist: false, pastes_plain: false, worked_out: Default::default(), lists: Default::default(), closers: BTreeSet::new(), dash_bullets: Vec::new(), typing: None, undo: Vec::new(), redo: Vec::new(),
+            content, settings, is_cell: false, is_checklist: false, pastes_plain: false, worked_out: Default::default(), lists: Default::default(), closers: BTreeSet::new(), dash_bullets: Vec::new(), anchored: Vec::new(), typing: None, undo: Vec::new(), redo: Vec::new(),
             run_broken: false, output: Vec::new(), pending: Vec::new(), step_before: Vec::new(), effects: Vec::new(),
             several: false, held: None, trigger_changes: 0, cell_cursors: None, entering: Vec::new(),
             journal: Journal::default(), receiving: false,
@@ -363,16 +390,23 @@ impl Editor {
             Input::Tab | Input::Backtab if self.settings.tab_types_tab => self.at_cursors(input, selection.clone(), typing, &dashes),
             Input::Tab | Input::Indent => { self.unfold_at(&input, &selection); self.shift_indent(&selection, 1) }
             Input::Backtab | Input::Outdent => { self.unfold_at(&input, &selection); self.shift_indent(&selection, -1) }
-            Input::ToggleFormat(ref kind) => { self.unfold_at(&input, &selection); self.toggle_format(kind, &selection, typing) }
+            Input::ToggleFormat(ref kind) => { self.unfold_at(&input, &selection); self.toggle_format(kind, None, &selection, typing) }
+            Input::SetHighlight(ref color) => { self.unfold_at(&input, &selection); self.toggle_format(&format!("highlight-{}", color.as_deref().unwrap_or("yellow")), Some(color.is_some()), &selection, typing) }
             Input::ClearFormatting => { self.unfold_at(&input, &selection); self.clear_formatting(&selection, typing) }
             Input::SetHeading(level) => { self.unfold_at(&input, &selection); self.set_heading(level.min(6), &selection) }
             Input::ToggleList(ref kind) => { self.unfold_at(&input, &selection); self.toggle_list(kind, &selection) }
             Input::SetTextStyle(ref style) => { self.unfold_at(&input, &selection); self.set_text_style(style, &selection) }
             Input::ToggleChecked { nested, at } => { self.unfold_at(&input, &selection); self.toggle_checked(&selection, nested, at.map(|a| a.min(len))) }
+            Input::Drag { to, copy } => { self.unfold_at(&input, &selection); self.drag(&selection, to.min(len), copy) }
             Input::Table { at, op } => self.change_table(at, op).map(|run| (selection.clone(), run)),
             Input::MakeChecklist => self.make_checklist(&selection),
             Input::DissolveChecklist { at } => self.dissolve_checklist(at),
             Input::Checklist { at, op } => self.change_checklist(at, op).map(|run| (selection.clone(), run)),
+            Input::Tags(op) => self.change_tags(op, &selection),
+            Input::SetObject { at, json } => self.set_object(at, json).then(|| (selection.clone(), Run::Alone)),
+            Input::SetStyles(styles) => self.set_styles(styles).then(|| (selection.clone(), Run::Alone)),
+            Input::SetAnchor { at, id } => { self.set_anchor(at, id); Some((selection.clone(), Run::Alone)) }
+            Input::SetLinkPage { url, title, icon } => { self.set_link_page(&url, title.as_deref(), icon.as_deref()); Some((selection.clone(), Run::Alone)) }
             Input::Reveal => { self.reveal(&selection.iter().flat_map(|s| [s.location, s.end()]).collect::<Vec<_>>()); Some((selection.clone(), Run::Alone)) }
             input => self.at_cursors(input, selection.clone(), typing, &dashes),
         };
@@ -434,6 +468,7 @@ impl Editor {
             Input::Complete { name } => self.complete(&name, sel),
             Input::InsertOperation { name } => self.insert_operation(&name, sel, true),
             Input::InsertObject { list, json } => self.insert_object(&list, json, sel),
+            Input::BreakOut { link } => if sel.length > 0 { self.insert_object("links", link, sel) } else { None },
             Input::Paste { text, plain } => {
                 let kinds = typing.unwrap_or_else(|| self.kinds_before(sel.location));
                 self.paste_text(&text, plain, sel, kinds)
@@ -458,7 +493,7 @@ impl Editor {
     /// Takes back the last step, putting the selection back as it was before it.
     pub fn undo(&mut self) -> Edit {
         let Some(step) = self.undo.pop() else { return Edit::default() };
-        for made in step.changes.iter().rev() { self.apply(&made.inverse); }
+        self.keeping_anchors(|ed| for made in step.changes.iter().rev() { ed.apply(&made.inverse); });
         self.run_broken = true;
         let selection = step.before.clone();
         self.reveal_changes(&selection);
@@ -469,7 +504,7 @@ impl Editor {
 
     pub fn redo(&mut self) -> Edit {
         let Some(step) = self.redo.pop() else { return Edit::default() };
-        for made in &step.changes { self.apply(&made.change); }
+        self.keeping_anchors(|ed| for made in &step.changes { ed.apply(&made.change); });
         self.run_broken = true;
         let selection = step.after.clone();
         self.reveal_changes(&selection);

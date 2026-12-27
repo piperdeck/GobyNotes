@@ -268,14 +268,14 @@ impl Table {
     pub fn rows(&self) -> usize { self.cells.len() }
     pub fn columns(&self) -> usize { self.cells[0].len() }
 
-    fn insert_row(&mut self, at: usize) {
+    pub(super) fn insert_row(&mut self, at: usize) {
         let at = at.min(self.rows());
         self.cells.insert(at, vec![Cell::default(); self.columns()]);
         self.heights.insert(at, Json::Null);
         if at < self.frozen_rows { self.frozen_rows = (self.frozen_rows + 1).min(MAX_FROZEN); }
     }
 
-    fn insert_column(&mut self, at: usize) {
+    pub(super) fn insert_column(&mut self, at: usize) {
         let at = at.min(self.columns());
         for r in &mut self.cells { r.insert(at, Cell::default()); }
         self.widths.insert(at, Json::Null);
@@ -297,7 +297,7 @@ impl Table {
     }
 
     /// Puts `from`'s cells over these, from (`row`, `column`) on, with rows and columns added where it runs past the edge.
-    fn paste(&mut self, row: usize, column: usize, from: Table) {
+    pub(super) fn paste(&mut self, row: usize, column: usize, from: Table) {
         while self.rows() < row + from.rows() { self.insert_row(self.rows()); }
         while self.columns() < column + from.columns() { self.insert_column(self.columns()); }
         for (r, cells) in from.cells.into_iter().enumerate() {
@@ -548,8 +548,8 @@ impl Editor {
                 }
             }
             input @ (Input::Paste { .. } | Input::LineBreak | Input::Backspace | Input::Delete | Input::DeleteSelection | Input::DeleteWordBackward
-                | Input::DeleteWordForward | Input::ToggleFormat(_) | Input::ClearFormatting | Input::ToggleCode | Input::SetHeading(_)
-                | Input::SetTextStyle(_) | Input::ToggleList(_) | Input::ToggleChecked { .. } | Input::Complete { .. } | Input::PasteRich { .. }) => input,
+                | Input::DeleteWordForward | Input::ToggleFormat(_) | Input::SetHighlight(_) | Input::ClearFormatting | Input::ToggleCode | Input::SetHeading(_)
+                | Input::SetTextStyle(_) | Input::ToggleList(_) | Input::ToggleChecked { .. } | Input::Complete { .. } | Input::PasteRich { .. } | Input::SetObject { .. } | Input::BreakOut { .. }) => input,
             _ => return None,
         })
     }
@@ -572,7 +572,7 @@ impl Editor {
     }
 
     /// Puts `table` in place of the one at `at`.
-    fn replace_table(&self, at: usize, table: &Table) -> Option<Change> {
+    pub(super) fn replace_table(&self, at: usize, table: &Table) -> Option<Change> {
         let was = self.content.objects.get(&at)?;
         let json = table.to_json();
         if json == was.json { return None; }
@@ -653,7 +653,7 @@ impl Editor {
             ((r, c), ed, all)
         }).collect();
         // A cell that's all code keeps it, beside others formatting can go on.
-        if matches!(input, Input::ToggleFormat(_)) && open.iter().any(|(_, ed, all)| !ed.outside_code(*all).is_empty()) {
+        if matches!(input, Input::ToggleFormat(_) | Input::SetHighlight(_)) && open.iter().any(|(_, ed, all)| !ed.outside_code(*all).is_empty()) {
             open.retain(|(_, ed, all)| !ed.outside_code(*all).is_empty());
         }
         // Whether a cell already has what the input gives, which only comes off when they all do.

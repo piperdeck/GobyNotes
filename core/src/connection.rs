@@ -183,7 +183,11 @@ impl Connection {
                         this.0.lock().unwrap().out = None;
                         if up.unbounded_send(false).is_err() { return; }
                     }
-                    Err(e) => eprintln!("Goby: /api/ws didn't connect: {e}"),
+                    Err(e) => {
+                        eprintln!("Goby: /api/ws didn't connect: {e}");
+                        // Signed out: what's told goes to sync, which asks the API, hears so, and stops.
+                        if matches!(&e, tokio_tungstenite::tungstenite::Error::Http(r) if r.status() == 401) && up.unbounded_send(true).is_err() { return; }
+                    }
                 }
                 tokio::time::sleep(wait).await;
                 wait = (wait * 2).min(Duration::from_secs(30));

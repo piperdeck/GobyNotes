@@ -34,8 +34,8 @@ pub fn tell(home: Shared, told: &Cell<u64>) {
 /// The part itself, or the search box's own text.
 fn deepest(home: Shared, window: HWND, part: Part) -> Result<IRawElementProviderFragment> {
     let it = element(home, window, part.clone());
-    if part != Part::Search { return Ok(it); }
-    home.try_borrow_mut().map_err(|_| Error::from(E_FAIL))?.field_element(it)
+    if !matches!(part, Part::Search | Part::Name) { return Ok(it); }
+    home.try_borrow_mut().map_err(|_| Error::from(E_FAIL))?.field_element(&part, it)
 }
 fn free(home: Shared) -> Result<std::cell::Ref<'static, Home>> { home.try_borrow().map_err(|_| Error::from(E_FAIL)) }
 
@@ -101,7 +101,7 @@ impl IRawElementProviderSimple_Impl for Element_Impl {
             UIA_SelectionItemPatternId if item => Ok(self.to_interface::<ISelectionItemProvider>().into()),
             UIA_ScrollItemPatternId if matches!(self.part, Part::Note(_)) => Ok(self.to_interface::<IScrollItemProvider>().into()),
             UIA_SelectionPatternId if self.part == Part::List => Ok(self.to_interface::<ISelectionProvider>().into()),
-            UIA_InvokePatternId if matches!(self.part, Part::Note(_) | Part::Sort | Part::Layout | Part::New) => Ok(self.to_interface::<IInvokeProvider>().into()),
+            UIA_InvokePatternId if matches!(self.part, Part::Note(_) | Part::TagSort | Part::Sort | Part::Layout | Part::New | Part::Settings | Part::Yes | Part::No) => Ok(self.to_interface::<IInvokeProvider>().into()),
             _ => nothing(),
         }
     }
@@ -112,8 +112,9 @@ impl IRawElementProviderSimple_Impl for Element_Impl {
             UIA_NamePropertyId => match &self.part {
                 Part::Note(id) => {
                     let i = h.item(id).ok_or(E_FAIL)?;
+                    let shared = crate::sync::with(|s| s.shared_by(id));
                     let mut name = i.title.clone().unwrap_or_default();
-                    for (yes, more) in [(i.starred, "starred".to_string()), (!i.tags.is_empty(), format!("tags: {}", i.tags.join(", "))), (!i.preview.is_empty(), i.preview.chars().take(200).collect())] {
+                    for (yes, more) in [(i.starred, "starred".to_string()), (!i.tags.is_empty(), format!("tags: {}", i.tags.join(", "))), (shared.is_some(), format!("shared by {}", shared.as_deref().unwrap_or(""))), (!i.preview.is_empty(), i.preview.chars().take(200).collect())] {
                         if yes { if !name.is_empty() { name.push_str(", "); } name.push_str(&more); }
                     }
                     VARIANT::from(if name.is_empty() { "Empty note" } else { name.as_str() })
@@ -123,11 +124,11 @@ impl IRawElementProviderSimple_Impl for Element_Impl {
                 Part::Tag(t) => VARIANT::from(format!("Tag {t}").as_str()),
                 part => h.parts().iter().find(|p| p.0 == *part).map_or(VARIANT::default(), |p| VARIANT::from(p.2.as_str())),
             },
-            UIA_ControlTypePropertyId => VARIANT::from(match self.part { Part::List => UIA_ListControlTypeId, Part::Search => UIA_GroupControlTypeId, Part::Sort | Part::Layout | Part::New => UIA_ButtonControlTypeId, _ => UIA_ListItemControlTypeId }.0),
+            UIA_ControlTypePropertyId => VARIANT::from(match self.part { Part::List => UIA_ListControlTypeId, Part::Search | Part::Name => UIA_GroupControlTypeId, Part::Yes | Part::No | Part::TagSort | Part::Sort | Part::Layout | Part::New | Part::Settings => UIA_ButtonControlTypeId, _ => UIA_ListItemControlTypeId }.0),
             UIA_HasKeyboardFocusPropertyId => VARIANT::from(h.focused() == self.part),
-            UIA_IsKeyboardFocusablePropertyId => VARIANT::from(self.part != Part::Search),
+            UIA_IsKeyboardFocusablePropertyId => VARIANT::from(!matches!(self.part, Part::Search | Part::Name | Part::Yes | Part::No)),
             UIA_IsControlElementPropertyId | UIA_IsContentElementPropertyId => VARIANT::from(true),
-            UIA_IsOffscreenPropertyId => VARIANT::from(match &self.part { Part::Note(id) => !h.visible().any(|n| h.shown[n] == *id), _ => false }),
+            UIA_IsOffscreenPropertyId => VARIANT::from(match &self.part { Part::Note(id) => !h.visible().any(|n| h.shown[n] == *id), Part::Tag(_) => !h.place_of(&self.part).is_some_and(|r| h.hit((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0).as_ref() == Some(&self.part)), _ => false }),
             UIA_PositionInSetPropertyId if matches!(self.part, Part::Note(_) | Part::Place(_) | Part::Tag(_)) => VARIANT::from(all().iter().position(|p| *p == self.part).map_or(0, |n| n as i32 + 1)),
             UIA_SizeOfSetPropertyId if matches!(self.part, Part::Note(_) | Part::Place(_) | Part::Tag(_)) => VARIANT::from(all().len() as i32),
             _ => VARIANT::default(),
@@ -142,7 +143,7 @@ impl IRawElementProviderFragment_Impl for Element_Impl {
             return if matches!(self.part, Part::Note(_)) { make(Some(&Part::List)) } else { Ok(Root { home: self.home, window: self.window }.into()) };
         }
         if to == NavigateDirection_FirstChild || to == NavigateDirection_LastChild {
-            if self.part == Part::Search { return deepest(self.home, self.window, Part::Search); }
+            if matches!(self.part, Part::Search | Part::Name) { return deepest(self.home, self.window, self.part.clone()); }
             if self.part != Part::List { return nothing(); }
             let h = free(self.home)?;
             let id = if to == NavigateDirection_FirstChild { h.shown.first() } else { h.shown.last() };

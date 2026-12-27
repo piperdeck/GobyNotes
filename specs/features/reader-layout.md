@@ -1,6 +1,6 @@
 # Reader layout
 
-In a wide note, lines stop at a comfortable length instead of running across the whole window. Desktop platforms only (the Mac so far): on a phone, a note is never wider than a line should be.
+In a wide note, lines stop at a comfortable length instead of running across the whole window. Desktop platforms only (the Mac and Windows): on a phone, a note is never wider than a line should be.
 
 - **The column.** Lines are at most the **maximum line length** long (a [setting](settings.md), 680 points to start with). In a note narrower than that, lines fill the note as usual. In a wider one, the text keeps to a column that long in the middle of the note, with the rest of the width as margins either side.
 - **[Tables](tables.md)** ignore the line length. A table no wider than the column starts at the text's left edge, with the text; a wider one is centred in the note (and still scrolls sideways when wider than the note).
@@ -15,3 +15,4 @@ Nothing in the note. The settings (reader layout, the line length, showing the t
 ## Changes
 
 - 2026-12-04 — Reader layout, on the Mac (`macos/reader-layout/changes`).
+- 2026-12-26 — On Windows (`windows/various/changes-2`).

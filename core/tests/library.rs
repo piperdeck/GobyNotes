@@ -478,6 +478,35 @@ fn typing_between_saves_of_whole_notes_tells_the_app_nothing() {
     }
 }
 
+/// A link shows what its note and heading are called now, and a note that links to its own headings is told of them too.
+#[test]
+fn links_show_what_they_go_to() {
+    let (host, lib) = library();
+    let a = |title: &str, more: serde_json::Value| {
+        let mut n = json!({"text": format!("{title}\nFruit\n\u{FFFC}"), "anchors": [{"line": 1, "id": "h1"}], "styles": [{"line": 0, "style": "heading", "level": 1}, {"line": 1, "style": "heading", "level": 2}],
+            "links": [{"location": title.encode_utf16().count() + 7, "url": format!("goby://note/{A}#h1"), "title": ""}]});
+        for (k, v) in more.as_object().unwrap() { n[k] = v.clone(); }
+        note(A, n)
+    };
+    lib.save(a("Groceries", json!({})));
+    let text = |url: String| lib.link_shown(&url).map(|s| s.text());
+    assert_eq!(text(format!("goby://note/{A}")).as_deref(), Some("Groceries"));
+    assert_eq!(text(format!("stickler://note/{A}#h1")).as_deref(), Some("Groceries # Fruit"));
+    assert_eq!(text(format!("goby://note/{A}#groceries")).as_deref(), Some("Groceries"));
+    assert_eq!((text(format!("goby://note/{A}#gone")), text(format!("goby://note/{B}")), text("https://a.example".into())), (None, None, None));
+    host.redraw.lock().unwrap().clear();
+    lib.save(a("Shopping", json!({})));
+    assert_eq!(std::mem::take(&mut *host.redraw.lock().unwrap()), vec![vec![A.to_string()]]);
+    // What a link can go to: this note first, then the others by title, then archived ones. None in the trash, and no empty ones.
+    lib.save(note(B, json!({"text": "Beans"})));
+    lib.save(note(C, json!({"text": "Apples", "archivedAt": "2026-12-21T10:00:00Z"})));
+    let all = |here: &str| lib.link_choices(here).iter().map(|c| c.shown().text()).collect::<Vec<_>>();
+    assert_eq!(all(""), ["Beans", "Shopping", "Shopping", "Shopping # Fruit", "Apples"]);
+    assert_eq!(all(A)[0], "Shopping");
+    lib.save(a("Shopping", json!({"trashedAt": "2026-12-21T10:00:00Z"})));
+    assert_eq!((all(""), text(format!("goby://note/{A}"))), (vec!["Beans".to_string(), "Apples".to_string()], None));
+}
+
 /// What the writer thread spends on each letter typed in a long checklist widget, beside another in the same note.
 /// Opening any note waits for it, so falling behind the typing hangs the app (run with --release --ignored --nocapture).
 #[test]

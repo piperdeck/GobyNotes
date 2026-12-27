@@ -296,6 +296,9 @@ async fn devices_sync_through_the_server() {
     let phone_device = mac_session.api().devices().await.unwrap().into_iter().find(|d| d.name == "Pixel").unwrap().id;
     mac_session.api().sign_out(&phone_device).await.unwrap();
     until("the phone to stop", async || matches!(phone_session.status(), SyncStatus::Failed { .. })).await;
+    // Started again with the token it still has, it hears that it's signed out, rather than trying forever.
+    let again = Session::start(phone.clone(), phone.library.clone(), phone_session.api().clone(), &user, &phone_device).await.unwrap();
+    until("the phone to stop again", async || matches!(again.status(), SyncStatus::Failed { .. })).await;
 
     for session in [mac_session, phone_session, sam_session] { session.stop().await; }
     drop(server.stdin.take().map(|mut s| s.flush()));

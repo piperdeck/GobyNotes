@@ -162,6 +162,8 @@ impl Editor {
                 }).collect()
             }
             Input::DeleteSelection => selection.iter().map(|s| (s.length > 0).then_some(Input::DeleteSelection)).collect(),
+            Input::BreakOut { link } if selection.iter().any(|s| s.length > 0) => selection.iter().enumerate()
+                .map(|(n, s)| if n == 0 { Some(Input::InsertObject { list: "links".into(), json: link.clone() }) } else { (s.length > 0).then_some(Input::DeleteSelection) }).collect(),
             input @ (Input::Type { .. } | Input::Return | Input::LineBreak | Input::Tab | Input::Backspace | Input::Delete
                 | Input::DeleteWordBackward | Input::DeleteWordForward) => vec![Some(input); count],
             input => main_only(input),

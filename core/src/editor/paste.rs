@@ -105,7 +105,7 @@ impl Editor {
     /// Pasted text as it would be on lines of its own.
     pub(super) fn imported(&self, text: &str) -> Content { self.import(text, FirstLine::Convert, false, Vec::new()) }
 
-    fn import(&self, text: &str, first_line: FirstLine, in_code: bool, kinds: Vec<String>) -> Content {
+    pub(super) fn import(&self, text: &str, first_line: FirstLine, in_code: bool, kinds: Vec<String>) -> Content {
         let in_code = in_code || self.pastes_plain;
         self.importing(|o| markdown::import(text, &ImportOptions { first_line, in_code, kinds, widget_chars: o.widget_chars.clone(), ..*o }))
     }

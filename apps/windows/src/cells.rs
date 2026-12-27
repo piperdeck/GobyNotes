@@ -1,6 +1,7 @@
 //! What's done to a note's tables: going into a cell, which gets an editor of its own over it, moving through and out of the
 //! table, selecting its cells, rows and columns, several cursors, and its handles' menus. The table itself is the core's to change.
 use crate::pointer::{Press, merge, span};
+use crate::stamps;
 use crate::table::{Hit, MOST, PAD, Shown, Spot};
 use crate::view::{Mods, View};
 use goby_core::editor::{CellCursor, CellCursors, CellRange, Copied, Edit, Input, TableOp, markdown};
@@ -73,6 +74,8 @@ impl View {
         if !self.tables.contains_key(&at) { return Ok(()); }
         let (rows, columns) = self.shape(at);
         let (row, column) = (row.min(rows - 1), column.min(columns - 1));
+        // (Chosen, it can still be copied.)
+        if self.read_only { return self.select_cells(at, (row, column), (row, column)); }
         let (start, kept) = self.cell.as_ref().filter(|c| c.at == at).map_or((column, 0), |c| (if keep_start { c.start } else { column }, c.view.ends().1));
         self.close_list();
         self.leave_checklist()?;
@@ -97,6 +100,7 @@ impl View {
         self.cell.as_ref().unwrap().view.select(from, to)
     }
     fn prune(&mut self, at: usize, row: Option<usize>, column: Option<usize>) -> Result<()> {
+        if self.read_only { return Ok(()); }
         let e = self.ed.prune_table(at, row, column);
         if e.changes.is_empty() { Ok(()) } else { self.apply_and(e, false) }
     }
@@ -130,6 +134,7 @@ impl View {
         let to = match (holds, below) {
             // (A line to type on, between the two.)
             (true, _) => {
+                if self.read_only { return Ok(()); }
                 let edit = self.ed.input(Input::Return, &[Span::new(if below { at + 1 } else { at }, 0)]);
                 let to = if below { edit.selection.first().map_or(at + 2, |s| s.location) } else { at };
                 self.apply_and(Edit { selection: vec![Span::new(to, 0)], ..edit }, false)?;
@@ -179,15 +184,15 @@ impl View {
         let Some(c) = &self.cell else { return Ok(()) };
         let (at, row, column) = (c.at, c.row, c.column);
         let op = TableOp::SetCell { row, column, cell: c.view.ed.content.to_note() };
-        let edit = self.ed.input(Input::Table { at, op }, &[Span::new(at, 0)]);
+        let edit = self.does(Input::Table { at, op }, &[Span::new(at, 0)]);
         if edit.changes.is_empty() { return self.place_cell(); }
         self.apply_and(edit, false)?;
         if let Some(c) = &mut self.cell { c.many = None; }
         self.reveal(at, row, column)?;
         self.place_cell()
     }
-    fn table_op(&mut self, at: usize, op: TableOp) -> Result<()> {
-        let edit = self.ed.input(Input::Table { at, op }, &[Span::new(at, 0)]);
+    pub(crate) fn table_op(&mut self, at: usize, op: TableOp) -> Result<()> {
+        let edit = self.does(Input::Table { at, op }, &[Span::new(at, 0)]);
         self.apply_and(edit, false)?;
         self.show_cell()
     }
@@ -244,7 +249,7 @@ impl View {
         let range = c.range();
         match input {
             Input::DeleteSelection | Input::Backspace | Input::Delete | Input::DeleteWordBackward | Input::DeleteWordForward => self.table_op(c.at, TableOp::Clear { range }),
-            Input::ToggleFormat(_) | Input::ClearFormatting | Input::ToggleCode | Input::SetHeading(_) | Input::SetTextStyle(_) | Input::ToggleList(_) | Input::ToggleChecked { .. } =>
+            Input::ToggleFormat(_) | Input::SetHighlight(_) | Input::ClearFormatting | Input::ToggleCode | Input::SetHeading(_) | Input::SetTextStyle(_) | Input::ToggleList(_) | Input::ToggleChecked { .. } =>
                 self.table_op(c.at, TableOp::Format { range, input: Box::new(input) }),
             // Typing replaces the first cell's text.
             Input::Type { .. } | Input::InsertObject { .. } | Input::Paste { .. } | Input::PasteNote { .. } => { self.enter_first()?; self.act(input) }
@@ -262,29 +267,32 @@ impl View {
 
     /// What the cells selected hold, or the selections of several cursors.
     pub(crate) fn copied_cells(&self) -> Option<Copied> {
-        let offset = self.ed.settings.utc_offset_minutes;
-        let stamp = |s: &Note| markdown::iso_stamp_text_at(s, offset);
         if let Some(c) = &self.chosen {
-            let options = markdown::MarkdownOptions { note_id: String::new(), widget_char: char::from_u32(self.ed.settings.widget_char as u32).unwrap_or(';'), stamp_text: &stamp, note_title: &|_| None };
+            let options = markdown::MarkdownOptions { note_id: String::new(), widget_char: char::from_u32(self.ed.settings.widget_char as u32).unwrap_or(';'), stamp_text: &stamps::written, note_title: &|_| None };
             return self.ed.copy_cells(c.at, c.range(), &options);
         }
         let at: Vec<CellCursor> = self.spots().iter().map(cursor).collect();
         if at.iter().all(|c| c.span.length == 0) { return None; }
-        let copied = self.ed.cell_cursors(self.cell.as_ref()?.at, &at)?.copy(&at, &stamp);
+        let copied = self.ed.cell_cursors(self.cell.as_ref()?.at, &at)?.copy(&at, &stamps::written);
         Some(Copied { markdown: copied.plain.clone(), ..copied })
     }
     /// Puts more than one cell's worth in from here on. False for the rest, which goes into the cell.
     pub(crate) fn paste_cells(&mut self, note: Option<&Note>, text: &str) -> Result<bool> {
+        if self.chosen.is_none() && (self.cell.is_none() || self.several()) { return Ok(false); }
+        let Some(table) = self.ed.clipboard_cells(note.cloned(), text) else { return Ok(false) };
+        self.put_cells(table).map(|_| true)
+    }
+    /// Puts a table's cells over these, from the first that's chosen or the one being edited.
+    pub(crate) fn put_cells(&mut self, table: Note) -> Result<()> {
         let (at, (row, column)) = match (&self.chosen, &self.cell) {
             (Some(c), _) => (c.at, (c.range().rows.0, c.range().columns.0)),
-            (_, Some(c)) if !self.several() => (c.at, (c.row, c.column)),
-            _ => return Ok(false),
+            (_, Some(c)) => (c.at, (c.row, c.column)),
+            _ => return Ok(()),
         };
-        let Some(table) = self.ed.clipboard_cells(note.cloned(), text) else { return Ok(false) };
         let size = goby_core::editor::Table::from_json(&table);
         self.table_op(at, TableOp::Paste { row, column, table })?;
         self.select_cells(at, (row, column), (row + size.rows() - 1, column + size.columns() - 1))?;
-        Ok(true)
+        Ok(())
     }
 
     // MARK: Keys
@@ -488,8 +496,11 @@ impl View {
         if self.folds.iter().any(|f| at > f.0 && at < f.1) { return None; }
         let (x, y) = self.point(at)?;
         let y = y - self.sizes.get(&at)?.1 as f32;
-        d.stick(self.bounds().top - y);
-        Some((x, y))
+        let (b, page) = (self.bounds(), self.page());
+        d.stick(self.stuck_to.get().max(b.top) - y);
+        // One wider than the text's column is in the middle of the note.
+        let wide = d.room();
+        Some((if wide > b.right - b.left { ((page.left + page.right - wide) / 2.0).round() } else { x }, y))
     }
     /// A cell's place on the note, in points.
     pub fn cell_rect(&self, at: usize, row: usize, column: usize) -> Option<D2D_RECT_F> {
@@ -513,6 +524,11 @@ impl View {
     fn table_hit(&self, x: f32, y: f32) -> Option<(usize, Hit)> { let (at, x, y) = self.table_at(x, y)?; Some((at, self.tables[&at].hit(x, y)?)) }
 
     /// The room for a cell's editor, in pixels: past its row's bottom when that was made shorter than its text.
+    /// Where a cell shows, whether it's being edited or not.
+    pub fn cell_of(&self, at: usize, row: usize, column: usize) -> Option<D2D_RECT_F> {
+        let ((x, y), r) = (self.table_place(at)?, self.tables.get(&at)?.part(row, column));
+        Some(crate::draw::rect(x + r.left, y + r.top, x + r.right, y + r.bottom))
+    }
     fn cell_area(&self, at: usize, row: usize, column: usize) -> Option<RECT> {
         let r = self.cell_rect(at, row, column)?;
         let p = |v: f32| (v * self.scale).round() as i32;
@@ -544,6 +560,7 @@ impl View {
             more: cell.map_or(&[], |c| &c.more),
             chosen: self.chosen.filter(|c| c.at == at).map(|c| c.range()),
             whole: s.location <= at && s.location + s.length > at,
+            window: self.shared.window.get(),
             drag: match self.press { Press::Table { at: t, hit, dragged: true, drop, size, .. } if t == at => Some((hit, drop, size)), _ => None },
         }
     }
@@ -615,11 +632,16 @@ impl View {
         Ok(())
     }
     pub(crate) fn table_up(&mut self, m: &Mods) -> Result<()> {
-        let Press::Table { at, hit, dragged, drop, size, .. } = std::mem::take(&mut self.press) else { return Ok(()) };
+        let Press::Table { at, hit, from, dragged, drop, size } = std::mem::take(&mut self.press) else { return Ok(()) };
         let (rows, columns) = self.shape(at);
         let anchor = self.chosen.filter(|c| c.at == at && m.shift).map(|c| c.anchor);
         match (hit, dragged) {
-            (Hit::Cell(r, c), false) => self.enter(at, (r, c), Put::All, false, vec![]),
+            (Hit::Cell(r, c), false) => {
+                self.enter(at, (r, c), Put::All, false, vec![])?;
+                self.place_cell()?;
+                // (A chip there is clicked at once.)
+                self.in_cell(|v| match v.clickable(from.0, from.1) { Some(on) => v.clicked(on, from), None => Ok(()) })
+            }
             (Hit::Column(c), false) => self.select_cells(at, (0, anchor.map_or(c, |a| a.1)), (rows - 1, c)),
             (Hit::Row(r), false) => self.select_cells(at, (anchor.map_or(r, |a| a.0), 0), (r, columns - 1)),
             (Hit::Column(c), true) if drop.is_some_and(|to| to != c) => { let to = drop.unwrap(); self.table_op(at, TableOp::MoveColumn { from: c, to })?; self.select_cells(at, (0, to), (rows - 1, to)) }

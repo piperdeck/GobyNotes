@@ -51,7 +51,7 @@ js-sys = "0.3"
 automerge = { version = "0.12", features = ["utf16-indexing", "wasm"] }
 
 [workspace]
-members = [".", "bindgen", "cxx"]
+members = [".", "bindgen"]
 
 [profile.release]
 opt-level = "z"
