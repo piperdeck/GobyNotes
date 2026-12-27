@@ -28,6 +28,7 @@ mod math;
 pub use math::operations;
 mod objects;
 pub mod headings;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod html;
 pub mod html_in;
 mod options;

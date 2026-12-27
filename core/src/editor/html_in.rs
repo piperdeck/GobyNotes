@@ -256,7 +256,7 @@ mod tests {
 
     fn pasted(html: &str) -> serde_json::Value {
         let mut ed = Editor::new(Content::plain(""), Default::default());
-        ed.input(Input::PasteRich { note: read(html).expect("nothing in it") }, &[Span::new(0, 0)]);
+        ed.input(Input::PasteRich { note: read(html).expect("nothing in it"), plain: None }, &[Span::new(0, 0)]);
         ed.content.to_note().into()
     }
 
