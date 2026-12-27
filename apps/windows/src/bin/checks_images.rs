@@ -166,6 +166,7 @@ fn they_are_copied_and_pasted(g: &Rc<Gfx>) -> Done {
     // And in what's exported.
     f.library.save(full(A, json!({"text": "\u{FFFC}", "images": [image(&file, json!({}))]})).to_string());
     yes!(export::written(g, &f.library, A, export::Format::Html, &[]).is_some_and(|t| t.contains("data:image/png;base64,")), "not in the page");
+    if !checks_kit::has_desktop() { return Ok(()); }
     let (page, to) = (export::written(g, &f.library, A, export::Format::Pdf, &[]).ok_or("no page")?, f.path.join("image.pdf"));
     export::print(&page, &to, false)?;
     let pdf = std::fs::read(&to)?;

@@ -34,6 +34,10 @@ pub fn picture(g: &Gfx, w: f32, h: f32, scale: f32, mut draw: impl FnMut(&ID2D1R
     }
 }
 
+/// Whether PDFs can be made here: WebView2 needs a desktop, which there isn't over SSH.
+#[allow(dead_code)]
+pub fn has_desktop() -> bool { let has = std::env::var_os("SSH_CONNECTION").is_none(); if !has { println!("(PDFs aren't checked over SSH.)"); } has }
+
 /// Runs the checks, or the ones with what's asked for in their name, each on settings nobody's changed.
 pub fn run(g: &std::rc::Rc<Gfx>, key: &'static str, checks: &[(&str, fn(&std::rc::Rc<Gfx>) -> std::result::Result<(), Box<dyn std::error::Error>>)]) {
     use goby_win32::{places, prefs};
