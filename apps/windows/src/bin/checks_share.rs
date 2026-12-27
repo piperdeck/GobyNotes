@@ -97,10 +97,10 @@ fn notes_are_exported(g: &Rc<Gfx>) -> Done {
     Ok(())
 }
 
-fn a_note_is_a_pdf(_: &Rc<Gfx>) -> Done {
+fn a_note_is_a_pdf(g: &Rc<Gfx>) -> Done {
     let f = Folder::new("pdf", &[full(A, json!({"text": "Tödo\nsecond"}))]);
     let to = f.path.join("a #1 % note.pdf");
-    let page = export::written(&f.library, A, Format::Pdf, &[]).ok_or("no HTML")?;
+    let page = export::written(g, &f.library, A, Format::Pdf, &[]).ok_or("no HTML")?;
     export::print(&page, &to, false)?;
     let made = std::fs::read(&to)?;
     yes!(made.starts_with(b"%PDF") && made.len() > 2000, "{} bytes", made.len());

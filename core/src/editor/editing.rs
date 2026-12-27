@@ -93,6 +93,8 @@ impl Editor {
         let within = |s: &Span| if copy { to > s.location && to < s.end() } else { to >= s.location && to <= s.end() };
         if from.is_empty() || from.iter().any(within) { return None; }
         let note = super::cursors::joined(from.iter().map(|s| self.content.part(*s)).collect()).to_note();
+        // (An image or a table by itself gets a line of its own where it lands.)
+        let alone = match from[..] { [s] if s.length == 1 && self.is_line_object_at(s.location) => self.content.objects.get(&s.location).filter(|o| o.list != "widgets").cloned(), _ => None };
         let mut at = Span::new(to, 0);
         if !copy {
             for mut s in from.into_iter().rev() {
@@ -108,6 +110,7 @@ impl Editor {
                 at = super::cursors::carry(at, &self.pending[before..], false);
             }
         }
+        if let Some(o) = alone { return self.insert_object(&o.list, o.json, at).map(|(s, run)| (vec![s], run)); }
         let (after, _) = self.paste_note(note, at)?;
         // Text dropped is selected, to be dragged on or taken further.
         let whole = Span::new(at.location, after.location.saturating_sub(at.location));
