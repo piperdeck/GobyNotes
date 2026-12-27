@@ -130,6 +130,8 @@ pub struct NoteLibrary {
 struct Writer {
     jobs: std::sync::mpsc::Sender<Box<dyn FnOnce() + Send>>,
     pending: Arc<(std::sync::Mutex<usize>, std::sync::Condvar)>,
+    /// How many jobs it's been handed: the last one's number.
+    sent: std::sync::atomic::AtomicU64,
     thread: std::thread::ThreadId,
 }
 
@@ -147,7 +149,7 @@ impl Writer {
                 idle.notify_all();
             }
         }).expect("the library's writer starts").thread().id();
-        Writer { jobs, pending, thread }
+        Writer { jobs, pending, sent: Default::default(), thread }
     }
 }
 
@@ -652,11 +654,16 @@ impl NoteLibrary {
         Some((note, heads, edits))
     }
 
-    /// Hands an editor's writing to the writer thread, after what it has already.
-    pub(crate) fn enqueue(&self, job: Box<dyn FnOnce() + Send>) {
-        *self.writer.pending.0.lock().unwrap() += 1;
-        if self.writer.jobs.send(job).is_err() { *self.writer.pending.0.lock().unwrap() -= 1; }
+    /// Hands an editor's writing to the writer thread, after what it has already. Returns the job's number.
+    pub(crate) fn enqueue(&self, job: Box<dyn FnOnce() + Send>) -> u64 {
+        // Counted and sent as one, so jobs are numbered in the order they're done.
+        let mut pending = self.writer.pending.0.lock().unwrap();
+        if self.writer.jobs.send(job).is_ok() { *pending += 1; }
+        self.writer.sent.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
     }
+
+    /// The number of the last job handed to the writer thread.
+    pub(crate) fn last_job(&self) -> u64 { self.writer.sent.load(std::sync::atomic::Ordering::SeqCst) }
 
     /// Waits until the writer thread has written every edit handed to it (not on that thread itself).
     pub(crate) fn flush(&self) {

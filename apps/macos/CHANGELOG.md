@@ -9,6 +9,10 @@ are numbered by their version branch (`v0.2`, `v0.2.1`, …, and from now on
 
 ## Unreleased
 
+### Bugs
+
+- Typing quickly in a big note could leave a long queue of it still to be saved, lost if Goby was force-quit or crashed. What's waiting is now saved in one go.
+
 ## 0.10.2 - 2026-12-27
 
 ### Bugs

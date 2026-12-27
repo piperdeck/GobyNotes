@@ -42,7 +42,7 @@ Public access in `GobyCore` was added by a compiler-error-driven script, so some
 - **After an edit** (`flushRestyle`): restyle, then folds, numbered lists, anchors, widgets and tables.
 - **Text edits** (`NoteTextView+TextEdits.swift`): an edit inside one line's text that leaves the line's shape alone (indent, marker, heading marks, fence, empty or not) restyles only that line and skips the whole-note passes. Anything else is structural and recomputes everything. Headings are cached between edits.
 - **Derived values outside the text storage:** number highlights, math answers and terms live in `NoteLayoutManager`, drawn from the widget engine's results, so they don't edit the text and throw away layout. Room for an answer or a ⋯ is kerning, changed only where it changes.
-- **Each edit goes into the library as it's made:** a window's core editor is the library's (`NoteStore.library.open`), which writes each input into the note's documents on its writer thread. Changes from elsewhere come in through `catchUp` (`NoteTextView+Changes`). The window's own save, debounced, still writes the rest (its frame, color, pinning…); `savedContent` reads the note once per save.
+- **Each edit goes into the library as it's made:** a window's core editor is the library's (`NoteStore.library.open`), which writes each input into the note's documents on its writer thread (those made while it's busy together, as one change). Changes from elsewhere come in through `catchUp` (`NoteTextView+Changes`). The window's own save, debounced, still writes the rest (its frame, color, pinning…); `savedContent` reads the note once per save.
 
 ## Storage
 

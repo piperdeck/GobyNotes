@@ -18,6 +18,8 @@ struct Host {
     redraw: Mutex<Vec<Vec<String>>>,
     /// Each time the library told the app a note changed underneath it.
     notices: Mutex<Vec<String>>,
+    /// Held by a test to keep the disk from finishing a write.
+    disk: Mutex<()>,
 }
 
 impl LibraryHost for Host {
@@ -26,7 +28,7 @@ impl LibraryHost for Host {
         self.store.lock().unwrap().iter().filter(|(k, _)| k.starts_with(&prefix)).map(|(k, v)| Stored { key: k.clone(), data: v.clone() }).collect()
     }
     fn keys(&self, prefix: String) -> Vec<String> { self.store.lock().unwrap().keys().filter(|k| k.starts_with(&prefix)).cloned().collect() }
-    fn put(&self, key: String, data: Vec<u8>) { *self.puts.lock().unwrap() += 1; self.store.lock().unwrap().insert(key, data); }
+    fn put(&self, key: String, data: Vec<u8>) { drop(self.disk.lock().unwrap()); *self.puts.lock().unwrap() += 1; self.store.lock().unwrap().insert(key, data); }
     fn remove(&self, key: String) { self.store.lock().unwrap().remove(&key); }
     fn stamp_text(&self, date: String, kind: String) -> String { format!("{kind} {}", &date[..10]) }
     fn legacy_ids(&self) -> Vec<String> { self.legacy.lock().unwrap().keys().cloned().collect() }
@@ -294,6 +296,7 @@ fn an_open_notes_edits_go_into_its_documents_as_themselves() {
     let before = changes(&host);
     let ed = lib.clone().open(A.into(), settings()).unwrap();
     typed(&ed, 1, "X");
+    lib.note(A.into());  // waits for it to be written: edits made meanwhile are written together
     typed(&ed, 2, "Y");
     assert!(lib.note(A.into()).unwrap().contains("\"text\":\"aXYa\\nbb\""), "{}", lib.note(A.into()).unwrap());
     // One change per input, in the chunks already.
@@ -497,4 +500,40 @@ fn writing_letters_typed_in_a_long_checklist_widget() {
         assert!(lib.note(A.into()).unwrap().contains("xxxxxxxxxxxxxxxxxxxxone item number 0"));
         println!("two lists of {items}: {:.1} ms a letter", start.elapsed().as_secs_f64() * 50.0);
     }
+}
+
+/// Typing faster than it can be written: what's waiting is written together, so the writer can't fall behind (it's
+/// what's lost if the app is killed), and the note's documents hold all of it, saves between the edits included.
+#[test]
+fn typing_faster_than_its_written_is_written_together() {
+    use goby_core::editor::ffi::EditInput;
+    use goby_core::open_note::TextSpan;
+    let (host, lib) = library();
+    lib.save(note(A, json!({"text": "start\n\u{FFFC}", "widgets": [{"location": 6, "kind": "checklist", "direction": "down",
+        "content": {"text": "milk\neggs", "styles": [{"line": 0, "style": "checklist", "checked": false}, {"line": 1, "style": "checklist", "checked": false}]}}]})));
+    let changes = |h: &Host| h.doc(&format!("docs/{A}/shared/")).get_changes(&[]).len();
+    let before = changes(&host);
+    let ed = lib.clone().open(A.into(), settings()).unwrap();
+    let at = |location| vec![TextSpan { location, length: 0 }];
+    let disk = host.disk.lock().unwrap();
+    for i in 0..100 { typed(&ed, i, if i % 10 == 9 { "\n" } else { "x" }); }
+    ed.input(EditInput::Backspace, at(100));
+    lib.touch(A.into(), "2026-12-27T00:00:00Z".into());
+    for i in 0..100 { typed(&ed, i, if i % 7 == 6 { "\n" } else { "y" }); }
+    let w = ed.checklist_editor(ed.checklists()[0]).unwrap();
+    for i in 0..50 { ed.input_at_checklist(w.clone(), EditInput::Type { text: "z".into(), kinds: None }, at(i)); }
+    drop(disk);
+    let now = lib.note(A.into()).unwrap();
+    let written = changes(&host) - before;
+    assert!(written <= 4, "251 edits and a touch in {written} changes");
+    let n: serde_json::Value = serde_json::from_str(&now).unwrap();
+    assert_eq!(n["widgets"][0]["content"]["text"], format!("{}milk\neggs", "z".repeat(50)));
+    let (x, y) = ("xxxxxxxxx\n".repeat(10), format!("{}yy", "yyyyyy\n".repeat(14)));
+    assert_eq!(n["text"], format!("{y}{}start\n\u{FFFC}", &x[..99]));
+    let reloaded = NoteLibrary::new(host.clone());
+    reloaded.load();
+    assert_eq!(reloaded.note(A.into()), Some(now));
+    // And the next edit goes on from there.
+    typed(&ed, 0, "!");
+    assert!(lib.note(A.into()).unwrap().contains("\"text\":\"!yyyyyy"));
 }
