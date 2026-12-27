@@ -837,13 +837,13 @@ fn live(g: &Rc<Gfx>, log: &str, ime: bool, out: &mut Vec<String>) -> Done {
         check("dead keys", format!("{:?}", it.borrow().query), "\"café`\"");
         chord(&[VK_ESCAPE])?;
 
-        // The menu, by keyboard: its second row stars.
+        // The menu, by keyboard: its fourth row stars.
         chord(&[VK_HOME])?; chord(&[VK_DOWN])?; chord(&[VK_DOWN])?; chord(&[VK_DOWN])?;
         let first = it.borrow().lead.clone().ok_or("a note has the focus")?;
         let was = it.borrow().item(&first).unwrap().starred;
         // (The menu has its own loop until it's done with, so the keys for it come from another thread.)
         let typing = std::thread::spawn(|| { std::thread::sleep(Duration::from_millis(500)); let up = unsafe { FindWindowW(w!("#32768"), None).is_ok() };
-            for k in if up { &[VK_DOWN, VK_DOWN, VK_RETURN][..] } else { &[] } { unsafe { SendInput(&[key(*k, false), key(*k, true)], size_of::<INPUT>() as i32); } std::thread::sleep(Duration::from_millis(60)); } up });
+            for k in if up { &[VK_DOWN, VK_DOWN, VK_DOWN, VK_DOWN, VK_RETURN][..] } else { &[] } { unsafe { SendInput(&[key(*k, false), key(*k, true)], size_of::<INPUT>() as i32); } std::thread::sleep(Duration::from_millis(60)); } up });
         chord(&[VK_SHIFT, VK_F10])?;
         while !typing.is_finished() { wait(20); }
         check("Shift+F10's menu stars it", format!("{}, {}", typing.join().unwrap_or(false), it.borrow().item(&first).unwrap().starred != was), "true, true");
@@ -917,7 +917,7 @@ fn live(g: &Rc<Gfx>, log: &str, ime: bool, out: &mut Vec<String>) -> Done {
         } });
         while !reader.is_finished() { wait(20); }
         let (notes, side) = { let h = it.borrow(); (h.shown.len(), 3 + h.tags.len()) };
-        check("a screen reader", match reader.join().map_err(|_| "panicked")? { Ok(s) => s, Err(e) => e.to_string() }, &format!("{notes} notes, {side} in the sidebar, Sort tags/Sort/Show as a grid/New Note, search true, chosen true, focused true, unnamed 0"));
+        check("a screen reader", match reader.join().map_err(|_| "panicked")? { Ok(s) => s, Err(e) => e.to_string() }, &format!("{notes} notes, {side} in the sidebar, Sort tags/Sort/Show as a grid/New Note/Settings, search true, chosen true, focused true, unnamed 0"));
 
         // A note's window, as it's seen: each line has its text where RichEdit says it is.
         let (ed, bound) = goby_core::editor::ffi::Bound::open(&f.1, "7B1D0C52-3E0A-4C55-9A53-0F2C5E6D7A10".into(), prefs::editor())?;
