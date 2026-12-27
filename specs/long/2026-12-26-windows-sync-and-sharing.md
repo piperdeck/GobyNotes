@@ -21,9 +21,11 @@ The username is remembered after signing out, and filled in once the server's fo
 
 ## Checked
 
-In the VM, over SSH or on its desktop: `checks`, `checks_home`, `checks_forms`, `checks_share` and the core's tests pass. `checks_sync` passes: signing in, notes both ways, typing in an open note, cursors, settings, a note shared by someone else, sharing, deleting elsewhere, and signing out. Two copies from another program were written by a `:paste` in the real app. In `checks_chips`, `links_to_notes_and_headings` hangs and two others fail, as they did before this (at `198fc1f`); the fixes to those two are on `windows/various/changes-2`.
+In the VM, over SSH or on its desktop: `checks`, `checks_home`, `checks_forms`, `checks_share` and the core's tests pass. `checks_sync` passes: signing in, notes both ways, typing in an open note, cursors, settings, a note shared by someone else, sharing, deleting elsewhere, and signing out. Two copies from another program were written by a `:paste` in the real app. Since the halves were merged (2026-12-27), every check program passes, `checks_chips` included, and so do the core's tests against a real server. `checks_sync` also checks that Goby goes on with its token when it's started again, that the token goes on signing out, and that a PC taken off the list in Devices can't go on.
 
-**Credential Manager can't be used over SSH** signed in by key, so `checks_sync` has to run on the VM's desktop, by a scheduled task as `live.cmd` does. It needs a fresh test server each time.
+A device signed out elsewhere while Goby wasn't running kept saying "Connecting…" once it was started: the server refuses its socket, and nothing asked why. The core now asks, and says it's signed out (`connection.rs`, for every app).
+
+**Neither Credential Manager nor WebView2 can be used over SSH** signed in by key, so `checks_sync` and the PDF checks have to run on the VM's desktop, by a scheduled task as `live.cmd` does. It needs a fresh test server each time.
 
 ## Not done or not checked
 

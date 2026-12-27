@@ -82,3 +82,4 @@ The encryption would live in the Rust core (`core/`). The stopgap for hosting wi
 - 2026-12-23 — Android remembers the sign-in form's fields too (`android/sync/changes`).
 - 2026-12-23 — Protocol 3 (0.9), Goby's own, with the core on both ends; apps and servers on protocol 2 can't sync with it. See [long/2026-12-23-protocol-3.md](../long/2026-12-23-protocol-3.md).
 - 2026-12-25 — An edit saved while a note was still being handed to the app for the first time was counted as already sent, and didn't go up until the note changed again; it goes up straight away now, on every platform (`cross-platform/sync/bugs-3`).
+- 2026-12-27 — A device signed out elsewhere while its app wasn't running says so when it's next started, rather than "Connecting…" for good (in the core, so in every app once it's rebuilt).
