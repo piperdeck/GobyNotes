@@ -3,6 +3,7 @@
 !core/Cargo.toml
 !core/Cargo.lock
 !core/src
+!core/styles
 # A member of the core's workspace, which cargo reads even though only goby-core is built.
 !core/bindgen
 !apps/server/Cargo.toml
