@@ -821,3 +821,21 @@ async fn a_restored_server_gets_its_images_again() {
     for s in [mac_session, phone_session] { s.stop().await; }
     server.stop();
 }
+
+/// A note that goes up for the first time with an image already in it takes the image with it: the other device gets both
+/// with nothing else changing.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn a_new_notes_image_goes_up_with_it() {
+    let server = Restorable::start();
+    let (mac, mac_session) = server.device("username", "password", "Mac").await;
+    let (phone, phone_session) = server.device("username", "password", "Pixel").await;
+    let (image, bytes) = ("61f864d010f4c90c18036fde4a168d6b.png".to_string(), b"Stickler test image bytes".to_vec());
+    mac.images.lock().unwrap().insert(image.clone(), bytes.clone());
+    let (id, note) = numbered(1, json!({ "text": "\u{FFFC}", "styles": [], "images": [{ "location": 0, "file": image, "alignment": "left" }] }));
+    mac.save_note(note.to_string());
+    mac_session.engine().note_changed(&id).await.unwrap();
+    until("the note and its image on the phone", async || phone.note(id.clone()).is_some() && phone.read_image(image.clone()) == Some(bytes.clone())).await;
+    for s in [mac_session, phone_session] { s.stop().await; }
+    server.stop();
+}

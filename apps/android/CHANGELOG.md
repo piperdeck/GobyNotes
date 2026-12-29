@@ -10,6 +10,7 @@ Goby for Android (called Stickler until 2026-12-21) shares its version line with
 - Pasted `**bold**`, `*italic*` and `~~strikethrough~~` stayed as they were typed. Now they become formatting.
 - Typing quickly in a big note could leave a long queue of it still to be saved, lost if Goby was force-quit or crashed. What's waiting is now saved in one go.
 - A device removed from Settings ▸ Sync ▸ Devices on another device, while Goby wasn't running, stayed on "Connecting…" once it was started again. It now says it's signed out.
+- An image put in a note straight after making it could reach your other devices late, on a slow connection: only when something else changed, or Goby reconnected. It now goes with the note.
 
 ### Tweaks
 
