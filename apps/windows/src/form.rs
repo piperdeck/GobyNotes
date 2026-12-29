@@ -9,7 +9,7 @@ use crate::prefs::CHANGED;
 use crate::stamps;
 use crate::theme::{self, Theme};
 use crate::view::Mods;
-use crate::window;
+use crate::window::{self, BLINK};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -152,7 +152,6 @@ pub struct Form {
 
 const SIDE: f32 = 200.0;
 const TITLE: f32 = 60.0;
-const BLINK: usize = 1;
 /// A calendar's days, across and down.
 const DAY: f32 = 32.0;
 
@@ -857,6 +856,7 @@ extern "system" fn procedure(handle: HWND, message: u32, w: WPARAM, l: LPARAM) -
     unsafe {
         if message == FOCUS_ME { let _ = SetFocus(Some(handle)); return LRESULT(0); }
         window::finish_word(handle, message);
+        window::rest_caret(handle, message);
         let raw = GetWindowLongPtrW(handle, GWLP_USERDATA) as *const RefCell<Form>;
         if raw.is_null() { return DefWindowProcW(handle, message, w, l); }
         if message == WM_NCDESTROY { SetWindowLongPtrW(handle, GWLP_USERDATA, 0); drop(Rc::from_raw(raw)); return DefWindowProcW(handle, message, w, l); }
