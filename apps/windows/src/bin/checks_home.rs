@@ -512,6 +512,29 @@ fn the_bar_changes_the_note(g: &Rc<Gfx>) -> Done {
     Ok(())
 }
 
+/// The caret stays lit while typing, then blinks at Windows' own rate.
+fn the_caret_rests_while_typing(g: &Rc<Gfx>) -> Done {
+    let f = Folder::new("caret", vec![note(1, "one", "")]);
+    let (ed, bound) = goby_core::editor::ffi::Bound::open(&f.1, id(1), prefs::editor())?;
+    let w = window::NoteWindow::open(ed, Some(bound), g.clone(), Some(false), (420.0, 400.0))?;
+    w.borrow_mut().belongs_to(f.1.clone(), id(1))?;
+    let handle = w.borrow().handle;
+    let every = unsafe { GetCaretBlinkTime() };
+    // (It doesn't blink at all, by Windows' settings.)
+    if every == u32::MAX { unsafe { DestroyWindow(handle)?; } return Ok(()); }
+    let every = Duration::from_millis(every as u64);
+    let send = |m: u32, k: usize| unsafe { SendMessageW(handle, m, Some(WPARAM(k)), None); };
+    let wait = |long: Duration| -> bool { let from = Instant::now(); while from.elapsed() < long { window::settle(); if !w.borrow().view.lit { return false; } std::thread::sleep(Duration::from_millis(5)); } true };
+    send(WM_SETFOCUS, 0);
+    for n in 0..12 { send(WM_CHAR, 'a' as usize); yes!(wait(every / 3), "out after letter {n}"); }
+    send(WM_CHAR, 'a' as usize);
+    let from = Instant::now();
+    yes!(!wait(every * 2), "it never blinks");
+    yes!(from.elapsed() >= every * 9 / 10, "out {:?} after the last letter, not {every:?}", from.elapsed());
+    unsafe { DestroyWindow(handle)?; }
+    Ok(())
+}
+
 /// A collapsed note opens and shuts by its edges, and it and its place come back as they were.
 fn windows_are_kept(g: &Rc<Gfx>) -> Done {
     use goby_win32::{places::{self, Kept}, window::{Command, opening, shutting}};
@@ -1025,7 +1048,7 @@ fn main() -> Done {
     let checks: &[(&str, fn(&Rc<Gfx>) -> Done)] = &[
         ("starred_come_first_then_the_newest", starred_come_first_then_the_newest), ("tags_and_search_narrow", tags_and_search_narrow), ("the_search_box_edits", the_search_box_edits), ("tags_go_in_order", tags_go_in_order), ("a_tag_changes_in_every_note", a_tag_changes_in_every_note), ("stamps_colors_and_the_trash", stamps_colors_and_the_trash), ("all_notes_looks_as_it_was", all_notes_looks_as_it_was),
         ("notes_are_chosen_as_in_explorer", notes_are_chosen_as_in_explorer), ("everything_has_the_keyboard", everything_has_the_keyboard), ("notes_change_state_and_keep_it", notes_change_state_and_keep_it),
-        ("a_new_note_is_made_and_opened", a_new_note_is_made_and_opened), ("cards_look_like_their_notes", cards_look_like_their_notes), ("anything_done_agrees_with_the_library", anything_done_agrees_with_the_library), ("the_bar_changes_the_note", the_bar_changes_the_note), ("windows_are_kept", windows_are_kept), ("blank_notes_go", blank_notes_go), ("open_notes_come_back", open_notes_come_back), ("what_cant_be_saved_is_kept", what_cant_be_saved_is_kept), ("old_note_files_come_in", old_note_files_come_in), ("one_copy_runs_and_saves", one_copy_runs_and_saves),
+        ("a_new_note_is_made_and_opened", a_new_note_is_made_and_opened), ("cards_look_like_their_notes", cards_look_like_their_notes), ("anything_done_agrees_with_the_library", anything_done_agrees_with_the_library), ("the_bar_changes_the_note", the_bar_changes_the_note), ("the_caret_rests_while_typing", the_caret_rests_while_typing), ("windows_are_kept", windows_are_kept), ("blank_notes_go", blank_notes_go), ("open_notes_come_back", open_notes_come_back), ("what_cant_be_saved_is_kept", what_cant_be_saved_is_kept), ("old_note_files_come_in", old_note_files_come_in), ("one_copy_runs_and_saves", one_copy_runs_and_saves),
     ];
     let mut failed = 0;
     let only = args.first().map_or("", |a| a);
