@@ -46,7 +46,8 @@ pub const BAR: f32 = 30.0;
 pub const PRESS: u32 = WM_APP + 3;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const WM_NCMOUSELEAVE: u32 = 0x02A2;
-const BLINK: usize = 0x60B1;
+/// The caret, in every window with one, comes or goes.
+pub(crate) const BLINK: usize = 0x60B1;
 /// The next step of a note opening or shutting; and whether the pointer still rests on a collapsed note, or is still off it.
 const GLIDE: usize = 0x60B2;
 const REST: usize = 0x60B3;
@@ -942,6 +943,8 @@ impl NoteWindow {
     fn message(&mut self, message: u32, w: WPARAM, l: LPARAM) -> Result<Option<LRESULT>> {
         let at = || ((l.0 & 0xFFFF) as i16 as i32, (l.0 >> 16 & 0xFFFF) as i16 as i32);
         const DONE: Option<LRESULT> = Some(LRESULT(0));
+        // (The note's stands for its cells' and checklists' too.)
+        if is_input(message) { self.view.lit = true; if let Some(link) = &mut self.link { link.lit = true; } }
         Ok(match message {
             WM_PAINT => {
                 self.paint()?;
@@ -1227,6 +1230,10 @@ pub(crate) fn finish_word(handle: HWND, message: u32) {
     }
 }
 
+fn is_input(message: u32) -> bool { matches!(message, WM_KEYDOWN | WM_CHAR | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_IME_STARTCOMPOSITION..=WM_IME_KEYLAST) }
+/// Before a window handles a message: typing or clicking starts the caret's blink again, so it stays lit meanwhile.
+pub(crate) fn rest_caret(handle: HWND, message: u32) { if is_input(message) { unsafe { SetTimer(Some(handle), BLINK, GetCaretBlinkTime(), None); } } }
+
 /// The accent that was waiting for a letter when `key` came instead, to be typed before what the key does, as in
 /// Windows' own boxes. (Windows sends it as a character after the key.)
 pub(crate) fn waiting(handle: HWND, key: VIRTUAL_KEY, m: &Mods) -> Option<u16> {
@@ -1422,6 +1429,7 @@ extern "system" fn procedure(handle: HWND, message: u32, w: WPARAM, l: LPARAM) -
     unsafe {
         if message == FOCUS_ME { let _ = SetFocus(Some(handle)); return LRESULT(0); }
         finish_word(handle, message);
+        rest_caret(handle, message);
         stack::hear(handle, message, w);
         let it = GetWindowLongPtrW(handle, GWLP_USERDATA) as *const RefCell<NoteWindow>;
         if !it.is_null() && message == WM_TIMER && w.0 == GLIDE { glide(&*it); return LRESULT(0); }

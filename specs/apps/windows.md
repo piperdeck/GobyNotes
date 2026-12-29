@@ -376,3 +376,4 @@ How Windows designs each feature, with the proposed shortcuts (decision 12), and
 - 2026-12-27 — PDFs are made by WebView2 rather than Microsoft Edge itself; the username is remembered after signing out.
 - 2026-12-27 — An installer, and updates that go in by themselves (Velopack): see "Installing and updates". Nothing's published.
 - 2026-12-29 — `scripts/release-windows.sh` publishes a version, and Windows has a changelog. Nothing's published yet.
+- 2026-12-29 — The caret stays lit while typing or clicking, in notes and every text box, then blinks at Windows' own rate: its timer used to run on regardless, so it went out in the middle of typing (`window::rest_caret`).

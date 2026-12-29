@@ -7,7 +7,7 @@ use crate::theme::{self, Theme};
 use crate::field::Field;
 use crate::host::FOCUS_ME;
 use crate::view::{Mods, View};
-use crate::window::{self, NoteWindow, held};
+use crate::window::{self, BLINK, NoteWindow, held};
 use goby_core::editor::ffi::Bound;
 use goby_core::editor::{Editor, content::Content};
 use goby_core::library::NoteLibrary;
@@ -43,7 +43,6 @@ const CARD: (f32, f32) = (190.0, 176.0);
 const GAP: f32 = 10.0;
 /// What sets starred notes apart.
 const APART: f32 = 16.0;
-const BLINK: usize = 0x60B1;
 const TICK: usize = 0x60B2;
 /// How big a new note's window is.
 fn new_note_size() -> (f32, f32) { (prefs::number("newWidth"), prefs::number("newHeight")) }
@@ -1237,6 +1236,7 @@ extern "system" fn procedure(handle: HWND, message: u32, w: WPARAM, l: LPARAM) -
     unsafe {
         if message == FOCUS_ME { let _ = SetFocus(Some(handle)); return LRESULT(0); }
         window::finish_word(handle, message);
+        window::rest_caret(handle, message);
         stack::hear(handle, message, w);
         let it = GetWindowLongPtrW(handle, GWLP_USERDATA) as *const RefCell<Home>;
         if it.is_null() { return DefWindowProcW(handle, message, w, l); }
