@@ -535,6 +535,36 @@ fn the_caret_rests_while_typing(g: &Rc<Gfx>) -> Done {
     Ok(())
 }
 
+/// The click that closes a button's menu doesn't press the button as well; the next does.
+fn a_click_closes_a_menu(g: &Rc<Gfx>) -> Done {
+    let f = Folder::new("menu", vec![note(1, "one", "")]);
+    let (ed, bound) = goby_core::editor::ffi::Bound::open(&f.1, id(1), prefs::editor())?;
+    let w = window::NoteWindow::open(ed, Some(bound), g.clone(), Some(false), (420.0, 400.0))?;
+    let (handle, r) = { let w = w.borrow(); (w.handle, w.button_place(goby_win32::bar::Button::More).ok_or("no ⋯")?) };
+    let mut p = POINT { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 };
+    unsafe { let _ = ScreenToClient(handle, &mut p); }
+    // Whether the button went down, which has the window follow the mouse. (Let go of, it would open its menu, and wait.)
+    let pressed = |shut: bool| -> std::result::Result<bool, Box<dyn std::error::Error>> {
+        unsafe {
+            PostMessageW(Some(handle), WM_LBUTTONDOWN, WPARAM(1), LPARAM((p.y << 16 | p.x) as isize))?;
+            if shut { std::thread::sleep(Duration::from_millis(40)); window::shut(r); }
+            window::settle();
+            let is = GetCapture() == handle;
+            let _ = ReleaseCapture();
+            Ok(is)
+        }
+    };
+    yes!(pressed(false)?, "a click doesn't press it");
+    yes!(!pressed(true)?, "the click that closed its menu pressed it");
+    yes!(pressed(false)?, "nor does the next");
+    // One long after: a menu closed some other way.
+    window::shut(r);
+    std::thread::sleep(Duration::from_millis(40));
+    yes!(pressed(false)?, "a click after its menu was closed by a key");
+    unsafe { DestroyWindow(handle)?; }
+    Ok(())
+}
+
 /// A collapsed note opens and shuts by its edges, and it and its place come back as they were.
 fn windows_are_kept(g: &Rc<Gfx>) -> Done {
     use goby_win32::{places::{self, Kept}, window::{Command, opening, shutting}};
@@ -1048,7 +1078,7 @@ fn main() -> Done {
     let checks: &[(&str, fn(&Rc<Gfx>) -> Done)] = &[
         ("starred_come_first_then_the_newest", starred_come_first_then_the_newest), ("tags_and_search_narrow", tags_and_search_narrow), ("the_search_box_edits", the_search_box_edits), ("tags_go_in_order", tags_go_in_order), ("a_tag_changes_in_every_note", a_tag_changes_in_every_note), ("stamps_colors_and_the_trash", stamps_colors_and_the_trash), ("all_notes_looks_as_it_was", all_notes_looks_as_it_was),
         ("notes_are_chosen_as_in_explorer", notes_are_chosen_as_in_explorer), ("everything_has_the_keyboard", everything_has_the_keyboard), ("notes_change_state_and_keep_it", notes_change_state_and_keep_it),
-        ("a_new_note_is_made_and_opened", a_new_note_is_made_and_opened), ("cards_look_like_their_notes", cards_look_like_their_notes), ("anything_done_agrees_with_the_library", anything_done_agrees_with_the_library), ("the_bar_changes_the_note", the_bar_changes_the_note), ("the_caret_rests_while_typing", the_caret_rests_while_typing), ("windows_are_kept", windows_are_kept), ("blank_notes_go", blank_notes_go), ("open_notes_come_back", open_notes_come_back), ("what_cant_be_saved_is_kept", what_cant_be_saved_is_kept), ("old_note_files_come_in", old_note_files_come_in), ("one_copy_runs_and_saves", one_copy_runs_and_saves),
+        ("a_new_note_is_made_and_opened", a_new_note_is_made_and_opened), ("cards_look_like_their_notes", cards_look_like_their_notes), ("anything_done_agrees_with_the_library", anything_done_agrees_with_the_library), ("the_bar_changes_the_note", the_bar_changes_the_note), ("the_caret_rests_while_typing", the_caret_rests_while_typing), ("a_click_closes_a_menu", a_click_closes_a_menu), ("windows_are_kept", windows_are_kept), ("blank_notes_go", blank_notes_go), ("open_notes_come_back", open_notes_come_back), ("what_cant_be_saved_is_kept", what_cant_be_saved_is_kept), ("old_note_files_come_in", old_note_files_come_in), ("one_copy_runs_and_saves", one_copy_runs_and_saves),
     ];
     let mut failed = 0;
     let only = args.first().map_or("", |a| a);
