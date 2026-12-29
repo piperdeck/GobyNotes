@@ -353,6 +353,10 @@ impl Engine {
             Err(e) => return Err(e.into()),
         };
         live.state.entries.insert(id.to_string(), entry.clone());
+        // Its images first: other devices hear of it when its document's there. As it is by now, since an image can be put
+        // in while it's registered. Only its own, so one the server refuses isn't tried again for every note.
+        let names = self.note(id).map(|n| images(&n)).unwrap_or_default();
+        self.exchange_images(live, names).await;
         // The library's shared document goes up as it is, its history with it.
         self.map(id, &entry);
         let shared = self.local(&entry.document).await.ok_or_else(|| EngineError::Other("new document not found".into()))?;
@@ -587,10 +591,16 @@ impl Engine {
         }
     }
 
-    /// Uploads the images the app's notes use that the server doesn't have, and downloads the ones it's missing.
-    /// An image the server refuses (too large, storage full) stays here.
+    /// Exchanges the images all the app's notes use.
     async fn sync_images(&self, live: &mut Live) {
-        for name in self.0.host.image_names() {
+        self.exchange_images(live, self.0.host.image_names()).await;
+        self.save_state(live);
+    }
+
+    /// Uploads the images of these that the server doesn't have, and downloads the ones the app is missing.
+    /// An image the server refuses (too large, storage full) stays here.
+    async fn exchange_images(&self, live: &mut Live, names: Vec<String>) {
+        for name in names {
             if live.state.uploaded.contains(&name) { continue; }
             if let Some(data) = self.0.host.read_image(name.clone()) {
                 match self.0.api.upload_image(&name, data).await {
@@ -602,7 +612,6 @@ impl Engine {
                 live.state.uploaded.insert(name);
             }
         }
-        self.save_state(live);
     }
 
     // Helpers
