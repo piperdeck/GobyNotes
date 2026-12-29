@@ -8,7 +8,7 @@
 
 - **Mac:** testers install a release's DMG from GitHub, and Sparkle updates it (steps 2–3). Before that they built `main` themselves, so a downloaded copy would have been stopped by Gatekeeper.
 - **Android:** `bundleRelease` makes a bundle signed with the upload key, and debug builds are Goby Testing, installed beside the Play copy ([android.md](../apps/android.md), "The Play build"). The Play Console app exists but has nothing uploaded, and its package name must be changed to `app.gobynotes.android` first.
-- **Windows:** built and checked in the VM, not published ([windows.md](../apps/windows.md), "Installing and updates").
+- **Windows:** built and checked in the VM, with a script that releases it (`scripts/release-windows.sh`); nothing's published ([windows.md](../apps/windows.md), "Installing and updates").
 - **iOS:** not started ([ios.md](../apps/ios.md)).
 - **Server:** Docker images for amd64 and arm64, tagged with the version, the release and `latest` ([server.md](../apps/server.md)). Piper updates it.
 - **Compatibility:** the core already notices when a device and server speak no protocol version in common, and returns `app_too_old` or `server_too_old` with a message (`core/src/api.rs`, `format/SyncFormat.md`, "Protocol"). The admin panel lists each device's app and protocol version and warns about devices that are too old. It hasn't been checked whether the apps show the person anything more than a sync error.
@@ -47,7 +47,7 @@ The apps won't update at the same time: a TestFlight build can wait for review w
 | 4 | **Android, on Play:** an upload key and a `release` `signingConfig` (read from a file outside the repository), `bundleRelease`, the app's Play listing (the minimum that internal testing needs), and the internal testing track with the testers' Google accounts. A `scripts/release-android.sh` builds the bundle, and Piper uploads it (or it goes up through the Play Developer API later; the first upload has to be by hand). Production isn't needed: new personal accounts need 12 testers for 14 days on closed testing before production, but internal testing is exempt | Signing, `versionCode` and the bundle done 2026-12-25 (`./gradlew :app:bundleRelease`; no script, it's one command). To do: fix the Play app's package name, the first upload, the listing's minimum, the testers |
 | 5 | **Compatibility:** each app's "needs updating" message and Update button, built from the core's `app_too_old`. The server speaks two protocol versions when it moves to a new one (how a server handles an older protocol is designed when the first one comes up, since protocol 3 doesn't exist yet). Update the rules in `format/SyncFormat.md` and server.md. Write the release order (server, then apps) into the release scripts' output | Not started |
 | 6 | **Retire the testers' build-from-`main` script**: the README points them to the latest release instead. Piper still installs from the checkout with `build.sh install` | Done 2026-12-21: the script is removed and the Mac README says where to download Goby |
-| Later | TestFlight with iOS (rust-core step 8). A script that publishes Windows' packages to a rolling `windows-updates` release. Code signing for Windows when paying customers are near (`project.md`, "Getting it to testers"). A GitHub Actions job per platform that builds on a version tag, if releasing by hand gets tedious | — |
+| Later | TestFlight with iOS (rust-core step 8). Code signing for Windows when paying customers are near (`project.md`, "Getting it to testers"). A GitHub Actions job per platform that builds on a version tag, if releasing by hand gets tedious | — |
 
 Steps 2–3 and 4 don't depend on each other. Once step 1's accounts exist, either can go first.
 
@@ -68,3 +68,4 @@ Steps 2–3 and 4 don't depend on each other. Once step 1's accounts exist, eith
 - 2026-12-26 — 0.10 cut, the first release for Play. Its bundle (`versionCode` 1000) is built and its release build tried on the emulator; not uploaded yet. 0.10 is protocol 4, so the server and every device move to it together.
 - 2026-12-26 — 0.10.1 for the Mac (released through Sparkle) and Android (its bundle, `versionCode` 1001, replaces 0.10's for the first upload), with the fixes of `cross-platform/various/improvements`. The server is on 0.10.
 - 2026-12-27 — Windows: Velopack built into the app, with a script that makes the packages and a check that installs, updates and uninstalls them. Not published.
+- 2026-12-29 — Windows: `scripts/release-windows.sh` publishes a version's installers and its feed. Not used yet.
