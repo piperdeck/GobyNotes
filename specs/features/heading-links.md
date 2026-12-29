@@ -11,7 +11,7 @@ A [link chip](links.md) can go to another note, or to a heading in this note or 
 ## The chip
 
 - It has a note icon. Unless given a title of its own it shows the note's title, then a faded #, then the heading (just the heading when it's also the note's title), as they are now, following them as they're edited.
-- **Following it** brings the note forward (opening it if it's collapsed or archived), scrolls the heading to the top, unfolds any folded section hiding it and its own, and puts the caret at its end.
+- **Following it** brings the note forward (opening it if it's collapsed or archived), scrolls the heading to the top (or as near it as the note's end allows, never leaving the note where it can't be scrolled back), unfolds any folded section hiding it and its own, and puts the caret at its end.
 - The link keeps finding the heading however its text changes, even all of it retyped, as long as its line keeps its style and the heading isn't deleted whole (or moved to another note). Then the chip is greyed out with an ✕ for its icon, and says Missing Heading unless it has its own title; likewise for a deleted note. It can be pointed somewhere else.
 - A copied heading doesn't take its anchor with it.
 - In a shared note, a link to a note the reader can't see says "Note not shared with you" and does nothing.
@@ -30,3 +30,4 @@ A heading that's linked to gets an anchor in `anchors`: `{line, id}`. See `forma
 - 2026-12-05 — Anchors are stored by line number (formatVersion 2).
 - 2026-12-06 — A heading keeps its anchor when all its text is retyped, as long as its line keeps its style.
 - 2026-12-21 — Links are written `goby://note/…`; `stickler://` links are still read and kept, forever. See [long/2026-12-21-rename-to-goby.md](../long/2026-12-21-rename-to-goby.md).
+- 2026-12-29 — Said what happens to a heading near the note's end, after Windows scrolled past it and got stuck.
