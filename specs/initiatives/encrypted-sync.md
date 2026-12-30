@@ -7,7 +7,7 @@
 | | **Part A: the server as one Rust program** | | |
 | 1 | **Tests from outside:** the server's tests, in Rust, driving any `goby-server` over HTTP and WebSockets | They pass against the Node server | **Done** |
 | 2 | **The Rust server:** same protocol, database, settings and commands | Step 1's tests pass against it too | **Done** |
-| 3 | **Switch over:** try it on a copy of real data, change the Docker image, publish the program by itself, delete the Node server | A deployment updates by pulling the image, and no device notices | Started: the image is the Rust server's, for both kinds of processor, and `scripts/package.sh` makes the program by itself. It runs on a copy of real data, and the Node server takes that over again. Left: publishing both, deleting the Node server |
+| 3 | **Switch over:** try it on a copy of real data, change the Docker image, publish the program by itself, delete the Node server | A deployment updates by pulling the image, and no device notices | Started: the image is the Rust server's, for both kinds of processor, and `scripts/package.sh` makes the program by itself. Released in 0.11 and in use, after a copy of real data went both ways between it and the Node server. Left: publishing the image and the program, deleting the Node server |
 | | **Part B: end-to-end encryption** | | |
 | 4 | **Decide the design:** Keyhive or our own keys, the open questions below, and the format written down | `format/SyncFormat.md` has a reviewed draft of protocol 5 | Not started |
 | 5 | **Keys in the core:** account and note keys, the recovery key, adding a device, codes to compare | Core tests cover them; no app uses them yet | Not started |
@@ -19,7 +19,7 @@
 
 Part A ships by itself and is worth having without Part B. Steps 5–8 land on `main` only when they can be released together, since protocol 5 cuts older apps off.
 
-**State (2026-12-30):** the Rust server is written and tested, ready to release without the encrypted store, on `server/rust-server/changes-2`; `server/rust-server/changes` has the store too. Nothing is deployed ([long/2026-12-25-rust-server.md](../long/2026-12-25-rust-server.md)).
+**State (2026-12-30):** the Rust server is released, in 0.11, and in use, without the encrypted store, which waits on `server/rust-server/changes` ([long/2026-12-25-rust-server.md](../long/2026-12-25-rust-server.md)).
 
 **Piper settled the encryption design on 2026-12-25** (`encrypted-sync-design.md`, on `cross-platform/encrypted-sync/design`). The server's store of encrypted entries starts once the formats are in `format/SyncFormat.md`. Nothing more goes into what it replaces: syncing with Automerge (`SyncServer`, `sync.rs`), how notes are stored and read (`documents.rs`, titles, images' notes, `export`).
 

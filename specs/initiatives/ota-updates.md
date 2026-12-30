@@ -2,7 +2,7 @@
 
 **Goal:** a release reaches every tester without them having to do anything. Each app updates through its platform's own channel, and an app the server has left behind says so and offers the update. This has to be done **before the first beta tester**: an updater only reaches people whose installed build already has one, so anyone who installs earlier has to reinstall by hand.
 
-**State (2026-12-23):** the Mac's part (steps 2–3 and 6) is done; 0.8, 0.8.1, 0.9 and 0.10.1 were released through it. What's left there is the end-to-end test: watch a copy installed from a release update itself to the next (0.9 is the first a 0.8.x tester can be offered). On Android (2026-12-26), 0.10.1 is the first build meant for Play and its bundle is built, but nothing is uploaded yet. Step 5 isn't started. Step 5 matters now: 0.9 is protocol 3, so a device still on 0.8 just shows a sync error until it's updated.
+**State (2026-12-23):** the Mac's part (steps 2–3 and 6) is done; 0.8, 0.8.1, 0.9, 0.10.1, 0.10.2 and 0.11 were released through it. What's left there is the end-to-end test: watch a copy installed from a release update itself to the next (0.9 is the first a 0.8.x tester can be offered). On Android (2026-12-26), 0.10.1 is the first build meant for Play and its bundle is built, but nothing is uploaded yet. Step 5 isn't started. Step 5 matters now: 0.9 is protocol 3, so a device still on 0.8 just shows a sync error until it's updated.
 
 ## Where things stand
 
@@ -69,3 +69,4 @@ Steps 2–3 and 4 don't depend on each other. Once step 1's accounts exist, eith
 - 2026-12-26 — 0.10.1 for the Mac (released through Sparkle) and Android (its bundle, `versionCode` 1001, replaces 0.10's for the first upload), with the fixes of `cross-platform/various/improvements`. The server is on 0.10.
 - 2026-12-27 — Windows: Velopack built into the app, with a script that makes the packages and a check that installs, updates and uninstalls them. Not published.
 - 2026-12-29 — Windows: `scripts/release-windows.sh` publishes a version's installers and its feed. Not used yet.
+- 2026-12-30 — 0.11 for the Mac (released through Sparkle) and Android (its bundle, `versionCode` 1100, is built for Piper to upload). Windows is in 0.11's version line, not published until it's been tried on a real x64 PC.
