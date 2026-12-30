@@ -7,7 +7,7 @@ use crate::theme::{self, Theme};
 use crate::field::Field;
 use crate::host::FOCUS_ME;
 use crate::view::{Mods, View};
-use crate::window::{self, NoteWindow, held};
+use crate::window::{self, BLINK, NoteWindow, held};
 use goby_core::editor::ffi::Bound;
 use goby_core::editor::{Editor, content::Content};
 use goby_core::library::NoteLibrary;
@@ -43,7 +43,6 @@ const CARD: (f32, f32) = (190.0, 176.0);
 const GAP: f32 = 10.0;
 /// What sets starred notes apart.
 const APART: f32 = 16.0;
-const BLINK: usize = 0x60B1;
 const TICK: usize = 0x60B2;
 /// How big a new note's window is.
 fn new_note_size() -> (f32, f32) { (prefs::number("newWidth"), prefs::number("newHeight")) }
@@ -1114,7 +1113,7 @@ pub fn new_note(home: &'static RefCell<Home>) {
 fn answer(home: &'static RefCell<Home>, ask: Ask) {
     let handle = home.borrow().handle;
     // A row's name, whether it's ticked, and whether it goes in the Color submenu.
-    let menu = |rows: &[(String, bool, bool)], at: POINT| -> usize {
+    let menu = |rows: &[(String, bool, bool)], at: POINT, from: Option<RECT>| -> usize {
         unsafe {
             let Ok(menu) = CreatePopupMenu() else { return 0 };
             let mut colors = None;
@@ -1122,17 +1121,17 @@ fn answer(home: &'static RefCell<Home>, ask: Ask) {
                 if *color && colors.is_none() && let Ok(inner) = CreatePopupMenu() { let _ = AppendMenuW(menu, MF_POPUP, inner.0 as usize, w!("Color")); colors = Some(inner); }
                 let _ = AppendMenuW(colors.filter(|_| *color).unwrap_or(menu), MF_STRING | if *on { MF_CHECKED } else { MF_ENABLED }, n + 1, &HSTRING::from(name));
             }
-            let picked = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, None, handle, None).0;
+            let picked = window::pick(menu, TPM_RIGHTBUTTON, at, handle, from);
             let _ = DestroyMenu(menu);
-            picked as usize
+            picked
         }
     };
-    let under = |part: Part| {
-        let h = home.borrow();
-        let r = h.place_of(&part).unwrap_or_default();
-        let mut at = POINT { x: (r.left * h.scale) as i32, y: ((r.bottom + 2.0) * h.scale) as i32 };
-        unsafe { let _ = ClientToScreen(handle, &mut at); }
-        at
+    // Below a part, as its menu.
+    let under = |rows: &[(String, bool, bool)], part: Part| {
+        let (r, gap) = { let h = home.borrow(); (h.pixels(h.place_of(&part).unwrap_or_default()), (2.0 * h.scale) as i32) };
+        let mut to = POINT::default();
+        unsafe { let _ = ClientToScreen(handle, &mut to); }
+        menu(rows, POINT { x: to.x + r.left, y: to.y + r.bottom + gap }, Some(RECT { left: to.x + r.left, top: to.y + r.top, right: to.x + r.right, bottom: to.y + r.bottom }))
     };
     let sure = |text: String| unsafe { MessageBoxW(Some(handle), &HSTRING::from(text), w!("Goby"), MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) } == IDOK;
     match ask {
@@ -1148,25 +1147,25 @@ fn answer(home: &'static RefCell<Home>, ask: Ask) {
                 }).collect::<Vec<_>>();
                 (h.commands(), rows)
             };
-            let picked = menu(&rows, POINT { x, y });
+            let picked = menu(&rows, POINT { x, y }, None);
             if picked > 0 { home.borrow_mut().command(commands[picked - 1].0); }
         }
         Ask::SortMenu => {
             const ALL: [(Sort, &str); 3] = [(Sort::Changed, "Last Changed"), (Sort::Made, "Date Created"), (Sort::Stamp, "Date Stamp")];
             let sort = home.borrow().sort;
-            let picked = menu(&ALL.map(|s| (s.1.into(), s.0 == sort, false)), under(Part::Sort));
+            let picked = under(&ALL.map(|s| (s.1.into(), s.0 == sort, false)), Part::Sort);
             if picked > 0 { let mut h = home.borrow_mut(); h.sort = ALL[picked - 1].0; h.show(); h.keep(); }
         }
         Ask::TagSortMenu => {
             let sort = home.borrow().tag_sort;
-            let picked = menu(&TagSort::ALL.map(|s| (s.1.into(), s.0 == sort, false)), under(Part::TagSort));
+            let picked = under(&TagSort::ALL.map(|s| (s.1.into(), s.0 == sort, false)), Part::TagSort);
             if picked > 0 { home.borrow_mut().sort_tags(TagSort::ALL[picked - 1].0); }
         }
         Ask::TagMenu(tag, x, y) => {
             let now = prefs::tag_color(&tag);
             let mut rows = vec![("Rename…".to_string(), false, false), ("Delete…".into(), false, false), ("None".into(), now.is_none(), true)];
             rows.extend(prefs::TAG_COLORS.iter().map(|c| (c.0[..1].to_uppercase() + &c.0[1..], now.as_deref() == Some(c.0), true)));
-            match menu(&rows, POINT { x, y }) {
+            match menu(&rows, POINT { x, y }, None) {
             1 => if let Err(e) = home.borrow_mut().ask_for(Asking::Rename(tag)) { eprintln!("Goby: renaming a tag: {e}"); },
             2 => {
                 let n = home.borrow().with_tag(&tag).len();
@@ -1237,6 +1236,8 @@ extern "system" fn procedure(handle: HWND, message: u32, w: WPARAM, l: LPARAM) -
     unsafe {
         if message == FOCUS_ME { let _ = SetFocus(Some(handle)); return LRESULT(0); }
         window::finish_word(handle, message);
+        window::rest_caret(handle, message);
+        if window::only_shut(handle, message, l) { return LRESULT(0); }
         stack::hear(handle, message, w);
         let it = GetWindowLongPtrW(handle, GWLP_USERDATA) as *const RefCell<Home>;
         if it.is_null() { return DefWindowProcW(handle, message, w, l); }

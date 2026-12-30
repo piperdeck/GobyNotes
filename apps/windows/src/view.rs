@@ -662,12 +662,7 @@ impl View {
         let was = self.top(first);
         let now = edit.changes.iter().fold(first, |at, c| c.map(at));
         self.apply_and(edit, false)?;
-        if let (Some(was), Some(now)) = (was, self.top(now)) {
-            let mut at = POINT::default();
-            self.send(EM_GETSCROLLPOS, 0, &mut at as *mut _ as isize);
-            at.y = (at.y + ((now - was) * self.scale).round() as i32).max(0);
-            self.send(EM_SETSCROLLPOS, 0, &at as *const _ as isize);
-        }
+        if let (Some(was), Some(now)) = (was, self.top(now)) { self.scroll_by(now - was); }
         if let Some(was) = listed {
             // (Gone, or the cursors' places in it are: back in the note.)
             match table.filter(|at| !cells.is_empty() && self.inside == Some(*at)) {
@@ -1021,11 +1016,11 @@ impl View {
         let p = POINTL { x: px(x, self.scale), y: px(y, self.scale) };
         (self.send(EM_CHARFROMPOS, 0, &p as *const _ as isize).1.0.max(0) as usize).min(self.ed.content.text.len())
     }
-    pub(crate) fn bounds(&self) -> D2D_RECT_F {
+    pub fn bounds(&self) -> D2D_RECT_F {
         let (a, s) = (self.shared.area.get(), self.scale);
         rect(a.left as f32 / s, a.top as f32 / s, a.right as f32 / s, a.bottom as f32 / s)
     }
-    pub(crate) fn bottom(&self, at: usize) -> Option<f32> {
+    pub fn bottom(&self, at: usize) -> Option<f32> {
         let (mut x, mut y) = (0, 0);
         unsafe { self.range(at, at).ok()?.GetPoint(tomConstants(tomStart.0 | tomClientCoord.0 | tomAllowOffClient.0 | TA_BOTTOM.0 as i32), &mut x, &mut y).ok()?; }
         Some(y as f32 / self.scale)
@@ -1085,7 +1080,7 @@ impl View {
         Ok((t, w.min(room).ceil() + pad, h, ascent))
     }
     /// What's scrolled past, everything there is, and what shows, in points.
-    fn scrolled(&self) -> (f32, f32, f32) {
+    pub fn scrolled(&self) -> (f32, f32, f32) {
         let (mut all, mut at, mut page) = (0, 0, 0);
         unsafe { let _ = self.services.TxGetVScroll(std::ptr::null_mut(), &mut all, &mut at, &mut page, std::ptr::null_mut()); }
         (at as f32 / self.scale, all as f32 / self.scale, page as f32 / self.scale)

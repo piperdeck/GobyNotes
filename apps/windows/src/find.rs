@@ -91,12 +91,14 @@ impl View {
         }
         pen.points(false);
     }
-    /// Scrolls down by so many points.
+    /// Scrolls down by so many points, but not past the end: RichEdit would, and in a note that all fits, wouldn't scroll back.
     pub fn scroll_by(&self, by: f32) {
         use windows::Win32::UI::Controls::RichEdit::*;
         let mut to = windows::Win32::Foundation::POINT::default();
         self.send(EM_GETSCROLLPOS, 0, &mut to as *mut _ as isize);
-        to.y = (to.y + (by * self.scale).round() as i32).max(0);
+        let (b, all) = (self.bounds(), self.height().max(self.scrolled().1));
+        let most = ((all - (b.bottom - b.top)) * self.scale).ceil() as i32;
+        to.y = (to.y + (by * self.scale).round() as i32).min(most).max(0);
         self.send(EM_SETSCROLLPOS, 0, &to as *const _ as isize);
     }
     /// The highlight around a place, if it's in one: all of it, and its color.

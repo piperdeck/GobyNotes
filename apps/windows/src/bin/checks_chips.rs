@@ -254,10 +254,13 @@ fn links_to_notes_and_headings(g: &Rc<Gfx>) -> Done {
     f.library.ids();
     window::settle();
     same!(said(a, 6), "Trip plans # Shopping list".to_string(), "once the heading's changed");
-    // Followed: its section opens, and it's near the top.
+    // Followed: its section opens, and it's scrolled to.
     let heading = address.split('#').nth(1).unwrap().to_string();
     b.borrow_mut().go_to_heading(&heading);
-    { let b = b.borrow(); let h = b.view.own_headings()[1].clone(); same!((b.view.ends().1, b.view.ed.content.lines[61].folded), (h.location + 13, false), "followed"); yes!(b.view.point(h.location).is_some_and(|p| p.1 < 150.0), "it's far from the top"); }
+    { let b = b.borrow(); let h = b.view.own_headings()[1].clone(); same!((b.view.ends().1, b.view.ed.content.lines[61].folded), (h.location + 13, false), "followed"); 
+      // (As near as the note's end lets it: there's a line below it.)
+      let (r, head, end) = (b.view.bounds(), b.view.top(h.location).unwrap(), b.view.bottom(b.view.ed.content.text.len()).unwrap());
+      yes!(head >= r.top && end <= r.bottom + 1.0 && end > r.bottom - 40.0, "the heading's at {head} and the end at {end}, in {r:?}"); }
     // In the trash, it's missing; put back, it isn't.
     let trash = |on: bool| { goby_win32::home::change_note(&f.library, B, |n| { if on { n.insert("trashedAt".into(), "2026-12-25T10:00:00Z".into()); } else { n.remove("trashedAt"); } }); f.library.ids(); window::settle(); };
     trash(true);

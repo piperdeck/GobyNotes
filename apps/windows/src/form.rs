@@ -9,7 +9,7 @@ use crate::prefs::CHANGED;
 use crate::stamps;
 use crate::theme::{self, Theme};
 use crate::view::Mods;
-use crate::window;
+use crate::window::{self, BLINK};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -152,7 +152,6 @@ pub struct Form {
 
 const SIDE: f32 = 200.0;
 const TITLE: f32 = 60.0;
-const BLINK: usize = 1;
 /// A calendar's days, across and down.
 const DAY: f32 = 32.0;
 
@@ -796,16 +795,18 @@ pub fn settle(form: &RefCell<Form>) {
 
 /// A choice's menu, below it.
 fn ask(form: &RefCell<Form>, id: &str) -> Option<usize> {
-    let (window, at, all, now, scale) = {
+    let (window, r, all, now, scale) = {
         let f = form.borrow();
         let Control::Choice { all, at } = f.part(id)?.control.clone() else { return None };
         let r = f.place_of(&Spot::Part(id.into()))?;
-        (f.handle, POINT { x: (r.left * f.scale) as i32, y: ((r.bottom + 2.0) * f.scale) as i32 }, all, at, f.scale)
+        (f.handle, r, all, at, f.scale)
     };
     if window.is_invalid() { return None; }
     unsafe {
-        let mut at = at;
-        let _ = ClientToScreen(window, &mut at);
+        let mut to = POINT::default();
+        let _ = ClientToScreen(window, &mut to);
+        let p = |v: f32| (v * scale) as i32;
+        let from = RECT { left: to.x + p(r.left), top: to.y + p(r.top), right: to.x + p(r.right), bottom: to.y + p(r.bottom) };
         let menu = CreatePopupMenu().ok()?;
         let mut dots = vec![];
         for (n, (name, dot)) in all.iter().enumerate() {
@@ -814,10 +815,10 @@ fn ask(form: &RefCell<Form>, id: &str) -> Option<usize> {
             let _ = SetMenuItemInfoW(menu, n as u32, true, &MENUITEMINFOW { cbSize: size_of::<MENUITEMINFOW>() as u32, fMask: MIIM_BITMAP, hbmpItem: picture, ..Default::default() });
             dots.push(picture);
         }
-        let picked = TrackPopupMenu(menu, TPM_RETURNCMD, at.x, at.y, None, window, None).0;
+        let picked = window::pick(menu, TPM_LEFTALIGN, POINT { x: from.left, y: to.y + p(r.bottom + 2.0) }, window, Some(from));
         let _ = DestroyMenu(menu);
         for d in dots { let _ = DeleteObject(d.into()); }
-        (picked > 0).then(|| picked as usize - 1)
+        picked.checked_sub(1)
     }
 }
 /// A dot of a color, for a menu. Whoever asks deletes it.
@@ -857,6 +858,8 @@ extern "system" fn procedure(handle: HWND, message: u32, w: WPARAM, l: LPARAM) -
     unsafe {
         if message == FOCUS_ME { let _ = SetFocus(Some(handle)); return LRESULT(0); }
         window::finish_word(handle, message);
+        window::rest_caret(handle, message);
+        if window::only_shut(handle, message, l) { return LRESULT(0); }
         let raw = GetWindowLongPtrW(handle, GWLP_USERDATA) as *const RefCell<Form>;
         if raw.is_null() { return DefWindowProcW(handle, message, w, l); }
         if message == WM_NCDESTROY { SetWindowLongPtrW(handle, GWLP_USERDATA, 0); drop(Rc::from_raw(raw)); return DefWindowProcW(handle, message, w, l); }
