@@ -4,9 +4,12 @@ Goby Server (called Stickler Server until 2026-12-21) shares its version line wi
 
 ## Unreleased
 
+## 0.11 - 2026-12-30
+
 ### Changes
 
 - The server is one small program, written in Rust, instead of running on Node. Nothing about using it changes: the same image name, settings, commands, admin panel and `/data` volume. It can also run without Docker, on 64-bit Linux.
+- Updating changes the database, so Goby Server 0.10 and earlier can't open it afterwards. To go back to one, restore the copy the update makes in `/data/backups/`, which won't have anything newer.
 
 ### Bugs
 
