@@ -1,4 +1,4 @@
-//! The checks of sync, sharing and others' cursors, against a real server: `core/tests/server.mjs`, running on the Mac and
+//! The checks of sync, sharing and others' cursors, against a real server: `apps/server/scripts/test-server.sh`, running on the Mac and
 //! reached from the VM (apps/windows/CLAUDE.md, "Checking sync"). GOBY_TEST_SERVER is the line it prints; without it, none
 //! are run.
 use goby_core::engine::{Stored, SyncHost};
