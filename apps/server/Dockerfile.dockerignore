@@ -2,8 +2,11 @@
 *
 !core/Cargo.toml
 !core/Cargo.lock
-!core/bindgen
 !core/src
-!apps/server/package.json
-!apps/server/package-lock.json
+!core/styles
+# A member of the core's workspace, which cargo reads even though only goby-core is built.
+!core/bindgen
+!apps/server/Cargo.toml
+!apps/server/Cargo.lock
 !apps/server/src
+apps/server/src/*.ts

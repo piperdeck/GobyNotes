@@ -71,7 +71,7 @@ Decided 2026-12-12. The goal is **four people using Goby every day**, who betwee
 3. **Windows**: the core's model (steps 4–6, done 2026-12-14), tried on Android first, then the editing rules and undo in the core (step 7). The edit API is done and merged (2026-12-20): every editing rule and undo are in the core, the Mac and Android edit through it, and Windows had a first editor window on it, in Qt ([old/edit-api.md](old/edit-api.md)). Then (2026-12-22) every app's notes became the core's library of Automerge documents, and (2026-12-23, in 0.9) sync became Goby's own protocol 3 with the core on both ends; that finished the [Rust core](old/rust-core.md) initiative. The Windows app is being built again in Win32, without Qt (2026-12-23): it does what the other apps do, sync and updating itself included, and is checked in the VM but not released or tried by anyone yet ([apps/windows.md](apps/windows.md)).
 4. **iOS**: on the core, using the editing rules and undo Windows moved into it ([apps/ios.md](apps/ios.md)).
 
-Each step leaves every app building and shippable. Not on the roadmap: the web app, hosted Goby Sync and end-to-end encryption (needed before hosting), Linux. **Aspirational, if there's ever a team:** [P2P sync](features/p2p-sync.md) and [Markdown folders](features/markdown-folders.md) through [Goby Monitor](apps/monitor.md).
+Each step leaves every app building and shippable. Not on the roadmap: the web app, hosted Goby Sync, the Rust server and end-to-end encryption ([initiatives/encrypted-sync.md](initiatives/encrypted-sync.md); encryption is needed before hosting), Linux. **Aspirational, if there's ever a team:** [P2P sync](features/p2p-sync.md) and [Markdown folders](features/markdown-folders.md) through [Goby Monitor](apps/monitor.md).
 
 ### Getting it to testers
 
@@ -121,7 +121,7 @@ format/               the data contracts every app and the server follow, with t
 apps/
   macos/              the Mac app (Swift, AppKit)
   android/            the Android app (Kotlin, Compose, a custom EditText)
-  server/             Goby Server (TypeScript on Node, in Docker)
+  server/             Goby Server (Rust, on the core, in Docker)
   windows/            the Windows app (Rust, Win32 with RichEdit)
   ios/, linux/, web/, monitor/   later
 core/                 the Rust core every app is built on (core/README.md)
@@ -145,7 +145,7 @@ One Rust core in `core/` for every app, holding a note's logic: loading and writ
 
 - **One version line for every platform, the server included.** A release (any version that changes the first or second digit) is cut for every platform at once, even one it didn't change, on the same commit: branches `macos/vX.Y`, `android/vX.Y`, `server/vX.Y`, and `windows/vX.Y` from Windows' first release on. So Goby 0.5 and Goby Server 0.5 are the same release.
 - A bug fix for one platform only bumps the third digit on that platform alone (`macos/v0.5.1` while Android stays on 0.5).
-- Cutting a release: on `main`, move each changelog's `## Unreleased` entries under `## X.Y - <date>`, leaving an empty `## Unreleased`, bump the server's `package.json` to `X.Y.0`, commit "Changelog: X.Y", and make the version branches there. `scripts/check-versions.sh` (run by `check-all.sh`) fails when the platforms disagree.
+- Cutting a release: on `main`, move each changelog's `## Unreleased` entries under `## X.Y - <date>`, leaving an empty `## Unreleased`, bump the server's `Cargo.toml` (and `package.json`, while the Node server is there) to `X.Y.0`, commit "Changelog: X.Y", and make the version branches there. `scripts/check-versions.sh` (run by `check-all.sh`) fails when the platforms disagree.
 - Each app reads its version from the newest of its version branches that HEAD contains (`v*` branches from before the monorepo count as the Mac's).
 - Whether a device and a server can sync is decided by the **protocol version** in `format/SyncFormat.md`, not by app versions.
 
@@ -184,5 +184,6 @@ Merge only when Piper asks. Always `git merge --no-ff` (even when asked to fast-
 - 2026-12-23 — Qt is dropped: Windows is built in Rust on Win32 and RichEdit (chosen after trials of it and WPF), and Linux with GTK.
 - 2026-12-23 — The Rust core initiative finished and moved to `old/` (every app and the server on the core, released in 0.9), with Windows still under way and iOS not started; the core's design rules moved to `core/README.md`.
 - 2026-12-25 — The checklist widgets initiative finished and moved to `old/` ([old/checklist-widgets.md](old/checklist-widgets.md)).
+- 2026-12-25 — Planned, not on the roadmap: the server as one Rust program, then end-to-end encryption ([initiatives/encrypted-sync.md](initiatives/encrypted-sync.md)).
 - 2026-12-25 — The Qt app (`apps/desktop/`) and its bridge (`core/cxx/`) deleted; Windows is only `apps/windows/` now ([apps/windows.md](apps/windows.md)).
 - 2026-12-27 — The Windows app has the other apps' features, an installer and updates; nothing's released ([apps/windows.md](apps/windows.md)).

@@ -101,6 +101,9 @@ impl SyncServer {
     /// The document as one save (for export and the admin panel), if it's loaded.
     pub fn save(&self, doc: &str) -> Option<Vec<u8>> { self.docs.get(doc).map(|h| h.doc.save()) }
 
+    /// The document itself, if it's loaded: to read, without a copy.
+    pub fn document(&self, doc: &str) -> Option<&Automerge> { self.docs.get(doc).map(|h| &h.doc) }
+
     /// A message from a connection, checked against `access`, the device's permission for its document.
     pub fn receive(&mut self, connection: u32, bytes: &[u8], access: Access) -> Result<Outcome, ProtocolError> {
         let mut out = Outcome::default();

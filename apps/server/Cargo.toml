@@ -1,0 +1,54 @@
+# Goby Server (specs/apps/server.md). Notes and sync are the core's (`goby-core`); this is everything around them.
+[package]
+name = "goby-server"
+version = "0.10.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+goby-core = { path = "../../core" }
+# The core's version and features: its documents are passed straight in.
+automerge = { version = "0.12", features = ["utf16-indexing"] }
+http-body = "1"
+axum = { version = "0.8", features = ["ws"] }
+tokio = { version = "1", features = ["fs", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+# SQLite is built in, so the server needs nothing installed.
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde_json = "1"
+argon2 = "0.6"
+sha2 = "0.11"
+getrandom = "0.4"
+subtle = "2"
+base64 = "0.22"
+ipnet = "2"
+mdns-sd = "0.23"
+tar = "0.4"
+
+[dev-dependencies]
+futures = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
+tokio = { version = "1", features = ["io-std", "process"] }
+tokio-tungstenite = "0.27"
+
+# One program for all of them (tests/server/main.rs), since each would link the core again.
+[[test]]
+name = "server"
+path = "tests/server/main.rs"
+
+# A project of its own, not part of the core's workspace.
+[workspace]
+
+[profile.dev]
+debug = "line-tables-only"
+
+# Password hashing takes seconds unoptimized.
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+[profile.release]
+strip = "debuginfo"
+lto = true
+codegen-units = 1
+# Unwinding, so a document that makes Automerge panic can be dropped rather than ending the server (src/sync.rs).
+panic = "unwind"

@@ -5,8 +5,8 @@ import Foundation
 import GobyRust
 
 /// `swift run GobyChecks server-sync`: Macs, each with its own notes folder and the Rust core's sync through
-/// `CoreHost`, syncing through a real Goby Server that `core/tests/server.mjs` starts (it needs Node and
-/// `apps/server`'s `npm install`). Two Macs of one account, and a third of another for sharing. Not in the default
+/// `CoreHost`, syncing through a real Goby Server that `apps/server/scripts/test-server.sh` builds and starts (it needs
+/// Rust, core/README.md). Two Macs of one account, and a third of another for sharing. Not in the default
 /// checks, since it needs the server.
 @MainActor
 enum ServerSyncCheck {
@@ -85,21 +85,21 @@ enum ServerSyncCheck {
     }
 
     static func run(_ args: [String]) throws {
-        let script = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("../../core/tests/server.mjs").standardized
-        let node = Process()
-        node.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        node.arguments = ["node", script.path]
+        let script = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("../server/scripts/test-server.sh").standardized
+        let server = Process()
+        server.executableURL = URL(fileURLWithPath: "/bin/bash")
+        server.arguments = [script.path]
         let out = Pipe(), input = Pipe()
-        node.standardOutput = out
-        node.standardInput = input
-        try node.run()
-        defer { try? input.fileHandleForWriting.close(); node.waitUntilExit() }
+        server.standardOutput = out
+        server.standardInput = input
+        try server.run()
+        defer { try? input.fileHandleForWriting.close(); server.waitUntilExit() }
         guard let line = String(data: out.fileHandleForReading.availableData, encoding: .utf8),
               let info = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: String],
               let base = info["base"], let username = info["username"], let password = info["password"],
               let other = info["other"], let otherPassword = info["otherPassword"],
               let temp = info["temp"], let tempPassword = info["tempPassword"] else {
-            print("✗ the test server didn't start (it needs Node and apps/server's npm install)")
+            print("✗ the test server didn't start (it needs Rust: core/README.md)")
             exit(1)
         }
 

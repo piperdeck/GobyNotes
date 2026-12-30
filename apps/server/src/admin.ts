@@ -82,10 +82,13 @@ ${content}</main></body></html>`)
   r.on("POST", "/admin/login", async (c) => {
     const form = await formBody(c.req)
     const username = (form.username ?? "").trim().toLowerCase()
-    const wait = Math.max(s.userLimit.wait(username), s.ipLimit.wait(c.ip))
-    if (wait) return loginPage(c, "Too many attempts. Try again in a few minutes.", 429)
+    const limited = () => Math.max(s.userLimit.wait(username), s.ipLimit.wait(c.ip)) > 0
+    const tooMany = () => loginPage(c, "Too many attempts. Try again in a few minutes.", 429)
+    if (limited()) return tooMany()
     const user = s.store.userNamed(username)
-    if (!user || !(await verifyPassword(form.password ?? "", user.password))) {
+    const ok = user && (await verifyPassword(form.password ?? "", user.password))
+    if (limited()) return tooMany()
+    if (!user || !ok) {
       s.userLimit.fail(username)
       s.ipLimit.fail(c.ip)
       return loginPage(c, "The username or password is wrong.", 401)

@@ -1,5 +1,5 @@
-//! Devices syncing through a real Goby Server (tests/server.mjs starts it), each with its own session: two of one
-//! account, and one of another it shares with. Needs Node and the server's `npm install`:
+//! Devices syncing through a real Goby Server (apps/server/scripts/test-server.sh), each with its own session: two of one
+//! account, and one of another it shares with:
 //! `cargo test --test server_sync -- --ignored` (scripts/check-all.sh runs it).
 
 use serde_json::{Value as Json, json};
@@ -145,8 +145,8 @@ async fn edit(app: &App, session: &Session, id: &str, text: String) {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
 async fn devices_sync_through_the_server() {
-    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/server.mjs");
-    let mut server = Command::new("node").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("node");
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../apps/server/scripts/test-server.sh");
+    let mut server = Command::new("bash").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("bash");
     let mut line = String::new();
     BufReader::new(server.stdout.take().unwrap()).read_line(&mut line).unwrap();
     let info: Json = serde_json::from_str(&line).expect("the server's details");
@@ -310,8 +310,8 @@ async fn devices_sync_through_the_server() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
 async fn documents_the_server_lost_are_made_again() {
-    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/server.mjs");
-    let mut server = Command::new("node").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("node");
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../apps/server/scripts/test-server.sh");
+    let mut server = Command::new("bash").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("bash");
     let mut line = String::new();
     BufReader::new(server.stdout.take().unwrap()).read_line(&mut line).unwrap();
     let info: Json = serde_json::from_str(&line).expect("the server's details");
@@ -348,8 +348,8 @@ async fn documents_the_server_lost_are_made_again() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
 async fn a_note_made_signed_out_keeps_its_history() {
-    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/server.mjs");
-    let mut server = Command::new("node").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("node");
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../apps/server/scripts/test-server.sh");
+    let mut server = Command::new("bash").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("bash");
     let mut line = String::new();
     BufReader::new(server.stdout.take().unwrap()).read_line(&mut line).unwrap();
     let info: Json = serde_json::from_str(&line).expect("the server's details");
@@ -393,8 +393,8 @@ async fn a_note_made_signed_out_keeps_its_history() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
 async fn an_edit_made_as_a_note_arrives_goes_up() {
-    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/server.mjs");
-    let mut server = Command::new("node").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("node");
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../apps/server/scripts/test-server.sh");
+    let mut server = Command::new("bash").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("bash");
     let mut line = String::new();
     BufReader::new(server.stdout.take().unwrap()).read_line(&mut line).unwrap();
     let info: Json = serde_json::from_str(&line).expect("the server's details");
@@ -427,8 +427,8 @@ async fn an_edit_made_as_a_note_arrives_goes_up() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
 async fn each_direction_pauses_on_its_own() {
-    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/server.mjs");
-    let mut server = Command::new("node").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("node");
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../apps/server/scripts/test-server.sh");
+    let mut server = Command::new("bash").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("bash");
     let mut line = String::new();
     BufReader::new(server.stdout.take().unwrap()).read_line(&mut line).unwrap();
     let info: Json = serde_json::from_str(&line).expect("the server's details");
@@ -479,8 +479,8 @@ async fn each_direction_pauses_on_its_own() {
 async fn typing_goes_up_as_it_happens() {
     use goby_core::editor::ffi::{EditInput, EditSettings};
     use goby_core::open_note::TextSpan;
-    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/server.mjs");
-    let mut server = Command::new("node").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("node");
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../apps/server/scripts/test-server.sh");
+    let mut server = Command::new("bash").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("bash");
     let mut line = String::new();
     BufReader::new(server.stdout.take().unwrap()).read_line(&mut line).unwrap();
     let info: Json = serde_json::from_str(&line).expect("the server's details");
@@ -516,8 +516,8 @@ async fn typing_goes_up_as_it_happens() {
 async fn typing_after_a_first_sync_is_kept() {
     use goby_core::editor::ffi::{EditInput, EditSettings};
     use goby_core::open_note::TextSpan;
-    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/server.mjs");
-    let mut server = Command::new("node").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("node");
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../apps/server/scripts/test-server.sh");
+    let mut server = Command::new("bash").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("bash");
     let mut line = String::new();
     BufReader::new(server.stdout.take().unwrap()).read_line(&mut line).unwrap();
     let info: Json = serde_json::from_str(&line).expect("the server's details");
@@ -559,8 +559,8 @@ async fn typing_after_a_first_sync_is_kept() {
 async fn edits_reach_a_device_signed_in_again() {
     use goby_core::editor::ffi::{EditInput, EditSettings};
     use goby_core::open_note::TextSpan;
-    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/server.mjs");
-    let mut server = Command::new("node").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("node");
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../apps/server/scripts/test-server.sh");
+    let mut server = Command::new("bash").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("bash");
     let mut line = String::new();
     BufReader::new(server.stdout.take().unwrap()).read_line(&mut line).unwrap();
     let info: Json = serde_json::from_str(&line).expect("the server's details");
@@ -607,8 +607,8 @@ async fn edits_reach_a_device_signed_in_again() {
 async fn typing_on_two_devices_at_once_reaches_both_libraries() {
     use goby_core::editor::ffi::{EditInput, EditSettings};
     use goby_core::open_note::TextSpan;
-    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/server.mjs");
-    let mut server = Command::new("node").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("node");
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../apps/server/scripts/test-server.sh");
+    let mut server = Command::new("bash").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("bash");
     let mut line = String::new();
     BufReader::new(server.stdout.take().unwrap()).read_line(&mut line).unwrap();
     let info: Json = serde_json::from_str(&line).expect("the server's details");
@@ -652,8 +652,8 @@ async fn typing_on_two_devices_at_once_reaches_both_libraries() {
 async fn typing_and_saving_tells_the_typing_device_nothing() {
     use goby_core::editor::ffi::{EditInput, EditSettings};
     use goby_core::open_note::TextSpan;
-    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/server.mjs");
-    let mut server = Command::new("node").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("node");
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../apps/server/scripts/test-server.sh");
+    let mut server = Command::new("bash").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("bash");
     let mut line = String::new();
     BufReader::new(server.stdout.take().unwrap()).read_line(&mut line).unwrap();
     let info: Json = serde_json::from_str(&line).expect("the server's details");
@@ -697,8 +697,8 @@ struct Restorable { process: std::process::Child, lines: BufReader<std::process:
 
 impl Restorable {
     fn start() -> Restorable {
-        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/server.mjs");
-        let mut process = Command::new("node").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("node");
+        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../apps/server/scripts/test-server.sh");
+        let mut process = Command::new("bash").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("bash");
         let mut server = Restorable { lines: BufReader::new(process.stdout.take().unwrap()), process, info: Json::Null };
         server.info = serde_json::from_str(&server.line()).expect("the server's details");
         server

@@ -20,7 +20,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 import uniffi.goby_core.SyncEvent
 import uniffi.goby_core.Server
@@ -31,9 +30,9 @@ import java.io.File
 import java.nio.file.Files
 
 /** Android's side of sync on the Rust core: its settings as the synced settings, and two libraries syncing through a
- * real Goby Server (core/tests/server.mjs) with [LibraryHost], on this computer. */
+ * real Goby Server (apps/server/scripts/test-server.sh) with [LibraryHost], on this computer. */
 class SyncTest {
-    private val repo = generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "core/tests/server.mjs").isFile }
+    private val repo = generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "apps/server/scripts/test-server.sh").isFile }
 
     @Test fun settingsMapToTheSyncedKeys() {
         val mine = AppSettings(defaultColor = "mint", spellCheck = false, widgetAliases = mapOf("sum" to "total"))
@@ -169,9 +168,8 @@ class SyncTest {
     }
 
     @Test fun twoLibrariesSyncThroughAServer(): Unit = runBlocking {
-        val node = runCatching { ProcessBuilder("node", "--version").start().waitFor() == 0 }.getOrDefault(false)
-        assumeTrue("needs Node and the server's npm install", node && File(repo, "apps/server/node_modules").isDirectory)
-        val server = ProcessBuilder("node", File(repo, "core/tests/server.mjs").path).redirectError(ProcessBuilder.Redirect.INHERIT).start()
+        // Built with Rust, as the core these tests load is.
+        val server = ProcessBuilder("bash", File(repo, "apps/server/scripts/test-server.sh").path).redirectError(ProcessBuilder.Redirect.INHERIT).start()
         try {
             val info = Json.parseToJsonElement(server.inputStream.bufferedReader().readLine()).jsonObject
             fun s(k: String) = info[k]!!.jsonPrimitive.content

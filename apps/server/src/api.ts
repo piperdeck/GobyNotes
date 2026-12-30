@@ -73,14 +73,20 @@ export function apiRoutes(s: Server): Router<ApiCtx> {
 
   r.on("GET", "/api/info", (c) => json(c.res, 200, { name: s.config.name, version: VERSION, protocols: PROTOCOLS, allowsHttp: s.config.allowHttp }))
 
+  /** Checked after a password too, or many guesses sent at once would all be answered before the first counted. */
+  function checkAttempts(username: string, ip: string) {
+    const wait = Math.max(s.userLimit.wait(username.toLowerCase()), s.ipLimit.wait(ip))
+    if (wait) throw new HttpError(429, "too_many_attempts", "Too many attempts. Try again in a few minutes.", { retryAfter: wait })
+  }
+
   r.on("POST", "/api/sessions", async (c) => {
     const b = await jsonBody(c.req)
     const username = str(b.username, "username", 40)
     const fields = deviceFields(b)
-    const wait = Math.max(s.userLimit.wait(username.toLowerCase()), s.ipLimit.wait(c.ip))
-    if (wait) throw new HttpError(429, "too_many_attempts", "Too many attempts. Try again in a few minutes.", { retryAfter: wait })
+    checkAttempts(username, c.ip)
     const user = s.store.userNamed(username)
     const ok = await verifyPassword(String(b.password ?? ""), user?.password ?? DUMMY_HASH)
+    checkAttempts(username, c.ip)
     if (!user || !ok) {
       s.userLimit.fail(username.toLowerCase())
       s.ipLimit.fail(c.ip)
@@ -155,8 +161,12 @@ export function apiRoutes(s: Server): Router<ApiCtx> {
   r.on("POST", "/api/password", async (c) => {
     const { user } = auth(c, true)
     const b = await jsonBody(c.req)
-    if (!(await verifyPassword(String(b.current ?? ""), user.password))) {
+    checkAttempts(user.username, c.ip)
+    const ok = await verifyPassword(String(b.current ?? ""), user.password)
+    checkAttempts(user.username, c.ip)
+    if (!ok) {
       s.userLimit.fail(user.username.toLowerCase())
+      s.ipLimit.fail(c.ip)
       throw new HttpError(401, "wrong_password", "The current password is wrong.")
     }
     const problem = passwordProblem(b.new)
