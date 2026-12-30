@@ -70,3 +70,4 @@ Steps 2–3 and 4 don't depend on each other. Once step 1's accounts exist, eith
 - 2026-12-27 — Windows: Velopack built into the app, with a script that makes the packages and a check that installs, updates and uninstalls them. Not published.
 - 2026-12-29 — Windows: `scripts/release-windows.sh` publishes a version's installers and its feed. Not used yet.
 - 2026-12-30 — 0.11 for the Mac (released through Sparkle) and Android (its bundle, `versionCode` 1100, is built for Piper to upload). Windows is in 0.11's version line, not published until it's been tried on a real x64 PC.
+- 2026-12-30 — 0.11.1 for Android: its bundle (`versionCode` 1101) replaces 0.11's for the first upload.
