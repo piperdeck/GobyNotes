@@ -4,4 +4,6 @@ Goby for Windows shares its version line with the other Goby apps (see "Versions
 
 ## Unreleased
 
+## 0.11 - 2026-12-30
+
 - The first Goby for Windows.
