@@ -34,6 +34,7 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::System::Diagnostics::Debug::MessageBeep;
+use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::Ime::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -145,14 +146,23 @@ pub fn text_area(width: i32, height: i32, scale: f32) -> RECT {
 
 /// The paper and the text.
 pub fn draw(view: &mut View, to: &ID2D1RenderTarget) -> Result<()> {
+    at_once(to, || lay(view, to))
+}
+/// Everything drawn in `how` shows together: each `EndDraw` puts what there is so far on the screen.
+fn at_once(to: &ID2D1RenderTarget, how: impl FnOnce() -> Result<()>) -> Result<()> {
     unsafe {
         to.BeginDraw();
-        to.SetTransform(&windows_numerics::Matrix3x2::identity());
-        to.Clear(Some(&color(view.look.paper, 1.0)));
-        let done = view.draw(to);
+        let done = how();
         to.EndDraw(None, None)?;
         done
     }
+}
+fn lay(view: &mut View, to: &ID2D1RenderTarget) -> Result<()> {
+    unsafe {
+        to.SetTransform(&windows_numerics::Matrix3x2::identity());
+        to.Clear(Some(&color(view.look.paper, 1.0)));
+    }
+    view.draw(to)
 }
 
 pub struct NoteWindow { pub view: View, pub handle: HWND, pub(crate) gfx: Rc<Gfx>, pub(crate) scale: f32, target: Option<ID2D1HwndRenderTarget>, high: Option<u16>, access: Option<IRawElementProviderSimple>,
@@ -544,15 +554,14 @@ impl NoteWindow {
     }
     fn close(&self) -> Result<()> { unsafe { PostMessageW(Some(self.handle), WM_CLOSE, WPARAM(0), LPARAM(0)) } }
 
-    fn show(&mut self, to: &ID2D1RenderTarget, w: i32) -> Result<()> {
-        draw(&mut self.view, to)?;
-        unsafe { to.BeginDraw(); }
-        let done = peers::draw(&self.view, &self.gfx, to).and_then(|_| self.show_sync(to)).and_then(|_| self.show_bar(to, w));
-        unsafe { to.EndDraw(None, None)?; }
-        done?;
+    fn show(&mut self, to: &ID2D1RenderTarget, w: i32) -> Result<()> { at_once(to, || self.lay(to, w)) }
+    fn lay(&mut self, to: &ID2D1RenderTarget, w: i32) -> Result<()> {
+        lay(&mut self.view, to)?;
+        peers::draw(&self.view, &self.gfx, to)?;
+        self.show_sync(to)?;
+        self.show_bar(to, w)?;
         let Some(link) = &self.link else { return Ok(()) };
         let (r, l) = (self.link_box(), self.view.look);
-        unsafe { to.BeginDraw(); }
         let pen = Pen::new(to, self.scale)?;
         pen.points(true);
         pen.round(r, 7.0, (mix(l.paper, if l.dark { 0 } else { 0xFFFFFF }, 130), 1.0));
@@ -568,7 +577,6 @@ impl NoteWindow {
         pen.points(false);
         let done = link.draw(to);
         if let Some((x, y, h)) = link.caret() { pen.fill(rect(x as f32, y as f32, x as f32 + self.scale, (y + h) as f32), l.ink()); }
-        unsafe { to.EndDraw(None, None)?; }
         done
     }
     fn show_sync(&self, to: &ID2D1RenderTarget) -> Result<()> {
@@ -923,6 +931,20 @@ impl NoteWindow {
         let anchor = if heading { let Some(at) = self.view.heading_here() else { return Ok(()) }; self.view.anchor(at)? } else { None };
         clip::put(self.handle, &address(&id, anchor.as_deref()))
     }
+    /// Where on the screen what a menu's of is, if that's something to click.
+    fn menu_of(&self, ask: Ask) -> Option<RECT> {
+        let r = match ask {
+            Ask::Bar(b) => return self.button_place(b),
+            Ask::Checklist(at) => self.view.checklist_parts(at)?.dots,
+            Ask::ChecklistDone(at) => self.view.checklist_parts(at)?.header?.1,
+            Ask::Chip => self.view.asked_place()?,
+            _ => return None,
+        };
+        let mut to = POINT::default();
+        unsafe { let _ = ClientToScreen(self.handle, &mut to); }
+        let p = |v: f32| (v * self.scale).round() as i32;
+        Some(RECT { left: to.x + p(r.left), top: to.y + p(r.top), right: to.x + p(r.right), bottom: to.y + p(r.bottom) })
+    }
     /// Where a menu goes, on the screen.
     fn menu_place(&self, ask: Ask) -> POINT {
         let mut at = match ask {
@@ -1234,6 +1256,28 @@ fn is_input(message: u32) -> bool { matches!(message, WM_KEYDOWN | WM_CHAR | WM_
 /// Before a window handles a message: typing or clicking starts the caret's blink again, so it stays lit meanwhile.
 pub(crate) fn rest_caret(handle: HWND, message: u32) { if is_input(message) { unsafe { SetTimer(Some(handle), BLINK, GetCaretBlinkTime(), None); } } }
 
+thread_local! {
+    /// When a menu was last closed without a choice, and where on the screen what opened it is.
+    static SHUT: std::cell::Cell<Option<(u32, RECT)>> = const { std::cell::Cell::new(None) }; }
+/// Shows a menu, until something's picked in it (0: nothing). `from`: where on the screen what it's the menu of is.
+pub(crate) fn pick(menu: HMENU, how: TRACK_POPUP_MENU_FLAGS, at: POINT, handle: HWND, from: Option<RECT>) -> usize {
+    let picked = unsafe { TrackPopupMenu(menu, TPM_RETURNCMD | how, at.x, at.y, None, handle, None).0 as usize };
+    if picked == 0 && let Some(r) = from { shut(r); }
+    picked
+}
+pub fn shut(from: RECT) { SHUT.set(Some((unsafe { GetTickCount() }, from))); }
+/// Whether it's the click that closed a menu, on what opened it: that's all it does. Windows sends it on to the window
+/// once the menu's gone, where it'd open it again.
+pub(crate) fn only_shut(handle: HWND, message: u32, l: LPARAM) -> bool {
+    if !matches!(message, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK) { return false; }
+    let Some((when, r)) = SHUT.take() else { return false };
+    let mut p = POINT { x: (l.0 & 0xFFFF) as i16 as i32, y: (l.0 >> 16 & 0xFFFF) as i16 as i32 };
+    unsafe {
+        let _ = ClientToScreen(handle, &mut p);
+        when.wrapping_sub(GetMessageTime() as u32) as i32 >= 0 && PtInRect(&r, p).as_bool()
+    }
+}
+
 /// The accent that was waiting for a letter when `key` came instead, to be typed before what the key does, as in
 /// Windows' own boxes. (Windows sends it as a character after the key.)
 pub(crate) fn waiting(handle: HWND, key: VIRTUAL_KEY, m: &Mods) -> Option<u16> {
@@ -1323,11 +1367,11 @@ fn answer(it: &'static RefCell<NoteWindow>, ask: Ask) -> Result<()> {
         }
         _ => {}
     }
-    let (rows, at, handle) = { let mut w = it.borrow_mut(); w.menu = true; (w.rows(ask), w.menu_place(ask), w.handle) };
+    let (rows, at, from, handle) = { let mut w = it.borrow_mut(); w.menu = true; (w.rows(ask), w.menu_place(ask), w.menu_of(ask), w.handle) };
     let (mut all, mut dots) = (vec![], vec![]);
     let picked = unsafe {
         CreatePopupMenu().and_then(|menu| {
-            let picked = fill(menu, rows, &mut all, &mut dots).map(|_| TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, None, handle, None).0 as usize);
+            let picked = fill(menu, rows, &mut all, &mut dots).map(|_| pick(menu, TPM_RIGHTBUTTON, at, handle, from));
             DestroyMenu(menu)?;
             picked
         })
@@ -1430,6 +1474,7 @@ extern "system" fn procedure(handle: HWND, message: u32, w: WPARAM, l: LPARAM) -
         if message == FOCUS_ME { let _ = SetFocus(Some(handle)); return LRESULT(0); }
         finish_word(handle, message);
         rest_caret(handle, message);
+        if only_shut(handle, message, l) { return LRESULT(0); }
         stack::hear(handle, message, w);
         let it = GetWindowLongPtrW(handle, GWLP_USERDATA) as *const RefCell<NoteWindow>;
         if !it.is_null() && message == WM_TIMER && w.0 == GLIDE { glide(&*it); return LRESULT(0); }

@@ -87,6 +87,25 @@ fn headed() -> serde_json::Value {
     json!({"text": text, "styles": [line(0, 1), line(10, 2), line(20, 2), line(30, 1)], "tables": [{"location": at(35), "frozenRows": 1, "cells": (0..30).map(|r| json!([format!("row {r}"), "b"])).collect::<Vec<_>>()}]})
 }
 
+/// Going to a heading stops at the note's end, so it can be scrolled back from.
+fn headings_near_the_end_are_gone_to(g: &Rc<Gfx>) -> Done {
+    for (lines, fits) in [(12, true), (80, false)] {
+        let text = (0..lines).map(|n| if n == lines - 3 { "Last".into() } else { format!("line {n}") }).collect::<Vec<_>>().join("\n");
+        let w = note(json!({"text": text, "styles": [{"line": lines - 3, "style": "heading", "level": 1}]}), g, false)?;
+        size(w, 460, 500)?;
+        w.borrow_mut().go_to_heading("last");
+        let _ = w.borrow_mut().picture()?;
+        let w = w.borrow();
+        let (v, b) = (&w.view, w.view.bounds());
+        let (head, end) = (v.top(v.ed.content.start(lines - 3)).unwrap(), v.bottom(v.ed.content.text.len()).unwrap());
+        yes!(head >= b.top && end <= b.bottom + 1.0, "{lines} lines: the heading's at {head} and the end at {end}, in {b:?}");
+        if fits { same!(v.scrolled().0, 0.0, "a note that fits, scrolled"); } else { yes!(end >= b.bottom - 40.0, "the end's at {end}, above the foot at {}", b.bottom); }
+        v.scroll_by(-10000.0);
+        same!(v.scrolled().0, 0.0, "back at the top");
+    }
+    Ok(())
+}
+
 fn headings_stick(g: &Rc<Gfx>) -> Done {
     let w = note(headed(), g, false)?;
     size(w, 460, 400)?;
@@ -322,6 +341,6 @@ fn speed(g: &Rc<Gfx>) -> Done {
 fn main() -> Done {
     let g = window::start()?;
     match &std::env::args().skip(1).collect::<Vec<_>>()[..] { [what, dir] if what == "shots" => return shots(&g, dir), [what] if what == "speed" => return speed(&g), _ => {} }
-    checks_kit::run(&g, "Goby-checks-page", &[("code_is_read", code_is_read), ("blocks_have_their_looks", blocks_have_their_looks), ("headings_stick", headings_stick), ("wide_notes_have_a_column", wide_notes_have_a_column), ("breaking_out_makes_a_note", breaking_out_makes_a_note), ("words_are_spelled", words_are_spelled), ("text_is_dragged", text_is_dragged), ("scales_and_contrast_change", scales_and_contrast_change)]);
+    checks_kit::run(&g, "Goby-checks-page", &[("code_is_read", code_is_read), ("blocks_have_their_looks", blocks_have_their_looks), ("headings_stick", headings_stick), ("headings_near_the_end_are_gone_to", headings_near_the_end_are_gone_to), ("wide_notes_have_a_column", wide_notes_have_a_column), ("breaking_out_makes_a_note", breaking_out_makes_a_note), ("words_are_spelled", words_are_spelled), ("text_is_dragged", text_is_dragged), ("scales_and_contrast_change", scales_and_contrast_change)]);
     Ok(())
 }
