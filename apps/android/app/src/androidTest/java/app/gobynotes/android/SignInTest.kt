@@ -56,6 +56,17 @@ class SignInTest {
         delay(3_000)
         assertSignedOut()
         assertTrue(Library.shared.note(note.id) != null)
+        // Signing in again straight after signing out waits for that to finish: it clears the sync files, and takes
+        // the last sign-in off the server at the very end. With enough notes, that takes longer than signing in.
+        repeat(50) { Library.shared.save(Note.new().with("text" to json("Note $it"))) }
+        repeat(25) {
+            signIn()
+            Sync.signOut()
+            val pending = Sync.signIn(Sync.lookUp(address), username, password)
+            assertEquals(devices + pending.account.deviceId, api.devices().map { it.id }.toSet())
+            Sync.cancel(pending)
+            until("the sign-in cancelled") { api.devices().map { it.id }.toSet() == devices }
+        }
         // Neither sign-in is left on the server.
         assertEquals(devices, api.devices().map { it.id }.toSet())
         api.signOut("current")

@@ -18,6 +18,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -80,6 +81,8 @@ object Sync {
         private set
     /** The core's sync, once it has started: null signed out, or when it couldn't start. */
     @Volatile private var client: Deferred<SyncClient?> = CompletableDeferred(null)
+    /** The last sign-out, which goes on after [signOut] returns: clearing the sync files, then telling the server. */
+    @Volatile private var signingOut: Job? = null
     /** The paths of the profile photos being fetched. */
     private val fetchingPhotos: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
@@ -172,6 +175,8 @@ object Sync {
     /** Signs in (or joins with an invite: its code and the display name) and works out what the first sync would do.
      * Nothing changes on this device until [begin]. */
     suspend fun signIn(found: FoundServer, username: String, password: String, invite: Pair<String, String>? = null): Pending {
+        // It would clear this sign-in's sync files and notes too.
+        signingOut?.join()
         val server = Server(found.address, null)
         val signed = if (invite != null) server.acceptInvite(invite.first, username, invite.second, password, deviceName, "Android", appVersion)
             else server.signIn(username, password, deviceName, "Android", appVersion)
@@ -327,7 +332,7 @@ object Sync {
         val old = client; val oldServer = server
         Library.shared.changed = null
         // One that's still starting is waited for, so it doesn't go on syncing.
-        scope.launch {
+        signingOut = scope.launch {
             runCatching { old.await().let { if (it != null) it.signOut() else oldServer?.signOut("current") } }
                 .onFailure { Log.w("Goby", "Signing out failed", it) }
         }

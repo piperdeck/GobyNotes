@@ -4,6 +4,12 @@ Goby for Android (called Stickler until 2026-12-21) shares its version line with
 
 ## Unreleased
 
+## 0.11.1 - 2026-12-30
+
+### Bugs
+
+- Signing in again straight after signing out could fail with an error, or lose track of what was already synced. Signing in now waits until signing out has finished.
+
 ## 0.11 - 2026-12-30
 
 ### Bugs
